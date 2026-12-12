@@ -1,0 +1,298 @@
+Parsed test spec with 3 sessions
+
+starting permutation: s1_begin s2_begin s1_create s2_create s1_commit s2_rollback s3_read
+iso_unique_cypher
+-----------------
+                1
+(1 row)
+
+step s1_begin: BEGIN;
+step s2_begin: BEGIN;
+step s1_create: SELECT public.iso_unique_cypher('CREATE (:IsoUnique <k: 1, by: ''s1''>)');
+iso_unique_cypher
+-----------------
+                1
+(1 row)
+
+step s2_create: SELECT public.iso_unique_cypher('CREATE (:IsoUnique <k: 1, by: ''s2''>)'); <waiting ...>
+step s1_commit: COMMIT;
+step s2_create: <... completed>
+ERROR:  a node with label :IsoUnique already has this value of k
+step s2_rollback: ROLLBACK;
+step s3_read: 
+    SELECT n.properties ->> 'by' AS held_by
+      FROM pdb_nodes n WHERE n.node_type = 'IsoUnique' ORDER BY 1;
+    SELECT count(*) AS keys FROM pdb_node_unique_keys WHERE constraint_name = 'iso_unique_key';
+
+held_by
+-------
+s1     
+(1 row)
+
+keys
+----
+   1
+(1 row)
+
+
+starting permutation: s1_begin s2_begin s1_create s2_create s1_rollback s2_commit s3_read
+iso_unique_cypher
+-----------------
+                1
+(1 row)
+
+step s1_begin: BEGIN;
+step s2_begin: BEGIN;
+step s1_create: SELECT public.iso_unique_cypher('CREATE (:IsoUnique <k: 1, by: ''s1''>)');
+iso_unique_cypher
+-----------------
+                1
+(1 row)
+
+step s2_create: SELECT public.iso_unique_cypher('CREATE (:IsoUnique <k: 1, by: ''s2''>)'); <waiting ...>
+step s1_rollback: ROLLBACK;
+step s2_create: <... completed>
+iso_unique_cypher
+-----------------
+                1
+(1 row)
+
+step s2_commit: COMMIT;
+step s3_read: 
+    SELECT n.properties ->> 'by' AS held_by
+      FROM pdb_nodes n WHERE n.node_type = 'IsoUnique' ORDER BY 1;
+    SELECT count(*) AS keys FROM pdb_node_unique_keys WHERE constraint_name = 'iso_unique_key';
+
+held_by
+-------
+s2     
+(1 row)
+
+keys
+----
+   1
+(1 row)
+
+
+starting permutation: s3_seed s1_begin s2_begin s1_delete s2_create s1_commit s2_commit s3_read
+iso_unique_cypher
+-----------------
+                1
+(1 row)
+
+step s3_seed: SELECT public.iso_unique_cypher('CREATE (:IsoUnique <k: 1, by: ''seed''>)');
+iso_unique_cypher
+-----------------
+                1
+(1 row)
+
+step s1_begin: BEGIN;
+step s2_begin: BEGIN;
+step s1_delete: SELECT public.iso_unique_cypher('MATCH (n:IsoUnique <k: 1>) DETACH DELETE n');
+iso_unique_cypher
+-----------------
+                1
+(1 row)
+
+step s2_create: SELECT public.iso_unique_cypher('CREATE (:IsoUnique <k: 1, by: ''s2''>)'); <waiting ...>
+step s1_commit: COMMIT;
+step s2_create: <... completed>
+iso_unique_cypher
+-----------------
+                1
+(1 row)
+
+step s2_commit: COMMIT;
+step s3_read: 
+    SELECT n.properties ->> 'by' AS held_by
+      FROM pdb_nodes n WHERE n.node_type = 'IsoUnique' ORDER BY 1;
+    SELECT count(*) AS keys FROM pdb_node_unique_keys WHERE constraint_name = 'iso_unique_key';
+
+held_by
+-------
+s2     
+(1 row)
+
+keys
+----
+   1
+(1 row)
+
+
+starting permutation: s3_seed s1_begin s2_begin s1_delete s2_create s1_rollback s2_rollback s3_read
+iso_unique_cypher
+-----------------
+                1
+(1 row)
+
+step s3_seed: SELECT public.iso_unique_cypher('CREATE (:IsoUnique <k: 1, by: ''seed''>)');
+iso_unique_cypher
+-----------------
+                1
+(1 row)
+
+step s1_begin: BEGIN;
+step s2_begin: BEGIN;
+step s1_delete: SELECT public.iso_unique_cypher('MATCH (n:IsoUnique <k: 1>) DETACH DELETE n');
+iso_unique_cypher
+-----------------
+                1
+(1 row)
+
+step s2_create: SELECT public.iso_unique_cypher('CREATE (:IsoUnique <k: 1, by: ''s2''>)'); <waiting ...>
+step s1_rollback: ROLLBACK;
+step s2_create: <... completed>
+ERROR:  a node with label :IsoUnique already has this value of k
+step s2_rollback: ROLLBACK;
+step s3_read: 
+    SELECT n.properties ->> 'by' AS held_by
+      FROM pdb_nodes n WHERE n.node_type = 'IsoUnique' ORDER BY 1;
+    SELECT count(*) AS keys FROM pdb_node_unique_keys WHERE constraint_name = 'iso_unique_key';
+
+held_by
+-------
+seed   
+(1 row)
+
+keys
+----
+   1
+(1 row)
+
+
+starting permutation: s1_begin s2_begin s1_merge s2_merge s1_commit s2_rollback s3_read
+iso_unique_cypher
+-----------------
+                1
+(1 row)
+
+step s1_begin: BEGIN;
+step s2_begin: BEGIN;
+step s1_merge: SELECT public.iso_unique_cypher('MERGE (n:IsoUnique <k: 1>) ON CREATE SET n.by = ''s1''');
+iso_unique_cypher
+-----------------
+                1
+(1 row)
+
+step s2_merge: SELECT public.iso_unique_cypher('MERGE (n:IsoUnique <k: 1, other: 2>) ON CREATE SET n.by = ''s2'''); <waiting ...>
+step s1_commit: COMMIT;
+step s2_merge: <... completed>
+ERROR:  a node with label :IsoUnique already has this value of k
+step s2_rollback: ROLLBACK;
+step s3_read: 
+    SELECT n.properties ->> 'by' AS held_by
+      FROM pdb_nodes n WHERE n.node_type = 'IsoUnique' ORDER BY 1;
+    SELECT count(*) AS keys FROM pdb_node_unique_keys WHERE constraint_name = 'iso_unique_key';
+
+held_by
+-------
+s1     
+(1 row)
+
+keys
+----
+   1
+(1 row)
+
+
+starting permutation: s1_begin s2_begin s1_merge s2_merge_same s1_commit s2_commit s3_read
+iso_unique_cypher
+-----------------
+                1
+(1 row)
+
+step s1_begin: BEGIN;
+step s2_begin: BEGIN;
+step s1_merge: SELECT public.iso_unique_cypher('MERGE (n:IsoUnique <k: 1>) ON CREATE SET n.by = ''s1''');
+iso_unique_cypher
+-----------------
+                1
+(1 row)
+
+step s2_merge_same: SELECT public.iso_unique_cypher('MERGE (n:IsoUnique <k: 1>) ON CREATE SET n.by = ''s2'''); <waiting ...>
+step s1_commit: COMMIT;
+step s2_merge_same: <... completed>
+iso_unique_cypher
+-----------------
+                0
+(1 row)
+
+step s2_commit: COMMIT;
+step s3_read: 
+    SELECT n.properties ->> 'by' AS held_by
+      FROM pdb_nodes n WHERE n.node_type = 'IsoUnique' ORDER BY 1;
+    SELECT count(*) AS keys FROM pdb_node_unique_keys WHERE constraint_name = 'iso_unique_key';
+
+held_by
+-------
+s1     
+(1 row)
+
+keys
+----
+   1
+(1 row)
+
+
+starting permutation: s3_seed_other s3_build s1_begin s2_begin s1_merge s2_merge_pairs s1_commit s2_commit s3_read
+iso_unique_cypher
+-----------------
+                1
+(1 row)
+
+step s3_seed_other: SELECT public.iso_unique_cypher('CREATE (:IsoUnique <k: 100, by: ''other''>)');
+iso_unique_cypher
+-----------------
+                1
+(1 row)
+
+step s3_build: SELECT public.iso_unique_build() AS built;
+built
+-----
+t    
+(1 row)
+
+step s1_begin: BEGIN;
+step s2_begin: BEGIN;
+step s1_merge: SELECT public.iso_unique_cypher('MERGE (n:IsoUnique <k: 1>) ON CREATE SET n.by = ''s1''');
+iso_unique_cypher
+-----------------
+                1
+(1 row)
+
+step s2_merge_pairs: 
+    SELECT public.iso_unique_cypher('MATCH (n:IsoUnique <k: 100>) RETURN n');
+    SET LOCAL plexaridb.log_expand_sql = on;
+    SET LOCAL client_min_messages = log;
+    SELECT public.iso_unique_cypher('MERGE (n:IsoUnique <k: 1>) ON CREATE SET n.by = ''s2''');
+ <waiting ...>
+step s1_commit: COMMIT;
+step s2_merge_pairs: <... completed>
+iso_unique_cypher
+-----------------
+                1
+(1 row)
+
+s2: LOG:  pdb_scan_sql[pairs/k]: 1 ids
+iso_unique_cypher
+-----------------
+                0
+(1 row)
+
+step s2_commit: COMMIT;
+step s3_read: 
+    SELECT n.properties ->> 'by' AS held_by
+      FROM pdb_nodes n WHERE n.node_type = 'IsoUnique' ORDER BY 1;
+    SELECT count(*) AS keys FROM pdb_node_unique_keys WHERE constraint_name = 'iso_unique_key';
+
+held_by
+-------
+other  
+s1     
+(2 rows)
+
+keys
+----
+   2
+(1 row)
+

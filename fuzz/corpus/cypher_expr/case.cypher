@@ -1,0 +1,1 @@
+CASE WHEN a > b THEN 'yes' ELSE 'no' END

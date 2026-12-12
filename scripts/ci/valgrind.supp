@@ -1,0 +1,94 @@
+# Valgrind suppression file for PlexariDB memory leak testing
+# Suppresses known PostgreSQL internal allocations that are not leaks
+# (global caches, GUC storage, catalog caches, etc.)
+
+{
+   pg_malloc_global_context
+   Memcheck:Leak
+   match-leak-kinds: reachable
+   fun:malloc
+   ...
+   fun:MemoryContextAlloc*
+   fun:PostmasterMain
+}
+
+{
+   pg_guc_string_assign
+   Memcheck:Leak
+   match-leak-kinds: reachable
+   fun:malloc
+   ...
+   fun:*GUC*
+}
+
+{
+   pg_catalog_cache
+   Memcheck:Leak
+   match-leak-kinds: reachable
+   fun:malloc
+   ...
+   fun:*CatalogCache*
+}
+
+{
+   pg_relcache
+   Memcheck:Leak
+   match-leak-kinds: reachable
+   fun:malloc
+   ...
+   fun:*RelationBuild*
+}
+
+{
+   pg_dynahash
+   Memcheck:Leak
+   match-leak-kinds: reachable
+   fun:malloc
+   ...
+   fun:hash_create
+}
+
+{
+   pg_type_cache
+   Memcheck:Leak
+   match-leak-kinds: reachable
+   fun:malloc
+   ...
+   fun:lookup_type_cache
+}
+
+{
+   pg_shmem
+   Memcheck:Leak
+   match-leak-kinds: reachable
+   fun:malloc
+   ...
+   fun:*SharedMemory*
+}
+
+{
+   libpq_ssl
+   Memcheck:Leak
+   match-leak-kinds: reachable
+   fun:malloc
+   ...
+   obj:*/libssl*
+}
+
+{
+   libpq_crypto
+   Memcheck:Leak
+   match-leak-kinds: reachable
+   fun:malloc
+   ...
+   obj:*/libcrypto*
+}
+
+{
+   glibc_dlopen
+   Memcheck:Leak
+   match-leak-kinds: reachable
+   fun:malloc
+   ...
+   fun:dlopen*
+}

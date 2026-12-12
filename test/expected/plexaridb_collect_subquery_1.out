@@ -1,0 +1,138 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- Load extension
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+-- COLLECT {} subquery expression tests
+-- Verifies: COLLECT {} parsing, evaluation, nested WITH/CALL {} scope handling,
+--           multi-label patterns, CONTAINS with multi-label, collect() function compat
+-- Cleanup any leftover data
+SELECT pdb_cypher('MATCH (n:Person) DETACH DELETE n');
+ pdb_cypher 
+------------
+(0 rows)
+
+-- Setup test graph
+SELECT pdb_cypher('CREATE (a:Person {name: "Alice", age: 30})');
+ pdb_cypher 
+------------
+(0 rows)
+
+SELECT pdb_cypher('CREATE (b:Person {name: "Bob", age: 25})');
+ pdb_cypher 
+------------
+(0 rows)
+
+SELECT pdb_cypher('CREATE (c:Person {name: "Charlie", age: 35})');
+ pdb_cypher 
+------------
+(0 rows)
+
+SELECT pdb_cypher('MATCH (a:Person {name: "Alice"}), (b:Person {name: "Bob"}) CREATE (a)-[:KNOWS]->(b)');
+ pdb_cypher 
+------------
+(0 rows)
+
+SELECT pdb_cypher('MATCH (a:Person {name: "Alice"}), (c:Person {name: "Charlie"}) CREATE (a)-[:KNOWS]->(c)');
+ pdb_cypher 
+------------
+(0 rows)
+
+SELECT pdb_cypher('MATCH (b:Person {name: "Bob"}), (c:Person {name: "Charlie"}) CREATE (b)-[:FRIENDS_WITH]->(c)');
+ pdb_cypher 
+------------
+(0 rows)
+
+-- Multi-label node for label filtering tests
+SELECT pdb_cypher('CREATE (m:Person:Employee:Manager {name: "Diana", age: 40})');
+ pdb_cypher 
+------------
+(0 rows)
+
+-- Test 1: Basic COLLECT {} — collect all person names
+SELECT pdb_cypher('RETURN COLLECT { MATCH (n:Person) RETURN n.name } AS names');
+                   pdb_cypher                    
+-------------------------------------------------
+ {"names": ["Alice", "Bob", "Charlie", "Diana"]}
+(1 row)
+
+-- Test 2: COLLECT {} with WHERE filter
+SELECT pdb_cypher('RETURN COLLECT { MATCH (n:Person) WHERE n.age > 28 RETURN n.name } AS older');
+                pdb_cypher                
+------------------------------------------
+ {"older": ["Alice", "Charlie", "Diana"]}
+(1 row)
+
+-- Test 3: Empty COLLECT {} result
+SELECT pdb_cypher('RETURN COLLECT { MATCH (n:NoSuchLabel) RETURN n.name } AS empty');
+  pdb_cypher   
+---------------
+ {"empty": []}
+(1 row)
+
+-- Test 4: Correlated COLLECT — reference outer variable
+SELECT pdb_cypher('MATCH (p:Person {name: "Alice"}) RETURN p.name, COLLECT { MATCH (p)-[:KNOWS]->(f) RETURN f.name } AS friends');
+                     pdb_cypher                     
+----------------------------------------------------
+ {"p.name": "Alice", "friends": ["Bob", "Charlie"]}
+(1 row)
+
+-- Test 5: COLLECT {} with nested WITH (scope chain validation)
+SELECT pdb_cypher('RETURN COLLECT { MATCH (n:Person) WITH n WHERE n.age >= 30 RETURN n.name } AS older_with');
+                  pdb_cypher                   
+-----------------------------------------------
+ {"older_with": ["Alice", "Charlie", "Diana"]}
+(1 row)
+
+-- Test 6: COLLECT {} with nested CALL {} + WITH import (neo4j#13650 pattern)
+SELECT pdb_cypher('MATCH (p:Person {name: "Alice"}) RETURN COLLECT { MATCH (p)-[:KNOWS]->(f) CALL { WITH f RETURN f.name AS fname } RETURN fname } AS friend_names');
+              pdb_cypher              
+--------------------------------------
+ {"friend_names": ["Bob", "Charlie"]}
+(1 row)
+
+-- Test 7: COLLECT {} with UNWIND inside
+SELECT pdb_cypher('RETURN COLLECT { UNWIND [1, 2, 3] AS x RETURN x * 10 } AS tens');
+       pdb_cypher       
+------------------------
+ {"tens": [10, 20, 30]}
+(1 row)
+
+-- Test 8: collect() aggregation function still works (regression check)
+SELECT pdb_cypher('MATCH (n:Person) RETURN collect(n.name) AS names');
+                   pdb_cypher                    
+-------------------------------------------------
+ {"names": ["Alice", "Bob", "Charlie", "Diana"]}
+(1 row)
+
+-- Test 9: Multi-label pattern match (3 labels)
+SELECT pdb_cypher('MATCH (n:Person:Employee:Manager) RETURN n.name');
+     pdb_cypher      
+---------------------
+ {"n.name": "Diana"}
+(1 row)
+
+-- Test 10: CONTAINS with multi-label
+SELECT pdb_cypher('MATCH (n:Person) WHERE n.name CONTAINS "li" RETURN n.name ORDER BY n.name');
+      pdb_cypher       
+-----------------------
+ {"n.name": "Alice"}
+ {"n.name": "Charlie"}
+(2 rows)
+
+-- Test 11: COLLECT {} in WHERE clause (pattern predicate)
+SELECT pdb_cypher('MATCH (p:Person) WHERE size(COLLECT { MATCH (p)-[:KNOWS]->(f) RETURN f }) > 0 RETURN p.name');
+     pdb_cypher      
+---------------------
+ {"p.name": "Alice"}
+(1 row)
+
+-- Cleanup test graph
+SELECT pdb_cypher('MATCH (n:Person) DETACH DELETE n');
+ pdb_cypher 
+------------
+(0 rows)
+

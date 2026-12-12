@@ -1,0 +1,71 @@
+Parsed test spec with 3 sessions
+
+starting permutation: s1_pagerank s2_leiden
+step s1_pagerank: 
+    SELECT count(*) > 0 AS ok FROM pdb_pagerank(0.85, 10, 10);
+
+ok
+--
+t 
+(1 row)
+
+s2: NOTICE:  PlexariDB Leiden DEBUG: nodes=25, initial_gamma=1.00, scaled_gamma=0.0099999998, total_volume=100.00
+step s2_leiden: 
+    SELECT count(*) > 0 AS ok FROM pdb_leiden_communities(
+        ARRAY(SELECT node_id::integer FROM pdb_nodes WHERE node_type = 'iso_heavy' ORDER BY node_id),
+        1.0, 0.01, 10
+    );
+
+ok
+--
+t 
+(1 row)
+
+
+starting permutation: s1_pagerank s2_leiden s3_triangles
+step s1_pagerank: 
+    SELECT count(*) > 0 AS ok FROM pdb_pagerank(0.85, 10, 10);
+
+ok
+--
+t 
+(1 row)
+
+s2: NOTICE:  PlexariDB Leiden DEBUG: nodes=25, initial_gamma=1.00, scaled_gamma=0.0099999998, total_volume=100.00
+step s2_leiden: 
+    SELECT count(*) > 0 AS ok FROM pdb_leiden_communities(
+        ARRAY(SELECT node_id::integer FROM pdb_nodes WHERE node_type = 'iso_heavy' ORDER BY node_id),
+        1.0, 0.01, 10
+    );
+
+ok
+--
+t 
+(1 row)
+
+step s3_triangles: 
+    SELECT pdb_triangle_count(true) >= 0 AS ok;
+
+ok
+--
+t 
+(1 row)
+
+
+starting permutation: s3_triangles s1_pagerank
+step s3_triangles: 
+    SELECT pdb_triangle_count(true) >= 0 AS ok;
+
+ok
+--
+t 
+(1 row)
+
+step s1_pagerank: 
+    SELECT count(*) > 0 AS ok FROM pdb_pagerank(0.85, 10, 10);
+
+ok
+--
+t 
+(1 row)
+

@@ -1,0 +1,43 @@
+Parsed test spec with 3 sessions
+
+starting permutation: g_hold s1_warm s1_fail s2_build g_release s1_kept
+step g_hold: SELECT pg_advisory_lock(9604) IS NOT NULL AS held;
+held
+----
+t   
+(1 row)
+
+step s1_warm: 
+    SELECT count(*) >= 2 AS edges_read FROM pdb_edges_topology;
+    CREATE TEMP TABLE dir_before AS
+    SELECT count(*) AS n FROM pg_backend_memory_contexts WHERE name = 'graph store delta index';
+
+edges_read
+----------
+t         
+(1 row)
+
+step s1_fail: SELECT public.dir_fail((row_number() OVER ())::int) FROM pdb_edges_topology; <waiting ...>
+step s2_build: 
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    VALUES (9604103, 9604002, 9604004, 'DirW');
+    DO $d$ BEGIN PERFORM pdb_graph_store_build(); END $d$;
+
+step g_release: SELECT pg_advisory_unlock(9604) AS released;
+released
+--------
+t       
+(1 row)
+
+step s1_fail: <... completed>
+ERROR:  dir_fail: the statement fails while its scan reads the delta
+step s1_kept: 
+    SELECT (SELECT count(*) FROM pg_backend_memory_contexts
+             WHERE name = 'graph store delta index') - n AS index_contexts_kept
+      FROM dir_before;
+
+index_contexts_kept
+-------------------
+                  0
+(1 row)
+

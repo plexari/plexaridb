@@ -1,0 +1,17 @@
+# Copyright (c) The PlexariDB Authors
+#
+# This file is part of PlexariDB and is licensed under
+# the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Findings the gate's seeds produce today, held out until their fix lands:
+#
+#   <cause> <hold|skip> <statement, exactly as generated with inline literals>
+#
+# A held statement runs and its difference is reported without failing the
+# gate; a skipped one does not run.  The run prints any held statement that
+# no longer differs: remove it.  scripts/check-fastpath-manifest.sh fails on
+# a cause origin/main does not hold, so this list only shrinks.  Each cause is
+# filed with its reproduction and its verdict on which side is right:
+#

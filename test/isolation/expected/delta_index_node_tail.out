@@ -1,0 +1,779 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_rc s1_mark s1_read s1_cursor s2_one s1_read s2_many s1_read s1_rest s1_commit s1_read
+built
+-----
+t    
+(1 row)
+
+step s1_rc: BEGIN ISOLATION LEVEL READ COMMITTED;
+step s1_mark: 
+    SELECT set_config('iso.merges', node_merges::text, false) IS NOT NULL
+       AND set_config('iso.clones', index_clones::text, false) IS NOT NULL AS marked
+    FROM pdb_delta_read_stats();
+
+marked
+------
+t     
+(1 row)
+
+step s1_read: 
+    SELECT count(*) AS nodes, sum((properties ->> 'v')::int) AS total
+    FROM pdb_nodes WHERE node_id BETWEEN 922501 AND 922600;
+    SELECT properties ->> 'v' AS v_922503 FROM pdb_nodes WHERE node_id = 922503;
+    SELECT node_merges - current_setting('iso.merges')::bigint AS merges,
+           index_clones - current_setting('iso.clones')::bigint AS clones
+    FROM pdb_delta_read_stats();
+
+nodes|total
+-----+-----
+  100|    0
+(1 row)
+
+v_922503
+--------
+       0
+(1 row)
+
+merges|clones
+------+------
+     0|     0
+(1 row)
+
+step s1_cursor: 
+    DECLARE c CURSOR FOR SELECT node_id, properties ->> 'v' AS v FROM pdb_nodes
+     WHERE node_id BETWEEN 922501 AND 922505 ORDER BY node_id;
+    FETCH 1 FROM c;
+
+node_id|v
+-------+-
+ 922501|0
+(1 row)
+
+step s2_one: 
+    UPDATE pdb_nodes SET properties = jsonb_build_object('v', (properties ->> 'v')::int + 1)
+     WHERE node_id = 922503;
+
+step s1_read: 
+    SELECT count(*) AS nodes, sum((properties ->> 'v')::int) AS total
+    FROM pdb_nodes WHERE node_id BETWEEN 922501 AND 922600;
+    SELECT properties ->> 'v' AS v_922503 FROM pdb_nodes WHERE node_id = 922503;
+    SELECT node_merges - current_setting('iso.merges')::bigint AS merges,
+           index_clones - current_setting('iso.clones')::bigint AS clones
+    FROM pdb_delta_read_stats();
+
+nodes|total
+-----+-----
+  100|    1
+(1 row)
+
+v_922503
+--------
+       1
+(1 row)
+
+merges|clones
+------+------
+     0|     1
+(1 row)
+
+step s2_many: 
+    UPDATE pdb_nodes SET properties = jsonb_build_object('v', (properties ->> 'v')::int + 10)
+     WHERE node_id BETWEEN 922502 AND 922571;
+
+step s1_read: 
+    SELECT count(*) AS nodes, sum((properties ->> 'v')::int) AS total
+    FROM pdb_nodes WHERE node_id BETWEEN 922501 AND 922600;
+    SELECT properties ->> 'v' AS v_922503 FROM pdb_nodes WHERE node_id = 922503;
+    SELECT node_merges - current_setting('iso.merges')::bigint AS merges,
+           index_clones - current_setting('iso.clones')::bigint AS clones
+    FROM pdb_delta_read_stats();
+
+nodes|total
+-----+-----
+  100|  701
+(1 row)
+
+v_922503
+--------
+      11
+(1 row)
+
+merges|clones
+------+------
+     1|     1
+(1 row)
+
+step s1_rest: FETCH ALL FROM c; CLOSE c;
+node_id|v
+-------+-
+ 922502|0
+ 922503|0
+ 922504|0
+ 922505|0
+(4 rows)
+
+step s1_commit: COMMIT;
+step s1_read: 
+    SELECT count(*) AS nodes, sum((properties ->> 'v')::int) AS total
+    FROM pdb_nodes WHERE node_id BETWEEN 922501 AND 922600;
+    SELECT properties ->> 'v' AS v_922503 FROM pdb_nodes WHERE node_id = 922503;
+    SELECT node_merges - current_setting('iso.merges')::bigint AS merges,
+           index_clones - current_setting('iso.clones')::bigint AS clones
+    FROM pdb_delta_read_stats();
+
+nodes|total
+-----+-----
+  100|  701
+(1 row)
+
+v_922503
+--------
+      11
+(1 row)
+
+merges|clones
+------+------
+     1|     1
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: s1_rc s1_mark s1_read s1_cursor s2_many s1_read s2_one s1_read s1_rest s1_commit s1_read
+built
+-----
+t    
+(1 row)
+
+step s1_rc: BEGIN ISOLATION LEVEL READ COMMITTED;
+step s1_mark: 
+    SELECT set_config('iso.merges', node_merges::text, false) IS NOT NULL
+       AND set_config('iso.clones', index_clones::text, false) IS NOT NULL AS marked
+    FROM pdb_delta_read_stats();
+
+marked
+------
+t     
+(1 row)
+
+step s1_read: 
+    SELECT count(*) AS nodes, sum((properties ->> 'v')::int) AS total
+    FROM pdb_nodes WHERE node_id BETWEEN 922501 AND 922600;
+    SELECT properties ->> 'v' AS v_922503 FROM pdb_nodes WHERE node_id = 922503;
+    SELECT node_merges - current_setting('iso.merges')::bigint AS merges,
+           index_clones - current_setting('iso.clones')::bigint AS clones
+    FROM pdb_delta_read_stats();
+
+nodes|total
+-----+-----
+  100|    0
+(1 row)
+
+v_922503
+--------
+       0
+(1 row)
+
+merges|clones
+------+------
+     0|     0
+(1 row)
+
+step s1_cursor: 
+    DECLARE c CURSOR FOR SELECT node_id, properties ->> 'v' AS v FROM pdb_nodes
+     WHERE node_id BETWEEN 922501 AND 922505 ORDER BY node_id;
+    FETCH 1 FROM c;
+
+node_id|v
+-------+-
+ 922501|0
+(1 row)
+
+step s2_many: 
+    UPDATE pdb_nodes SET properties = jsonb_build_object('v', (properties ->> 'v')::int + 10)
+     WHERE node_id BETWEEN 922502 AND 922571;
+
+step s1_read: 
+    SELECT count(*) AS nodes, sum((properties ->> 'v')::int) AS total
+    FROM pdb_nodes WHERE node_id BETWEEN 922501 AND 922600;
+    SELECT properties ->> 'v' AS v_922503 FROM pdb_nodes WHERE node_id = 922503;
+    SELECT node_merges - current_setting('iso.merges')::bigint AS merges,
+           index_clones - current_setting('iso.clones')::bigint AS clones
+    FROM pdb_delta_read_stats();
+
+nodes|total
+-----+-----
+  100|  700
+(1 row)
+
+v_922503
+--------
+      10
+(1 row)
+
+merges|clones
+------+------
+     1|     1
+(1 row)
+
+step s2_one: 
+    UPDATE pdb_nodes SET properties = jsonb_build_object('v', (properties ->> 'v')::int + 1)
+     WHERE node_id = 922503;
+
+step s1_read: 
+    SELECT count(*) AS nodes, sum((properties ->> 'v')::int) AS total
+    FROM pdb_nodes WHERE node_id BETWEEN 922501 AND 922600;
+    SELECT properties ->> 'v' AS v_922503 FROM pdb_nodes WHERE node_id = 922503;
+    SELECT node_merges - current_setting('iso.merges')::bigint AS merges,
+           index_clones - current_setting('iso.clones')::bigint AS clones
+    FROM pdb_delta_read_stats();
+
+nodes|total
+-----+-----
+  100|  701
+(1 row)
+
+v_922503
+--------
+      11
+(1 row)
+
+merges|clones
+------+------
+     1|     1
+(1 row)
+
+step s1_rest: FETCH ALL FROM c; CLOSE c;
+node_id|v
+-------+-
+ 922502|0
+ 922503|0
+ 922504|0
+ 922505|0
+(4 rows)
+
+step s1_commit: COMMIT;
+step s1_read: 
+    SELECT count(*) AS nodes, sum((properties ->> 'v')::int) AS total
+    FROM pdb_nodes WHERE node_id BETWEEN 922501 AND 922600;
+    SELECT properties ->> 'v' AS v_922503 FROM pdb_nodes WHERE node_id = 922503;
+    SELECT node_merges - current_setting('iso.merges')::bigint AS merges,
+           index_clones - current_setting('iso.clones')::bigint AS clones
+    FROM pdb_delta_read_stats();
+
+nodes|total
+-----+-----
+  100|  701
+(1 row)
+
+v_922503
+--------
+      11
+(1 row)
+
+merges|clones
+------+------
+     1|     1
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: s1_off s1_rc s1_mark s1_read s1_cursor s2_one s1_read s2_many s1_read s1_rest s1_commit s1_read s1_on
+built
+-----
+t    
+(1 row)
+
+step s1_off: SET plexaridb.delta_index_tail = off;
+step s1_rc: BEGIN ISOLATION LEVEL READ COMMITTED;
+step s1_mark: 
+    SELECT set_config('iso.merges', node_merges::text, false) IS NOT NULL
+       AND set_config('iso.clones', index_clones::text, false) IS NOT NULL AS marked
+    FROM pdb_delta_read_stats();
+
+marked
+------
+t     
+(1 row)
+
+step s1_read: 
+    SELECT count(*) AS nodes, sum((properties ->> 'v')::int) AS total
+    FROM pdb_nodes WHERE node_id BETWEEN 922501 AND 922600;
+    SELECT properties ->> 'v' AS v_922503 FROM pdb_nodes WHERE node_id = 922503;
+    SELECT node_merges - current_setting('iso.merges')::bigint AS merges,
+           index_clones - current_setting('iso.clones')::bigint AS clones
+    FROM pdb_delta_read_stats();
+
+nodes|total
+-----+-----
+  100|    0
+(1 row)
+
+v_922503
+--------
+       0
+(1 row)
+
+merges|clones
+------+------
+     0|     0
+(1 row)
+
+step s1_cursor: 
+    DECLARE c CURSOR FOR SELECT node_id, properties ->> 'v' AS v FROM pdb_nodes
+     WHERE node_id BETWEEN 922501 AND 922505 ORDER BY node_id;
+    FETCH 1 FROM c;
+
+node_id|v
+-------+-
+ 922501|0
+(1 row)
+
+step s2_one: 
+    UPDATE pdb_nodes SET properties = jsonb_build_object('v', (properties ->> 'v')::int + 1)
+     WHERE node_id = 922503;
+
+step s1_read: 
+    SELECT count(*) AS nodes, sum((properties ->> 'v')::int) AS total
+    FROM pdb_nodes WHERE node_id BETWEEN 922501 AND 922600;
+    SELECT properties ->> 'v' AS v_922503 FROM pdb_nodes WHERE node_id = 922503;
+    SELECT node_merges - current_setting('iso.merges')::bigint AS merges,
+           index_clones - current_setting('iso.clones')::bigint AS clones
+    FROM pdb_delta_read_stats();
+
+nodes|total
+-----+-----
+  100|    1
+(1 row)
+
+v_922503
+--------
+       1
+(1 row)
+
+merges|clones
+------+------
+     1|     1
+(1 row)
+
+step s2_many: 
+    UPDATE pdb_nodes SET properties = jsonb_build_object('v', (properties ->> 'v')::int + 10)
+     WHERE node_id BETWEEN 922502 AND 922571;
+
+step s1_read: 
+    SELECT count(*) AS nodes, sum((properties ->> 'v')::int) AS total
+    FROM pdb_nodes WHERE node_id BETWEEN 922501 AND 922600;
+    SELECT properties ->> 'v' AS v_922503 FROM pdb_nodes WHERE node_id = 922503;
+    SELECT node_merges - current_setting('iso.merges')::bigint AS merges,
+           index_clones - current_setting('iso.clones')::bigint AS clones
+    FROM pdb_delta_read_stats();
+
+nodes|total
+-----+-----
+  100|  701
+(1 row)
+
+v_922503
+--------
+      11
+(1 row)
+
+merges|clones
+------+------
+     2|     1
+(1 row)
+
+step s1_rest: FETCH ALL FROM c; CLOSE c;
+node_id|v
+-------+-
+ 922502|0
+ 922503|0
+ 922504|0
+ 922505|0
+(4 rows)
+
+step s1_commit: COMMIT;
+step s1_read: 
+    SELECT count(*) AS nodes, sum((properties ->> 'v')::int) AS total
+    FROM pdb_nodes WHERE node_id BETWEEN 922501 AND 922600;
+    SELECT properties ->> 'v' AS v_922503 FROM pdb_nodes WHERE node_id = 922503;
+    SELECT node_merges - current_setting('iso.merges')::bigint AS merges,
+           index_clones - current_setting('iso.clones')::bigint AS clones
+    FROM pdb_delta_read_stats();
+
+nodes|total
+-----+-----
+  100|  701
+(1 row)
+
+v_922503
+--------
+      11
+(1 row)
+
+merges|clones
+------+------
+     2|     1
+(1 row)
+
+step s1_on: RESET plexaridb.delta_index_tail;
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: s1_rc s1_mark s1_read s1_cursor s2_many s1_read s2_fold s1_read s2_one s1_read s1_rest s1_commit s1_read
+built
+-----
+t    
+(1 row)
+
+step s1_rc: BEGIN ISOLATION LEVEL READ COMMITTED;
+step s1_mark: 
+    SELECT set_config('iso.merges', node_merges::text, false) IS NOT NULL
+       AND set_config('iso.clones', index_clones::text, false) IS NOT NULL AS marked
+    FROM pdb_delta_read_stats();
+
+marked
+------
+t     
+(1 row)
+
+step s1_read: 
+    SELECT count(*) AS nodes, sum((properties ->> 'v')::int) AS total
+    FROM pdb_nodes WHERE node_id BETWEEN 922501 AND 922600;
+    SELECT properties ->> 'v' AS v_922503 FROM pdb_nodes WHERE node_id = 922503;
+    SELECT node_merges - current_setting('iso.merges')::bigint AS merges,
+           index_clones - current_setting('iso.clones')::bigint AS clones
+    FROM pdb_delta_read_stats();
+
+nodes|total
+-----+-----
+  100|    0
+(1 row)
+
+v_922503
+--------
+       0
+(1 row)
+
+merges|clones
+------+------
+     0|     0
+(1 row)
+
+step s1_cursor: 
+    DECLARE c CURSOR FOR SELECT node_id, properties ->> 'v' AS v FROM pdb_nodes
+     WHERE node_id BETWEEN 922501 AND 922505 ORDER BY node_id;
+    FETCH 1 FROM c;
+
+node_id|v
+-------+-
+ 922501|0
+(1 row)
+
+step s2_many: 
+    UPDATE pdb_nodes SET properties = jsonb_build_object('v', (properties ->> 'v')::int + 10)
+     WHERE node_id BETWEEN 922502 AND 922571;
+
+step s1_read: 
+    SELECT count(*) AS nodes, sum((properties ->> 'v')::int) AS total
+    FROM pdb_nodes WHERE node_id BETWEEN 922501 AND 922600;
+    SELECT properties ->> 'v' AS v_922503 FROM pdb_nodes WHERE node_id = 922503;
+    SELECT node_merges - current_setting('iso.merges')::bigint AS merges,
+           index_clones - current_setting('iso.clones')::bigint AS clones
+    FROM pdb_delta_read_stats();
+
+nodes|total
+-----+-----
+  100|  700
+(1 row)
+
+v_922503
+--------
+      10
+(1 row)
+
+merges|clones
+------+------
+     1|     1
+(1 row)
+
+step s2_fold: 
+    DO $$
+    BEGIN
+        FOR i IN 1..45 LOOP
+            UPDATE pdb_nodes SET properties = jsonb_build_object('v', (properties ->> 'v')::int + 100)
+             WHERE node_id BETWEEN 922501 AND 922600;
+        END LOOP;
+    END $$;
+
+step s1_read: 
+    SELECT count(*) AS nodes, sum((properties ->> 'v')::int) AS total
+    FROM pdb_nodes WHERE node_id BETWEEN 922501 AND 922600;
+    SELECT properties ->> 'v' AS v_922503 FROM pdb_nodes WHERE node_id = 922503;
+    SELECT node_merges - current_setting('iso.merges')::bigint AS merges,
+           index_clones - current_setting('iso.clones')::bigint AS clones
+    FROM pdb_delta_read_stats();
+
+nodes| total
+-----+------
+  100|450700
+(1 row)
+
+v_922503
+--------
+    4510
+(1 row)
+
+merges|clones
+------+------
+     2|     1
+(1 row)
+
+step s2_one: 
+    UPDATE pdb_nodes SET properties = jsonb_build_object('v', (properties ->> 'v')::int + 1)
+     WHERE node_id = 922503;
+
+step s1_read: 
+    SELECT count(*) AS nodes, sum((properties ->> 'v')::int) AS total
+    FROM pdb_nodes WHERE node_id BETWEEN 922501 AND 922600;
+    SELECT properties ->> 'v' AS v_922503 FROM pdb_nodes WHERE node_id = 922503;
+    SELECT node_merges - current_setting('iso.merges')::bigint AS merges,
+           index_clones - current_setting('iso.clones')::bigint AS clones
+    FROM pdb_delta_read_stats();
+
+nodes| total
+-----+------
+  100|450701
+(1 row)
+
+v_922503
+--------
+    4511
+(1 row)
+
+merges|clones
+------+------
+     2|     1
+(1 row)
+
+step s1_rest: FETCH ALL FROM c; CLOSE c;
+node_id|v
+-------+-
+ 922502|0
+ 922503|0
+ 922504|0
+ 922505|0
+(4 rows)
+
+step s1_commit: COMMIT;
+step s1_read: 
+    SELECT count(*) AS nodes, sum((properties ->> 'v')::int) AS total
+    FROM pdb_nodes WHERE node_id BETWEEN 922501 AND 922600;
+    SELECT properties ->> 'v' AS v_922503 FROM pdb_nodes WHERE node_id = 922503;
+    SELECT node_merges - current_setting('iso.merges')::bigint AS merges,
+           index_clones - current_setting('iso.clones')::bigint AS clones
+    FROM pdb_delta_read_stats();
+
+nodes| total
+-----+------
+  100|450701
+(1 row)
+
+v_922503
+--------
+    4511
+(1 row)
+
+merges|clones
+------+------
+     2|     1
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: s1_rc s1_mark s1_read s1_cursor s2_many s1_read s2_fold s1_read s2_drop s1_read s1_rest s1_commit s1_read
+built
+-----
+t    
+(1 row)
+
+step s1_rc: BEGIN ISOLATION LEVEL READ COMMITTED;
+step s1_mark: 
+    SELECT set_config('iso.merges', node_merges::text, false) IS NOT NULL
+       AND set_config('iso.clones', index_clones::text, false) IS NOT NULL AS marked
+    FROM pdb_delta_read_stats();
+
+marked
+------
+t     
+(1 row)
+
+step s1_read: 
+    SELECT count(*) AS nodes, sum((properties ->> 'v')::int) AS total
+    FROM pdb_nodes WHERE node_id BETWEEN 922501 AND 922600;
+    SELECT properties ->> 'v' AS v_922503 FROM pdb_nodes WHERE node_id = 922503;
+    SELECT node_merges - current_setting('iso.merges')::bigint AS merges,
+           index_clones - current_setting('iso.clones')::bigint AS clones
+    FROM pdb_delta_read_stats();
+
+nodes|total
+-----+-----
+  100|    0
+(1 row)
+
+v_922503
+--------
+       0
+(1 row)
+
+merges|clones
+------+------
+     0|     0
+(1 row)
+
+step s1_cursor: 
+    DECLARE c CURSOR FOR SELECT node_id, properties ->> 'v' AS v FROM pdb_nodes
+     WHERE node_id BETWEEN 922501 AND 922505 ORDER BY node_id;
+    FETCH 1 FROM c;
+
+node_id|v
+-------+-
+ 922501|0
+(1 row)
+
+step s2_many: 
+    UPDATE pdb_nodes SET properties = jsonb_build_object('v', (properties ->> 'v')::int + 10)
+     WHERE node_id BETWEEN 922502 AND 922571;
+
+step s1_read: 
+    SELECT count(*) AS nodes, sum((properties ->> 'v')::int) AS total
+    FROM pdb_nodes WHERE node_id BETWEEN 922501 AND 922600;
+    SELECT properties ->> 'v' AS v_922503 FROM pdb_nodes WHERE node_id = 922503;
+    SELECT node_merges - current_setting('iso.merges')::bigint AS merges,
+           index_clones - current_setting('iso.clones')::bigint AS clones
+    FROM pdb_delta_read_stats();
+
+nodes|total
+-----+-----
+  100|  700
+(1 row)
+
+v_922503
+--------
+      10
+(1 row)
+
+merges|clones
+------+------
+     1|     1
+(1 row)
+
+step s2_fold: 
+    DO $$
+    BEGIN
+        FOR i IN 1..45 LOOP
+            UPDATE pdb_nodes SET properties = jsonb_build_object('v', (properties ->> 'v')::int + 100)
+             WHERE node_id BETWEEN 922501 AND 922600;
+        END LOOP;
+    END $$;
+
+step s1_read: 
+    SELECT count(*) AS nodes, sum((properties ->> 'v')::int) AS total
+    FROM pdb_nodes WHERE node_id BETWEEN 922501 AND 922600;
+    SELECT properties ->> 'v' AS v_922503 FROM pdb_nodes WHERE node_id = 922503;
+    SELECT node_merges - current_setting('iso.merges')::bigint AS merges,
+           index_clones - current_setting('iso.clones')::bigint AS clones
+    FROM pdb_delta_read_stats();
+
+nodes| total
+-----+------
+  100|450700
+(1 row)
+
+v_922503
+--------
+    4510
+(1 row)
+
+merges|clones
+------+------
+     2|     1
+(1 row)
+
+step s2_drop: DELETE FROM pdb_nodes WHERE node_id BETWEEN 922531 AND 922600;
+step s1_read: 
+    SELECT count(*) AS nodes, sum((properties ->> 'v')::int) AS total
+    FROM pdb_nodes WHERE node_id BETWEEN 922501 AND 922600;
+    SELECT properties ->> 'v' AS v_922503 FROM pdb_nodes WHERE node_id = 922503;
+    SELECT node_merges - current_setting('iso.merges')::bigint AS merges,
+           index_clones - current_setting('iso.clones')::bigint AS clones
+    FROM pdb_delta_read_stats();
+
+nodes| total
+-----+------
+   30|135290
+(1 row)
+
+v_922503
+--------
+    4510
+(1 row)
+
+merges|clones
+------+------
+     3|     1
+(1 row)
+
+step s1_rest: FETCH ALL FROM c; CLOSE c;
+node_id|v
+-------+-
+ 922502|0
+ 922503|0
+ 922504|0
+ 922505|0
+(4 rows)
+
+step s1_commit: COMMIT;
+step s1_read: 
+    SELECT count(*) AS nodes, sum((properties ->> 'v')::int) AS total
+    FROM pdb_nodes WHERE node_id BETWEEN 922501 AND 922600;
+    SELECT properties ->> 'v' AS v_922503 FROM pdb_nodes WHERE node_id = 922503;
+    SELECT node_merges - current_setting('iso.merges')::bigint AS merges,
+           index_clones - current_setting('iso.clones')::bigint AS clones
+    FROM pdb_delta_read_stats();
+
+nodes| total
+-----+------
+   30|135290
+(1 row)
+
+v_922503
+--------
+    4510
+(1 row)
+
+merges|clones
+------+------
+     3|     1
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+

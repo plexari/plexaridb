@@ -1,0 +1,269 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- Load extension
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+NOTICE:  extension "plexaridb" already exists, skipping
+-- ==============================================================================
+-- PlexariDB Cypher size((pattern)) test
+-- ==============================================================================
+-- Tests OpenCypher-compatible size() with inline pattern expressions
+-- for computing node degree: size((n)-[:TYPE]->())
+-- ==============================================================================
+SET client_min_messages TO warning;
+-- Clean slate
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+-- Create test graph:
+--   Alice -[:KNOWS]-> Bob
+--   Alice -[:KNOWS]-> Carol
+--   Bob   -[:LIKES]-> Carol
+--   Bob   -[:WORKS_AT]-> TechCorp
+SELECT pdb_create_node(1, 'Person', '{"name": "Alice"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(2, 'Person', '{"name": "Bob"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(3, 'Person', '{"name": "Carol"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(4, 'Company', '{"name": "TechCorp"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(1, 2, 'KNOWS', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(1, 3, 'KNOWS', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(2, 3, 'LIKES', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(2, 4, 'WORKS_AT', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+RESET client_min_messages;
+-- ==============================================================================
+-- Test 1: size() with outgoing typed pattern
+-- ==============================================================================
+SELECT 'Test 1: size((p)-[:KNOWS]->())' AS test;
+              test              
+--------------------------------
+ Test 1: size((p)-[:KNOWS]->())
+(1 row)
+
+SELECT * FROM pdb_cypher('
+    MATCH (p:Person)
+    RETURN p.name AS name, size((p)-[:KNOWS]->()) AS knows_out
+    ORDER BY name
+');
+ERROR:  Cypher plan error: SyntaxError: UnexpectedSyntax — a pattern expression is not allowed in a projection; use EXISTS { ... } or a pattern comprehension at line 3, column 28
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+-- ==============================================================================
+-- Test 2: size() with any outgoing edge
+-- ==============================================================================
+SELECT 'Test 2: size((p)-[]->())' AS test;
+           test           
+--------------------------
+ Test 2: size((p)-[]->())
+(1 row)
+
+SELECT * FROM pdb_cypher('
+    MATCH (p:Person)
+    RETURN p.name AS name, size((p)-[]->()) AS out_degree
+    ORDER BY name
+');
+ERROR:  Cypher plan error: SyntaxError: UnexpectedSyntax — a pattern expression is not allowed in a projection; use EXISTS { ... } or a pattern comprehension at line 3, column 28
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+-- ==============================================================================
+-- Test 3: size() with incoming edges
+-- ==============================================================================
+SELECT 'Test 3: size((p)<-[]-())' AS test;
+           test           
+--------------------------
+ Test 3: size((p)<-[]-())
+(1 row)
+
+SELECT * FROM pdb_cypher('
+    MATCH (p:Person)
+    RETURN p.name AS name, size((p)<-[]-()) AS in_degree
+    ORDER BY name
+');
+ERROR:  Cypher plan error: SyntaxError: UnexpectedSyntax — a pattern expression is not allowed in a projection; use EXISTS { ... } or a pattern comprehension at line 3, column 28
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+-- ==============================================================================
+-- Test 4: size() equivalent to COUNT {} (same results)
+-- ==============================================================================
+SELECT 'Test 4: size() == COUNT {}' AS test;
+            test            
+----------------------------
+ Test 4: size() == COUNT {}
+(1 row)
+
+SELECT * FROM pdb_cypher('
+    MATCH (p:Person)
+    RETURN p.name AS name,
+           size((p)-[:KNOWS]->()) AS sz,
+           COUNT { (p)-[:KNOWS]->() } AS cnt
+    ORDER BY name
+');
+ERROR:  Cypher plan error: SyntaxError: UnexpectedSyntax — a pattern expression is not allowed in a projection; use EXISTS { ... } or a pattern comprehension at line 4, column 12
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+-- ==============================================================================
+-- Test 5: size() in WHERE clause for filtering
+-- ==============================================================================
+SELECT 'Test 5: WHERE size((p)-[:KNOWS]->()) > 0' AS test;
+                   test                   
+------------------------------------------
+ Test 5: WHERE size((p)-[:KNOWS]->()) > 0
+(1 row)
+
+SELECT * FROM pdb_cypher('
+    MATCH (p:Person)
+    WHERE size((p)-[:KNOWS]->()) > 0
+    RETURN p.name AS name
+    ORDER BY name
+');
+    pdb_cypher     
+-------------------
+ {"name": "Alice"}
+(1 row)
+
+-- ==============================================================================
+-- Test 6: length() alias works too
+-- ==============================================================================
+SELECT 'Test 6: length((p)-[:KNOWS]->())' AS test;
+               test               
+----------------------------------
+ Test 6: length((p)-[:KNOWS]->())
+(1 row)
+
+SELECT * FROM pdb_cypher('
+    MATCH (p:Person)
+    RETURN p.name AS name, length((p)-[:KNOWS]->()) AS knows_out
+    ORDER BY name
+');
+ERROR:  Cypher plan error: SyntaxError: UnexpectedSyntax — a pattern expression is not allowed in a projection; use EXISTS { ... } or a pattern comprehension at line 3, column 28
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+-- ==============================================================================
+-- Test 7: size() with multi-hop pattern
+-- ==============================================================================
+SELECT 'Test 7: size((p)-[:KNOWS]->()-[:LIKES]->())' AS test;
+                    test                     
+---------------------------------------------
+ Test 7: size((p)-[:KNOWS]->()-[:LIKES]->())
+(1 row)
+
+SELECT * FROM pdb_cypher('
+    MATCH (p:Person)
+    RETURN p.name AS name, size((p)-[:KNOWS]->()-[:LIKES]->()) AS knows_likes
+    ORDER BY name
+');
+ERROR:  Cypher plan error: SyntaxError: UnexpectedSyntax — a pattern expression is not allowed in a projection; use EXISTS { ... } or a pattern comprehension at line 3, column 28
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+-- ==============================================================================
+-- Test 8: size(string) still counts characters
+-- ==============================================================================
+SELECT 'Test 8: size(string) regression' AS test;
+              test               
+---------------------------------
+ Test 8: size(string) regression
+(1 row)
+
+SELECT * FROM pdb_cypher('
+    MATCH (p:Person)
+    RETURN p.name AS name, size(p.name) AS name_len
+    ORDER BY name
+');
+            pdb_cypher            
+----------------------------------
+ {"name": "Alice", "name_len": 5}
+ {"name": "Bob", "name_len": 3}
+ {"name": "Carol", "name_len": 5}
+(3 rows)
+
+-- ==============================================================================
+-- Test 9: size(list) still counts elements
+-- ==============================================================================
+SELECT 'Test 9: size(list) regression' AS test;
+             test              
+-------------------------------
+ Test 9: size(list) regression
+(1 row)
+
+SELECT * FROM pdb_cypher('
+    RETURN size([1, 2, 3]) AS list_size
+');
+    pdb_cypher    
+------------------
+ {"list_size": 3}
+(1 row)
+
+-- ==============================================================================
+-- Test 10: size() of a parenthesized expression that is not a pattern
+-- ==============================================================================
+SELECT 'Test 10: size((list)) parenthesized expr regression' AS test;
+                        test                         
+-----------------------------------------------------
+ Test 10: size((list)) parenthesized expr regression
+(1 row)
+
+SELECT * FROM pdb_cypher('
+    RETURN size(([1, 2, 3, 4, 5])) AS list_size
+');
+    pdb_cypher    
+------------------
+ {"list_size": 5}
+(1 row)
+
+-- ==============================================================================
+-- Test 11: size() with label filter on target node
+-- ==============================================================================
+SELECT 'Test 11: size((p)-[:KNOWS]->(:Person))' AS test;
+                  test                  
+----------------------------------------
+ Test 11: size((p)-[:KNOWS]->(:Person))
+(1 row)
+
+SELECT * FROM pdb_cypher('
+    MATCH (p:Person)
+    RETURN p.name AS name, size((p)-[]->(:Company)) AS works_at
+    ORDER BY name
+');
+ERROR:  Cypher plan error: SyntaxError: UnexpectedSyntax — a pattern expression is not allowed in a projection; use EXISTS { ... } or a pattern comprehension at line 3, column 28
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+-- ==============================================================================
+-- Cleanup
+-- ==============================================================================
+SET client_min_messages TO warning;
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+RESET client_min_messages;

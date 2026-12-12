@@ -1,0 +1,145 @@
+Parsed test spec with 3 sessions
+
+starting permutation: a_begin a_unhold t_begin t_insert a_commit t_commit chk_all
+step a_begin: BEGIN;
+step a_unhold: DELETE FROM pdb_edge_scope WHERE edge_id = 9625101;
+step t_begin: BEGIN; SET LOCAL plexaridb.tenant_id = 'ta';
+step t_insert: 
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type, properties)
+    VALUES (9625101, 9625001, 9625002, 'W625_H', jsonb_build_object('tenant_id', 'ta'));
+ <waiting ...>
+step a_commit: COMMIT;
+step t_insert: <... completed>
+ERROR:  a row leaves the default graph only by its delete, or while a named graph holds it
+step t_commit: COMMIT;
+step chk_all: 
+    SELECT (SELECT count(*) FROM pdb_edges_topology WHERE edge_id IN (9625100, 9625101)) AS relationships,
+           (SELECT bool_and(NOT in_default) FROM pdb_edges_topology WHERE edge_id IN (9625100, 9625101)) AS outside_default,
+           (SELECT count(*) FROM pdb_edge_scope WHERE edge_id IN (9625100, 9625101)) AS holds;
+
+relationships|outside_default|holds
+-------------+---------------+-----
+            0|               |    1
+(1 row)
+
+pdb_drop_graph
+--------------
+t             
+(1 row)
+
+
+starting permutation: a_begin a_unhold t_begin t_insert a_rollback t_commit chk_all
+step a_begin: BEGIN;
+step a_unhold: DELETE FROM pdb_edge_scope WHERE edge_id = 9625101;
+step t_begin: BEGIN; SET LOCAL plexaridb.tenant_id = 'ta';
+step t_insert: 
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type, properties)
+    VALUES (9625101, 9625001, 9625002, 'W625_H', jsonb_build_object('tenant_id', 'ta'));
+ <waiting ...>
+step a_rollback: ROLLBACK;
+step t_insert: <... completed>
+step t_commit: COMMIT;
+step chk_all: 
+    SELECT (SELECT count(*) FROM pdb_edges_topology WHERE edge_id IN (9625100, 9625101)) AS relationships,
+           (SELECT bool_and(NOT in_default) FROM pdb_edges_topology WHERE edge_id IN (9625100, 9625101)) AS outside_default,
+           (SELECT count(*) FROM pdb_edge_scope WHERE edge_id IN (9625100, 9625101)) AS holds;
+
+relationships|outside_default|holds
+-------------+---------------+-----
+            1|t              |    2
+(1 row)
+
+pdb_drop_graph
+--------------
+t             
+(1 row)
+
+
+starting permutation: t_begin t_insert a_begin a_unhold t_commit a_commit chk_all
+step t_begin: BEGIN; SET LOCAL plexaridb.tenant_id = 'ta';
+step t_insert: 
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type, properties)
+    VALUES (9625101, 9625001, 9625002, 'W625_H', jsonb_build_object('tenant_id', 'ta'));
+
+step a_begin: BEGIN;
+step a_unhold: DELETE FROM pdb_edge_scope WHERE edge_id = 9625101; <waiting ...>
+step t_commit: COMMIT;
+step a_unhold: <... completed>
+step a_commit: COMMIT;
+step chk_all: 
+    SELECT (SELECT count(*) FROM pdb_edges_topology WHERE edge_id IN (9625100, 9625101)) AS relationships,
+           (SELECT bool_and(NOT in_default) FROM pdb_edges_topology WHERE edge_id IN (9625100, 9625101)) AS outside_default,
+           (SELECT count(*) FROM pdb_edge_scope WHERE edge_id IN (9625100, 9625101)) AS holds;
+
+relationships|outside_default|holds
+-------------+---------------+-----
+            1|t              |    1
+(1 row)
+
+pdb_drop_graph
+--------------
+t             
+(1 row)
+
+
+starting permutation: a_begin a_unhold t_begin t_insert_two a_commit t_commit chk_all
+step a_begin: BEGIN;
+step a_unhold: DELETE FROM pdb_edge_scope WHERE edge_id = 9625101;
+step t_begin: BEGIN; SET LOCAL plexaridb.tenant_id = 'ta';
+step t_insert_two: 
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type, properties)
+    VALUES (9625100, 9625001, 9625002, 'W625_H', jsonb_build_object('tenant_id', 'ta')),
+           (9625101, 9625001, 9625002, 'W625_H', jsonb_build_object('tenant_id', 'ta'));
+ <waiting ...>
+step a_commit: COMMIT;
+step t_insert_two: <... completed>
+ERROR:  a row leaves the default graph only by its delete, or while a named graph holds it
+step t_commit: COMMIT;
+step chk_all: 
+    SELECT (SELECT count(*) FROM pdb_edges_topology WHERE edge_id IN (9625100, 9625101)) AS relationships,
+           (SELECT bool_and(NOT in_default) FROM pdb_edges_topology WHERE edge_id IN (9625100, 9625101)) AS outside_default,
+           (SELECT count(*) FROM pdb_edge_scope WHERE edge_id IN (9625100, 9625101)) AS holds;
+
+relationships|outside_default|holds
+-------------+---------------+-----
+            0|               |    1
+(1 row)
+
+pdb_drop_graph
+--------------
+t             
+(1 row)
+
+
+starting permutation: a_begin a_drop t_begin t_insert a_commit t_commit chk_all
+step a_begin: BEGIN;
+step a_drop: SELECT pdb_drop_graph('w625h'::text, true) AS dropped;
+dropped
+-------
+t      
+(1 row)
+
+step t_begin: BEGIN; SET LOCAL plexaridb.tenant_id = 'ta';
+step t_insert: 
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type, properties)
+    VALUES (9625101, 9625001, 9625002, 'W625_H', jsonb_build_object('tenant_id', 'ta'));
+ <waiting ...>
+step a_commit: COMMIT;
+step t_insert: <... completed>
+ERROR:  a row leaves the default graph only by its delete, or while a named graph holds it
+step t_commit: COMMIT;
+step chk_all: 
+    SELECT (SELECT count(*) FROM pdb_edges_topology WHERE edge_id IN (9625100, 9625101)) AS relationships,
+           (SELECT bool_and(NOT in_default) FROM pdb_edges_topology WHERE edge_id IN (9625100, 9625101)) AS outside_default,
+           (SELECT count(*) FROM pdb_edge_scope WHERE edge_id IN (9625100, 9625101)) AS holds;
+
+relationships|outside_default|holds
+-------------+---------------+-----
+            0|               |    0
+(1 row)
+
+pdb_drop_graph
+--------------
+f             
+(1 row)
+

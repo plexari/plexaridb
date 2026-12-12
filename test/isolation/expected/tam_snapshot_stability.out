@@ -1,0 +1,33 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_first s2_add_and_rebuild s1_second s1_commit
+step s1_first: SELECT count(*) AS first_read FROM pdb_edges_topology WHERE edge_id BETWEEN 921000 AND 921099;
+first_read
+----------
+         4
+(1 row)
+
+step s2_add_and_rebuild: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (921050, 'IsoTamSnap', ARRAY['IsoTamSnap']);
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    VALUES (921050, 921001, 921050, 'iso_tam_snap');
+    SELECT pdb_graph_store_build() AS rebuilt;
+
+rebuilt
+-------
+t      
+(1 row)
+
+step s1_second: SELECT count(*) AS second_read FROM pdb_edges_topology WHERE edge_id BETWEEN 921000 AND 921099;
+second_read
+-----------
+          4
+(1 row)
+
+step s1_commit: COMMIT;
+rebuilt
+-------
+t      
+(1 row)
+

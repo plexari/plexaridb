@@ -1,0 +1,222 @@
+# Copyright (c) The PlexariDB Authors
+#
+# This file is part of PlexariDB and is licensed under
+# the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# ============================================================================
+# Index manifest — the single source of truth for core-table indexes
+# ============================================================================
+#
+# WHY THIS FILE EXISTS
+#
+# Which indexes exist on pdb_nodes and pdb_edges is one fact, and it is
+# stated here and nowhere else.  Separate lists of it -- an install path and
+# a reload copy, a bulk loader's drop/recreate arrays, an advisor's
+# redundancy map -- drift apart, each coherent alone and wrong together.
+#
+# This file is the one list. tools/build_index_sql.sh generates the DDL from it;
+# the gates and tests read it directly, with no database and no SQL parsing.
+#
+# EDITING
+#
+# Every entry needs a `reason`. An index whose reason is hard to write is
+# usually an index nobody can justify keeping — that difficulty is the point.
+#
+# Optional fields:
+#   include        = [...]  INCLUDE payload, for index-only scans
+#   method / expr           non-btree (gin), with its expression
+#   redundant_when = "..."  the condition under which this index can be
+#                           dropped, and what covers it.  pdb_skip_scan_analyze
+#                           reports these.
+#
+# After editing, run tools/build_index_sql.sh and commit the generated output
+# alongside this file. scripts/check-index-manifest.sh fails if they diverge.
+
+# ---------------------------------------------------------------------------
+# pdb_nodes: a pdb_graph_am table.  Its two indexes name
+# the node key and the label key, both served from the store; the four heap
+# indexes it had are in the removal record below.
+# ---------------------------------------------------------------------------
+
+[[index]]
+name   = "pdb_nodes_pkey"
+table  = "pdb_nodes"
+method = "pdb_graph_idx"
+keys   = ["node_id"]
+reason = "The node by its id. Uniqueness by id is the access method's rule, checked at insert, and a duplicate names this index as it named the primary key it replaces; the index serves the lookup. A B-tree cannot be built over pdb_graph_am."
+
+[[index]]
+name   = "pdb_nodes_labels"
+table  = "pdb_nodes"
+method = "pdb_graph_idx"
+keys   = ["node_labels"]
+reason = "The label scan, MATCH (n:Label): node_labels @> ARRAY['Label'] served from the store's label-keyed section, which lists per label the base nodes whose array carries it. The scan emits that list less the nodes written since the build that the statement can see, then those nodes, always rechecked on the fetched row, so a label written since the build is found and one removed is not. Replaces the pdb_node_labels junction and its two B-trees (one row per node)."
+
+# ---------------------------------------------------------------------------
+# pdb_edges: the topology table and the sparse payload table; the name
+# pdb_edges is the view over them.
+# ---------------------------------------------------------------------------
+
+# idx_pdb_edges_type (edge_type_id) was retired: the
+# topology is a pdb_graph_am table, which carries no B-tree; type-only
+# aggregate shapes read pdb_edge_type_counts and the store's type tally.
+#
+# idx_pdb_edges_from_type_covering  (from_node, edge_type) INCLUDE (to_node)
+# idx_pdb_edges_to_type_covering    (to_node, edge_type) INCLUDE (from_node)
+#   RETIRED: replaced by the pdb_graph_idx pair below, which
+#   answers the same adjacency probes from the CSR store with no B-tree
+#   copy of the topology.  Kept as the retirement record -- the SQL
+#   advisors still probe pg_indexes for these names before advising, and
+#   check-index-manifest.sh resolves a referenced name against this list.
+
+[[index]]
+name   = "idx_pdb_edges_from_gidx"
+table  = "pdb_edges_topology"
+method = "pdb_graph_idx"
+keys   = ["from_node"]
+reason = "Outbound adjacency, served from the CSR store: one virtual page instead of a B-tree copy of the topology. Serviceable only while the store is fresh (heap TIDs present, relfilenumber match, delta 0, segments 0) — amcostestimate disables it otherwise and the planner falls back; amrescan refuses as the belt. Replaces idx_pdb_edges_from_type_covering."
+
+[[index]]
+name   = "idx_pdb_edges_to_gidx"
+table  = "pdb_edges_topology"
+method = "pdb_graph_idx"
+keys   = ["to_node"]
+reason = "Inbound adjacency, the mirror of the above. Direction bit 1 of the same CSR runs; same freshness gating."
+
+[[index]]
+name   = "idx_pdb_edges_eid_gidx"
+table  = "pdb_edges_topology"
+method = "pdb_graph_idx"
+keys   = ["edge_id"]
+reason = "The edge by its id: the view's join to the payload and every WHERE edge_id = ... probe, served from the store's edge-id section. Replaces the primary key a heap topology had; a B-tree cannot be built over pdb_graph_am."
+
+[[index]]
+name   = "pdb_edge_payload_pkey"
+table  = "pdb_edge_payload"
+method = "pdb_graph_idx"
+keys   = ["edge_id"]
+reason = "The payload row by its edge id: the view's join and every by-id read, served from the store's payload section and the delta's property versions. Takes the old primary key's name; uniqueness by id is the access method's own rule. The GIN over properties went with the heap: a GIN cannot be built over pdb_graph_am, and an edge property read often is registered as a hot property of the store (pdb_store_register_hot_edge_property)."
+
+# ---------------------------------------------------------------------------
+# Scope junctions
+# ---------------------------------------------------------------------------
+
+[[index]]
+name   = "idx_pdb_node_graphs_graph"
+table  = "pdb_node_graphs"
+keys   = ["graph_id", "node_id"]
+reason = "\"All nodes in graph X\" and \"is node Y in graph X\" — the membership predicate, the sole truth for graph membership."
+
+[[index]]
+name   = "idx_pdb_edge_scope_graph"
+table  = "pdb_edge_scope"
+keys   = ["graph_id", "edge_id"]
+reason = "\"All edges in graph X\" and \"is edge E in graph X\" — the traversal hot path's membership check."
+
+# ---------------------------------------------------------------------------
+# Count deltas
+# ---------------------------------------------------------------------------
+
+[[index]]
+name   = "pdb_edge_type_count_deltas_type"
+table  = "pdb_edge_type_count_deltas"
+keys   = ["type_id"]
+reason = "pdb_edge_type_counts sums each type's delta rows by type_id. Each write statement appends rows of its own, so the table has no key whose prefix could serve the sum: a key on (type_id, xid) made every statement update its transaction's row, and the N-th update walk the N-1 versions before it."
+
+# ============================================================================
+# Kept despite zero scans, and why -- so the question stays answered
+# ============================================================================
+#
+# edge_id  (pdb_edges_pkey on a heap topology; idx_pdb_edges_eid_gidx above)
+#   Is edge_id's uniqueness load-bearing at all, when a heap topology's key
+#   shows zero idx_scan?  Yes, on axes none of which show up as scans.
+#   (1) The payload, pdb_edge_scope and pdb_external_edge_ids name an edge
+#   by it and go with the edge's delete -- the scope rows are the
+#   membership junction graph scoping builds on. (2) Bolt and REST
+#   expose relationship ids, and edge_id is the identity of the delta
+#   journal: every entry carries it, compaction dedups and matches deletes
+#   by it, and the access method mints it from pdb_edge_id_seq. Zero scans
+#   measures reads; the key earns its place as the edge's identity, not as
+#   a read path.  (On pdb_graph_am the uniqueness is the access method's
+#   own rule, checked at insert, and the manifest entry serves the lookup;
+#   this note exists so the next zero-scans audit does not re-open the
+#   question.)
+
+# ============================================================================
+# Removed, and why — so the reasoning survives the deletion
+# ============================================================================
+#
+# idx_pdb_nodes_type        (node_type)
+# idx_pdb_nodes_props       gin (properties)
+# idx_pdb_nodes_labels      gin (node_labels)
+# idx_pdb_nodes_graph_type  (graph_id, node_type)
+#   Removed with the move of pdb_nodes onto pdb_graph_am,
+#   which cannot host a B-tree or a GIN.  The label scans read the store's
+#   label-keyed section through pdb_nodes_labels above; a type-scoped count
+#   reads the store's type tally; a property that a query filters or sorts
+#   on is registered as a typed column (pdb_store_register_node_column),
+#   and the value-sorted pairs over one (pdb_store_register_node_index)
+#   answer a range or an equality on it (pdb_store_node_lookup).
+#   idx_pdb_nodes_graph_type also sat in the bulk-load drop list by a stray
+#   bulk_load_drop line, against this file's rule for the graph_* pair.
+#
+# idx_pdb_nodes_geom        gist (geom)
+#   Never in this manifest: pdb_postgis_setup and pdb_spatial_index_create
+#   built it beside a geom column they added.  Both refuse now that
+#   pdb_nodes is on pdb_graph_am, which takes no tenth column and no
+#   GiST.  Listed so the drop and status helpers that still name it
+#   resolve as a retired name.
+#
+# idx_pdb_edges_graph_from_type_covering  (graph_id, from_node, edge_type) INCLUDE (to_node, edge_id)
+# idx_pdb_edges_graph_to_type_covering    (graph_id, to_node, edge_type) INCLUDE (from_node, edge_id)
+#   Removed. Their only engine consumers were cypher_expr.c's
+#   pattern-subquery sites emitting e.graph_id = N, a predicate the
+#   membership rule forbids: one membership layer (the in_default bit and
+#   the junctions) decides visibility, and the advisory column decides it
+#   nowhere. Those sites scope through the junctions, and the widened
+#   membership gate keeps that true. With both dropped in a rolled-back
+#   transaction: the engine's shapes are unaffected (a junction EXISTS
+#   through the non-graph pair and pdb_edge_scope_pkey); raw graph_id plus
+#   selective-key SQL falls to the non-graph pair with a Filter; and the
+#   drop-graph DELETE seq-scans even WITH the pair present on a
+#   single-graph database.  The pair was a covering copy of the topology
+#   that took no organic scan.
+#   Recorded trade-off: dropping a SMALL graph on a MULTI-graph install
+#   loses index acceleration for its provenance delete
+#   (DELETE FROM pdb_edges WHERE graph_id = N) and seq-scans instead.
+#   If that path ever matters, the fix is a slim (graph_id) provenance
+#   index added HERE with that evidence -- not a covering pair.
+#
+# idx_pdb_edges_graph_from_type  (graph_id, from_node, edge_type)
+# idx_pdb_edges_graph_to_type    (graph_id, to_node, edge_type)
+#   Removed. IDENTICAL key columns to the _covering pair
+#   above, differing only by payload, so they could find no row those cannot.
+#   EXPLAIN with both present chose the covering index; dropping these in a
+#   rolled-back transaction produced byte-identical plans, and they took
+#   no scan across an LDBC benchmark run and the regress suite.
+#
+# idx_pdb_edges_from  (from_node)
+# idx_pdb_edges_to    (to_node)
+#   Removed when this file became the one index list. Strict
+#   key prefixes of the _type_covering pair. The planner does not prefer
+#   them even for the shape they exist to
+#   serve: a bare `WHERE from_node = ?` with no edge_type still chose
+#   idx_pdb_edges_from_type_covering and ran index-only, no slower without
+#   them. Four query shapes were checked with both dropped in a rolled-back
+#   transaction; all stayed index-served, none fell back to a sequential scan.
+#
+#   Keeping them "for safety on older PG versions" would be an assertion,
+#   not a measurement, and the measurement above is PG 16 only.
+#   cross-version.yml builds PG 15 through 18; if a measurement on another
+#   version contradicts this, reinstate them here with that evidence rather
+#   than in one of the separate lists this file replaces.
+#
+# idx_pdb_edges_from_type  (from_node, edge_type)
+# idx_pdb_edges_to_type    (to_node, edge_type)
+#   Removed when this file became the one index list. Same key
+#   columns as the _covering pair, no payload — the same case as the
+#   graph_* pair above. Note pdb_graph_bulk_load
+#   listed idx_pdb_edges_from_type in its recreate array while no live
+#   database had it, which is the kind of drift this file exists to end.

@@ -1,0 +1,868 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- Test: UNION/UNION ALL correctness, variable-length (VL) path endpoint
+-- filters, and a statement reading its own writes.
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+RESET client_min_messages;
+-- ============================================================================
+-- Section 1: UNION ALL column ordering
+-- ============================================================================
+-- Columns must follow first-branch order
+SELECT * FROM pdb_cypher('RETURN 1 AS a, 2 AS b, 3 AS c UNION ALL RETURN 4 AS a, 5 AS b, 6 AS c');
+        pdb_cypher        
+--------------------------
+ {"a": 1, "b": 2, "c": 3}
+ {"a": 4, "b": 5, "c": 6}
+(2 rows)
+
+-- Three-way UNION ALL preserves order
+SELECT * FROM pdb_cypher('RETURN 1 AS x, 10 AS y UNION ALL RETURN 2 AS x, 20 AS y UNION ALL RETURN 3 AS x, 30 AS y');
+    pdb_cypher     
+-------------------
+ {"x": 1, "y": 10}
+ {"x": 2, "y": 20}
+ {"x": 3, "y": 30}
+(3 rows)
+
+-- UNION ALL + OPTIONAL MATCH
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+ALTER SEQUENCE pdb_node_id_seq RESTART WITH 1;
+ALTER SEQUENCE pdb_edge_id_seq RESTART WITH 1;
+SELECT pdb_cypher('CREATE (a:UTest {name: "Alice"})-[:KNOWS]->(b:UTest {name: "Bob"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 2, "nodes_created": 2, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 1, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('CREATE (c:UTest {name: "Charlie"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT * FROM pdb_cypher('
+  MATCH (n:UTest) OPTIONAL MATCH (n)-[:KNOWS]->(f) RETURN n.name AS person, f.name AS friend ORDER BY person
+  UNION ALL
+  RETURN "nobody" AS person, null AS friend
+');
+              pdb_cypher               
+---------------------------------------
+ {"friend": "Bob", "person": "Alice"}
+ {"friend": null, "person": "Bob"}
+ {"friend": null, "person": "Charlie"}
+ {"friend": null, "person": "nobody"}
+(4 rows)
+
+-- UNION ALL with UNWIND
+SELECT * FROM pdb_cypher('UNWIND [1, 2] AS x RETURN x UNION ALL UNWIND [3, 4] AS x RETURN x');
+ pdb_cypher 
+------------
+ {"x": 1}
+ {"x": 2}
+ {"x": 3}
+ {"x": 4}
+(4 rows)
+
+-- UNION DISTINCT deduplicates
+SELECT * FROM pdb_cypher('RETURN 1 AS x UNION RETURN 1 AS x UNION RETURN 2 AS x');
+ pdb_cypher 
+------------
+ {"x": 1}
+ {"x": 2}
+(2 rows)
+
+-- ============================================================================
+-- Section 2: Variable-length path endpoint property filter
+-- ============================================================================
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+ALTER SEQUENCE pdb_node_id_seq RESTART WITH 1;
+ALTER SEQUENCE pdb_edge_id_seq RESTART WITH 1;
+SELECT pdb_cypher('
+  CREATE (a:Person {name: "Alice"})-[:KNOWS]->(b:Person {name: "Bob"})-[:KNOWS]->(c:Person {name: "Charlie"})
+');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 3, "nodes_created": 3, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 3, "_mutation_stats": true, "relationships_created": 2, "relationships_deleted": 0}
+(1 row)
+
+-- Filter on endpoint: should return ONLY Charlie (not Alice or Bob)
+SELECT * FROM pdb_cypher('
+  MATCH (a:Person {name: "Alice"})-[*1..2]-(b:Person {name: "Charlie"})
+  RETURN DISTINCT b.name AS endpoint
+');
+       pdb_cypher        
+-------------------------
+ {"endpoint": "Charlie"}
+(1 row)
+
+-- Reverse direction: filter on start endpoint
+SELECT * FROM pdb_cypher('
+  MATCH (a:Person {name: "Charlie"})-[*1..2]-(b:Person {name: "Alice"})
+  RETURN DISTINCT b.name AS endpoint
+');
+      pdb_cypher       
+-----------------------
+ {"endpoint": "Alice"}
+(1 row)
+
+-- VL path with no inline props (should still work, returning all reachable).
+-- Alice is NOT among the results: variable-length patterns carry TRAIL
+-- semantics (a relationship cannot repeat within one path), so there is
+-- no Alice->Bob->Alice path and Alice is not reachable from herself in
+-- 1..2 hops.  Bob and Charlie are.
+SELECT * FROM pdb_cypher('
+  MATCH (a:Person {name: "Alice"})-[*1..2]-(b:Person)
+  RETURN DISTINCT b.name AS reachable ORDER BY reachable
+');
+        pdb_cypher        
+--------------------------
+ {"reachable": "Bob"}
+ {"reachable": "Charlie"}
+(2 rows)
+
+-- VL path with non-matching inline props (should return empty)
+SELECT * FROM pdb_cypher('
+  MATCH (a:Person {name: "Alice"})-[*1..2]-(b:Person {name: "Nonexistent"})
+  RETURN DISTINCT b.name AS endpoint
+');
+ pdb_cypher 
+------------
+(0 rows)
+
+-- ============================================================================
+-- Section 3: CREATE...WITH...MATCH reads its own writes
+-- ============================================================================
+-- Basic read-your-own-writes: CREATE then immediately MATCH the created node
+SELECT * FROM pdb_cypher('
+  CREATE (x:Temp259 {val: 99999})
+  WITH x
+  MATCH (found:Temp259 {val: 99999})
+  RETURN found.val AS found_val
+');
+      pdb_cypher      
+----------------------
+ {"found_val": 99999}
+(1 row)
+
+-- The SAME pattern against a NON-EMPTY pdb_nodes.  This is the case that
+-- actually exercises the hazard: CREATE...WITH...MATCH plans as a
+-- Cartesian product, and a planner that reorders its children purely
+-- by estimated cardinality breaks it.  On an empty table the scan estimates
+-- high and no swap happens, so the create runs first anyway; once rows
+-- exist the scan estimates low, would be hoisted ahead of the CreateNode,
+-- and the MATCH would run before the row it must find exists.  Asserting
+-- only the empty-table form above would be a false pass.
+SELECT 'Section 3b: read-your-own-writes with a non-empty table' AS test;
+                          test                           
+---------------------------------------------------------
+ Section 3b: read-your-own-writes with a non-empty table
+(1 row)
+
+SELECT * FROM pdb_cypher('CREATE (filler:Temp259C {name: "filler"}) RETURN filler.name AS n');
+   pdb_cypher    
+-----------------
+ {"n": "filler"}
+(1 row)
+
+SELECT * FROM pdb_cypher('
+  CREATE (x:Temp259D {val: 88888})
+  WITH x
+  MATCH (found:Temp259D {val: 88888})
+  RETURN found.val AS found_val
+');
+      pdb_cypher      
+----------------------
+ {"found_val": 88888}
+(1 row)
+
+-- A write on EITHER side of the product blocks the reorder, not just
+-- CREATE: SET is the same hazard.
+SELECT 'Section 3c: SET then MATCH in one statement, non-empty table' AS test;
+                             test                             
+--------------------------------------------------------------
+ Section 3c: SET then MATCH in one statement, non-empty table
+(1 row)
+
+SELECT * FROM pdb_cypher('
+  MATCH (d:Temp259D)
+  SET d.val = 77777
+  WITH d
+  MATCH (found:Temp259D {val: 77777})
+  RETURN found.val AS found_val
+');
+      pdb_cypher      
+----------------------
+ {"found_val": 77777}
+(1 row)
+
+-- DELETE is a write too: the guard covers the whole mutation set, not
+-- just CREATE and SET.  (A writing CALL — apoc.create.* — is also kept
+-- from being reordered, and its rows are visible to a later clause of
+-- the same statement; Section 3f below asserts that visibility.)
+SELECT 'Section 3d: DELETE then MATCH in one statement' AS test;
+                      test                      
+------------------------------------------------
+ Section 3d: DELETE then MATCH in one statement
+(1 row)
+
+SELECT * FROM pdb_cypher('CREATE (a:Temp259E {val: 1}), (b:Temp259E {val: 2}) RETURN a.val AS a');
+ pdb_cypher 
+------------
+ {"a": 1}
+(1 row)
+
+SELECT * FROM pdb_cypher('
+  MATCH (d:Temp259E {val: 1})
+  DELETE d
+  WITH count(*) AS deleted
+  MATCH (remaining:Temp259E)
+  RETURN remaining.val AS remaining_val
+');
+      pdb_cypher      
+----------------------
+ {"remaining_val": 2}
+(1 row)
+
+-- The assertions above do not DISCRIMINATE on their own.  Write nodes
+-- carry no fabricated estimate, so the small fixtures here never make
+-- the scan look cheaper than the create; no swap is attempted and they
+-- pass with or without the guard.  This case gives the test its power:
+-- the write side is driven by a multi-row MATCH so its estimate
+-- genuinely exceeds the selective scan's, which is exactly when the
+-- reorder would fire.  Without the guard it returns 0 — the scan
+-- runs before the rows it must find exist — while the cases above
+-- still pass.
+SELECT 'Section 3e: reorder-eligible shape (write side estimated larger)' AS test;
+                               test                               
+------------------------------------------------------------------
+ Section 3e: reorder-eligible shape (write side estimated larger)
+(1 row)
+
+SELECT * FROM pdb_cypher('
+  UNWIND range(1, 20) AS i
+  CREATE (b:Temp259F {seed: i})
+  RETURN count(*) AS seeded
+');
+   pdb_cypher   
+----------------
+ {"seeded": 20}
+(1 row)
+
+SELECT * FROM pdb_cypher('
+  MATCH (b:Temp259F)
+  CREATE (x:Temp259G {val: 7})
+  WITH x
+  MATCH (f:Temp259G {val: 7})
+  RETURN count(f) > 0 AS found_created_rows
+');
+          pdb_cypher          
+------------------------------
+ {"found_created_rows": true}
+(1 row)
+
+-- A writing procedure's rows must be visible to a later clause of the
+-- SAME statement, exactly as CREATE's are.  The procedure body writes
+-- inside its own command, so its rows carry that command's cid; the
+-- downstream scans run SPI read-only and reuse the caller's snapshot,
+-- so without advancing that snapshot's command id the MATCH finds
+-- nothing while the write has in fact landed.
+--
+-- Asserted against BOTH an empty and a non-empty label, because the
+-- reordering hazard of Sections 3b and 3e depends on the table's size,
+-- and one state alone could pass by accident.
+-- Each case asserts the row is BOTH written and seen, so a regression
+-- that returns rows without writing (or writes without returning)
+-- cannot pass.
+SELECT 'Section 3f: writing CALL then MATCH, empty label' AS test;
+                       test                       
+--------------------------------------------------
+ Section 3f: writing CALL then MATCH, empty label
+(1 row)
+
+SELECT * FROM pdb_cypher('
+  CALL apoc.create.node(["Temp259H"], {val: 5551})
+  YIELD node
+  WITH node
+  MATCH (f:Temp259H {val: 5551})
+  RETURN f.val AS found_val
+');
+     pdb_cypher      
+---------------------
+ {"found_val": 5551}
+(1 row)
+
+SELECT count(*) AS written_h FROM pdb_nodes WHERE node_labels && ARRAY['Temp259H'];
+ written_h 
+-----------
+         1
+(1 row)
+
+-- Same shape, now that the label is non-empty: both rows must come back.
+SELECT 'Section 3f: writing CALL then MATCH, non-empty label' AS test;
+                         test                         
+------------------------------------------------------
+ Section 3f: writing CALL then MATCH, non-empty label
+(1 row)
+
+SELECT * FROM pdb_cypher('
+  CALL apoc.create.node(["Temp259H"], {val: 5552})
+  YIELD node
+  WITH node
+  MATCH (f:Temp259H)
+  RETURN f.val AS found_val ORDER BY found_val
+');
+     pdb_cypher      
+---------------------
+ {"found_val": 5551}
+ {"found_val": 5552}
+(2 rows)
+
+-- The per-input-row CALL path (a driving UNWIND) is a second, separate
+-- call site in exec_call; assert it too rather than assuming the
+-- no-child-rows path covers it.
+SELECT 'Section 3f: writing CALL driven by UNWIND' AS test;
+                   test                    
+-------------------------------------------
+ Section 3f: writing CALL driven by UNWIND
+(1 row)
+
+SELECT * FROM pdb_cypher('
+  UNWIND [6661, 6662] AS v
+  CALL apoc.create.node(["Temp259I"], {val: v})
+  YIELD node
+  WITH node
+  MATCH (f:Temp259I)
+  RETURN count(f) AS seen
+');
+ pdb_cypher  
+-------------
+ {"seen": 4}
+(1 row)
+
+-- A read-only CALL must still work: the step that makes a procedure's
+-- writes visible runs for every procedure, so this pins that
+-- non-writing procedures still answer.
+SELECT 'Section 3f: read-only CALL still works' AS test;
+                  test                  
+----------------------------------------
+ Section 3f: read-only CALL still works
+(1 row)
+
+SELECT * FROM pdb_cypher('CALL db.labels() YIELD label RETURN count(label) > 0 AS has_labels');
+      pdb_cypher      
+----------------------
+ {"has_labels": true}
+(1 row)
+
+-- scoped cleanup for the non-empty cases
+SELECT * FROM pdb_cypher('MATCH (n:Temp259H) DETACH DELETE n RETURN count(*) AS deleted');
+   pdb_cypher   
+----------------
+ {"deleted": 2}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Temp259I) DETACH DELETE n RETURN count(*) AS deleted');
+   pdb_cypher   
+----------------
+ {"deleted": 2}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Temp259C) DETACH DELETE n RETURN count(*) AS deleted');
+   pdb_cypher   
+----------------
+ {"deleted": 1}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Temp259D) DETACH DELETE n RETURN count(*) AS deleted');
+   pdb_cypher   
+----------------
+ {"deleted": 1}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Temp259E) DETACH DELETE n RETURN count(*) AS deleted');
+   pdb_cypher   
+----------------
+ {"deleted": 1}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Temp259F) DETACH DELETE n RETURN count(*) AS deleted');
+   pdb_cypher    
+-----------------
+ {"deleted": 20}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Temp259G) DETACH DELETE n RETURN count(*) AS deleted');
+   pdb_cypher    
+-----------------
+ {"deleted": 20}
+(1 row)
+
+-- CREATE then MATCH the created edge in a SEPARATE statement.  (The
+-- combined CREATE+WITH+MATCH form is covered above, in both the empty
+-- and non-empty cases.)  The scoped cleanup first removes any Temp259B
+-- rows, so the MATCH below finds only the edge this CREATE wrote.
+SET client_min_messages = warning;
+DO $$ BEGIN PERFORM pdb_cypher('MATCH (n:Temp259B) DETACH DELETE n'); END $$;
+RESET client_min_messages;
+SELECT * FROM pdb_cypher('CREATE (a:Temp259B {name: "A"})-[:LINKED]->(b:Temp259B {name: "B"}) RETURN a.name AS aname');
+   pdb_cypher   
+----------------
+ {"aname": "A"}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (a:Temp259B {name: "A"})-[:LINKED]->(target) RETURN target.name AS target_name');
+      pdb_cypher      
+----------------------
+ {"target_name": "B"}
+(1 row)
+
+-- ============================================================================
+-- Section 4: NULL handling in UNION DISTINCT
+-- ============================================================================
+-- NULL in UNION DISTINCT: should deduplicate nulls
+SELECT * FROM pdb_cypher('RETURN null AS x UNION RETURN null AS x UNION RETURN 1 AS x');
+ pdb_cypher  
+-------------
+ {"x": null}
+ {"x": 1}
+(2 rows)
+
+-- NULL in UNION ALL: should keep all nulls
+SELECT * FROM pdb_cypher('RETURN null AS x UNION ALL RETURN null AS x UNION ALL RETURN 1 AS x');
+ pdb_cypher  
+-------------
+ {"x": null}
+ {"x": null}
+ {"x": 1}
+(3 rows)
+
+-- ============================================================================
+-- Section 5: Undirected VL path symmetry
+-- ============================================================================
+-- Swapping endpoints in undirected VL should give same result count
+SELECT * FROM pdb_cypher('
+  MATCH (a:Person {name: "Alice"})-[*1..2]-(b:Person {name: "Charlie"})
+  RETURN count(*) AS cnt
+');
+ pdb_cypher 
+------------
+ {"cnt": 1}
+(1 row)
+
+SELECT * FROM pdb_cypher('
+  MATCH (a:Person {name: "Charlie"})-[*1..2]-(b:Person {name: "Alice"})
+  RETURN count(*) AS cnt
+');
+ pdb_cypher 
+------------
+ {"cnt": 1}
+(1 row)
+
+-- ============================================================================
+-- Section 6: Cross-branch dedup with different bound-var layouts
+--
+-- When branches bind different variables (`a` in branch 1 vs `b` in
+-- branch 2) but produce the same projected row, UNION (DISTINCT) must
+-- still dedupe.  The hash key uses only the projected output cols,
+-- not bound-var slots (which differ per branch and would otherwise
+-- defeat dedup).
+-- ============================================================================
+DELETE FROM pdb_edges WHERE edge_type = 'UTEST_E';
+DELETE FROM pdb_node_graphs WHERE node_id BETWEEN 555580001 AND 555589999;
+DELETE FROM pdb_nodes WHERE node_id BETWEEN 555580001 AND 555589999;
+INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties, graph_id)
+SELECT v.* FROM (VALUES
+  (555580001, 'UTest', ARRAY['UTest']::text[], '{"name":"alice","city":"NYC"}'::jsonb, 1),
+  (555580002, 'UTest', ARRAY['UTest']::text[], '{"name":"bob","city":"SF"}'::jsonb, 1),
+  (555580003, 'UTest', ARRAY['UTest']::text[], '{"name":"carol","city":"NYC"}'::jsonb, 1)
+) AS v(node_id, node_type, node_labels, properties, graph_id)
+WHERE NOT EXISTS (SELECT 1 FROM pdb_nodes n WHERE n.node_id = v.node_id);
+-- alice is in BOTH branches.  Expected: 2 rows (alice once, carol once).
+SELECT * FROM pdb_cypher('
+  MATCH (a:UTest {name:"alice"}) RETURN a.name AS who
+  UNION
+  MATCH (b:UTest {city:"NYC"}) RETURN b.name AS who
+');
+    pdb_cypher    
+------------------
+ {"who": "alice"}
+ {"who": "carol"}
+(2 rows)
+
+-- UNION ALL: 1 + 2 = 3 rows, alice twice.  Ordered in SQL because the two
+-- branches' rows carry no order; the count and the duplicate are the point.
+SELECT * FROM pdb_cypher('
+  MATCH (a:UTest {name:"alice"}) RETURN a.name AS who
+  UNION ALL
+  MATCH (b:UTest {city:"NYC"}) RETURN b.name AS who
+') ORDER BY 1;
+    pdb_cypher    
+------------------
+ {"who": "alice"}
+ {"who": "alice"}
+ {"who": "carol"}
+(3 rows)
+
+-- Three-way UNION across different bound-var names.
+-- Expected: alice, carol, bob — 3 rows.
+SELECT * FROM pdb_cypher('
+  MATCH (a:UTest {name:"alice"}) RETURN a.name AS who
+  UNION
+  MATCH (b:UTest {city:"NYC"}) RETURN b.name AS who
+  UNION
+  MATCH (c:UTest {city:"SF"}) RETURN c.name AS who
+');
+    pdb_cypher    
+------------------
+ {"who": "alice"}
+ {"who": "carol"}
+ {"who": "bob"}
+(3 rows)
+
+DELETE FROM pdb_edges WHERE edge_type = 'UTEST_E';
+DELETE FROM pdb_node_graphs WHERE node_id BETWEEN 555580001 AND 555589999;
+DELETE FROM pdb_nodes WHERE node_id BETWEEN 555580001 AND 555589999;
+-- ============================================================================
+-- UNION compares the rows of its branches by the columns they return,
+-- also when its left side is not a Project (a third branch, or a RETURN
+-- with ORDER BY, LIMIT or DISTINCT): the branches' own variables must not
+-- keep apart rows the branches share, and two rows whose 32-bit hashes
+-- collide must not be taken for one.  Each union is checked against its
+-- branches run alone (concatenated for UNION ALL, made distinct for
+-- UNION), in one session after a warm-up statement, twice (a plan cache
+-- shows only on a second run), at the full row hash and with it narrowed
+-- to one bit (plexaridb.debug_row_hash_bits), so every row collides.  The
+-- branches here name their variables apart.  V391* rows.
+-- ============================================================================
+INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+SELECT 9391000 + i, 'V391', ARRAY['V391'], jsonb_build_object('i', i) FROM generate_series(1, 3) AS i;
+-- V391U: 1->2, 2->1, 2->3, 3->2 (1 and 3 both reach 2)
+INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type, properties) VALUES
+    (9391101, 9391001, 9391002, 'V391U', '{}'),
+    (9391102, 9391002, 9391001, 'V391U', '{}'),
+    (9391103, 9391002, 9391003, 'V391U', '{}'),
+    (9391104, 9391003, 9391002, 'V391U', '{}');
+SELECT * FROM pdb_cypher('MATCH (a:V391) RETURN count(*) AS warm_up');
+   pdb_cypher   
+----------------
+ {"warm_up": 3}
+(1 row)
+
+CREATE FUNCTION pg_temp.v391_rows(q text) RETURNS text[] LANGUAGE sql AS $$
+    SELECT coalesce(array_agg(r::text ORDER BY r::text), '{}') FROM pdb_cypher(q) r
+$$;
+CREATE FUNCTION pg_temp.v391_check(branches text[], all_rows boolean, bits int) RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE
+    q text := array_to_string(branches, CASE WHEN all_rows THEN ' UNION ALL ' ELSE ' UNION ' END);
+    alone text[] := '{}';
+    want text[];
+    got text[];
+    b text;
+BEGIN
+    PERFORM set_config('plexaridb.debug_row_hash_bits', bits::text, true);
+    FOREACH b IN ARRAY branches LOOP
+        alone := alone || pg_temp.v391_rows(b);
+    END LOOP;
+    SELECT coalesce(CASE WHEN all_rows THEN array_agg(x ORDER BY x)
+                         ELSE array_agg(DISTINCT x ORDER BY x) END, '{}')
+      INTO want FROM unnest(alone) AS x;
+    got := pg_temp.v391_rows(q);
+    RETURN CASE WHEN got = want THEN 'same'
+                ELSE format('the union %s, the branches alone %s', got, want) END;
+END $$;
+CREATE TABLE v391_shapes (shape text, branches text[]);
+INSERT INTO v391_shapes VALUES
+    ('a value in the first and third branches', ARRAY['MATCH (a:V391)-[:V391U]->(b) WHERE a.i = 1 RETURN b.i AS v',
+                                                      'MATCH (x:V391)-[:V391U]->(y) WHERE x.i = 2 RETURN y.i AS v',
+                                                      'MATCH (p:V391)-[:V391U]->(q) WHERE p.i = 3 RETURN q.i AS v']),
+    ('equal counts', ARRAY['MATCH (a:V391)-[:V391U]->(b) WHERE a.i = 1 RETURN count(*) AS n',
+                           'MATCH (x:V391)-[:V391U]->(y) WHERE x.i = 3 RETURN count(*) AS n']),
+    ('ORDER BY and LIMIT in a branch', ARRAY['MATCH (a:V391)-[:V391U]->(b) WHERE a.i = 1 RETURN b.i AS v ORDER BY v LIMIT 5',
+                                             'MATCH (x:V391)-[:V391U]->(y) WHERE x.i = 3 RETURN y.i AS v']),
+    ('DISTINCT in a branch', ARRAY['MATCH (a:V391)-[:V391U]->(b) WHERE a.i = 1 RETURN DISTINCT b.i AS v',
+                                   'MATCH (x:V391)-[:V391U]->(y) WHERE x.i = 3 RETURN y.i AS v']),
+    ('a grouped count', ARRAY['MATCH (a:V391)-[:V391U]->(b) WHERE a.i = 1 RETURN b.i AS v, count(*) AS n',
+                              'MATCH (x:V391)-[:V391U]->(y) WHERE x.i = 3 RETURN y.i AS v, count(*) AS n']);
+SELECT s.shape, al.all_rows, run, w.bits, pg_temp.v391_check(s.branches, al.all_rows, w.bits) AS answer
+  FROM v391_shapes s, (VALUES (true), (false)) AS al(all_rows), generate_series(1, 2) AS run,
+       (VALUES (32), (1)) AS w(bits)
+ ORDER BY s.shape COLLATE "C", 2, 3, 4 DESC;
+                  shape                  | all_rows | run | bits | answer 
+-----------------------------------------+----------+-----+------+--------
+ DISTINCT in a branch                    | f        |   1 |   32 | same
+ DISTINCT in a branch                    | f        |   1 |    1 | same
+ DISTINCT in a branch                    | f        |   2 |   32 | same
+ DISTINCT in a branch                    | f        |   2 |    1 | same
+ DISTINCT in a branch                    | t        |   1 |   32 | same
+ DISTINCT in a branch                    | t        |   1 |    1 | same
+ DISTINCT in a branch                    | t        |   2 |   32 | same
+ DISTINCT in a branch                    | t        |   2 |    1 | same
+ ORDER BY and LIMIT in a branch          | f        |   1 |   32 | same
+ ORDER BY and LIMIT in a branch          | f        |   1 |    1 | same
+ ORDER BY and LIMIT in a branch          | f        |   2 |   32 | same
+ ORDER BY and LIMIT in a branch          | f        |   2 |    1 | same
+ ORDER BY and LIMIT in a branch          | t        |   1 |   32 | same
+ ORDER BY and LIMIT in a branch          | t        |   1 |    1 | same
+ ORDER BY and LIMIT in a branch          | t        |   2 |   32 | same
+ ORDER BY and LIMIT in a branch          | t        |   2 |    1 | same
+ a grouped count                         | f        |   1 |   32 | same
+ a grouped count                         | f        |   1 |    1 | same
+ a grouped count                         | f        |   2 |   32 | same
+ a grouped count                         | f        |   2 |    1 | same
+ a grouped count                         | t        |   1 |   32 | same
+ a grouped count                         | t        |   1 |    1 | same
+ a grouped count                         | t        |   2 |   32 | same
+ a grouped count                         | t        |   2 |    1 | same
+ a value in the first and third branches | f        |   1 |   32 | same
+ a value in the first and third branches | f        |   1 |    1 | same
+ a value in the first and third branches | f        |   2 |   32 | same
+ a value in the first and third branches | f        |   2 |    1 | same
+ a value in the first and third branches | t        |   1 |   32 | same
+ a value in the first and third branches | t        |   1 |    1 | same
+ a value in the first and third branches | t        |   2 |   32 | same
+ a value in the first and third branches | t        |   2 |    1 | same
+ equal counts                            | f        |   1 |   32 | same
+ equal counts                            | f        |   1 |    1 | same
+ equal counts                            | f        |   2 |   32 | same
+ equal counts                            | f        |   2 |    1 | same
+ equal counts                            | t        |   1 |   32 | same
+ equal counts                            | t        |   1 |    1 | same
+ equal counts                            | t        |   2 |   32 | same
+ equal counts                            | t        |   2 |    1 | same
+(40 rows)
+
+-- The other set operations, at the full hash and at one bit: {1, 3}
+-- EXCEPT {2} is 1, 3; {2} EXCEPT ALL {2} is nothing; {2} INTERSECT (ALL)
+-- {2} is 2; DISTINCT over every hop's end is 1, 2, 3.
+CREATE FUNCTION pg_temp.v391_setops(bits int) RETURNS TABLE (op text, answer text)
+LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM set_config('plexaridb.debug_row_hash_bits', bits::text, true);
+    RETURN QUERY
+    SELECT o.op, (SELECT coalesce(string_agg(r::text, ' ' ORDER BY r::text), '-') FROM pdb_cypher(o.q) r)
+      FROM (VALUES
+        ('EXCEPT', 'MATCH (a:V391)-[:V391U]->(b) WHERE a.i = 2 RETURN b.i AS v EXCEPT MATCH (x:V391)-[:V391U]->(y) WHERE x.i = 3 RETURN y.i AS v'),
+        ('EXCEPT ALL', 'MATCH (a:V391)-[:V391U]->(b) WHERE a.i = 1 RETURN b.i AS v EXCEPT ALL MATCH (x:V391)-[:V391U]->(y) WHERE x.i = 3 RETURN y.i AS v'),
+        ('INTERSECT', 'MATCH (a:V391)-[:V391U]->(b) WHERE a.i = 1 RETURN b.i AS v INTERSECT MATCH (x:V391)-[:V391U]->(y) WHERE x.i = 3 RETURN y.i AS v'),
+        ('INTERSECT ALL', 'MATCH (a:V391)-[:V391U]->(b) WHERE a.i = 1 RETURN b.i AS v INTERSECT ALL MATCH (x:V391)-[:V391U]->(y) WHERE x.i = 3 RETURN y.i AS v'),
+        ('DISTINCT', 'MATCH (a:V391)-[:V391U]->(b) RETURN DISTINCT b.i AS v')) AS o(op, q);
+END $$;
+SELECT * FROM (
+  SELECT 32 AS bits, * FROM pg_temp.v391_setops(32)
+  UNION ALL
+  SELECT 1, * FROM pg_temp.v391_setops(1)) u
+ORDER BY op COLLATE "C", bits DESC;
+ bits |      op       |           answer           
+------+---------------+----------------------------
+   32 | DISTINCT      | {"v": 1} {"v": 2} {"v": 3}
+    1 | DISTINCT      | {"v": 1} {"v": 2} {"v": 3}
+   32 | EXCEPT        | {"v": 1} {"v": 3}
+    1 | EXCEPT        | {"v": 1} {"v": 3}
+   32 | EXCEPT ALL    | -
+    1 | EXCEPT ALL    | -
+   32 | INTERSECT     | {"v": 2}
+    1 | INTERSECT     | {"v": 2}
+   32 | INTERSECT ALL | {"v": 2}
+    1 | INTERSECT ALL | {"v": 2}
+(10 rows)
+
+-- ============================================================================
+-- Each UNION branch answers as it does alone when the branches reuse
+-- their variable names.  The planner must not carry an earlier branch's
+-- variables as bound into the next one, or a branch that reuses the
+-- names -- (a)-->(b) after (a)-->(b) -- reads a and b as bound and matches
+-- nothing.  The same check as above, the branches here sharing a and b.
+-- ============================================================================
+DELETE FROM v391_shapes;
+INSERT INTO v391_shapes VALUES
+    ('a count', ARRAY['MATCH (a:V391)-[:V391U]->(b) WHERE a.i = 1 RETURN count(*) AS n',
+                      'MATCH (a:V391)-[:V391U]->(b) WHERE a.i = 2 RETURN count(*) AS n']),
+    ('a count, an inline map', ARRAY['MATCH (a:V391 {i: 1})-[:V391U]->(b) RETURN count(*) AS n',
+                                     'MATCH (a:V391 {i: 2})-[:V391U]->(b) RETURN count(*) AS n']),
+    ('rows', ARRAY['MATCH (a:V391)-[:V391U]->(b) WHERE a.i = 1 RETURN b.i AS b',
+                   'MATCH (a:V391)-[:V391U]->(b) WHERE a.i = 2 RETURN b.i AS b']),
+    ('a relationship variable', ARRAY['MATCH (a:V391)-[r:V391U]->(b) WHERE a.i = 1 RETURN count(r) AS n',
+                                      'MATCH (a:V391)-[r:V391U]->(b) WHERE a.i = 2 RETURN count(r) AS n']),
+    ('a walk', ARRAY['MATCH (a:V391 {i: 1})-[:V391U*1..2]->(b) RETURN b.i AS b',
+                     'MATCH (a:V391 {i: 2})-[:V391U*1..2]->(b) RETURN b.i AS b']),
+    ('two hops', ARRAY['MATCH (a:V391 {i: 1})-[:V391U]->(b)-[:V391U]->(c) RETURN c.i AS c',
+                       'MATCH (a:V391 {i: 2})-[:V391U]->(b)-[:V391U]->(c) RETURN c.i AS c']),
+    ('three branches', ARRAY['MATCH (a:V391)-[:V391U]->(b) WHERE a.i = 1 RETURN count(*) AS n',
+                             'MATCH (a:V391)-[:V391U]->(b) WHERE a.i = 2 RETURN count(*) AS n',
+                             'MATCH (a:V391)-[:V391U]->(b) WHERE a.i = 3 RETURN count(*) AS n']),
+    ('OPTIONAL MATCH', ARRAY['MATCH (a:V391 {i: 3}) OPTIONAL MATCH (a)-[:V391U]->(b) RETURN a.i AS a, b.i AS b',
+                             'MATCH (a:V391 {i: 2}) OPTIONAL MATCH (a)-[:V391U]->(b) RETURN a.i AS a, b.i AS b']),
+    ('WITH and an aggregate', ARRAY['MATCH (a:V391)-[:V391U]->(b) WITH a, count(b) AS d WHERE a.i = 1 RETURN a.i AS a, d',
+                                    'MATCH (a:V391)-[:V391U]->(b) WITH a, count(b) AS d WHERE a.i = 2 RETURN a.i AS a, d']),
+    ('EXISTS', ARRAY['MATCH (a:V391) WHERE a.i = 1 AND EXISTS { (a)-[:V391U]->(b) } RETURN a.i AS a',
+                     'MATCH (a:V391) WHERE a.i = 3 AND EXISTS { (a)-[:V391U]->(b) } RETURN a.i AS a']),
+    ('COUNT', ARRAY['MATCH (a:V391 {i: 1}) RETURN COUNT { (a)-[:V391U]->(b) } AS n',
+                    'MATCH (a:V391 {i: 2}) RETURN COUNT { (a)-[:V391U]->(b) } AS n']),
+    ('a value in the first and third branches', ARRAY['MATCH (a:V391)-[:V391U]->(b) WHERE a.i = 1 RETURN b.i AS b',
+                                                      'MATCH (a:V391)-[:V391U]->(b) WHERE a.i = 2 RETURN b.i AS b',
+                                                      'MATCH (a:V391)-[:V391U]->(b) WHERE a.i = 3 RETURN b.i AS b']),
+    ('ORDER BY and LIMIT in a branch', ARRAY['MATCH (a:V391)-[:V391U]->(b) WHERE a.i = 1 RETURN b.i AS v ORDER BY v LIMIT 5',
+                                             'MATCH (a:V391)-[:V391U]->(b) WHERE a.i = 3 RETURN b.i AS v']),
+    ('DISTINCT in a branch', ARRAY['MATCH (a:V391)-[:V391U]->(b) WHERE a.i = 1 RETURN DISTINCT b.i AS b',
+                                   'MATCH (a:V391)-[:V391U]->(b) WHERE a.i = 3 RETURN b.i AS b']),
+    ('a grouped count', ARRAY['MATCH (a:V391)-[:V391U]->(b) WHERE a.i = 1 RETURN b.i AS b, count(*) AS n',
+                              'MATCH (a:V391)-[:V391U]->(b) WHERE a.i = 3 RETURN b.i AS b, count(*) AS n']);
+SELECT s.shape, al.all_rows, run, w.bits, pg_temp.v391_check(s.branches, al.all_rows, w.bits) AS answer
+  FROM v391_shapes s, (VALUES (true), (false)) AS al(all_rows), generate_series(1, 2) AS run,
+       (VALUES (32), (1)) AS w(bits)
+ ORDER BY s.shape COLLATE "C", 2, 3, 4 DESC;
+                  shape                  | all_rows | run | bits | answer 
+-----------------------------------------+----------+-----+------+--------
+ COUNT                                   | f        |   1 |   32 | same
+ COUNT                                   | f        |   1 |    1 | same
+ COUNT                                   | f        |   2 |   32 | same
+ COUNT                                   | f        |   2 |    1 | same
+ COUNT                                   | t        |   1 |   32 | same
+ COUNT                                   | t        |   1 |    1 | same
+ COUNT                                   | t        |   2 |   32 | same
+ COUNT                                   | t        |   2 |    1 | same
+ DISTINCT in a branch                    | f        |   1 |   32 | same
+ DISTINCT in a branch                    | f        |   1 |    1 | same
+ DISTINCT in a branch                    | f        |   2 |   32 | same
+ DISTINCT in a branch                    | f        |   2 |    1 | same
+ DISTINCT in a branch                    | t        |   1 |   32 | same
+ DISTINCT in a branch                    | t        |   1 |    1 | same
+ DISTINCT in a branch                    | t        |   2 |   32 | same
+ DISTINCT in a branch                    | t        |   2 |    1 | same
+ EXISTS                                  | f        |   1 |   32 | same
+ EXISTS                                  | f        |   1 |    1 | same
+ EXISTS                                  | f        |   2 |   32 | same
+ EXISTS                                  | f        |   2 |    1 | same
+ EXISTS                                  | t        |   1 |   32 | same
+ EXISTS                                  | t        |   1 |    1 | same
+ EXISTS                                  | t        |   2 |   32 | same
+ EXISTS                                  | t        |   2 |    1 | same
+ OPTIONAL MATCH                          | f        |   1 |   32 | same
+ OPTIONAL MATCH                          | f        |   1 |    1 | same
+ OPTIONAL MATCH                          | f        |   2 |   32 | same
+ OPTIONAL MATCH                          | f        |   2 |    1 | same
+ OPTIONAL MATCH                          | t        |   1 |   32 | same
+ OPTIONAL MATCH                          | t        |   1 |    1 | same
+ OPTIONAL MATCH                          | t        |   2 |   32 | same
+ OPTIONAL MATCH                          | t        |   2 |    1 | same
+ ORDER BY and LIMIT in a branch          | f        |   1 |   32 | same
+ ORDER BY and LIMIT in a branch          | f        |   1 |    1 | same
+ ORDER BY and LIMIT in a branch          | f        |   2 |   32 | same
+ ORDER BY and LIMIT in a branch          | f        |   2 |    1 | same
+ ORDER BY and LIMIT in a branch          | t        |   1 |   32 | same
+ ORDER BY and LIMIT in a branch          | t        |   1 |    1 | same
+ ORDER BY and LIMIT in a branch          | t        |   2 |   32 | same
+ ORDER BY and LIMIT in a branch          | t        |   2 |    1 | same
+ WITH and an aggregate                   | f        |   1 |   32 | same
+ WITH and an aggregate                   | f        |   1 |    1 | same
+ WITH and an aggregate                   | f        |   2 |   32 | same
+ WITH and an aggregate                   | f        |   2 |    1 | same
+ WITH and an aggregate                   | t        |   1 |   32 | same
+ WITH and an aggregate                   | t        |   1 |    1 | same
+ WITH and an aggregate                   | t        |   2 |   32 | same
+ WITH and an aggregate                   | t        |   2 |    1 | same
+ a count                                 | f        |   1 |   32 | same
+ a count                                 | f        |   1 |    1 | same
+ a count                                 | f        |   2 |   32 | same
+ a count                                 | f        |   2 |    1 | same
+ a count                                 | t        |   1 |   32 | same
+ a count                                 | t        |   1 |    1 | same
+ a count                                 | t        |   2 |   32 | same
+ a count                                 | t        |   2 |    1 | same
+ a count, an inline map                  | f        |   1 |   32 | same
+ a count, an inline map                  | f        |   1 |    1 | same
+ a count, an inline map                  | f        |   2 |   32 | same
+ a count, an inline map                  | f        |   2 |    1 | same
+ a count, an inline map                  | t        |   1 |   32 | same
+ a count, an inline map                  | t        |   1 |    1 | same
+ a count, an inline map                  | t        |   2 |   32 | same
+ a count, an inline map                  | t        |   2 |    1 | same
+ a grouped count                         | f        |   1 |   32 | same
+ a grouped count                         | f        |   1 |    1 | same
+ a grouped count                         | f        |   2 |   32 | same
+ a grouped count                         | f        |   2 |    1 | same
+ a grouped count                         | t        |   1 |   32 | same
+ a grouped count                         | t        |   1 |    1 | same
+ a grouped count                         | t        |   2 |   32 | same
+ a grouped count                         | t        |   2 |    1 | same
+ a relationship variable                 | f        |   1 |   32 | same
+ a relationship variable                 | f        |   1 |    1 | same
+ a relationship variable                 | f        |   2 |   32 | same
+ a relationship variable                 | f        |   2 |    1 | same
+ a relationship variable                 | t        |   1 |   32 | same
+ a relationship variable                 | t        |   1 |    1 | same
+ a relationship variable                 | t        |   2 |   32 | same
+ a relationship variable                 | t        |   2 |    1 | same
+ a value in the first and third branches | f        |   1 |   32 | same
+ a value in the first and third branches | f        |   1 |    1 | same
+ a value in the first and third branches | f        |   2 |   32 | same
+ a value in the first and third branches | f        |   2 |    1 | same
+ a value in the first and third branches | t        |   1 |   32 | same
+ a value in the first and third branches | t        |   1 |    1 | same
+ a value in the first and third branches | t        |   2 |   32 | same
+ a value in the first and third branches | t        |   2 |    1 | same
+ a walk                                  | f        |   1 |   32 | same
+ a walk                                  | f        |   1 |    1 | same
+ a walk                                  | f        |   2 |   32 | same
+ a walk                                  | f        |   2 |    1 | same
+ a walk                                  | t        |   1 |   32 | same
+ a walk                                  | t        |   1 |    1 | same
+ a walk                                  | t        |   2 |   32 | same
+ a walk                                  | t        |   2 |    1 | same
+ rows                                    | f        |   1 |   32 | same
+ rows                                    | f        |   1 |    1 | same
+ rows                                    | f        |   2 |   32 | same
+ rows                                    | f        |   2 |    1 | same
+ rows                                    | t        |   1 |   32 | same
+ rows                                    | t        |   1 |    1 | same
+ rows                                    | t        |   2 |   32 | same
+ rows                                    | t        |   2 |    1 | same
+ three branches                          | f        |   1 |   32 | same
+ three branches                          | f        |   1 |    1 | same
+ three branches                          | f        |   2 |   32 | same
+ three branches                          | f        |   2 |    1 | same
+ three branches                          | t        |   1 |   32 | same
+ three branches                          | t        |   1 |    1 | same
+ three branches                          | t        |   2 |   32 | same
+ three branches                          | t        |   2 |    1 | same
+ two hops                                | f        |   1 |   32 | same
+ two hops                                | f        |   1 |    1 | same
+ two hops                                | f        |   2 |   32 | same
+ two hops                                | f        |   2 |    1 | same
+ two hops                                | t        |   1 |   32 | same
+ two hops                                | t        |   1 |    1 | same
+ two hops                                | t        |   2 |   32 | same
+ two hops                                | t        |   2 |    1 | same
+(120 rows)
+
+-- A UNION inside a CALL body, its branches reading the imported a: each
+-- node's out- and in-neighbours.
+SELECT * FROM pdb_cypher('MATCH (a:V391) CALL { WITH a MATCH (a)-[:V391U]->(b) RETURN b UNION ALL WITH a MATCH (b)-[:V391U]->(a) RETURN b } RETURN a.i AS a, b.i AS b ORDER BY a, b');
+    pdb_cypher    
+------------------
+ {"a": 1, "b": 2}
+ {"a": 1, "b": 2}
+ {"a": 2, "b": 1}
+ {"a": 2, "b": 1}
+ {"a": 2, "b": 3}
+ {"a": 2, "b": 3}
+ {"a": 3, "b": 2}
+ {"a": 3, "b": 2}
+(8 rows)
+
+DROP TABLE v391_shapes;
+DELETE FROM pdb_edges WHERE edge_type = 'V391U';
+DELETE FROM pdb_nodes WHERE node_type = 'V391';
+-- ============================================================================
+-- Cleanup
+-- ============================================================================
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;

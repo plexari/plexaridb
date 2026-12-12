@@ -1,0 +1,289 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- LIMIT pushdown through Expand chains + dedup pushdown
+-- Tests that LIMIT propagates through multi-hop Expand chains and
+-- reduces intermediate result sizes.
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+RESET client_min_messages;
+-- Setup: Create a graph with multiple paths
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+ALTER SEQUENCE pdb_edge_id_seq RESTART WITH 1;
+ALTER SEQUENCE pdb_node_id_seq RESTART WITH 1;
+-- Create nodes
+SELECT pdb_create_node(1, 'Person', '{"name": "Alice"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(2, 'Person', '{"name": "Bob"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(3, 'Person', '{"name": "Charlie"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(4, 'Person', '{"name": "Diana"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(5, 'Person', '{"name": "Eve"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(6, 'City', '{"name": "NYC"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(7, 'City', '{"name": "LA"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(8, 'City', '{"name": "SF"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(9, 'Company', '{"name": "Acme"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(10, 'Company', '{"name": "Beta"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+-- Create edges
+SELECT pdb_create_edge(1, 2, 'KNOWS', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(1, 3, 'KNOWS', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(2, 4, 'KNOWS', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(3, 4, 'KNOWS', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(2, 5, 'KNOWS', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(3, 5, 'KNOWS', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(1, 6, 'LIVES_IN', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(2, 6, 'LIVES_IN', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(3, 7, 'LIVES_IN', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(4, 6, 'LIVES_IN', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(5, 8, 'LIVES_IN', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(4, 9, 'WORKS_AT', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(5, 10, 'WORKS_AT', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+-- ============================================================
+-- Section 1: LIMIT with single-hop Expand
+-- ============================================================
+SELECT 'Section 1: LIMIT single-hop' AS section;
+           section           
+-----------------------------
+ Section 1: LIMIT single-hop
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (a:Person)-[:KNOWS]->(b) RETURN b.name LIMIT 2');
+      pdb_cypher       
+-----------------------
+ {"b.name": "Bob"}
+ {"b.name": "Charlie"}
+(2 rows)
+
+-- ============================================================
+-- Section 2: LIMIT with multi-hop Expand chain
+-- ============================================================
+SELECT 'Section 2: LIMIT multi-hop' AS section;
+          section           
+----------------------------
+ Section 2: LIMIT multi-hop
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (a:Person {name: ''Alice''})-[:KNOWS]->(b)-[:KNOWS]->(c) RETURN c.name ORDER BY c.name LIMIT 2');
+     pdb_cypher      
+---------------------
+ {"c.name": "Diana"}
+ {"c.name": "Diana"}
+(2 rows)
+
+-- ============================================================
+-- Section 3: LIMIT through Expand to destination properties
+-- ============================================================
+SELECT 'Section 3: LIMIT expand to properties' AS section;
+                section                
+---------------------------------------
+ Section 3: LIMIT expand to properties
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (a:Person {name: ''Alice''})-[:KNOWS]->(b)-[:LIVES_IN]->(c:City) RETURN c.name ORDER BY c.name LIMIT 1');
+    pdb_cypher    
+------------------
+ {"c.name": "LA"}
+(1 row)
+
+-- ============================================================
+-- Section 4: LIMIT with three-hop chain
+-- ============================================================
+SELECT 'Section 4: three-hop LIMIT' AS section;
+          section           
+----------------------------
+ Section 4: three-hop LIMIT
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (a:Person {name: ''Alice''})-[:KNOWS]->(b)-[:KNOWS]->(c)-[:WORKS_AT]->(d) RETURN d.name ORDER BY d.name LIMIT 2');
+     pdb_cypher     
+--------------------
+ {"d.name": "Acme"}
+ {"d.name": "Acme"}
+(2 rows)
+
+-- ============================================================
+-- Section 5: LIMIT 1 with multi-hop
+-- ============================================================
+SELECT 'Section 5: LIMIT 1 multi-hop' AS section;
+           section            
+------------------------------
+ Section 5: LIMIT 1 multi-hop
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (a:Person {name: ''Alice''})-[:KNOWS]->(b)-[:KNOWS]->(c) RETURN c.name LIMIT 1');
+     pdb_cypher      
+---------------------
+ {"c.name": "Diana"}
+(1 row)
+
+-- ============================================================
+-- Section 6: Single-hop DISTINCT (dedup pushdown)
+-- ============================================================
+SELECT 'Section 6: single-hop DISTINCT' AS section;
+            section             
+--------------------------------
+ Section 6: single-hop DISTINCT
+(1 row)
+
+-- Multiple people live in NYC; DISTINCT should return it once
+SELECT * FROM pdb_cypher('MATCH (a:Person)-[:LIVES_IN]->(c:City {name: ''NYC''}) RETURN DISTINCT c.name');
+    pdb_cypher     
+-------------------
+ {"c.name": "NYC"}
+(1 row)
+
+-- ============================================================
+-- Section 7: Full result correctness (no LIMIT)
+-- ============================================================
+SELECT 'Section 7: full result correctness' AS section;
+              section               
+------------------------------------
+ Section 7: full result correctness
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (a:Person)-[:LIVES_IN]->(c:City) RETURN a.name, c.name ORDER BY a.name, c.name');
+              pdb_cypher               
+---------------------------------------
+ {"a.name": "Alice", "c.name": "NYC"}
+ {"a.name": "Bob", "c.name": "NYC"}
+ {"a.name": "Charlie", "c.name": "LA"}
+ {"a.name": "Diana", "c.name": "NYC"}
+ {"a.name": "Eve", "c.name": "SF"}
+(5 rows)
+
+-- ============================================================
+-- Section 8: LIMIT with SKIP
+-- ============================================================
+SELECT 'Section 8: LIMIT with SKIP' AS section;
+          section           
+----------------------------
+ Section 8: LIMIT with SKIP
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (a:Person)-[:KNOWS]->(b) RETURN b.name ORDER BY b.name SKIP 1 LIMIT 2');
+      pdb_cypher       
+-----------------------
+ {"b.name": "Charlie"}
+ {"b.name": "Diana"}
+(2 rows)
+
+-- Cleanup
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;

@@ -1,0 +1,153 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_begin s1_set s2_set s1_commit s2_read
+nodes_synced
+------------
+           1
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_set: SELECT * FROM plexaridb.pdb_cypher('MATCH (n:IsoTw) SET n.visits = n.visits + 1 RETURN n.visits AS visits');
+pdb_cypher   
+-------------
+{"visits": 1}
+(1 row)
+
+step s2_set: SELECT * FROM plexaridb.pdb_cypher('MATCH (n:IsoTw) SET n.visits = 10, n.name = ''bea'' RETURN n.visits AS visits, n.name AS name'); <waiting ...>
+step s1_commit: COMMIT;
+step s2_set: <... completed>
+pdb_cypher                   
+-----------------------------
+{"name": "bea", "visits": 10}
+(1 row)
+
+step s2_read: SELECT name, visits FROM public.iso_tw_people ORDER BY id;
+name|visits
+----+------
+bea |    10
+(1 row)
+
+
+starting permutation: s1_begin s1_set s2_set s1_abort s2_read
+nodes_synced
+------------
+           1
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_set: SELECT * FROM plexaridb.pdb_cypher('MATCH (n:IsoTw) SET n.visits = n.visits + 1 RETURN n.visits AS visits');
+pdb_cypher   
+-------------
+{"visits": 1}
+(1 row)
+
+step s2_set: SELECT * FROM plexaridb.pdb_cypher('MATCH (n:IsoTw) SET n.visits = 10, n.name = ''bea'' RETURN n.visits AS visits, n.name AS name'); <waiting ...>
+step s1_abort: ROLLBACK;
+step s2_set: <... completed>
+pdb_cypher                   
+-----------------------------
+{"name": "bea", "visits": 10}
+(1 row)
+
+step s2_read: SELECT name, visits FROM public.iso_tw_people ORDER BY id;
+name|visits
+----+------
+bea |    10
+(1 row)
+
+
+starting permutation: s1_begin s1_create s2_create s1_commit s2_read s2_nodes
+nodes_synced
+------------
+           1
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_create: SELECT * FROM plexaridb.pdb_cypher('CREATE (n:IsoTw ' || chr(123) || 'id: 2, name: ''cy'', visits: 1' || chr(125) || ') RETURN n.name AS name');
+pdb_cypher    
+--------------
+{"name": "cy"}
+(1 row)
+
+step s2_create: SELECT * FROM plexaridb.pdb_cypher('CREATE (n:IsoTw ' || chr(123) || 'id: 2, name: ''dee'', visits: 2' || chr(125) || ') RETURN n.name AS name'); <waiting ...>
+step s1_commit: COMMIT;
+step s2_create: <... completed>
+ERROR:  duplicate key value violates unique constraint "iso_tw_people_pkey"
+step s2_read: SELECT name, visits FROM public.iso_tw_people ORDER BY id;
+name|visits
+----+------
+ann |     0
+cy  |     1
+(2 rows)
+
+step s2_nodes: SELECT * FROM plexaridb.pdb_cypher('MATCH (n:IsoTw) RETURN n.name AS name ORDER BY name');
+pdb_cypher     
+---------------
+{"name": "ann"}
+{"name": "cy"} 
+(2 rows)
+
+
+starting permutation: s1_begin s1_create s2_create s1_abort s2_read s2_nodes
+nodes_synced
+------------
+           1
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_create: SELECT * FROM plexaridb.pdb_cypher('CREATE (n:IsoTw ' || chr(123) || 'id: 2, name: ''cy'', visits: 1' || chr(125) || ') RETURN n.name AS name');
+pdb_cypher    
+--------------
+{"name": "cy"}
+(1 row)
+
+step s2_create: SELECT * FROM plexaridb.pdb_cypher('CREATE (n:IsoTw ' || chr(123) || 'id: 2, name: ''dee'', visits: 2' || chr(125) || ') RETURN n.name AS name'); <waiting ...>
+step s1_abort: ROLLBACK;
+step s2_create: <... completed>
+pdb_cypher     
+---------------
+{"name": "dee"}
+(1 row)
+
+step s2_read: SELECT name, visits FROM public.iso_tw_people ORDER BY id;
+name|visits
+----+------
+ann |     0
+dee |     2
+(2 rows)
+
+step s2_nodes: SELECT * FROM plexaridb.pdb_cypher('MATCH (n:IsoTw) RETURN n.name AS name ORDER BY name');
+pdb_cypher     
+---------------
+{"name": "ann"}
+{"name": "dee"}
+(2 rows)
+
+
+starting permutation: s1_begin s1_delete s2_set s1_commit s2_read s2_nodes
+nodes_synced
+------------
+           1
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_delete: SELECT * FROM plexaridb.pdb_cypher('MATCH (n:IsoTw) WHERE n.name = ''ann'' DETACH DELETE n');
+pdb_cypher                                                                                                                                                                            
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+{"labels_added": 0, "nodes_created": 0, "nodes_deleted": 1, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+step s2_set: SELECT * FROM plexaridb.pdb_cypher('MATCH (n:IsoTw) SET n.visits = 10, n.name = ''bea'' RETURN n.visits AS visits, n.name AS name'); <waiting ...>
+step s1_commit: COMMIT;
+step s2_set: <... completed>
+ERROR:  the source row of this node in "iso_tw_people" is gone, or not visible to this statement
+step s2_read: SELECT name, visits FROM public.iso_tw_people ORDER BY id;
+name|visits
+----+------
+(0 rows)
+
+step s2_nodes: SELECT * FROM plexaridb.pdb_cypher('MATCH (n:IsoTw) RETURN n.name AS name ORDER BY name');
+pdb_cypher
+----------
+(0 rows)
+

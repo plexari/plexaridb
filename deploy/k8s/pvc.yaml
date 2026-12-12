@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: plexaridb-data
+  namespace: plexaridb
+  labels:
+    app.kubernetes.io/name: plexaridb
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+  # Uncomment and set to your StorageClass:
+  # storageClassName: standard

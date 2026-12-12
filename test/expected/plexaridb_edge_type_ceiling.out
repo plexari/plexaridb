@@ -1,0 +1,124 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- ==============================================================================
+-- The graph store build refuses more than MAX_EDGE_TYPES edge types
+-- ==============================================================================
+-- The graph store build assigns an id to each distinct edge type in a loop
+-- bounded by `next_type_id < MAX_EDGE_TYPES`.  A build that stopped assigning
+-- at the ceiling without an error would leave the edges whose type got no
+-- id untyped in the store, and a typed traversal over them would return
+-- nothing, indistinguishable from those relationships not existing.  The
+-- build refuses instead.
+--
+-- MAX_EDGE_TYPES is 32767, so reaching the ceiling here would mean 32768
+-- types: slow, and tied to a number that can change.  This test checks the
+-- other way an edge could reach the build untyped, a row with no type id at
+-- all, and shows that the table refuses such a row.
+--
+-- The related guard on the WRITE path -- pdb_edge_type_id() refusing when the
+-- next free id reaches the ceiling -- is covered in plexaridb_edge_type_registry
+-- against pdb_max_edge_types() rather than a literal, for the same reason.
+-- ==============================================================================
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+\getenv abs_srcdir PG_ABS_SRCDIR
+\set test_store_build_file :abs_srcdir '/include/test_store_build.sql'
+\i :test_store_build_file
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- The store built as pdb_graph_store_build() builds it, by this session.
+-- The janitor builds the store in every database on its own schedule, and
+-- a build that finds another in progress is skipped: it returns false and
+-- reports the skip in a notice, and the test loses its own build.  So this
+-- waits, up to a minute, until no janitor is connected to the database,
+-- then builds.  A false result is tried again when a janitor build came in
+-- meanwhile: one is connected, or the build count moved over a graph with
+-- nodes (a build over no node publishes an empty store, moves the count and
+-- still returns false).  Otherwise false means what it means alone.  It is
+-- in public, so a reconnect keeps it.  A regress file includes this file
+-- after CREATE EXTENSION, by the path pg_regress passes in PG_ABS_SRCDIR,
+-- and scripts/check-bare-store-builds.sh refuses a build call made
+-- without it.
+CREATE OR REPLACE FUNCTION public.test_store_build() RETURNS boolean LANGUAGE plpgsql AS $$
+DECLARE
+    builds_before bigint;
+    built boolean;
+BEGIN
+    FOR i IN 1..600 LOOP
+        CONTINUE WHEN EXISTS (SELECT 1 FROM pg_stat_activity
+                               WHERE backend_type = 'pdb_csr_janitor'
+                                 AND datname = current_database())
+                      AND pg_sleep(0.1) IS NOT NULL;
+        builds_before := (SELECT s.built FROM plexaridb.pdb_store_node_stamp s);
+        built := plexaridb.pdb_graph_store_build();  -- bare-build: the helper's own call
+        IF built
+           OR (NOT EXISTS (SELECT 1 FROM pg_stat_activity
+                            WHERE backend_type = 'pdb_csr_janitor'
+                              AND datname = current_database())
+               AND ((SELECT s.built FROM plexaridb.pdb_store_node_stamp s)
+                        IS NOT DISTINCT FROM builds_before
+                    OR NOT EXISTS (SELECT 1 FROM plexaridb.pdb_nodes))) THEN
+            RETURN built;
+        END IF;
+        PERFORM pg_sleep(0.1);
+    END LOOP;
+    RETURN plexaridb.pdb_graph_store_build();  -- bare-build: the helper's own call
+END $$;
+SET client_min_messages = notice;
+INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties) VALUES
+    (951001, 'V51Node', ARRAY['V51Node'], '{}'::jsonb),
+    (951002, 'V51Node', ARRAY['V51Node'], '{}'::jsonb);
+-- ------------------------------------------------------------------------------
+-- An edge with no type id at all.
+--
+-- The out-of-range case (an id at or above the ceiling) is not tested here.
+-- Reaching it means either inserting 32768 types or dropping the range
+-- CHECK, and dropping a schema constraint inside a test is unsafe: a failure
+-- between the DROP and the re-ADD would leave the database without it.  The
+-- build's refusal of more than MAX_EDGE_TYPES types is checked by reading
+-- the C code, not by this test.
+-- ------------------------------------------------------------------------------
+-- The topology row, kept apart from the edge's properties, has a NOT NULL
+-- type id, and the pdb_edges view's INSTEAD OF INSERT resolves the type name
+-- to an id, so no path writes a row without one: the direct insert below
+-- fails on the column, pdb_edge_type_backfill() finds nothing to do (0), and
+-- an insert through the view with a new type name interns that name.
+INSERT INTO pdb_edges_topology (edge_id, from_node, to_node, edge_type_id)
+VALUES (951002, 951002, 951001, NULL);
+ERROR:  null value in column "edge_type_id" of relation "pdb_edges_topology" violates not-null constraint
+DETAIL:  Failing row contains (951002, 951002, 951001, null, 1, t).
+SELECT pdb_edge_type_backfill() AS backfill_nothing_to_do;
+ backfill_nothing_to_do 
+------------------------
+                      0
+(1 row)
+
+INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+VALUES (951002, 951002, 951001, 'V51NoId');
+SELECT public.test_store_build() AS builds_with_the_interned_type;
+ builds_with_the_interned_type 
+-------------------------------
+ t
+(1 row)
+
+-- Cleanup: scoped to this test's own label and id block.
+DELETE FROM pdb_edges WHERE edge_type LIKE 'V51%';
+DELETE FROM pdb_nodes WHERE node_type = 'V51Node';
+DELETE FROM pdb_edge_type_counts WHERE edge_type LIKE 'V51%';
+-- Rebuild after the cleanup.  The return value is not asserted, since it
+-- depends on whether the database holds other rows; the check only shows
+-- that the build ran.
+SELECT public.test_store_build() IS NOT NULL AS csr_rebuild_attempted;
+ csr_rebuild_attempted 
+-----------------------
+ t
+(1 row)
+

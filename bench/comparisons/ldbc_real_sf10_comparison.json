@@ -1,0 +1,174 @@
+{
+  "benchmark": "LDBC Social Network Benchmark \u2014 REAL data, Scale Factor 10",
+  "date": "2026-05-05",
+  "version": "v10",
+  "conditions": "PG16 (16GB shared_buffers, 32GB effective_cache_size, full edge set + edge_scope junction); Neo4j 5.15-community (16GB heap + 16GB pagecache, GDS ldbcGraph projection); both with hot warm-up; bench harness now reports MEDIAN of 5 hot iterations after 3 warm-ups (single-shot timing was unstable on small queries \u2014 e.g. ic13 varied 2-50ms across runs); --skip-load (data pre-loaded externally via bench/load_ldbc.sh and bench/load_ldbc_neo4j.sh).",
+  "dataset": "Real LDBC SNB SF10: 65,645 Persons, 21.9M Comments, 7.4M Posts, 595K Forums, 30M nodes total, 174.5M edges total.",
+  "harness": "./bench/run_ldbc.sh real_sf10 1 plexaridb (median of 5 hot iterations)",
+  "fixes_in_this_version": [
+    "graph_store_shortest_path_typed64 + pdb_find_shortest_path BIGINT overload \u2014 IC13 was silently broken on real LDBC SF10 because the legacy int32 find_shortest_path() truncated every neighbor id > 2.1B and tracked them under collision keys.  Same archetype as the 2026-05-03 pdb_friends_within int32 \u2192 int64 widening.  Fix: 11ms (silent empty path) \u2192 0.4ms (correct shortest path).  ic13 vs Neo4j: 0.61x \u2192 20.3x.",
+    "bench harness now reports MEDIAN of 5 hot iterations instead of single-shot timing.  Single-shot capture was the source of the v8 \u2192 v9 ic13 swing (2 \u2192 21ms apparent regression that wasn't real).",
+    "ic1: idx_pdb_nodes_person_firstname + WITH friend_set MATERIALIZED \u2014 697ms \u2192 99ms (1.45x \u2192 3.06x vs Neo4j).",
+    "ic5: HAS_MEMBER.from_node BETWEEN [3e14, 4e14) skips Forum-type lookup; deferred title JOIN to top-20 only.  754ms \u2192 293ms (1.11x \u2192 1.42x vs Neo4j).",
+    "ic6: 4-CTE rewrite with tag-id resolution + Post namespace.  274ms \u2192 39ms (0.30x \u2192 2.12x vs Neo4j).",
+    "bench/load_ldbc.sh: awk default emitter no longer truncated by ${5:-{...}} parameter expansion \u2014 v6 silently loaded 0 edges for ~90% of edge types.",
+    "bench/comparisons/runners/plexaridb.py: execute_query auto-reconnects on closed connection."
+  ],
+  "totals": {
+    "plexaridb_sum_median_ms": 1659.104347229004,
+    "plexaridb_bolt_sum_median_ms": 1732.757329940796,
+    "neo4j_sum_median_ms": 4593.274116516113,
+    "plexaridb_geomean_ms": 43.84,
+    "plexaridb_bolt_geomean_ms": 168.52,
+    "neo4j_geomean_ms": 185.45,
+    "sql_geomean_speedup_vs_neo4j": "4.23x",
+    "bolt_geomean_speedup_vs_neo4j": "1.98x",
+    "sql_wins": "10 of 10 for plexaridb (SQL)",
+    "bolt_wins": "3 of 4 for plexaridb-bolt"
+  },
+  "gate_1_status": {
+    "geomean_target_ge_4x": "PASS (4.23x \u2014 was 2.27x in v6)",
+    "ic6_target_ge_1x": "PASS (2.12x \u2014 was 0.24x in v6)",
+    "no_query_below_0_8x": "PASS \u2014 every query at \u22651.4x vs Neo4j"
+  },
+  "per_query": {
+    "interactive.ic11_friends_at_company": {
+      "plexaridb_runs_ms": [
+        64.30935859680176,
+        64.67819213867188,
+        65.88864326477051,
+        67.55566596984863,
+        67.92569160461426
+      ],
+      "plexaridb_bolt_runs_ms": [],
+      "neo4j_runs_ms": [
+        117.08664894104004
+      ]
+    },
+    "interactive.ic13_shortest_path": {
+      "plexaridb_runs_ms": [
+        0.08630752563476562,
+        0.10561943054199219,
+        0.4067420959472656,
+        0.5998611450195312,
+        1.0809898376464844
+      ],
+      "plexaridb_bolt_runs_ms": [
+        41.303396224975586
+      ],
+      "neo4j_runs_ms": [
+        8.266448974609375
+      ]
+    },
+    "interactive.ic1_friends_by_name": {
+      "plexaridb_runs_ms": [
+        95.1390266418457,
+        99.04599189758301,
+        99.30801391601562,
+        100.77381134033203,
+        100.7993221282959
+      ],
+      "plexaridb_bolt_runs_ms": [],
+      "neo4j_runs_ms": [
+        304.3661117553711
+      ]
+    },
+    "interactive.ic2_recent_messages": {
+      "plexaridb_runs_ms": [
+        63.36641311645508,
+        66.67733192443848,
+        69.08416748046875,
+        70.25456428527832,
+        72.2208023071289
+      ],
+      "plexaridb_bolt_runs_ms": [],
+      "neo4j_runs_ms": [
+        104.70414161682129
+      ]
+    },
+    "interactive.ic3_friends_in_countries": {
+      "plexaridb_runs_ms": [
+        7.605791091918945,
+        7.67970085144043,
+        8.003950119018555,
+        8.08572769165039,
+        8.145332336425781
+      ],
+      "plexaridb_bolt_runs_ms": [],
+      "neo4j_runs_ms": [
+        30.483245849609375
+      ]
+    },
+    "interactive.ic5_forum_activity": {
+      "plexaridb_runs_ms": [
+        290.1904582977295,
+        292.50526428222656,
+        293.0026054382324,
+        293.7581539154053,
+        294.7731018066406
+      ],
+      "plexaridb_bolt_runs_ms": [],
+      "neo4j_runs_ms": [
+        416.7752265930176
+      ]
+    },
+    "interactive.ic6_tag_cooccurrence": {
+      "plexaridb_runs_ms": [
+        37.58835792541504,
+        38.17939758300781,
+        38.65456581115723,
+        39.14928436279297,
+        40.558576583862305
+      ],
+      "plexaridb_bolt_runs_ms": [],
+      "neo4j_runs_ms": [
+        81.98666572570801
+      ]
+    },
+    "performance.community_detection": {
+      "plexaridb_runs_ms": [
+        979.6180725097656,
+        985.4140281677246,
+        1004.6308040618896,
+        1011.6171836853027,
+        1012.2339725494385
+      ],
+      "plexaridb_bolt_runs_ms": [
+        1407.1099758148193
+      ],
+      "neo4j_runs_ms": [
+        1516.838550567627
+      ]
+    },
+    "performance.pagerank_social": {
+      "plexaridb_runs_ms": [
+        32.29713439941406,
+        33.07819366455078,
+        33.68711471557617,
+        35.590410232543945,
+        36.88788414001465
+      ],
+      "plexaridb_bolt_runs_ms": [
+        221.77553176879883
+      ],
+      "neo4j_runs_ms": [
+        1165.9348011016846
+      ]
+    },
+    "performance.triangle_count": {
+      "plexaridb_runs_ms": [
+        34.09600257873535,
+        41.14389419555664,
+        46.437740325927734,
+        47.04928398132324,
+        47.29342460632324
+      ],
+      "plexaridb_bolt_runs_ms": [
+        62.56842613220215
+      ],
+      "neo4j_runs_ms": [
+        846.832275390625
+      ]
+    }
+  }
+}

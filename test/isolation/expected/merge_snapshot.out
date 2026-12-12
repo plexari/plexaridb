@@ -1,0 +1,292 @@
+Parsed test spec with 2 sessions
+
+starting permutation: t_rc s2_merge t_merge t_commit s2_count
+step t_rc: BEGIN ISOLATION LEVEL READ COMMITTED; SELECT 1 AS t_snapshot;
+t_snapshot
+----------
+         1
+(1 row)
+
+step s2_merge: SELECT w350_merge('W350N', 1) AS s2_rows;
+s2_rows
+-------
+      1
+(1 row)
+
+step t_merge: SELECT w350_merge('W350N', 1) AS t_rows;
+t_rows
+------
+     1
+(1 row)
+
+step t_commit: COMMIT;
+step s2_count: 
+    SELECT node_type, count(*) AS nodes FROM pdb_nodes
+     WHERE node_type LIKE 'W350%' AND node_type <> 'W350A'
+     GROUP BY node_type ORDER BY node_type;
+    SELECT count(*) AS edges FROM pdb_edges WHERE edge_type = 'W350RS';
+
+node_type|nodes
+---------+-----
+W350N    |    1
+(1 row)
+
+edges
+-----
+    0
+(1 row)
+
+
+starting permutation: t_rr s2_merge t_merge t_commit s2_count
+step t_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS t_snapshot;
+t_snapshot
+----------
+         1
+(1 row)
+
+step s2_merge: SELECT w350_merge('W350N', 1) AS s2_rows;
+s2_rows
+-------
+      1
+(1 row)
+
+step t_merge: SELECT w350_merge('W350N', 1) AS t_rows;
+ERROR:  could not serialize access due to a concurrent MERGE
+step t_commit: COMMIT;
+step s2_count: 
+    SELECT node_type, count(*) AS nodes FROM pdb_nodes
+     WHERE node_type LIKE 'W350%' AND node_type <> 'W350A'
+     GROUP BY node_type ORDER BY node_type;
+    SELECT count(*) AS edges FROM pdb_edges WHERE edge_type = 'W350RS';
+
+node_type|nodes
+---------+-----
+W350N    |    1
+(1 row)
+
+edges
+-----
+    0
+(1 row)
+
+
+starting permutation: t_sr s2_merge t_merge t_commit s2_count
+step t_sr: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1 AS t_snapshot;
+t_snapshot
+----------
+         1
+(1 row)
+
+step s2_merge: SELECT w350_merge('W350N', 1) AS s2_rows;
+s2_rows
+-------
+      1
+(1 row)
+
+step t_merge: SELECT w350_merge('W350N', 1) AS t_rows;
+ERROR:  could not serialize access due to a concurrent MERGE
+step t_commit: COMMIT;
+step s2_count: 
+    SELECT node_type, count(*) AS nodes FROM pdb_nodes
+     WHERE node_type LIKE 'W350%' AND node_type <> 'W350A'
+     GROUP BY node_type ORDER BY node_type;
+    SELECT count(*) AS edges FROM pdb_edges WHERE edge_type = 'W350RS';
+
+node_type|nodes
+---------+-----
+W350N    |    1
+(1 row)
+
+edges
+-----
+    0
+(1 row)
+
+
+starting permutation: t_rr s2_merge_rel t_merge_rel t_commit s2_count
+step t_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS t_snapshot;
+t_snapshot
+----------
+         1
+(1 row)
+
+step s2_merge_rel: SELECT w350_merge_rel() AS s2_rows;
+s2_rows
+-------
+      1
+(1 row)
+
+step t_merge_rel: SELECT w350_merge_rel() AS t_rows;
+ERROR:  could not serialize access due to a concurrent MERGE
+step t_commit: COMMIT;
+step s2_count: 
+    SELECT node_type, count(*) AS nodes FROM pdb_nodes
+     WHERE node_type LIKE 'W350%' AND node_type <> 'W350A'
+     GROUP BY node_type ORDER BY node_type;
+    SELECT count(*) AS edges FROM pdb_edges WHERE edge_type = 'W350RS';
+
+node_type|nodes
+---------+-----
+(0 rows)
+
+edges
+-----
+    1
+(1 row)
+
+
+starting permutation: s2_begin s2_merge t_rr t_merge s2_commit t_commit s2_count
+step s2_begin: BEGIN;
+step s2_merge: SELECT w350_merge('W350N', 1) AS s2_rows;
+s2_rows
+-------
+      1
+(1 row)
+
+step t_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS t_snapshot;
+t_snapshot
+----------
+         1
+(1 row)
+
+step t_merge: SELECT w350_merge('W350N', 1) AS t_rows; <waiting ...>
+step s2_commit: COMMIT;
+step t_merge: <... completed>
+ERROR:  could not serialize access due to a concurrent MERGE
+step t_commit: COMMIT;
+step s2_count: 
+    SELECT node_type, count(*) AS nodes FROM pdb_nodes
+     WHERE node_type LIKE 'W350%' AND node_type <> 'W350A'
+     GROUP BY node_type ORDER BY node_type;
+    SELECT count(*) AS edges FROM pdb_edges WHERE edge_type = 'W350RS';
+
+node_type|nodes
+---------+-----
+W350N    |    1
+(1 row)
+
+edges
+-----
+    0
+(1 row)
+
+
+starting permutation: s2_begin s2_merge t_rr t_merge s2_rollback t_commit s2_count
+step s2_begin: BEGIN;
+step s2_merge: SELECT w350_merge('W350N', 1) AS s2_rows;
+s2_rows
+-------
+      1
+(1 row)
+
+step t_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS t_snapshot;
+t_snapshot
+----------
+         1
+(1 row)
+
+step t_merge: SELECT w350_merge('W350N', 1) AS t_rows; <waiting ...>
+step s2_rollback: ROLLBACK;
+step t_merge: <... completed>
+t_rows
+------
+     1
+(1 row)
+
+step t_commit: COMMIT;
+step s2_count: 
+    SELECT node_type, count(*) AS nodes FROM pdb_nodes
+     WHERE node_type LIKE 'W350%' AND node_type <> 'W350A'
+     GROUP BY node_type ORDER BY node_type;
+    SELECT count(*) AS edges FROM pdb_edges WHERE edge_type = 'W350RS';
+
+node_type|nodes
+---------+-----
+W350N    |    1
+(1 row)
+
+edges
+-----
+    0
+(1 row)
+
+
+starting permutation: t_rr s2_begin s2_savept s2_merge s2_rb_savept s2_commit t_merge t_rollback s2_count
+step t_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS t_snapshot;
+t_snapshot
+----------
+         1
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_savept: SAVEPOINT w350;
+step s2_merge: SELECT w350_merge('W350N', 1) AS s2_rows;
+s2_rows
+-------
+      1
+(1 row)
+
+step s2_rb_savept: ROLLBACK TO SAVEPOINT w350;
+step s2_commit: COMMIT;
+step t_merge: SELECT w350_merge('W350N', 1) AS t_rows;
+t_rows
+------
+     1
+(1 row)
+
+step t_rollback: ROLLBACK;
+step s2_count: 
+    SELECT node_type, count(*) AS nodes FROM pdb_nodes
+     WHERE node_type LIKE 'W350%' AND node_type <> 'W350A'
+     GROUP BY node_type ORDER BY node_type;
+    SELECT count(*) AS edges FROM pdb_edges WHERE edge_type = 'W350RS';
+
+node_type|nodes
+---------+-----
+(0 rows)
+
+edges
+-----
+    0
+(1 row)
+
+
+starting permutation: s2_begin s2_merge_k2 t_rr t_merge_k1 s2_commit t_rollback s2_count
+step s2_begin: BEGIN;
+step s2_merge_k2: SELECT w350_merge('W350Q', k2) AS s2_rows FROM w350_same;
+s2_rows
+-------
+      1
+(1 row)
+
+step t_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS t_snapshot;
+t_snapshot
+----------
+         1
+(1 row)
+
+step t_merge_k1: SELECT w350_merge('W350S', k1) AS t_rows FROM w350_same; <waiting ...>
+step s2_commit: COMMIT;
+step t_merge_k1: <... completed>
+t_rows
+------
+     1
+(1 row)
+
+step t_rollback: ROLLBACK;
+step s2_count: 
+    SELECT node_type, count(*) AS nodes FROM pdb_nodes
+     WHERE node_type LIKE 'W350%' AND node_type <> 'W350A'
+     GROUP BY node_type ORDER BY node_type;
+    SELECT count(*) AS edges FROM pdb_edges WHERE edge_type = 'W350RS';
+
+node_type|nodes
+---------+-----
+W350Q    |    1
+(1 row)
+
+edges
+-----
+    0
+(1 row)
+

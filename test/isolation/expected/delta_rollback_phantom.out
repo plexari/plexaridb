@@ -1,0 +1,99 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_baseline s2_begin s2_insert s2_rollback s1_after s1_heap
+built
+-----
+t    
+(1 row)
+
+step s1_baseline: 
+    SELECT array_length(pdb_graph_store_bfs(922001, 1), 1) AS reach;
+
+reach
+-----
+    5
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_insert: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (922050, 'IsoDeltaRb', ARRAY['IsoDeltaRb']);
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    VALUES (922050, 922001, 922050, 'iso_delta_rb');
+
+step s2_rollback: ROLLBACK;
+step s1_after: 
+    SELECT array_length(pdb_graph_store_bfs(922001, 1), 1) AS reach;
+
+reach
+-----
+    5
+(1 row)
+
+step s1_heap: 
+    SELECT count(*) AS rolled_back_edge_in_heap
+    FROM pdb_edges WHERE edge_id = 922050;
+
+rolled_back_edge_in_heap
+------------------------
+                       0
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: s1_baseline s2_begin s2_insert s1_after s2_rollback s1_after s1_heap
+built
+-----
+t    
+(1 row)
+
+step s1_baseline: 
+    SELECT array_length(pdb_graph_store_bfs(922001, 1), 1) AS reach;
+
+reach
+-----
+    5
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_insert: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (922050, 'IsoDeltaRb', ARRAY['IsoDeltaRb']);
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    VALUES (922050, 922001, 922050, 'iso_delta_rb');
+
+step s1_after: 
+    SELECT array_length(pdb_graph_store_bfs(922001, 1), 1) AS reach;
+
+reach
+-----
+    5
+(1 row)
+
+step s2_rollback: ROLLBACK;
+step s1_after: 
+    SELECT array_length(pdb_graph_store_bfs(922001, 1), 1) AS reach;
+
+reach
+-----
+    5
+(1 row)
+
+step s1_heap: 
+    SELECT count(*) AS rolled_back_edge_in_heap
+    FROM pdb_edges WHERE edge_id = 922050;
+
+rolled_back_edge_in_heap
+------------------------
+                       0
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+

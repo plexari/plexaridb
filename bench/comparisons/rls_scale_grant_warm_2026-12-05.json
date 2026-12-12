@@ -1,0 +1,7822 @@
+{
+ "what": "Graph reads under the enterprise grant policies (pdb_enable_graph_rls), as roles granted one label, two labels, and every label with a relationship type withheld, against the same reads as a superuser",
+ "harness": "bench/rls/load_scale.sh builds the graph; bench/rls/scale.py installs the setup, rebuilds the store and runs the passes (run.py's reads, watchdog and memory limits)",
+ "commit": "39dd17c86",
+ "host": "AMD EPYC 7302 (16 cores / 32 threads), 251 GB RAM, NVMe storage; the development container, with the benchmark containers and Neo4j running but idle",
+ "graph_shape": "generated: 30,000,000 nodes, 6 edges each (180,000,000); labels P, Q, R a third each; tenant_id ta 1%, tb 10%, tc 50%, td 39%; seven in ten edges stay in their tenant; edge type K nine in ten, L one in ten",
+ "row_security": "pdb_enable_graph_rls(); three NOLOGIN roles given pdb_grant_tenant_access and pdb_grant_label / pdb_grant_relationship for SELECT: P with K and L; P and Q with K and L; P, Q and R with K only",
+ "method": {
+  "repeat": 20,
+  "warmups": 5,
+  "how": "each anchor's read run 5 times untimed, then 20 times timed; a hop's figure is the median over anchors of each anchor's median (anchor_medians_ms); counts and walks as in run.py"
+ },
+ "store": {
+  "built_with_row_security_on": true,
+  "build_seconds": 77,
+  "health": "(True, False, 1, 30000000, 360000000, 0, 250000, 0, 0, datetime.datetime(2026, 12, 5, 20, 9, 47, 911285, tzinfo=datetime.timezone.utc), 10334.937553405762)"
+ },
+ "supersedes": "rls_scale_grant_2026-12-05.json, which timed each anchor's read once, cold, before the store filter served these policies' label counts and kept its plans",
+ "not_measured": [
+  "the core tenant policies (rls_scale_tenant_warm_2026-12-05.json)",
+  "reads beside pending writes",
+  "real (non-generated) data at this size"
+ ],
+ "started": "2026-12-05 20:08:08",
+ "setup": "grant",
+ "mem_cap_gb": 80,
+ "anchors": {
+  "ta": [
+   2100,
+   1229700,
+   6303300,
+   16500900,
+   29997300
+  ],
+  "tb": [
+   2105,
+   1229705,
+   6303305,
+   16500905,
+   29997305
+  ],
+  "tc": [
+   2130,
+   1229730,
+   6303330,
+   16500930,
+   29997330
+  ]
+ },
+ "passes": {
+  "superuser": {
+   "anchor_tenant": "ta",
+   "one hop": {
+    "median_ms": 0.325,
+    "runs": [
+     {
+      "ms": 0.29,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.23,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.25,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.28,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.27,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.29,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.25,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.21,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.26,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.26,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.26,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.22,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.2,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.21,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.21,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.22,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.21,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.24,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.26,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.2,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.77,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.23,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.29,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.3,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.31,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.35,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.29,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.31,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.35,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.28,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.3,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.31,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.29,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.3,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.31,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.33,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.3,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.29,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.29,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.29,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.3,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.92,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.31,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.8,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.35,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.32,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.93,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.33,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.3,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.83,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.3,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.8,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.3,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.86,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.34,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.31,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.3,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.93,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.77,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.81,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.35,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.34,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.73,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.31,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.31,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.32,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.31,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.79,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.73,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.3,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.31,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.81,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.31,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.32,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.3,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.32,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.32,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.3,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.82,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.32,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.95,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.32,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.33,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.31,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.33,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.32,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.76,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.35,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.31,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.3,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.9,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.77,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.29,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.91,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.73,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     }
+    ],
+    "anchor_medians_ms": [
+     0.245,
+     0.305,
+     0.325,
+     0.33,
+     0.33
+    ]
+   },
+   "two hops": {
+    "median_ms": 0.45,
+    "runs": [
+     {
+      "ms": 0.36,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.77,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.36,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.36,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.75,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.35,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.75,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.35,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.33,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.8,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.34,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.34,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.34,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.34,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.35,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.35,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.86,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.42,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.83,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.71,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.86,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.89,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.82,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.42,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.83,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.42,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.82,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.83,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.42,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.42,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.42,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.84,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.73,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.89,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.58,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.87,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.56,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.85,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.47,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.5,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.85,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.49,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.86,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.47,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.47,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.47,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.55,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.51,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.72,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.71,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.94,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.57,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.53,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.5,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.91,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.53,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.54,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.54,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.68,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.73,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.82,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.51,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.88,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.5,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.55,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     }
+    ],
+    "anchor_medians_ms": [
+     0.36,
+     0.45,
+     0.43,
+     0.47,
+     0.55
+    ]
+   },
+   "walk *1..3": {
+    "median_ms": 5.57,
+    "runs": [
+     {
+      "ms": 6.18,
+      "peak_anon_gb": 0.0,
+      "rows": 127
+     },
+     {
+      "ms": 5.17,
+      "peak_anon_gb": 0.0,
+      "rows": 185
+     },
+     {
+      "ms": 5.57,
+      "peak_anon_gb": 0.0,
+      "rows": 201
+     }
+    ],
+    "anchor_medians_ms": [
+     6.18,
+     5.17,
+     5.57
+    ]
+   },
+   "count P": [
+    {
+     "ms": 61.44,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    },
+    {
+     "ms": 0.27,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    },
+    {
+     "ms": 0.2,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    }
+   ],
+   "count Q": [
+    {
+     "ms": 1.96,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    },
+    {
+     "ms": 0.2,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    },
+    {
+     "ms": 0.2,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    }
+   ],
+   "pagerank": [
+    {
+     "ms": 81210.83,
+     "peak_anon_gb": 0.9,
+     "rows": 10
+    }
+   ]
+  },
+  "P granted, K+L types": {
+   "anchor_tenant": "ta",
+   "one hop": {
+    "median_ms": 0.39,
+    "runs": [
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.35,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.34,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.36,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.34,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.35,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.62,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.42,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.35,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.34,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.35,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.35,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.42,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.36,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.36,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.42,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.36,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.35,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.34,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.34,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.36,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.58,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.42,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.34,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.49,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.42,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.42,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.42,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.36,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.36,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.36,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.36,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.36,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.76,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.63,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     }
+    ],
+    "anchor_medians_ms": [
+     0.36,
+     0.39,
+     0.38,
+     0.415,
+     0.4
+    ]
+   },
+   "two hops": {
+    "median_ms": 0.4,
+    "runs": [
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.36,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.54,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.35,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.66,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.35,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.69,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.42,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.47,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.42,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.56,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.42,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.42,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.55,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.42,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.42,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.42,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.42,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.77,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.74,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.61,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.47,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     }
+    ],
+    "anchor_medians_ms": [
+     0.4,
+     0.44,
+     0.4,
+     0.39,
+     0.435
+    ]
+   },
+   "walk *1..3": {
+    "median_ms": 2.82,
+    "runs": [
+     {
+      "ms": 3.88,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 2.82,
+      "peak_anon_gb": 0.0,
+      "rows": 30
+     },
+     {
+      "ms": 1.2,
+      "peak_anon_gb": 0.0,
+      "rows": 11
+     }
+    ],
+    "anchor_medians_ms": [
+     3.88,
+     2.82,
+     1.2
+    ]
+   },
+   "count P": [
+    {
+     "ms": 62.35,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    },
+    {
+     "ms": 0.5,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    },
+    {
+     "ms": 0.38,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    }
+   ],
+   "count Q": [
+    {
+     "ms": 2.03,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 0}"
+    },
+    {
+     "ms": 0.41,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 0}"
+    },
+    {
+     "ms": 0.49,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 0}"
+    }
+   ],
+   "pagerank": [
+    {
+     "ms": 27769.24,
+     "peak_anon_gb": 2.3,
+     "rows": 10
+    }
+   ]
+  },
+  "P granted, K+L types, SQL form": {
+   "anchor_tenant": "ta",
+   "one hop": {
+    "median_ms": 5.7,
+    "runs": [
+     {
+      "ms": 16.24,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.88,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.85,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.69,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.66,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.64,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.64,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.71,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.67,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.65,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.67,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.71,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.79,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.68,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.67,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.7,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.67,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.7,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.68,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.71,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.68,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.73,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.7,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.71,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.69,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.78,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.68,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.7,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.68,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.69,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.68,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.75,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.69,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.8,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.75,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.7,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.78,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.71,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.66,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.69,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.67,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.66,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.71,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.64,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.65,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.64,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.66,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.7,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.66,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.69,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.7,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.68,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.65,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.65,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.64,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.68,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.64,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.66,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.7,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.66,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.68,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.71,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.7,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.71,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.72,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.67,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.68,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.71,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.74,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 6.08,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.95,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.78,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.81,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.78,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.78,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.87,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.87,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.85,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.83,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.85,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.83,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.8,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.88,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.82,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.79,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.81,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.77,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.85,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.88,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.86,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.89,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.9,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 7.57,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.85,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.73,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.82,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.73,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.85,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.71,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 5.79,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     }
+    ],
+    "anchor_medians_ms": [
+     5.685,
+     5.7,
+     5.66,
+     5.78,
+     5.825
+    ]
+   },
+   "two hops": {
+    "median_ms": 13.185,
+    "runs": [
+     {
+      "ms": 13.05,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.23,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.41,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.38,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.09,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.34,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.24,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.22,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.18,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.15,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.36,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.26,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.96,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.3,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.34,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.22,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.23,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.26,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.22,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.19,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.41,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 13.42,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 13.42,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 13.37,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 13.45,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 13.48,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 13.43,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 13.45,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 13.38,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 13.43,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 13.61,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 13.45,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 13.35,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 13.33,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 13.43,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 13.42,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 13.38,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 13.41,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 13.4,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 13.43,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 13.17,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 13.17,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 13.16,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 13.18,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 13.21,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 13.18,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 13.18,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 13.18,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 13.18,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 13.12,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 13.43,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 13.13,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 13.19,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 13.16,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 13.22,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 13.17,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 13.15,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 13.15,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 13.27,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 13.21,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 13.12,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.18,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.09,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.14,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.24,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.22,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.19,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.17,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.21,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.14,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.13,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.21,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.26,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.13,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.22,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.3,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.16,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.43,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.2,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.17,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.3,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.17,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.2,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.13,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.17,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.1,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.08,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.17,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.1,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.16,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.08,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.06,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.13,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.02,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.12,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.28,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.16,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.04,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.17,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 13.06,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     }
+    ],
+    "anchor_medians_ms": [
+     13.235,
+     13.42,
+     13.18,
+     13.185,
+     13.13
+    ]
+   },
+   "walk *1..3": {
+    "median_ms": 21.36,
+    "runs": [
+     {
+      "ms": 21.36,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 57.76,
+      "peak_anon_gb": 0.0,
+      "rows": 30
+     },
+     {
+      "ms": 19.49,
+      "peak_anon_gb": 0.0,
+      "rows": 11
+     }
+    ],
+    "anchor_medians_ms": [
+     21.36,
+     57.76,
+     19.49
+    ]
+   },
+   "count P": [
+    {
+     "ms": 16727.2,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    },
+    {
+     "ms": 16583.64,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    },
+    {
+     "ms": 16557.09,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    }
+   ],
+   "count Q": [
+    {
+     "ms": 16596.49,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 0}"
+    },
+    {
+     "ms": 16722.75,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 0}"
+    },
+    {
+     "ms": 16734.25,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 0}"
+    }
+   ]
+  },
+  "P+Q granted, K+L types": {
+   "anchor_tenant": "ta",
+   "one hop": {
+    "median_ms": 0.47,
+    "runs": [
+     {
+      "ms": 0.35,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 1.02,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.34,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.34,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.36,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.34,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.35,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.31,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.36,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.34,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.32,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.34,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.65,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.47,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.42,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.47,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.47,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.52,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.94,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 6.31,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.47,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.89,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.79,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.47,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.94,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.85,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.47,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.95,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.83,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.47,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.51,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.87,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.76,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.51,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.75,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.84,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.82,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.94,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.86,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.76,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.5,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.89,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.49,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.53,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.49,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.88,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.68,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.56,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.49,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.88,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.93,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.88,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.47,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.49,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.59,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.98,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.87,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.8,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     }
+    ],
+    "anchor_medians_ms": [
+     0.36,
+     0.47,
+     0.455,
+     0.52,
+     0.525
+    ]
+   },
+   "two hops": {
+    "median_ms": 0.53,
+    "runs": [
+     {
+      "ms": 0.51,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.49,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.6,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.49,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.49,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.47,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.83,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.52,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.87,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.84,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.75,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.49,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.75,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 1.28,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.58,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.91,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.92,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.85,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.87,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 1.0,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.54,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.61,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.61,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.85,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.57,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.92,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.65,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.95,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.56,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.86,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.56,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.61,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.6,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 1.09,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.53,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.56,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.51,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.84,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.5,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.55,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.53,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.76,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 1.13,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.89,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.99,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.52,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.51,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.83,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.5,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.63,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 0.56,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 0.61,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 0.58,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 0.6,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 0.54,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 0.8,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 0.58,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 0.59,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 0.53,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 0.53,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 0.54,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 0.84,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 0.61,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 0.63,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 0.58,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 0.59,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 0.57,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 0.59,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 0.79,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 0.53,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.54,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.52,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.81,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.51,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.49,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.5,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.8,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.52,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     }
+    ],
+    "anchor_medians_ms": [
+     0.49,
+     0.75,
+     0.53,
+     0.59,
+     0.465
+    ]
+   },
+   "walk *1..3": {
+    "median_ms": 4.36,
+    "runs": [
+     {
+      "ms": 4.96,
+      "peak_anon_gb": 0.0,
+      "rows": 20
+     },
+     {
+      "ms": 4.36,
+      "peak_anon_gb": 0.0,
+      "rows": 91
+     },
+     {
+      "ms": 2.74,
+      "peak_anon_gb": 0.0,
+      "rows": 51
+     }
+    ],
+    "anchor_medians_ms": [
+     4.96,
+     4.36,
+     2.74
+    ]
+   },
+   "count P": [
+    {
+     "ms": 62.31,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    },
+    {
+     "ms": 0.49,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    },
+    {
+     "ms": 0.34,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    }
+   ],
+   "count Q": [
+    {
+     "ms": 2.11,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    },
+    {
+     "ms": 0.35,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    },
+    {
+     "ms": 0.33,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    }
+   ],
+   "pagerank": [
+    {
+     "ms": 60134.66,
+     "peak_anon_gb": 2.3,
+     "rows": 10
+    }
+   ]
+  },
+  "P+Q granted, K+L types, SQL form": {
+   "anchor_tenant": "ta",
+   "one hop": {
+    "median_ms": 5.87,
+    "runs": [
+     {
+      "ms": 16.23,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.96,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.79,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.7,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.74,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.75,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.7,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 6.05,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.76,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.76,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.89,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.8,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.81,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.78,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.75,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.75,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.77,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.75,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.79,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.79,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 5.81,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.85,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.87,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.8,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.88,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.92,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 7.62,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.78,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.86,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.93,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 7.4,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.84,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.82,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.93,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.95,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.93,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.9,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.82,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.91,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 7.53,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.82,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.77,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.84,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.8,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 7.57,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.85,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 7.67,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.83,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.9,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.86,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.8,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.79,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.81,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.82,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.82,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.85,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.91,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.85,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.85,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.82,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 5.82,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.92,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.86,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.92,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.91,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.91,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.84,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 7.47,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.94,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.79,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.88,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 7.49,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.88,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 6.04,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.83,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.79,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.87,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 7.57,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.83,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 6.02,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 5.88,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.77,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.85,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.88,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 7.6,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.79,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.85,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.84,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 6.19,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.87,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.87,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.84,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 7.53,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.89,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.82,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.81,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.99,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.83,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.89,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.9,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     }
+    ],
+    "anchor_medians_ms": [
+     5.775,
+     5.89,
+     5.835,
+     5.895,
+     5.87
+    ]
+   },
+   "two hops": {
+    "median_ms": 13.605,
+    "runs": [
+     {
+      "ms": 16.2,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 13.36,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 15.98,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 13.19,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 16.03,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 13.39,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 13.14,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 16.06,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 13.97,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 13.34,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 13.3,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 13.37,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 13.37,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 15.99,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 13.28,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 16.0,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 13.34,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 13.3,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 13.38,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 13.33,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 13.74,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.61,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.63,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.64,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 16.24,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.5,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.59,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.62,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 16.25,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.56,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.64,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.53,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 16.26,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.57,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.56,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.45,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.67,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.59,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 16.29,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.44,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.4,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 16.17,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 13.52,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 13.5,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 13.52,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 16.15,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 13.32,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 13.49,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 13.37,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 16.16,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 13.44,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 13.48,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 13.44,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 13.37,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 13.46,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 16.05,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 13.39,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 13.51,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 13.4,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 16.2,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 16.28,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 13.57,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 13.61,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 13.6,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 16.23,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 13.5,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 16.31,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 13.5,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 13.73,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 13.67,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 13.55,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 13.63,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 13.55,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 13.61,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 13.61,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 16.24,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 13.6,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 16.31,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 13.55,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 16.21,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 13.55,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 13.4,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 13.61,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 13.76,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 16.19,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 13.53,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 16.15,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 16.16,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 13.62,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 13.51,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 16.16,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 13.47,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 13.64,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 13.5,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 13.62,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 13.59,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 13.56,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 13.6,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 16.24,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 13.52,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     }
+    ],
+    "anchor_medians_ms": [
+     13.37,
+     13.615,
+     13.485,
+     13.61,
+     13.605
+    ]
+   },
+   "walk *1..3": {
+    "median_ms": 67.11,
+    "runs": [
+     {
+      "ms": 40.79,
+      "peak_anon_gb": 0.0,
+      "rows": 20
+     },
+     {
+      "ms": 124.28,
+      "peak_anon_gb": 0.0,
+      "rows": 91
+     },
+     {
+      "ms": 67.11,
+      "peak_anon_gb": 0.0,
+      "rows": 51
+     }
+    ],
+    "anchor_medians_ms": [
+     40.79,
+     124.28,
+     67.11
+    ]
+   },
+   "count P": [
+    {
+     "ms": 17534.18,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    },
+    {
+     "ms": 17184.98,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    },
+    {
+     "ms": 17234.9,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    }
+   ],
+   "count Q": [
+    {
+     "ms": 17352.54,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    },
+    {
+     "ms": 17386.98,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    },
+    {
+     "ms": 17253.41,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    }
+   ]
+  },
+  "P+Q+R granted, K types": {
+   "anchor_tenant": "ta",
+   "one hop": {
+    "median_ms": 0.4,
+    "runs": [
+     {
+      "ms": 0.36,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.8,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.79,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.54,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.47,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.87,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.49,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.86,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.47,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.73,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.42,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.72,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.47,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.49,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.51,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.47,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.37,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.58,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.42,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.47,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.4,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.42,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     }
+    ],
+    "anchor_medians_ms": [
+     0.44,
+     0.47,
+     0.38,
+     0.4,
+     0.395
+    ]
+   },
+   "two hops": {
+    "median_ms": 0.54,
+    "runs": [
+     {
+      "ms": 0.55,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.47,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.44,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.42,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.47,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.55,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.53,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.54,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.55,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.53,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.54,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.98,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.87,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.57,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.5,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.55,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.56,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.55,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.53,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.5,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.54,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.51,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.53,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.57,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.53,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.51,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.51,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.52,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.55,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.52,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.52,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.5,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.49,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.52,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.54,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.54,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.54,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.53,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.54,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.52,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.52,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.52,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.53,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.52,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.54,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.6,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.6,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.6,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.59,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.6,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.59,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.59,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.64,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.59,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.58,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.58,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.58,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.6,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.59,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.59,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.59,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.57,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.56,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.57,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.56,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.68,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.63,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.67,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.64,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.64,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.64,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.63,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.64,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.63,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.64,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.62,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.64,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.63,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.64,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.63,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.65,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.63,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.65,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.62,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 0.64,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     }
+    ],
+    "anchor_medians_ms": [
+     0.445,
+     0.54,
+     0.52,
+     0.59,
+     0.64
+    ]
+   },
+   "walk *1..3": {
+    "median_ms": 7.02,
+    "runs": [
+     {
+      "ms": 7.38,
+      "peak_anon_gb": 0.0,
+      "rows": 127
+     },
+     {
+      "ms": 5.68,
+      "peak_anon_gb": 0.0,
+      "rows": 185
+     },
+     {
+      "ms": 7.02,
+      "peak_anon_gb": 0.0,
+      "rows": 201
+     }
+    ],
+    "anchor_medians_ms": [
+     7.38,
+     5.68,
+     7.02
+    ]
+   },
+   "count P": [
+    {
+     "ms": 62.25,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    },
+    {
+     "ms": 0.52,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    },
+    {
+     "ms": 0.38,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    }
+   ],
+   "count Q": [
+    {
+     "ms": 1.93,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    },
+    {
+     "ms": 0.39,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    },
+    {
+     "ms": 0.37,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    }
+   ],
+   "pagerank": [
+    {
+     "ms": 89867.65,
+     "peak_anon_gb": 2.3,
+     "rows": 10
+    }
+   ]
+  },
+  "P+Q+R granted, K types, SQL form": {
+   "anchor_tenant": "ta",
+   "one hop": {
+    "median_ms": 5.72,
+    "runs": [
+     {
+      "ms": 16.72,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 7.88,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.84,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.81,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.73,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.72,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 6.08,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.84,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.98,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.69,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.93,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.66,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.92,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.69,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.62,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.66,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.64,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.62,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.6,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.61,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 5.78,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 5.89,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 5.7,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 5.7,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 5.67,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 5.65,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 5.7,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 5.69,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 5.69,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 5.7,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 5.76,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 5.7,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 5.66,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 5.7,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 5.69,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 5.75,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 5.89,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 5.72,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 5.63,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 5.63,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 5.6,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 5.62,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 5.62,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 5.63,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 5.63,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 5.61,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 5.75,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 6.06,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 5.96,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 5.74,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 8.32,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 7.46,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 5.93,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 5.74,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 5.65,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 5.67,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 5.67,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 5.75,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 5.7,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 5.87,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 5.79,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.7,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.71,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.7,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.67,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.78,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.77,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.73,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.69,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.71,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.7,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.7,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.68,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.73,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.69,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.7,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.68,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.68,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.72,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.69,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 6.07,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.92,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.9,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.76,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.74,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.72,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.63,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.87,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.79,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.88,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.82,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.78,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.83,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.8,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.75,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.77,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.75,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.68,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 5.76,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 6.62,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     }
+    ],
+    "anchor_medians_ms": [
+     5.725,
+     5.7,
+     5.72,
+     5.7,
+     5.785
+    ]
+   },
+   "two hops": {
+    "median_ms": 13.435,
+    "runs": [
+     {
+      "ms": 13.41,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.39,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.29,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.18,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.37,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.16,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.26,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.25,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.21,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.22,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.26,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.2,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.9,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.25,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.45,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.26,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.15,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.27,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.2,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.53,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 13.45,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.32,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.49,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.45,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.54,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.44,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.49,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.43,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.69,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.58,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.36,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.44,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.42,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.37,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.35,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 16.33,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.38,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.34,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.3,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.4,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.4,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.61,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.42,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.36,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.41,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.31,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.3,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.36,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.35,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.46,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.32,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.45,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.3,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.34,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.34,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.32,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.4,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.25,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.31,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.3,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 13.54,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 13.67,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 13.51,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 13.57,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 13.58,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 13.54,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 13.5,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 13.46,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 13.56,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 13.53,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 13.48,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 13.55,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 13.49,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 13.51,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 13.54,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 13.48,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 13.5,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 13.5,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 13.7,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 13.61,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 13.56,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 13.55,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 13.57,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 13.63,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 13.6,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 13.62,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 13.57,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 13.68,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 13.7,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 13.7,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 13.64,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 13.68,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 13.66,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 13.69,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 13.64,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 13.65,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 13.66,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 13.64,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 13.59,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     },
+     {
+      "ms": 13.64,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     }
+    ],
+    "anchor_medians_ms": [
+     13.26,
+     13.435,
+     13.345,
+     13.535,
+     13.64
+    ]
+   },
+   "walk *1..3": {
+    "median_ms": 161.99,
+    "runs": [
+     {
+      "ms": 117.6,
+      "peak_anon_gb": 0.0,
+      "rows": 127
+     },
+     {
+      "ms": 176.02,
+      "peak_anon_gb": 0.0,
+      "rows": 185
+     },
+     {
+      "ms": 161.99,
+      "peak_anon_gb": 0.0,
+      "rows": 201
+     }
+    ],
+    "anchor_medians_ms": [
+     117.6,
+     176.02,
+     161.99
+    ]
+   },
+   "count P": [
+    {
+     "ms": 17369.63,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    },
+    {
+     "ms": 17262.96,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    },
+    {
+     "ms": 17346.05,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    }
+   ],
+   "count Q": [
+    {
+     "ms": 17372.52,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    },
+    {
+     "ms": 17435.63,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    },
+    {
+     "ms": 17366.97,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    }
+   ]
+  }
+ },
+ "graph": {
+  "nodes": 30000000,
+  "edges": 180000000
+ },
+ "policies": [
+  [
+   "pdb_edge_payload",
+   "pdb_edge_acl_delete_payload"
+  ],
+  [
+   "pdb_edge_payload",
+   "pdb_edge_acl_select_payload"
+  ],
+  [
+   "pdb_edge_payload",
+   "pdb_edge_acl_update_payload"
+  ],
+  [
+   "pdb_edge_payload",
+   "pdb_graph_grant_base"
+  ],
+  [
+   "pdb_edge_scope",
+   "pdb_edge_scope_follow_edge"
+  ],
+  [
+   "pdb_edges_topology",
+   "pdb_edge_acl_delete"
+  ],
+  [
+   "pdb_edges_topology",
+   "pdb_edge_acl_endpoint_delete"
+  ],
+  [
+   "pdb_edges_topology",
+   "pdb_edge_acl_endpoint_insert"
+  ],
+  [
+   "pdb_edges_topology",
+   "pdb_edge_acl_endpoint_select"
+  ],
+  [
+   "pdb_edges_topology",
+   "pdb_edge_acl_endpoint_update"
+  ],
+  [
+   "pdb_edges_topology",
+   "pdb_edge_acl_insert"
+  ],
+  [
+   "pdb_edges_topology",
+   "pdb_edge_acl_select"
+  ],
+  [
+   "pdb_edges_topology",
+   "pdb_edge_acl_update"
+  ],
+  [
+   "pdb_edges_topology",
+   "pdb_graph_grant_base"
+  ],
+  [
+   "pdb_node_embeddings",
+   "pdb_node_embeddings_follow_node"
+  ],
+  [
+   "pdb_node_fulltext",
+   "pdb_node_fulltext_follow_node"
+  ],
+  [
+   "pdb_node_graphs",
+   "pdb_node_graphs_follow_node"
+  ],
+  [
+   "pdb_nodes",
+   "pdb_graph_grant_base"
+  ],
+  [
+   "pdb_nodes",
+   "pdb_node_acl_delete"
+  ],
+  [
+   "pdb_nodes",
+   "pdb_node_acl_insert"
+  ],
+  [
+   "pdb_nodes",
+   "pdb_node_acl_select"
+  ],
+  [
+   "pdb_nodes",
+   "pdb_node_acl_update"
+  ]
+ ],
+ "so_md5": "bcc915f1ae2b1f1919e75a756fe21f3a",
+ "nodes_by_tenant_and_label": {
+  "ta P": 100000,
+  "ta Q": 100000,
+  "ta R": 100000,
+  "tb P": 1000000,
+  "tb Q": 1000000,
+  "tb R": 1000000,
+  "tc P": 5000000,
+  "tc Q": 5000000,
+  "tc R": 5000000,
+  "td P": 3900000,
+  "td Q": 3900000,
+  "td R": 3900000
+ },
+ "expected_counts": {
+  "superuser": {
+   "count P": 10000000,
+   "count Q": 10000000
+  },
+  "P granted, K+L types": {
+   "count P": 10000000,
+   "count Q": 0
+  },
+  "P granted, K+L types, SQL form": {
+   "count P": 10000000,
+   "count Q": 0
+  },
+  "P+Q granted, K+L types": {
+   "count P": 10000000,
+   "count Q": 10000000
+  },
+  "P+Q granted, K+L types, SQL form": {
+   "count P": 10000000,
+   "count Q": 10000000
+  },
+  "P+Q+R granted, K types": {
+   "count P": 10000000,
+   "count Q": 10000000
+  },
+  "P+Q+R granted, K types, SQL form": {
+   "count P": 10000000,
+   "count Q": 10000000
+  }
+ },
+ "finished": "2026-12-05 20:20:02"
+}

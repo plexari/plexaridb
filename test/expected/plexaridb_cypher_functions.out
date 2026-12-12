@@ -1,0 +1,4087 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- PlexariDB Cypher Built-in Function Tests
+-- Tests string, math, collection, and conversion functions
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+\getenv abs_srcdir PG_ABS_SRCDIR
+\set test_store_build_file :abs_srcdir '/include/test_store_build.sql'
+\i :test_store_build_file
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- The store built as pdb_graph_store_build() builds it, by this session.
+-- The janitor builds the store in every database on its own schedule, and
+-- a build that finds another in progress is skipped: it returns false and
+-- reports the skip in a notice, and the test loses its own build.  So this
+-- waits, up to a minute, until no janitor is connected to the database,
+-- then builds.  A false result is tried again when a janitor build came in
+-- meanwhile: one is connected, or the build count moved over a graph with
+-- nodes (a build over no node publishes an empty store, moves the count and
+-- still returns false).  Otherwise false means what it means alone.  It is
+-- in public, so a reconnect keeps it.  A regress file includes this file
+-- after CREATE EXTENSION, by the path pg_regress passes in PG_ABS_SRCDIR,
+-- and scripts/check-bare-store-builds.sh refuses a build call made
+-- without it.
+CREATE OR REPLACE FUNCTION public.test_store_build() RETURNS boolean LANGUAGE plpgsql AS $$
+DECLARE
+    builds_before bigint;
+    built boolean;
+BEGIN
+    FOR i IN 1..600 LOOP
+        CONTINUE WHEN EXISTS (SELECT 1 FROM pg_stat_activity
+                               WHERE backend_type = 'pdb_csr_janitor'
+                                 AND datname = current_database())
+                      AND pg_sleep(0.1) IS NOT NULL;
+        builds_before := (SELECT s.built FROM plexaridb.pdb_store_node_stamp s);
+        built := plexaridb.pdb_graph_store_build();  -- bare-build: the helper's own call
+        IF built
+           OR (NOT EXISTS (SELECT 1 FROM pg_stat_activity
+                            WHERE backend_type = 'pdb_csr_janitor'
+                              AND datname = current_database())
+               AND ((SELECT s.built FROM plexaridb.pdb_store_node_stamp s)
+                        IS NOT DISTINCT FROM builds_before
+                    OR NOT EXISTS (SELECT 1 FROM plexaridb.pdb_nodes))) THEN
+            RETURN built;
+        END IF;
+        PERFORM pg_sleep(0.1);
+    END LOOP;
+    RETURN plexaridb.pdb_graph_store_build();  -- bare-build: the helper's own call
+END $$;
+RESET client_min_messages;
+-- ==============================================================================
+-- Setup: Create test data
+-- ==============================================================================
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+ALTER SEQUENCE pdb_edge_id_seq RESTART WITH 1;
+ALTER SEQUENCE pdb_node_id_seq RESTART WITH 1;
+-- Create test nodes using Cypher CREATE
+SELECT * FROM pdb_cypher('CREATE (n:TestFunc {name: ''Alice'', age: 30})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT * FROM pdb_cypher('CREATE (n:TestFunc {name: ''Bob'', age: 25})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT * FROM pdb_cypher('CREATE (n:TestFunc {name: ''Charlie'', age: 35})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+-- One Sentinel node: a scalar test matches it to run once.
+SELECT pdb_create_node(9999, 'Sentinel', '{"val": 1}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+-- ==============================================================================
+-- String Functions: split
+-- ==============================================================================
+SELECT 'Test: split' as test_description;
+ test_description 
+------------------
+ Test: split
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN split(''hello-world-test'', ''-'') AS result'
+);
+               pdb_cypher               
+----------------------------------------
+ {"result": ["hello", "world", "test"]}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN split(''a,b,c'', '','') AS result'
+);
+         pdb_cypher          
+-----------------------------
+ {"result": ["a", "b", "c"]}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN split(''no_delim'', '','') AS result'
+);
+        pdb_cypher        
+--------------------------
+ {"result": ["no_delim"]}
+(1 row)
+
+-- ==============================================================================
+-- String Functions: substring
+-- ==============================================================================
+SELECT 'Test: substring' as test_description;
+ test_description 
+------------------
+ Test: substring
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN substring(''hello world'', 0, 5) AS result'
+);
+     pdb_cypher      
+---------------------
+ {"result": "hello"}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN substring(''hello world'', 6) AS result'
+);
+     pdb_cypher      
+---------------------
+ {"result": "world"}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN substring(''hello'', 0, 100) AS result'
+);
+     pdb_cypher      
+---------------------
+ {"result": "hello"}
+(1 row)
+
+-- ==============================================================================
+-- String Functions: replace
+-- ==============================================================================
+SELECT 'Test: replace' as test_description;
+ test_description 
+------------------
+ Test: replace
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN replace(''hello world'', ''world'', ''cypher'') AS result'
+);
+         pdb_cypher         
+----------------------------
+ {"result": "hello cypher"}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN replace(''aaa'', ''a'', ''bb'') AS result'
+);
+      pdb_cypher      
+----------------------
+ {"result": "bbbbbb"}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN replace(''hello'', ''xyz'', ''abc'') AS result'
+);
+     pdb_cypher      
+---------------------
+ {"result": "hello"}
+(1 row)
+
+-- ==============================================================================
+-- String Functions: left and right
+-- ==============================================================================
+SELECT 'Test: left and right' as test_description;
+   test_description   
+----------------------
+ Test: left and right
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN left(''hello world'', 5) AS result'
+);
+     pdb_cypher      
+---------------------
+ {"result": "hello"}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN right(''hello world'', 5) AS result'
+);
+     pdb_cypher      
+---------------------
+ {"result": "world"}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN left(''hi'', 10) AS result'
+);
+    pdb_cypher    
+------------------
+ {"result": "hi"}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN right(''hi'', 10) AS result'
+);
+    pdb_cypher    
+------------------
+ {"result": "hi"}
+(1 row)
+
+-- ==============================================================================
+-- String Functions: ltrim, rtrim
+-- ==============================================================================
+SELECT 'Test: ltrim and rtrim' as test_description;
+   test_description    
+-----------------------
+ Test: ltrim and rtrim
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN ltrim(''  hello  '') AS result'
+);
+      pdb_cypher       
+-----------------------
+ {"result": "hello  "}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN rtrim(''  hello  '') AS result'
+);
+      pdb_cypher       
+-----------------------
+ {"result": "  hello"}
+(1 row)
+
+-- ==============================================================================
+-- String Functions: reverse (string)
+-- ==============================================================================
+SELECT 'Test: reverse string' as test_description;
+   test_description   
+----------------------
+ Test: reverse string
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN reverse(''hello'') AS result'
+);
+     pdb_cypher      
+---------------------
+ {"result": "olleh"}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN reverse(''abcde'') AS result'
+);
+     pdb_cypher      
+---------------------
+ {"result": "edcba"}
+(1 row)
+
+-- ==============================================================================
+-- Collection Functions: reverse (list)
+-- ==============================================================================
+SELECT 'Test: reverse list' as test_description;
+  test_description  
+--------------------
+ Test: reverse list
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN reverse([1, 2, 3]) AS result'
+);
+      pdb_cypher       
+-----------------------
+ {"result": [3, 2, 1]}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN reverse([''a'', ''b'', ''c'']) AS result'
+);
+         pdb_cypher          
+-----------------------------
+ {"result": ["c", "b", "a"]}
+(1 row)
+
+-- reverse() over maps keeps each map whole; it reverses the list, not
+-- the maps' contents.
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN reverse([{a:1}, {a:2}, {a:3}]) AS result'
+);
+                 pdb_cypher                 
+--------------------------------------------
+ {"result": [{"a": 3}, {"a": 2}, {"a": 1}]}
+(1 row)
+
+-- Reverse over nested arrays
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN reverse([[1,2], [3,4], [5,6]]) AS result'
+);
+              pdb_cypher              
+--------------------------------------
+ {"result": [[5, 6], [3, 4], [1, 2]]}
+(1 row)
+
+-- ==============================================================================
+-- Collection Functions: tail
+-- ==============================================================================
+SELECT 'Test: tail' as test_description;
+ test_description 
+------------------
+ Test: tail
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN tail([1, 2, 3, 4]) AS result'
+);
+      pdb_cypher       
+-----------------------
+ {"result": [2, 3, 4]}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN tail([''only'']) AS result'
+);
+   pdb_cypher   
+----------------
+ {"result": []}
+(1 row)
+
+-- ==============================================================================
+-- Conversion Functions: toBoolean
+-- ==============================================================================
+SELECT 'Test: toBoolean' as test_description;
+ test_description 
+------------------
+ Test: toBoolean
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN toBoolean(''true'') AS result'
+);
+    pdb_cypher    
+------------------
+ {"result": true}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN toBoolean(''false'') AS result'
+);
+    pdb_cypher     
+-------------------
+ {"result": false}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN toBoolean(''TRUE'') AS result'
+);
+    pdb_cypher    
+------------------
+ {"result": true}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN toBoolean(true) AS result'
+);
+    pdb_cypher    
+------------------
+ {"result": true}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN toBoolean(false) AS result'
+);
+    pdb_cypher     
+-------------------
+ {"result": false}
+(1 row)
+
+-- ==============================================================================
+-- Math Functions: log, log10, exp
+-- ==============================================================================
+SELECT 'Test: log, log10, exp' as test_description;
+   test_description    
+-----------------------
+ Test: log, log10, exp
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN log(2.718281828) AS result'
+);
+           pdb_cypher           
+--------------------------------
+ {"result": 0.9999999998311266}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN log10(100) AS result'
+);
+   pdb_cypher    
+-----------------
+ {"result": 2.0}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN exp(1) AS result'
+);
+          pdb_cypher           
+-------------------------------
+ {"result": 2.718281828459045}
+(1 row)
+
+-- ==============================================================================
+-- Math Functions: trigonometric
+-- ==============================================================================
+SELECT 'Test: trig functions' as test_description;
+   test_description   
+----------------------
+ Test: trig functions
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN sin(0) AS result'
+);
+   pdb_cypher    
+-----------------
+ {"result": 0.0}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN cos(0) AS result'
+);
+   pdb_cypher    
+-----------------
+ {"result": 1.0}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN tan(0) AS result'
+);
+   pdb_cypher    
+-----------------
+ {"result": 0.0}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN asin(1) AS result'
+);
+           pdb_cypher           
+--------------------------------
+ {"result": 1.5707963267948966}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN acos(1) AS result'
+);
+   pdb_cypher    
+-----------------
+ {"result": 0.0}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN atan(1) AS result'
+);
+           pdb_cypher           
+--------------------------------
+ {"result": 0.7853981633974483}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN atan2(1, 1) AS result'
+);
+           pdb_cypher           
+--------------------------------
+ {"result": 0.7853981633974483}
+(1 row)
+
+-- ==============================================================================
+-- Math Functions: constants
+-- ==============================================================================
+SELECT 'Test: pi and e' as test_description;
+ test_description 
+------------------
+ Test: pi and e
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN pi() AS result'
+);
+          pdb_cypher           
+-------------------------------
+ {"result": 3.141592653589793}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN e() AS result'
+);
+          pdb_cypher           
+-------------------------------
+ {"result": 2.718281828459045}
+(1 row)
+
+-- ==============================================================================
+-- Math Functions: sign
+-- ==============================================================================
+SELECT 'Test: sign' as test_description;
+ test_description 
+------------------
+ Test: sign
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN sign(42) AS result'
+);
+  pdb_cypher   
+---------------
+ {"result": 1}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN sign(-5) AS result'
+);
+   pdb_cypher   
+----------------
+ {"result": -1}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN sign(0) AS result'
+);
+  pdb_cypher   
+---------------
+ {"result": 0}
+(1 row)
+
+-- ==============================================================================
+-- Math Functions: rand (verify it runs without error)
+-- ==============================================================================
+SELECT 'Test: rand returns value' as test_description;
+     test_description     
+--------------------------
+ Test: rand returns value
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) WITH rand() AS r RETURN r < 1.0 AND NOT r < 0.0 AS result'
+);
+    pdb_cypher    
+------------------
+ {"result": true}
+(1 row)
+
+-- ==============================================================================
+-- Functions with node data
+-- ==============================================================================
+SELECT 'Test: functions with MATCH' as test_description;
+      test_description      
+----------------------------
+ Test: functions with MATCH
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (n:TestFunc) RETURN left(n.name, 3) AS short_name ORDER BY short_name'
+);
+      pdb_cypher       
+-----------------------
+ {"short_name": "Ali"}
+ {"short_name": "Bob"}
+ {"short_name": "Cha"}
+(3 rows)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (n:TestFunc) RETURN replace(n.name, ''li'', ''LI'') AS modified ORDER BY modified'
+);
+       pdb_cypher        
+-------------------------
+ {"modified": "ALIce"}
+ {"modified": "Bob"}
+ {"modified": "CharLIe"}
+(3 rows)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (n:TestFunc) RETURN sign(n.age - 30) AS age_sign, n.name AS name ORDER BY name'
+);
+             pdb_cypher             
+------------------------------------
+ {"name": "Alice", "age_sign": 0}
+ {"name": "Bob", "age_sign": -1}
+ {"name": "Charlie", "age_sign": 1}
+(3 rows)
+
+-- ==============================================================================
+-- Null handling
+-- ==============================================================================
+SELECT 'Test: null handling' as test_description;
+  test_description   
+---------------------
+ Test: null handling
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN split(null, '','') AS result'
+);
+    pdb_cypher    
+------------------
+ {"result": null}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN substring(null, 0, 5) AS result'
+);
+    pdb_cypher    
+------------------
+ {"result": null}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN reverse(null) AS result'
+);
+    pdb_cypher    
+------------------
+ {"result": null}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN tail(null) AS result'
+);
+    pdb_cypher    
+------------------
+ {"result": null}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN log(null) AS result'
+);
+    pdb_cypher    
+------------------
+ {"result": null}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN sign(null) AS result'
+);
+    pdb_cypher    
+------------------
+ {"result": null}
+(1 row)
+
+-- ==============================================================================
+-- floor, round, sqrt, power and other basic functions
+-- ==============================================================================
+SELECT 'Test: existing functions still work' as test_description;
+          test_description           
+-------------------------------------
+ Test: existing functions still work
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN toLower(''HELLO'') AS result'
+);
+     pdb_cypher      
+---------------------
+ {"result": "hello"}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN toUpper(''hello'') AS result'
+);
+     pdb_cypher      
+---------------------
+ {"result": "HELLO"}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN trim(''  hi  '') AS result'
+);
+    pdb_cypher    
+------------------
+ {"result": "hi"}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN size([1,2,3]) AS result'
+);
+  pdb_cypher   
+---------------
+ {"result": 3}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN head([1,2,3]) AS result'
+);
+  pdb_cypher   
+---------------
+ {"result": 1}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN last([1,2,3]) AS result'
+);
+  pdb_cypher   
+---------------
+ {"result": 3}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN abs(-5) AS result'
+);
+  pdb_cypher   
+---------------
+ {"result": 5}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN ceil(4.2) AS result'
+);
+   pdb_cypher    
+-----------------
+ {"result": 5.0}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN floor(4.8) AS result'
+);
+   pdb_cypher    
+-----------------
+ {"result": 4.0}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN round(4.5) AS result'
+);
+   pdb_cypher    
+-----------------
+ {"result": 5.0}
+(1 row)
+
+-- round(x, precision) rounds to that many decimal places.
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN round(3.14159, 2) AS result'
+);
+    pdb_cypher    
+------------------
+ {"result": 3.14}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN round(3.14159, 4) AS result'
+);
+     pdb_cypher     
+--------------------
+ {"result": 3.1416}
+(1 row)
+
+-- Negative precision rounds left of the decimal point.
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN round(123.456, -2) AS result'
+);
+    pdb_cypher     
+-------------------
+ {"result": 100.0}
+(1 row)
+
+-- round(x, precision, mode) — mode is accepted for compatibility.
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN round(2.5, 0, ''HALF_UP'') AS result'
+);
+   pdb_cypher    
+-----------------
+ {"result": 3.0}
+(1 row)
+
+-- Only the whole name HALF_UP is the implemented mode: an empty mode or a
+-- prefix of it is another mode, and says so.
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN round(2.5, 0, '''') AS result'
+);
+NOTICE:  round() rounding mode '' not implemented; using HALF_UP
+   pdb_cypher    
+-----------------
+ {"result": 3.0}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN round(2.5, 0, ''HALF'') AS result'
+);
+NOTICE:  round() rounding mode 'HALF' not implemented; using HALF_UP
+   pdb_cypher    
+-----------------
+ {"result": 3.0}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN sqrt(16) AS result'
+);
+   pdb_cypher    
+-----------------
+ {"result": 4.0}
+(1 row)
+
+-- power / pow function (the ^ operator works as well; this tests the
+-- function-call form).
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN power(2, 10) AS result'
+);
+     pdb_cypher     
+--------------------
+ {"result": 1024.0}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN pow(2, 0.5) AS result'
+);
+           pdb_cypher           
+--------------------------------
+ {"result": 1.4142135623730951}
+(1 row)
+
+-- weekday is an alias for dayOfWeek (used by some Cypher dialects).
+SELECT pdb_cypher('RETURN date(''2026-01-15'').weekday AS wd, date(''2026-01-15'').dayOfWeek AS dow');
+     pdb_cypher      
+---------------------
+ {"wd": 4, "dow": 4}
+(1 row)
+
+-- split with an empty delimiter splits into single characters, as in
+-- Neo4j.
+SELECT pdb_cypher('RETURN split(''hello'', '''') AS chars');
+              pdb_cypher              
+--------------------------------------
+ {"chars": ["h", "e", "l", "l", "o"]}
+(1 row)
+
+SELECT pdb_cypher('RETURN split('''', '''') AS empty');
+  pdb_cypher   
+---------------
+ {"empty": []}
+(1 row)
+
+-- A float is written as the shortest decimal that reads back as the same
+-- value: toString(3.14) is "3.14", not "3.1400000000000001".
+SELECT pdb_cypher('RETURN toString(3.14) AS s');
+  pdb_cypher   
+---------------
+ {"s": "3.14"}
+(1 row)
+
+SELECT pdb_cypher('RETURN toString(0.1) AS s');
+  pdb_cypher  
+--------------
+ {"s": "0.1"}
+(1 row)
+
+SELECT pdb_cypher('RETURN toString(1.5) AS s');
+  pdb_cypher  
+--------------
+ {"s": "1.5"}
+(1 row)
+
+SELECT pdb_cypher('RETURN ''pi='' + 3.14 AS s');
+    pdb_cypher    
+------------------
+ {"s": "pi=3.14"}
+(1 row)
+
+-- sqrt(-1), log(-1) and 0.0 / 0.0 return NaN; 1e308 * 10 overflows to
+-- Infinity.  Both are values, as in Neo4j, shown in the result as
+-- PostgreSQL's numeric words (not strict JSON).
+SELECT pdb_cypher('RETURN sqrt(-1) AS r');
+ pdb_cypher 
+------------
+ {"r": NaN}
+(1 row)
+
+SELECT pdb_cypher('RETURN log(-1) AS r');
+ pdb_cypher 
+------------
+ {"r": NaN}
+(1 row)
+
+SELECT pdb_cypher('RETURN 1e308 * 10 AS r');
+   pdb_cypher    
+-----------------
+ {"r": Infinity}
+(1 row)
+
+SELECT pdb_cypher('RETURN 0.0 / 0.0 AS r');
+ pdb_cypher 
+------------
+ {"r": NaN}
+(1 row)
+
+-- A float divided by zero follows IEEE 754 as Java's doubles do in Neo4j:
+-- an infinity of the dividend's sign, NaN for 0.0 / 0.0, and a float
+-- remainder by zero is NaN.
+SELECT pdb_cypher('RETURN 1.0 / 0 AS p, -1.0 / 0 AS m, 1 / 0.0 AS q, 0.0 / 0.0 AS n, 1.0 % 0 AS r, 5.5 % 0.0 AS r2');
+                                  pdb_cypher                                   
+-------------------------------------------------------------------------------
+ {"m": -Infinity, "n": NaN, "p": Infinity, "q": Infinity, "r": NaN, "r2": NaN}
+(1 row)
+
+-- An unaliased column keeps the float as written (Neo4j names it "1.0 / 0").
+SELECT pdb_cypher('RETURN 1.0 / 0, 2.0 * 3');
+              pdb_cypher               
+---------------------------------------
+ {"1.0 / 0": Infinity, "2.0 * 3": 6.0}
+(1 row)
+
+-- toFloat takes the words Java's Double.parseDouble takes ("NaN",
+-- "Infinity", a sign before it) and a number past the double range; the C
+-- spellings "inf", "nan" and "infinity" are no number to Neo4j.
+SELECT pdb_cypher('RETURN toFloat(''Infinity'') AS a, toFloat(''-Infinity'') AS b, toFloat('' +Infinity '') AS c, toFloat(''NaN'') AS d, toFloat(''1e400'') AS e, toFloat(''-1e400'') AS f');
+                                       pdb_cypher                                        
+-----------------------------------------------------------------------------------------
+ {"a": Infinity, "b": -Infinity, "c": Infinity, "d": NaN, "e": Infinity, "f": -Infinity}
+(1 row)
+
+SELECT pdb_cypher('RETURN toFloat(''inf'') AS a, toFloat(''nan'') AS b, toFloat(''infinity'') AS c, toFloat(''INFINITY'') AS d, toFloatOrNull(''-inf'') AS e');
+                       pdb_cypher                        
+---------------------------------------------------------
+ {"a": null, "b": null, "c": null, "d": null, "e": null}
+(1 row)
+
+-- An infinity carried through WITH compares, sorts, converts and prints as
+-- a float past every finite number.
+SELECT pdb_cypher('WITH 1.0 / 0 AS x RETURN x > 1.7976931348623157e308 AS gt, -x < -1e308 AS lt, x = x AS eq, x = 1.0 / 0 AS same, toInteger(x) AS ti, toInteger(-x) AS tm, toIntegerOrNull(x) AS tn, toString(x) AS s, toString(-x) AS sm, toString(0.0 / 0.0) AS sn, round(x) AS r, abs(-x) AS a, isNaN(x) AS nan');
+                                                                                                            pdb_cypher                                                                                                             
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"a": Infinity, "r": Infinity, "s": "Infinity", "eq": true, "gt": true, "lt": true, "sm": "-Infinity", "sn": "NaN", "ti": 9223372036854775807, "tm": -9223372036854775808, "tn": 9223372036854775807, "nan": false, "same": true}
+(1 row)
+
+SELECT pdb_cypher('UNWIND [1.0, 1.0 / 0, -1.0 / 0, 0.5, -3] AS x RETURN x ORDER BY x');
+    pdb_cypher    
+------------------
+ {"x": -Infinity}
+ {"x": -3}
+ {"x": 0.5}
+ {"x": 1.0}
+ {"x": Infinity}
+(5 rows)
+
+SELECT pdb_cypher('RETURN [1.0 / 0, 0.0 / 0.0, -1.0 / 0] AS l, {a: -1.0 / 0} AS m');
+                        pdb_cypher                        
+----------------------------------------------------------
+ {"l": [Infinity, NaN, -Infinity], "m": {"a": -Infinity}}
+(1 row)
+
+SELECT pdb_cypher('RETURN 1.0 / 0 IN [1.0 / 0] AS i, 0.0 / 0.0 IN [0.0 / 0.0] AS n');
+       pdb_cypher        
+-------------------------
+ {"i": true, "n": false}
+(1 row)
+
+-- A SQL caller reads one as float8 through the text of its value.
+SELECT (r->>'p')::float8 AS p, (r->>'m')::float8 AS m, (r->>'n')::float8 AS n
+FROM pdb_cypher('RETURN 1.0 / 0 AS p, -1.0 / 0 AS m, 0.0 / 0.0 AS n') r;
+    p     |     m     |  n  
+----------+-----------+-----
+ Infinity | -Infinity | NaN
+(1 row)
+
+-- ^ is left-associative per openCypher TCK: 2^3^2 = (2^3)^2 = 8^2 = 64.
+SELECT pdb_cypher('RETURN 2 ^ 3 ^ 2 AS r');
+ pdb_cypher  
+-------------
+ {"r": 64.0}
+(1 row)
+
+SELECT pdb_cypher('RETURN 2 ^ (3 ^ 2) AS r');
+  pdb_cypher  
+--------------
+ {"r": 512.0}
+(1 row)
+
+SELECT pdb_cypher('RETURN (2 ^ 3) ^ 2 AS r');
+ pdb_cypher  
+-------------
+ {"r": 64.0}
+(1 row)
+
+-- Unicode-aware string functions: size/length count code points
+-- (not bytes) and toupper/tolower handle multi-byte casing.
+SELECT pdb_cypher('RETURN size(''héllo'') AS sz');
+ pdb_cypher 
+------------
+ {"sz": 5}
+(1 row)
+
+SELECT pdb_cypher('RETURN size(''日本語'') AS sz');
+ pdb_cypher 
+------------
+ {"sz": 3}
+(1 row)
+
+SELECT pdb_cypher('RETURN length(''héllo'') AS sz');
+ pdb_cypher 
+------------
+ {"sz": 5}
+(1 row)
+
+SELECT pdb_cypher('RETURN toupper(''héllo'') AS u');
+   pdb_cypher   
+----------------
+ {"u": "HÉLLO"}
+(1 row)
+
+SELECT pdb_cypher('RETURN tolower(''HÉLLO'') AS l');
+   pdb_cypher   
+----------------
+ {"l": "héllo"}
+(1 row)
+
+-- substring/left/right operate on code points, not bytes.
+SELECT pdb_cypher('RETURN substring(''héllo world'', 0, 5) AS s');
+   pdb_cypher   
+----------------
+ {"s": "héllo"}
+(1 row)
+
+SELECT pdb_cypher('RETURN substring(''héllo world'', 6) AS s');
+   pdb_cypher   
+----------------
+ {"s": "world"}
+(1 row)
+
+SELECT pdb_cypher('RETURN left(''héllo'', 2) AS l, right(''héllo'', 2) AS r');
+       pdb_cypher       
+------------------------
+ {"l": "hé", "r": "lo"}
+(1 row)
+
+SELECT pdb_cypher('RETURN left(''日本語'', 1) AS l, right(''日本語'', 1) AS r, substring(''日本語'', 1, 1) AS s');
+            pdb_cypher             
+-----------------------------------
+ {"l": "日", "r": "語", "s": "本"}
+(1 row)
+
+-- reverse() preserves multi-byte sequences.
+SELECT pdb_cypher('RETURN reverse(''héllo'') AS r');
+   pdb_cypher   
+----------------
+ {"r": "olléh"}
+(1 row)
+
+SELECT pdb_cypher('RETURN reverse(''日本語'') AS r');
+   pdb_cypher    
+-----------------
+ {"r": "語本日"}
+(1 row)
+
+-- split with empty delimiter walks by code point.
+SELECT pdb_cypher('RETURN split(''héllo'', '''') AS chars');
+              pdb_cypher              
+--------------------------------------
+ {"chars": ["h", "é", "l", "l", "o"]}
+(1 row)
+
+SELECT pdb_cypher('RETURN split(''日本語'', '''') AS chars');
+          pdb_cypher           
+-------------------------------
+ {"chars": ["日", "本", "語"]}
+(1 row)
+
+-- properties(n) returns the node's own properties, without the keys the
+-- engine uses to represent a node (_id, _labels, ...), as Neo4j does.  A
+-- map literal passes through unchanged.  properties(r) of a relationship
+-- returns its own properties the same way.
+SELECT pdb_cypher('CREATE (n:PropsTest {a:1, b:2}) RETURN properties(n) AS p');
+       pdb_cypher        
+-------------------------
+ {"p": {"a": 1, "b": 2}}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:PropsTest) CREATE (n)-[:LINK {w: 5, since: 2020}]->(:PropsTarget {c: 3})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 3, "_mutation_stats": true, "relationships_created": 1, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:PropsTest)-[r:LINK]->() WITH n, r RETURN properties(n) AS np, properties(r) AS rp LIMIT 1');
+                       pdb_cypher                        
+---------------------------------------------------------
+ {"np": {"a": 1, "b": 2}, "rp": {"w": 5, "since": 2020}}
+(1 row)
+
+SELECT pdb_cypher('RETURN properties({x:1, y:2}) AS p');
+       pdb_cypher        
+-------------------------
+ {"p": {"x": 1, "y": 2}}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:PropsTest) DETACH DELETE n');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 1, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 1}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:PropsTarget) DETACH DELETE n');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 1, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+-- A dotted function name (apoc.text.join, apoc.map.merge) parses even
+-- when a later segment is a Cypher keyword such as merge, return or with;
+-- whether it runs depends on whether the name is registered.  These
+-- calls check that two-segment names run.
+SELECT pdb_cypher('RETURN coll.distinct([1,2,2,3]) AS r');
+    pdb_cypher    
+------------------
+ {"r": [1, 2, 3]}
+(1 row)
+
+SELECT pdb_cypher('RETURN coll.sort([3,1,2]) AS r');
+    pdb_cypher    
+------------------
+ {"r": [1, 2, 3]}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN range(1, 5) AS result'
+);
+         pdb_cypher          
+-----------------------------
+ {"result": [1, 2, 3, 4, 5]}
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN coalesce(null, ''fallback'') AS result'
+);
+       pdb_cypher       
+------------------------
+ {"result": "fallback"}
+(1 row)
+
+-- ==============================================================================
+-- Scalar MAX/MIN/CLAMP functions
+-- ==============================================================================
+SELECT pdb_max(3, 7);
+ pdb_max 
+---------
+       7
+(1 row)
+
+SELECT pdb_min(3, 7);
+ pdb_min 
+---------
+       3
+(1 row)
+
+SELECT pdb_max(-5, 0);
+ pdb_max 
+---------
+       0
+(1 row)
+
+SELECT pdb_max('apple'::text, 'banana'::text);
+ pdb_max 
+---------
+ banana
+(1 row)
+
+SELECT pdb_clamp(15, 0, 10);
+ pdb_clamp 
+-----------
+        10
+(1 row)
+
+SELECT pdb_clamp(5, 0, 10);
+ pdb_clamp 
+-----------
+         5
+(1 row)
+
+SELECT pdb_clamp(-5, 0, 10);
+ pdb_clamp 
+-----------
+         0
+(1 row)
+
+SELECT pdb_max(NULL::numeric, 5);
+ pdb_max 
+---------
+       5
+(1 row)
+
+-- ==============================================================================
+-- Bitwise operators
+-- ==============================================================================
+SELECT pdb_bitwise_and(12, 10);
+ pdb_bitwise_and 
+-----------------
+               8
+(1 row)
+
+SELECT pdb_bitwise_or(12, 10);
+ pdb_bitwise_or 
+----------------
+             14
+(1 row)
+
+SELECT pdb_bitwise_xor(12, 10);
+ pdb_bitwise_xor 
+-----------------
+               6
+(1 row)
+
+SELECT pdb_bitwise_not(0) = -1 AS bitwise_not_zero;
+ bitwise_not_zero 
+------------------
+ t
+(1 row)
+
+SELECT pdb_bitwise_shift_left(1, 3);
+ pdb_bitwise_shift_left 
+------------------------
+                      8
+(1 row)
+
+SELECT pdb_bitwise_shift_right(8, 2);
+ pdb_bitwise_shift_right 
+-------------------------
+                       2
+(1 row)
+
+SELECT pdb_has_flag(7, 4);
+ pdb_has_flag 
+--------------
+ t
+(1 row)
+
+SELECT pdb_has_flag(5, 2);
+ pdb_has_flag 
+--------------
+ f
+(1 row)
+
+SELECT pdb_set_flag(1, 4);
+ pdb_set_flag 
+--------------
+            5
+(1 row)
+
+SELECT pdb_clear_flag(7, 2);
+ pdb_clear_flag 
+----------------
+              5
+(1 row)
+
+-- ==============================================================================
+-- Random functions
+-- ==============================================================================
+SELECT pdb_rand() BETWEEN 0 AND 1 AS rand_in_range;
+ rand_in_range 
+---------------
+ t
+(1 row)
+
+SELECT pdb_rand(42) = pdb_rand(42) AS seeded_reproducible;
+ seeded_reproducible 
+---------------------
+ t
+(1 row)
+
+SELECT array_length(pdb_shuffle(ARRAY['a','b','c','d'], 42), 1) AS shuffle_preserves_count;
+ shuffle_preserves_count 
+-------------------------
+                       4
+(1 row)
+
+-- ==============================================================================
+-- List/string conversion functions
+-- ==============================================================================
+SELECT pdb_string_to_list('a,b,c', ',');
+ pdb_string_to_list 
+--------------------
+ {a,b,c}
+(1 row)
+
+SELECT pdb_string_to_int_list('1,2,3', ',');
+ pdb_string_to_int_list 
+------------------------
+ {1,2,3}
+(1 row)
+
+SELECT pdb_string_to_float_list('1.1,2.2,3.3', ',');
+ pdb_string_to_float_list 
+--------------------------
+ {1.1,2.2,3.3}
+(1 row)
+
+SELECT pdb_json_to_text_list('["a","b","c"]'::jsonb);
+ pdb_json_to_text_list 
+-----------------------
+ {a,b,c}
+(1 row)
+
+SELECT pdb_json_to_float_list('[1.1,2.2,3.3]'::jsonb);
+ pdb_json_to_float_list 
+------------------------
+ {1.1,2.2,3.3}
+(1 row)
+
+-- ==============================================================================
+-- String search functions
+-- ==============================================================================
+SELECT pdb_string_find('hello world', 'world');
+ pdb_string_find 
+-----------------
+               7
+(1 row)
+
+SELECT pdb_string_find_last('hello world hello', 'hello');
+ pdb_string_find_last 
+----------------------
+                   13
+(1 row)
+
+SELECT pdb_string_find_all('abcabc', 'bc');
+ pdb_string_find_all 
+---------------------
+ {2,5}
+(1 row)
+
+-- ==============================================================================
+-- String predicate functions
+-- ==============================================================================
+SELECT pdb_str_starts_with('hello world', 'hello');
+ pdb_str_starts_with 
+---------------------
+ t
+(1 row)
+
+SELECT pdb_str_ends_with('hello world', 'world');
+ pdb_str_ends_with 
+-------------------
+ t
+(1 row)
+
+SELECT pdb_str_contains('hello world', 'lo wo');
+ pdb_str_contains 
+------------------
+ t
+(1 row)
+
+SELECT pdb_str_starts_with('hello', 'xyz');
+ pdb_str_starts_with 
+---------------------
+ f
+(1 row)
+
+SELECT pdb_str_ends_with('hello', 'xyz');
+ pdb_str_ends_with 
+-------------------
+ f
+(1 row)
+
+SELECT pdb_str_contains('hello', 'xyz');
+ pdb_str_contains 
+------------------
+ f
+(1 row)
+
+-- ==============================================================================
+-- Base conversion functions
+-- ==============================================================================
+SELECT pdb_to_binary(42);
+ pdb_to_binary 
+---------------
+ 0b101010
+(1 row)
+
+SELECT pdb_to_octal(8);
+ pdb_to_octal 
+--------------
+ 0o10
+(1 row)
+
+SELECT pdb_from_binary('101010');
+ pdb_from_binary 
+-----------------
+              42
+(1 row)
+
+SELECT pdb_from_hex('ff');
+ pdb_from_hex 
+--------------
+          255
+(1 row)
+
+SELECT pdb_from_octal('10');
+ pdb_from_octal 
+----------------
+              8
+(1 row)
+
+SELECT pdb_convert_base(255::bigint, 16);
+ pdb_convert_base 
+------------------
+ ff
+(1 row)
+
+-- ==============================================================================
+-- Math aggregate functions
+-- ==============================================================================
+SELECT pdb_math_median(ARRAY[1.0,2.0,3.0,4.0,5.0]);
+ pdb_math_median 
+-----------------
+               3
+(1 row)
+
+-- ==============================================================================
+-- Hash/fingerprint functions
+-- ==============================================================================
+SELECT length(pdb_md5('hello')) > 0 AS md5_works;
+ md5_works 
+-----------
+ t
+(1 row)
+
+-- pdb_sha256 and pdb_sha1 use pgcrypto's digest().
+SELECT length(pdb_sha256('hello'::text)) > 0 AS sha256_works;
+ sha256_works 
+--------------
+ t
+(1 row)
+
+SELECT length(pdb_sha1('hello'::text)) > 0 AS sha1_works;
+ sha1_works 
+------------
+ t
+(1 row)
+
+SELECT pdb_map_hash('{"a":1,"b":2}'::jsonb) = pdb_map_hash('{"b":2,"a":1}'::jsonb) AS map_hash_order_independent;
+ map_hash_order_independent 
+----------------------------
+ t
+(1 row)
+
+-- ==============================================================================
+-- Seedable random functions
+-- ==============================================================================
+SELECT pdb_seeded_random(0.5) BETWEEN 0 AND 1 AS seeded_in_range;
+ seeded_in_range 
+-----------------
+ t
+(1 row)
+
+SELECT pdb_seeded_random(0.123) = pdb_seeded_random(0.123) AS seeded_reproducible;
+ seeded_reproducible 
+---------------------
+ t
+(1 row)
+
+-- toIntegerOrNull / toFloatOrNull
+SELECT * FROM pdb_cypher('RETURN toIntegerOrNull(42) AS v');
+ pdb_cypher 
+------------
+ {"v": 42}
+(1 row)
+
+SELECT * FROM pdb_cypher('RETURN toIntegerOrNull("123") AS v');
+ pdb_cypher 
+------------
+ {"v": 123}
+(1 row)
+
+SELECT * FROM pdb_cypher('RETURN toIntegerOrNull("abc") AS v');
+ pdb_cypher  
+-------------
+ {"v": null}
+(1 row)
+
+SELECT * FROM pdb_cypher('RETURN toIntegerOrNull(null) AS v');
+ pdb_cypher  
+-------------
+ {"v": null}
+(1 row)
+
+SELECT * FROM pdb_cypher('RETURN toFloatOrNull("3.14") AS v');
+ pdb_cypher  
+-------------
+ {"v": 3.14}
+(1 row)
+
+SELECT * FROM pdb_cypher('RETURN toFloatOrNull("abc") AS v');
+ pdb_cypher  
+-------------
+ {"v": null}
+(1 row)
+
+-- aggregate functions on lists
+SELECT * FROM pdb_cypher('RETURN avg([3,6,8,9]) AS result');
+   pdb_cypher    
+-----------------
+ {"result": 6.5}
+(1 row)
+
+SELECT * FROM pdb_cypher('RETURN sum([1,2,3,4]) AS result');
+   pdb_cypher   
+----------------
+ {"result": 10}
+(1 row)
+
+SELECT * FROM pdb_cypher('RETURN min([5,2,8,1]) AS result');
+        pdb_cypher        
+--------------------------
+ {"result": [5, 2, 8, 1]}
+(1 row)
+
+SELECT * FROM pdb_cypher('RETURN max([5,2,8,1]) AS result');
+        pdb_cypher        
+--------------------------
+ {"result": [5, 2, 8, 1]}
+(1 row)
+
+-- nullif function
+SELECT * FROM pdb_cypher('RETURN nullif(1, 1) AS r');
+ pdb_cypher  
+-------------
+ {"r": null}
+(1 row)
+
+SELECT * FROM pdb_cypher('RETURN nullif(1, 2) AS r');
+ pdb_cypher 
+------------
+ {"r": 1}
+(1 row)
+
+SELECT * FROM pdb_cypher('RETURN nullif("hello", "hello") AS r');
+ pdb_cypher  
+-------------
+ {"r": null}
+(1 row)
+
+-- type casting with ::
+SELECT * FROM pdb_cypher('RETURN 3.7::int AS val');
+ pdb_cypher 
+------------
+ {"val": 3}
+(1 row)
+
+-- Each of the next three differs from the statement above only inside a
+-- cast, which the plan-cache fingerprint does not describe.  A statement
+-- the fingerprint cannot describe shares a cached plan only with its own
+-- text, so none of the three is served the plan above (which answers 3).
+SELECT * FROM pdb_cypher('RETURN "3.14"::float AS val');
+  pdb_cypher   
+---------------
+ {"val": 3.14}
+(1 row)
+
+SELECT * FROM pdb_cypher('RETURN "42"::int AS val');
+ pdb_cypher  
+-------------
+ {"val": 42}
+(1 row)
+
+SELECT * FROM pdb_cypher('RETURN 42::string AS val');
+  pdb_cypher   
+---------------
+ {"val": "42"}
+(1 row)
+
+-- date/time constructors.  time() takes the session's time zone offset,
+-- so the zone is pinned to one without daylight saving time.
+SELECT * FROM pdb_cypher('RETURN date("2024-06-15") AS d');
+                  pdb_cypher                  
+----------------------------------------------
+ {"d": {"day": 15, "year": 2024, "month": 6}}
+(1 row)
+
+SELECT * FROM pdb_cypher('RETURN datetime("2024-06-15T14:30:00") AS dt');
+                                              pdb_cypher                                               
+-------------------------------------------------------------------------------------------------------
+ {"dt": {"day": 15, "hour": 14, "year": 2024, "month": 6, "minute": 30, "second": 0, "timezone": "Z"}}
+(1 row)
+
+SET timezone = 'Etc/GMT+7';
+SELECT * FROM pdb_cypher('RETURN time("14:30:00") AS t');
+                              pdb_cypher                              
+----------------------------------------------------------------------
+ {"t": {"hour": 14, "minute": 30, "second": 0, "timezone": "-07:00"}}
+(1 row)
+
+RESET timezone;
+-- pdb_temporal_diff and pdb_temporal_type
+SELECT pdb_temporal_diff('2024-06-15'::timestamp, '2024-01-01'::timestamp) IS NOT NULL AS diff_ok;
+ diff_ok 
+---------
+ t
+(1 row)
+
+SELECT pdb_temporal_type('2024-06-15') AS temporal_type;
+ temporal_type 
+---------------
+ date
+(1 row)
+
+-- ==============================================================================
+-- Aggregate GROUP BY functions
+-- ==============================================================================
+CREATE TEMP TABLE _test_agg_1521 (id serial, category text, value float8);
+INSERT INTO _test_agg_1521 (category, value) VALUES ('A',10),('A',20),('B',30),('B',40),('B',50);
+SELECT count(*) AS group_count FROM pdb_agg_mean_by_group('_test_agg_1521', 'value', 'category');
+ group_count 
+-------------
+           2
+(1 row)
+
+SELECT count(*) AS stats_count FROM pdb_agg_stats_by_group('_test_agg_1521', 'value', 'category');
+ stats_count 
+-------------
+           2
+(1 row)
+
+DROP TABLE _test_agg_1521;
+-- ==============================================================================
+-- Neo4j-compatible built-in functions
+-- ==============================================================================
+-- randomUUID: returns a valid UUID string
+SELECT * FROM pdb_cypher('RETURN randomUUID() AS uuid') AS t(uuid jsonb) WHERE (uuid::jsonb)->>'uuid' IS NOT NULL LIMIT 1;
+ERROR:  a column definition list is only allowed for functions returning "record"
+LINE 1: ...OM pdb_cypher('RETURN randomUUID() AS uuid') AS t(uuid jsonb...
+                                                             ^
+-- char: Unicode code point to character
+SELECT * FROM pdb_cypher('RETURN char(65) AS ch');
+ pdb_cypher  
+-------------
+ {"ch": "A"}
+(1 row)
+
+-- characterLength: string length
+SELECT * FROM pdb_cypher('RETURN characterLength(''hello'') AS len');
+ pdb_cypher 
+------------
+ {"len": 5}
+(1 row)
+
+-- valueType: type introspection
+SELECT * FROM pdb_cypher('RETURN valueType(42) AS t');
+        pdb_cypher         
+---------------------------
+ {"t": "INTEGER NOT NULL"}
+(1 row)
+
+SELECT * FROM pdb_cypher('RETURN valueType(3.14) AS t');
+       pdb_cypher        
+-------------------------
+ {"t": "FLOAT NOT NULL"}
+(1 row)
+
+SELECT * FROM pdb_cypher('RETURN valueType(''text'') AS t');
+        pdb_cypher        
+--------------------------
+ {"t": "STRING NOT NULL"}
+(1 row)
+
+SELECT * FROM pdb_cypher('RETURN valueType(true) AS t');
+        pdb_cypher         
+---------------------------
+ {"t": "BOOLEAN NOT NULL"}
+(1 row)
+
+SELECT * FROM pdb_cypher('RETURN valueType(null) AS t');
+  pdb_cypher   
+---------------
+ {"t": "NULL"}
+(1 row)
+
+SELECT * FROM pdb_cypher('RETURN valueType([1,2,3]) AS t');
+  pdb_cypher   
+---------------
+ {"t": "LIST"}
+(1 row)
+
+SELECT * FROM pdb_cypher('RETURN valueType({a: 1}) AS t');
+  pdb_cypher  
+--------------
+ {"t": "MAP"}
+(1 row)
+
+-- normalize: NFC Unicode normalization
+SELECT * FROM pdb_cypher('RETURN normalize(''hello'') AS n');
+   pdb_cypher   
+----------------
+ {"n": "hello"}
+(1 row)
+
+-- ==============================================================================
+-- Cypher Index DDL
+-- ==============================================================================
+-- CREATE INDEX declares the store's own index: a typed column whose kind the next
+-- build settles, and its value-sorted pairs.  No PostgreSQL index is built.
+SELECT r::text AS created FROM pdb_cypher('CREATE INDEX FOR (n:IdxTestLabel) ON (n.email)') r;
+NOTICE:  index "index_1bad836e" is used from the next store build, which the janitor runs after this commits
+                                               created                                               
+-----------------------------------------------------------------------------------------------------
+ {"label": "IdxTestLabel", "status": "created", "property": "email", "index_name": "index_1bad836e"}
+(1 row)
+
+SELECT node_type, prop_key, index_type, owning_constraint, index_name ~ '^index_[0-9a-f]{8}$' AS named
+  FROM pdb_store_node_indexes WHERE node_type = 'IdxTestLabel';
+  node_type   | prop_key | index_type | owning_constraint | named 
+--------------+----------+------------+-------------------+-------
+ IdxTestLabel | email    | RANGE      |                   | t
+(1 row)
+
+SELECT node_type, prop_key, kind FROM pdb_store_node_columns WHERE node_type = 'IdxTestLabel';
+  node_type   | prop_key | kind 
+--------------+----------+------
+ IdxTestLabel | email    | auto
+(1 row)
+
+SELECT EXISTS(
+    SELECT 1 FROM pg_indexes WHERE indexname = 'idx_pdb_prop_IdxTestLabel_email'
+) AS index_created;
+ index_created 
+---------------
+ f
+(1 row)
+
+-- A repeat is an error.  IF NOT EXISTS does nothing when an index with the
+-- same definition, or with the same name, already exists.
+SELECT * FROM pdb_cypher('CREATE INDEX FOR (n:IdxTestLabel) ON (n.email)');
+ERROR:  index "index_1bad836e" already exists
+CONTEXT:  Cypher query stack trace: at ProduceResults > CreateIndex (depth 2)
+SELECT r::text AS repeat_skipped FROM pdb_cypher('CREATE INDEX IF NOT EXISTS FOR (n:IdxTestLabel) ON (n.email)') r;
+                    repeat_skipped                    
+------------------------------------------------------
+ {"status": "exists", "index_name": "index_1bad836e"}
+(1 row)
+
+SELECT r::text AS created FROM pdb_cypher('CREATE TEXT INDEX idx_test_bio FOR (n:IdxTestLabel) ON (n.bio)') r;
+NOTICE:  index "idx_test_bio" is used from the next store build, which the janitor runs after this commits
+                                             created                                             
+-------------------------------------------------------------------------------------------------
+ {"label": "IdxTestLabel", "status": "created", "property": "bio", "index_name": "idx_test_bio"}
+(1 row)
+
+SELECT * FROM pdb_cypher('CREATE INDEX idx_test_bio FOR (n:IdxTestLabel) ON (n.other)');
+ERROR:  index "idx_test_bio" already exists
+CONTEXT:  Cypher query stack trace: at ProduceResults > CreateIndex (depth 2)
+SELECT r::text AS name_skipped FROM pdb_cypher('CREATE INDEX idx_test_bio IF NOT EXISTS FOR (n:IdxTestLabel) ON (n.other)') r;
+                    name_skipped                    
+----------------------------------------------------
+ {"status": "exists", "index_name": "idx_test_bio"}
+(1 row)
+
+SELECT prop_key, index_type FROM pdb_store_node_indexes WHERE node_type = 'IdxTestLabel' ORDER BY 1;
+ prop_key | index_type 
+----------+------------
+ bio      | TEXT
+ email    | RANGE
+(2 rows)
+
+-- An index the store cannot hold (a point index, more than one property, a
+-- relationship property) is refused with an error that says so.
+SELECT * FROM pdb_cypher('CREATE POINT INDEX FOR (n:IdxTestLabel) ON (n.at)');
+ERROR:  a POINT index is not available on the graph store
+CONTEXT:  Cypher query stack trace: at ProduceResults > CreateIndex (depth 2)
+SELECT * FROM pdb_cypher('CREATE INDEX FOR (n:IdxTestLabel) ON (n.a, n.b)');
+ERROR:  Cypher parse error: CREATE INDEX on more than one property is not supported at line 1, column 42
+CREATE INDEX FOR (n:IdxTestLabel) ON (n.a, n.b)
+                                         ^
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+SELECT * FROM pdb_cypher('CREATE INDEX FOR ()-[r:IDX_T]-() ON (r.a)');
+ERROR:  Cypher parse error: CREATE INDEX on a relationship property is not supported at line 1, column 19
+CREATE INDEX FOR ()-[r:IDX_T]-() ON (r.a)
+                  ^
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+HINT:  Relationships need arrows: (a)-[r:TYPE]->(b) or (a)<-[r:TYPE]-(b)
+-- SHOW INDEXES returns a row per index, in state POPULATING until a store
+-- build writes it.
+SELECT r->>'name' = 'idx_test_bio' AS bio, r->>'state' AS state, r->>'type' AS type, r->'labelsOrTypes' AS on_label
+  FROM pdb_cypher('SHOW INDEXES') r WHERE r->'properties' = '["bio"]';
+ bio |   state    | type |     on_label     
+-----+------------+------+------------------
+ t   | POPULATING | TEXT | ["IdxTestLabel"]
+(1 row)
+
+SELECT count(*) AS rows_per_index FROM pdb_cypher('SHOW INDEXES WHERE ''IdxTestLabel'' IN labelsOrTypes');
+ rows_per_index 
+----------------
+              2
+(1 row)
+
+-- A store build settles the column's kind from the values: str for strings,
+-- int64 for integers, and the index goes ONLINE.  A property with no values,
+-- with mixed types or with floats keeps the kind auto and stays POPULATING;
+-- a lookup on it scans, and answers the same.
+SELECT count(*) FROM pdb_cypher('CREATE (:IdxTestKind {s: ''a'', i: 1, mixed: 1, f: 1.5}), (:IdxTestKind {s: ''b'', i: 2, mixed: ''x'', f: 2.5})');
+ count 
+-------
+     1
+(1 row)
+
+SELECT count(*) FROM pdb_cypher('CREATE INDEX FOR (n:IdxTestKind) ON (n.s)');
+NOTICE:  index "index_78defb04" is used from the next store build, which the janitor runs after this commits
+ count 
+-------
+     1
+(1 row)
+
+SELECT count(*) FROM pdb_cypher('CREATE INDEX FOR (n:IdxTestKind) ON (n.i)');
+NOTICE:  index "index_b843a2d3" is used from the next store build, which the janitor runs after this commits
+ count 
+-------
+     1
+(1 row)
+
+SELECT count(*) FROM pdb_cypher('CREATE INDEX FOR (n:IdxTestKind) ON (n.mixed)');
+NOTICE:  index "index_eec8f5f9" is used from the next store build, which the janitor runs after this commits
+ count 
+-------
+     1
+(1 row)
+
+SELECT count(*) FROM pdb_cypher('CREATE INDEX FOR (n:IdxTestKind) ON (n.f)');
+NOTICE:  index "index_e455e151" is used from the next store build, which the janitor runs after this commits
+ count 
+-------
+     1
+(1 row)
+
+SELECT count(*) FROM pdb_cypher('CREATE INDEX FOR (n:IdxTestKind) ON (n.none)');
+NOTICE:  index "index_cb65c86a" is used from the next store build, which the janitor runs after this commits
+ count 
+-------
+     1
+(1 row)
+
+SELECT r->>'name' <> '' AS named, r->>'state' AS state FROM pdb_cypher('SHOW INDEXES WHERE ''IdxTestKind'' IN labelsOrTypes') r LIMIT 1;
+ named |   state    
+-------+------------
+ t     | POPULATING
+(1 row)
+
+SELECT public.test_store_build() IS NOT NULL AS built;
+NOTICE:  graph_store_build: node payload staged: 6 rows, 0 covered by the typed columns, 6 records planned
+ built 
+-------
+ t
+(1 row)
+
+SELECT prop_key, kind FROM pdb_store_node_columns WHERE node_type = 'IdxTestKind' ORDER BY 1;
+ prop_key | kind  
+----------+-------
+ f        | auto
+ i        | int64
+ mixed    | auto
+ none     | auto
+ s        | str
+(5 rows)
+
+SELECT r->'properties' ->> 0 AS prop, r->>'state' AS state
+  FROM pdb_cypher('SHOW INDEXES WHERE ''IdxTestKind'' IN labelsOrTypes') r ORDER BY 1;
+ prop  |   state    
+-------+------------
+ f     | POPULATING
+ i     | ONLINE
+ mixed | POPULATING
+ none  | POPULATING
+ s     | ONLINE
+(5 rows)
+
+SELECT pdb_store_node_index_online('IdxTestKind', 's') AS s_online,
+       pdb_store_node_index_online('IdxTestKind', 'mixed') AS mixed_online;
+ s_online | mixed_online 
+----------+--------------
+ t        | f
+(1 row)
+
+-- An index row whose property has no typed column (an owner's direct write,
+-- or a restore that lost the column's row) can never come online: SHOW
+-- INDEXES lists it FAILED and says why, and a build leaves it so.
+INSERT INTO pdb_store_node_indexes (node_type, prop_key, index_name)
+VALUES ('IdxTestKind', 'orphan', 'idx_test_orphan');
+SELECT public.test_store_build() IS NOT NULL AS built;
+NOTICE:  graph_store_build: node payload staged: 6 rows, 0 covered by the typed columns, 6 records planned
+ built 
+-------
+ t
+(1 row)
+
+SELECT r->>'state' AS state, r->>'populationPercent' AS pct,
+       r->>'failureMessage' LIKE '%no typed column%' AS says_why
+  FROM pdb_cypher('SHOW INDEXES YIELD name, state, populationPercent, failureMessage WHERE name = ''idx_test_orphan''') r;
+ state  | pct | says_why 
+--------+-----+----------
+ FAILED | 0.0 | t
+(1 row)
+
+SELECT count(*) AS failed_others
+  FROM pdb_cypher('SHOW INDEXES WHERE state = ''FAILED'' AND name <> ''idx_test_orphan''') r;
+ failed_others 
+---------------
+             0
+(1 row)
+
+SELECT * FROM pdb_cypher('DROP INDEX idx_test_orphan');
+ pdb_cypher 
+------------
+(0 rows)
+
+SELECT count(*) AS orphan_left FROM pdb_store_node_indexes WHERE prop_key = 'orphan';
+ orphan_left 
+-------------
+           0
+(1 row)
+
+-- A lookup reads the index's value-sorted pairs from the store, and the
+-- same rows come back through Cypher for a string, an integer and a value
+-- no node holds.
+SELECT * FROM pdb_store_node_lookup('IdxTestKind', 's', 'b') id WHERE id IS NOT NULL;
+ id 
+----
+  7
+(1 row)
+
+SELECT r::text FROM pdb_cypher('MATCH (n:IdxTestKind {s: ''b''}) RETURN n.i AS i') r;
+    r     
+----------
+ {"i": 2}
+(1 row)
+
+SELECT r::text FROM pdb_cypher('MATCH (n:IdxTestKind {i: 1}) RETURN n.s AS s') r;
+     r      
+------------
+ {"s": "a"}
+(1 row)
+
+SELECT count(*) AS none FROM pdb_cypher('MATCH (n:IdxTestKind {s: ''zz''}) RETURN n');
+ none 
+------
+    0
+(1 row)
+
+-- The logged SQL shows the lookup on s reads the index's pairs; the key
+-- mixed has no pairs, so its lookup scans and finds the same row.
+SELECT (regexp_match(pdb_graph_store_info(), 'node_pairs=(\d+)'))[1]::int AS pairs_written;
+ pairs_written 
+---------------
+             2
+(1 row)
+
+SET plexaridb.log_expand_sql = on;
+SET client_min_messages = log;
+SELECT count(*) AS by_index FROM pdb_cypher('MATCH (n:IdxTestKind {s: ''b''}) RETURN n');
+LOG:  pdb_scan_sql[pairs/s]: 1 ids
+ by_index 
+----------
+        1
+(1 row)
+
+SELECT count(*) AS by_scan FROM pdb_cypher('MATCH (n:IdxTestKind {mixed: ''x''}) RETURN n');
+ by_scan 
+---------
+       1
+(1 row)
+
+SET client_min_messages = notice;
+SET plexaridb.log_expand_sql = off;
+-- A role that a row-security policy restricts finds no hidden node through
+-- an index, sees the index as not online, and cannot create an index.
+SET client_min_messages = warning;
+DROP ROLE IF EXISTS idx_test_tenant;
+RESET client_min_messages;
+BEGIN;
+CREATE ROLE idx_test_tenant NOLOGIN;
+SELECT pdb_grant_tenant_access('idx_test_tenant') IS NOT NULL AS granted;
+ granted 
+---------
+ t
+(1 row)
+
+CREATE POLICY idx_test_policy ON pdb_nodes TO idx_test_tenant
+    USING (node_type <> 'IdxTestKind' OR properties ->> 's' = 'a');
+ALTER TABLE pdb_nodes ENABLE ROW LEVEL SECURITY;
+SET LOCAL ROLE idx_test_tenant;
+SELECT count(*) AS hidden FROM pdb_cypher('MATCH (n:IdxTestKind {s: ''b''}) RETURN n');
+ hidden 
+--------
+      0
+(1 row)
+
+SELECT count(*) AS own FROM pdb_cypher('MATCH (n:IdxTestKind {s: ''a''}) RETURN n');
+ own 
+-----
+   1
+(1 row)
+
+SELECT pdb_store_node_index_online('IdxTestKind', 's') AS online_for_a_tenant;
+ online_for_a_tenant 
+---------------------
+ f
+(1 row)
+
+SAVEPOINT tenant_declares;
+SELECT * FROM pdb_cypher('CREATE INDEX FOR (n:IdxTestKind) ON (n.tenant_key)');
+ERROR:  Cypher CreateIndex is not available in a restricted session
+DETAIL:  The session is restricted: a scoping setting is in force, row security confines the role, or the session runs under a switched identity (SET ROLE, SET SESSION AUTHORIZATION).
+HINT:  It writes a catalog every tenant shares or reaches another session: run it as a superuser or a BYPASSRLS role, with no scoping setting and no switched identity.
+ROLLBACK TO SAVEPOINT tenant_declares;
+RESET ROLE;
+ROLLBACK;
+-- A uniqueness constraint declares its index, DROP INDEX is refused for it, and
+-- DROP CONSTRAINT takes it; a composite key declares none
+SELECT count(*) FROM pdb_cypher('CREATE CONSTRAINT idx_test_uq FOR (n:IdxTestUq) REQUIRE n.k IS UNIQUE');
+ count 
+-------
+     1
+(1 row)
+
+SELECT count(*) FROM pdb_cypher('CREATE CONSTRAINT idx_test_uq2 FOR (n:IdxTestUq) REQUIRE (n.a, n.b) IS UNIQUE');
+ count 
+-------
+     1
+(1 row)
+
+SELECT prop_key, index_name, owning_constraint FROM pdb_store_node_indexes WHERE node_type = 'IdxTestUq';
+ prop_key | index_name  | owning_constraint 
+----------+-------------+-------------------
+ k        | idx_test_uq | idx_test_uq
+(1 row)
+
+SELECT r->>'name' AS name, r->>'owningConstraint' AS owner FROM pdb_cypher('SHOW INDEXES YIELD * WHERE ''IdxTestUq'' IN labelsOrTypes RETURN name, owningConstraint') r;
+    name     |    owner    
+-------------+-------------
+ idx_test_uq | idx_test_uq
+(1 row)
+
+SELECT * FROM pdb_cypher('DROP INDEX idx_test_uq');
+ERROR:  index "idx_test_uq" belongs to constraint "idx_test_uq"
+HINT:  Drop the constraint.
+CONTEXT:  Cypher query stack trace: at ProduceResults > DropIndex (depth 2)
+SELECT count(*) FROM pdb_cypher('DROP CONSTRAINT idx_test_uq');
+ count 
+-------
+     1
+(1 row)
+
+SELECT count(*) FROM pdb_cypher('DROP CONSTRAINT idx_test_uq2');
+ count 
+-------
+     1
+(1 row)
+
+SELECT count(*) AS left_behind FROM pdb_store_node_indexes WHERE node_type = 'IdxTestUq';
+ left_behind 
+-------------
+           0
+(1 row)
+
+-- DROP INDEX removes a declared one; the typed column stays
+SELECT count(*) FROM pdb_cypher('DROP INDEX idx_test_bio');
+ count 
+-------
+     0
+(1 row)
+
+SELECT prop_key FROM pdb_store_node_indexes WHERE node_type = 'IdxTestLabel' ORDER BY 1;
+ prop_key 
+----------
+ email
+(1 row)
+
+SELECT prop_key FROM pdb_store_node_columns WHERE node_type = 'IdxTestLabel' ORDER BY 1;
+ prop_key 
+----------
+ bio
+ email
+(2 rows)
+
+-- A missing index is an error
+SELECT * FROM pdb_cypher('DROP INDEX idx_pdb_prop_IdxTestLabel_email');
+ERROR:  index "idx_pdb_prop_IdxTestLabel_email" does not exist
+CONTEXT:  SQL statement "DROP INDEX "idx_pdb_prop_IdxTestLabel_email""
+Cypher query stack trace: at ProduceResults > DropIndex (depth 2)
+SELECT NOT EXISTS(
+    SELECT 1 FROM pg_indexes WHERE indexname = 'idx_pdb_prop_IdxTestLabel_email'
+) AS index_absent;
+ index_absent 
+--------------
+ t
+(1 row)
+
+-- DROP INDEX IF EXISTS raises no error when the index is missing
+SELECT * FROM pdb_cypher('DROP INDEX idx_pdb_prop_IdxTestLabel_email IF EXISTS');
+NOTICE:  index "idx_pdb_prop_IdxTestLabel_email" does not exist, skipping
+ pdb_cypher 
+------------
+(0 rows)
+
+-- SHOW INDEXES runs without error
+SELECT count(*) >= 0 AS show_indexes_ok FROM pdb_cypher('SHOW INDEXES');  -- always-true: the statement runs; which indexes exist is the earlier sections' to say
+ show_indexes_ok 
+-----------------
+ t
+(1 row)
+
+-- ==============================================================================
+-- Scalar and predicate functions
+-- ==============================================================================
+-- haversin(x) -> (1 - cos(x)) / 2
+SELECT pdb_cypher('RETURN haversin(0) AS h0, haversin(1.0) AS h1');
+               pdb_cypher               
+----------------------------------------
+ {"h0": 0.0, "h1": 0.22984884706593012}
+(1 row)
+
+-- degrees(radians) -> converts radians to degrees
+SELECT pdb_cypher('RETURN degrees(3.141592653589793) AS d');
+  pdb_cypher  
+--------------
+ {"d": 180.0}
+(1 row)
+
+-- radians(degrees) -> converts degrees to radians
+SELECT pdb_cypher('RETURN radians(180) AS r');
+        pdb_cypher        
+--------------------------
+ {"r": 3.141592653589793}
+(1 row)
+
+-- Hyperbolic trig functions
+SELECT pdb_cypher('RETURN cosh(0) AS c0, cosh(1) AS c1');
+              pdb_cypher               
+---------------------------------------
+ {"c0": 1.0, "c1": 1.5430806348152437}
+(1 row)
+
+SELECT pdb_cypher('RETURN sinh(0) AS s0, sinh(1) AS s1');
+              pdb_cypher               
+---------------------------------------
+ {"s0": 0.0, "s1": 1.1752011936438014}
+(1 row)
+
+SELECT pdb_cypher('RETURN tanh(0) AS t0, tanh(1) AS t1');
+              pdb_cypher               
+---------------------------------------
+ {"t0": 0.0, "t1": 0.7615941559557649}
+(1 row)
+
+SELECT pdb_cypher('RETURN cot(1) AS c1');
+         pdb_cypher         
+----------------------------
+ {"c1": 0.6420926159343306}
+(1 row)
+
+SELECT pdb_cypher('RETURN coth(1) AS c1');
+         pdb_cypher         
+----------------------------
+ {"c1": 1.3130352854993312}
+(1 row)
+
+-- Null handling for hyperbolic functions
+SELECT pdb_cypher('RETURN cosh(null) AS c, sinh(null) AS s, tanh(null) AS t, cot(null) AS ct, coth(null) AS cth');
+                         pdb_cypher                         
+------------------------------------------------------------
+ {"c": null, "s": null, "t": null, "ct": null, "cth": null}
+(1 row)
+
+-- ==============================================================================
+-- IS :: TYPE predicate expressions
+-- ==============================================================================
+-- Basic type checks
+SELECT pdb_cypher('RETURN 42 IS :: INTEGER AS i, ''hello'' IS :: STRING AS s, true IS :: BOOLEAN AS b');
+            pdb_cypher             
+-----------------------------------
+ {"b": true, "i": true, "s": true}
+(1 row)
+
+SELECT pdb_cypher('RETURN 3.14 IS :: FLOAT AS f, [1,2] IS :: LIST AS l, {a: 1} IS :: MAP AS m');
+            pdb_cypher             
+-----------------------------------
+ {"f": true, "l": true, "m": true}
+(1 row)
+
+-- Negative checks
+SELECT pdb_cypher('RETURN ''hello'' IS :: INTEGER AS si, 42 IS :: STRING AS is2, true IS :: FLOAT AS bf');
+                pdb_cypher                
+------------------------------------------
+ {"bf": false, "si": false, "is2": false}
+(1 row)
+
+-- IS NOT :: TYPE
+SELECT pdb_cypher('RETURN 42 IS NOT :: STRING AS ns, ''hello'' IS NOT :: INTEGER AS ni');
+        pdb_cypher        
+--------------------------
+ {"ni": true, "ns": true}
+(1 row)
+
+-- INTEGER vs FLOAT distinction
+SELECT pdb_cypher('RETURN 3.14 IS :: INTEGER AS fi, 3.0 IS :: INTEGER AS ti');
+        pdb_cypher         
+---------------------------
+ {"fi": false, "ti": true}
+(1 row)
+
+-- Null handling
+SELECT pdb_cypher('RETURN null IS :: NULL AS nn, null IS :: INTEGER AS ni, null IS :: STRING AS ns');
+               pdb_cypher               
+----------------------------------------
+ {"ni": false, "nn": true, "ns": false}
+(1 row)
+
+-- In WHERE clause
+SELECT pdb_cypher('WITH 42 AS val WHERE val IS :: INTEGER RETURN val AS result');
+   pdb_cypher   
+----------------
+ {"result": 42}
+(1 row)
+
+SELECT pdb_cypher('WITH ''text'' AS val WHERE val IS NOT :: INTEGER RETURN val AS result');
+     pdb_cypher     
+--------------------
+ {"result": "text"}
+(1 row)
+
+-- ==============================================================================
+-- IS NORMALIZED / IS NOT NORMALIZED
+-- ==============================================================================
+-- NFC-normalized ASCII string
+SELECT pdb_cypher('RETURN ''hello'' IS NORMALIZED AS n');
+ pdb_cypher  
+-------------
+ {"n": true}
+(1 row)
+
+-- IS NOT NORMALIZED on normal string
+SELECT pdb_cypher('RETURN ''hello'' IS NOT NORMALIZED AS n');
+  pdb_cypher  
+--------------
+ {"n": false}
+(1 row)
+
+-- Null handling
+SELECT pdb_cypher('RETURN null IS NORMALIZED AS n');
+ pdb_cypher  
+-------------
+ {"n": null}
+(1 row)
+
+-- In WHERE clause
+SELECT pdb_cypher('WITH ''test'' AS s WHERE s IS NORMALIZED RETURN s AS result');
+     pdb_cypher     
+--------------------
+ {"result": "test"}
+(1 row)
+
+-- timestamp() returns the current time in epoch milliseconds; the test
+-- checks only that it returns a value.
+SELECT (pdb_cypher('RETURN timestamp() AS ts'))::jsonb->>'ts' IS NOT NULL AS has_timestamp;
+ has_timestamp 
+---------------
+ t
+(1 row)
+
+-- isEmpty on empty list, non-empty list, empty string, non-empty string, empty map
+SELECT pdb_cypher('RETURN isEmpty([]) AS el, isEmpty([1,2]) AS nel, isEmpty('''') AS es, isEmpty(''hello'') AS nes');
+                      pdb_cypher                      
+------------------------------------------------------
+ {"el": true, "es": true, "nel": false, "nes": false}
+(1 row)
+
+SELECT pdb_cypher('RETURN isEmpty({}) AS em');
+  pdb_cypher  
+--------------
+ {"em": true}
+(1 row)
+
+-- startNode and endNode on relationships
+SELECT pdb_cypher('CREATE (a:F1754Start {name: ''start''})-[r:F1754REL]->(b:F1754End {name: ''end''}) RETURN id(a) AS aid, id(b) AS bid');
+      pdb_cypher      
+----------------------
+ {"aid": 8, "bid": 9}
+(1 row)
+
+SELECT pdb_cypher('MATCH (a:F1754Start)-[r:F1754REL]->(b:F1754End) RETURN startNode(r) AS sn, endNode(r) AS en, id(a) AS aid, id(b) AS bid');
+                                                                  pdb_cypher                                                                  
+----------------------------------------------------------------------------------------------------------------------------------------------
+ {"en": {"_id": 9, "name": "end", "_labels": ["F1754End"]}, "sn": {"_id": 8, "name": "start", "_labels": ["F1754Start"]}, "aid": 8, "bid": 9}
+(1 row)
+
+-- elementId returns the node id as a string
+SELECT pdb_cypher('MATCH (n:F1754Start) RETURN elementId(n) AS eid');
+  pdb_cypher  
+--------------
+ {"eid": "8"}
+(1 row)
+
+-- null handling
+SELECT pdb_cypher('RETURN haversin(null) AS h, degrees(null) AS d, radians(null) AS r');
+            pdb_cypher             
+-----------------------------------
+ {"d": null, "h": null, "r": null}
+(1 row)
+
+SELECT pdb_cypher('RETURN isEmpty(null) AS e, startNode(null) AS sn, endNode(null) AS en, elementId(null) AS eid');
+                    pdb_cypher                    
+--------------------------------------------------
+ {"e": null, "en": null, "sn": null, "eid": null}
+(1 row)
+
+-- Cleanup test data
+DELETE FROM pdb_edges WHERE edge_type = 'F1754REL';
+DELETE FROM pdb_nodes WHERE node_type IN ('F1754Start', 'F1754End');
+-- ==============================================================================
+-- Type conversion and duration functions
+-- ==============================================================================
+-- toStringOrNull
+SELECT pdb_cypher('RETURN toStringOrNull(42) AS s1, toStringOrNull(true) AS s2, toStringOrNull(null) AS s3');
+               pdb_cypher               
+----------------------------------------
+ {"s1": "42", "s2": "true", "s3": null}
+(1 row)
+
+-- toString of a temporal value is its ISO 8601 text.
+SELECT pdb_cypher('RETURN toString(date(''2026-01-15'')) AS s');
+     pdb_cypher      
+---------------------
+ {"s": "2026-01-15"}
+(1 row)
+
+SELECT pdb_cypher('RETURN toString(datetime(''2026-01-15T10:30:00'')) AS s');
+          pdb_cypher           
+-------------------------------
+ {"s": "2026-01-15T10:30:00Z"}
+(1 row)
+
+SELECT pdb_cypher('RETURN toString(duration({days: 7, hours: 3})) AS s');
+   pdb_cypher    
+-----------------
+ {"s": "P7DT3H"}
+(1 row)
+
+SELECT pdb_cypher('RETURN toString(duration({years: 1, months: 2})) AS s');
+   pdb_cypher   
+----------------
+ {"s": "P1Y2M"}
+(1 row)
+
+SELECT pdb_cypher('RETURN toString(duration({hours: 5})) AS s');
+  pdb_cypher   
+---------------
+ {"s": "PT5H"}
+(1 row)
+
+SELECT pdb_cypher('RETURN toString(duration({})) AS s');
+  pdb_cypher   
+---------------
+ {"s": "PT0S"}
+(1 row)
+
+-- toBooleanList
+SELECT pdb_cypher('RETURN toBooleanList([true, false, true]) AS bl');
+         pdb_cypher          
+-----------------------------
+ {"bl": [true, false, true]}
+(1 row)
+
+-- toFloatList
+SELECT pdb_cypher('RETURN toFloatList([1, 2, 3]) AS fl');
+       pdb_cypher        
+-------------------------
+ {"fl": [1.0, 2.0, 3.0]}
+(1 row)
+
+-- toIntegerList
+SELECT pdb_cypher('RETURN toIntegerList([1.5, 2.7, 3.1]) AS il');
+    pdb_cypher     
+-------------------
+ {"il": [1, 2, 3]}
+(1 row)
+
+-- toStringList
+SELECT pdb_cypher('RETURN toStringList([1, 2, 3]) AS sl');
+       pdb_cypher        
+-------------------------
+ {"sl": ["1", "2", "3"]}
+(1 row)
+
+-- duration.inDays between two dates
+SELECT pdb_cypher('RETURN duration.inDays(date(''2024-01-01''), date(''2024-01-31'')) AS days');
+                                       pdb_cypher                                        
+-----------------------------------------------------------------------------------------
+ {"days": {"days": 30, "hours": 0, "years": 0, "months": 0, "minutes": 0, "seconds": 0}}
+(1 row)
+
+-- duration.inMonths between two dates
+SELECT pdb_cypher('RETURN duration.inMonths(date(''2024-01-01''), date(''2024-06-01'')) AS months');
+                                        pdb_cypher                                        
+------------------------------------------------------------------------------------------
+ {"months": {"days": 0, "hours": 0, "years": 0, "months": 5, "minutes": 0, "seconds": 0}}
+(1 row)
+
+-- duration.inSeconds between two datetimes
+SELECT pdb_cypher('RETURN duration.inSeconds(datetime(''2024-01-01T00:00:00''), datetime(''2024-01-01T01:00:00'')) AS secs');
+                                       pdb_cypher                                       
+----------------------------------------------------------------------------------------
+ {"secs": {"days": 0, "hours": 1, "years": 0, "months": 0, "minutes": 0, "seconds": 0}}
+(1 row)
+
+-- null handling for duration functions
+SELECT pdb_cypher('RETURN duration.inDays(null, date(''2024-01-01'')) AS d, duration.inMonths(null, null) AS m, duration.inSeconds(null, null) AS s');
+            pdb_cypher             
+-----------------------------------
+ {"d": null, "m": null, "s": null}
+(1 row)
+
+-- ==============================================================================
+-- String || operator for concatenation (GQL/Cypher 25)
+-- ==============================================================================
+-- String concatenation
+SELECT pdb_cypher('RETURN ''hello'' || '' world'' AS result');
+        pdb_cypher         
+---------------------------
+ {"result": "hello world"}
+(1 row)
+
+-- String concat with numbers (auto-coerce to string)
+SELECT pdb_cypher('RETURN ''count: '' || 42 AS result');
+       pdb_cypher        
+-------------------------
+ {"result": "count: 42"}
+(1 row)
+
+-- List concatenation
+SELECT pdb_cypher('RETURN [1, 2] || [3, 4] AS result');
+        pdb_cypher        
+--------------------------
+ {"result": [1, 2, 3, 4]}
+(1 row)
+
+-- List append scalar
+SELECT pdb_cypher('RETURN [1, 2] || 3 AS result');
+      pdb_cypher       
+-----------------------
+ {"result": [1, 2, 3]}
+(1 row)
+
+-- Scalar prepend to list
+SELECT pdb_cypher('RETURN 0 || [1, 2] AS result');
+      pdb_cypher       
+-----------------------
+ {"result": [0, 1, 2]}
+(1 row)
+
+-- Empty list concat
+SELECT pdb_cypher('RETURN [] || [1, 2] AS result');
+     pdb_cypher     
+--------------------
+ {"result": [1, 2]}
+(1 row)
+
+-- Chained concat
+SELECT pdb_cypher('RETURN ''a'' || ''b'' || ''c'' AS result');
+    pdb_cypher     
+-------------------
+ {"result": "abc"}
+(1 row)
+
+-- || mixed with the + operator
+SELECT pdb_cypher('RETURN (''x'' + ''y'') || ''z'' AS result');
+    pdb_cypher     
+-------------------
+ {"result": "xyz"}
+(1 row)
+
+-- ==============================================================================
+-- Collection utility functions: coll.*
+-- ==============================================================================
+-- coll.distinct removes duplicates
+SELECT pdb_cypher('RETURN coll.distinct([1, 2, 2, 3, 1, 3]) AS result');
+      pdb_cypher       
+-----------------------
+ {"result": [1, 2, 3]}
+(1 row)
+
+-- coll.distinct with strings
+SELECT pdb_cypher('RETURN coll.distinct([''a'', ''b'', ''a'', ''c'']) AS result');
+         pdb_cypher          
+-----------------------------
+ {"result": ["a", "b", "c"]}
+(1 row)
+
+-- coll.distinct over maps compares their contents: equal maps collapse to
+-- one and different maps are kept.
+SELECT pdb_cypher('RETURN coll.distinct([{a:1}, {a:2}, {a:1}]) AS result');
+            pdb_cypher            
+----------------------------------
+ {"result": [{"a": 1}, {"a": 2}]}
+(1 row)
+
+-- coll.distinct over nested arrays
+SELECT pdb_cypher('RETURN coll.distinct([[1,2], [3,4], [1,2]]) AS result');
+          pdb_cypher          
+------------------------------
+ {"result": [[1, 2], [3, 4]]}
+(1 row)
+
+-- coll.indexOf with object value (structural match)
+SELECT pdb_cypher('RETURN coll.indexOf([{a:1}, {a:2}, {a:3}], {a:2}) AS result');
+  pdb_cypher   
+---------------
+ {"result": 1}
+(1 row)
+
+-- coll.flatten nested arrays
+SELECT pdb_cypher('RETURN coll.flatten([[1, 2], [3, [4, 5]]]) AS result');
+          pdb_cypher           
+-------------------------------
+ {"result": [1, 2, 3, [4, 5]]}
+(1 row)
+
+-- coll.flatten with depth limit
+SELECT pdb_cypher('RETURN coll.flatten([[1, [2]], [3, [4]]], 1) AS result');
+          pdb_cypher          
+------------------------------
+ {"result": [1, [2], 3, [4]]}
+(1 row)
+
+-- coll.indexOf finds first index
+SELECT pdb_cypher('RETURN coll.indexOf([10, 20, 30, 20], 20) AS result');
+  pdb_cypher   
+---------------
+ {"result": 1}
+(1 row)
+
+-- coll.indexOf returns -1 when not found
+SELECT pdb_cypher('RETURN coll.indexOf([1, 2, 3], 99) AS result');
+   pdb_cypher   
+----------------
+ {"result": -1}
+(1 row)
+
+-- coll.insert at position
+SELECT pdb_cypher('RETURN coll.insert([1, 2, 3], 1, 99) AS result');
+        pdb_cypher         
+---------------------------
+ {"result": [1, 99, 2, 3]}
+(1 row)
+
+-- coll.insert at beginning
+SELECT pdb_cypher('RETURN coll.insert([1, 2, 3], 0, 0) AS result');
+        pdb_cypher        
+--------------------------
+ {"result": [0, 1, 2, 3]}
+(1 row)
+
+-- coll.max returns largest
+SELECT pdb_cypher('RETURN coll.max([5, 2, 8, 1, 9]) AS result');
+  pdb_cypher   
+---------------
+ {"result": 9}
+(1 row)
+
+-- coll.max with strings
+SELECT pdb_cypher('RETURN coll.max([''apple'', ''banana'', ''cherry'']) AS result');
+      pdb_cypher      
+----------------------
+ {"result": "cherry"}
+(1 row)
+
+-- coll.min returns smallest
+SELECT pdb_cypher('RETURN coll.min([5, 2, 8, 1, 9]) AS result');
+  pdb_cypher   
+---------------
+ {"result": 1}
+(1 row)
+
+-- coll.remove at index
+SELECT pdb_cypher('RETURN coll.remove([1, 2, 3, 4], 2) AS result');
+      pdb_cypher       
+-----------------------
+ {"result": [1, 2, 4]}
+(1 row)
+
+-- coll.sort ascending
+SELECT pdb_cypher('RETURN coll.sort([3, 1, 4, 1, 5, 9]) AS result');
+           pdb_cypher           
+--------------------------------
+ {"result": [1, 1, 3, 4, 5, 9]}
+(1 row)
+
+-- coll.sort strings
+SELECT pdb_cypher('RETURN coll.sort([''banana'', ''apple'', ''cherry'']) AS result');
+                pdb_cypher                 
+-------------------------------------------
+ {"result": ["apple", "banana", "cherry"]}
+(1 row)
+
+-- ==============================================================================
+-- GQL-compliant function aliases
+-- ==============================================================================
+-- path_length: alias for length() on paths
+SELECT pdb_cypher('CREATE (a:GqlAlias1776 {name: ''start''})-[:ROAD]->(b:GqlAlias1776 {name: ''mid''})-[:ROAD]->(c:GqlAlias1776 {name: ''end''})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 3, "nodes_created": 3, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 3, "_mutation_stats": true, "relationships_created": 2, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH p = (a:GqlAlias1776 {name: ''start''})-[*]->(c:GqlAlias1776 {name: ''end''}) RETURN path_length(p) AS plen');
+ pdb_cypher  
+-------------
+ {"plen": 2}
+(1 row)
+
+-- path_length on string (same as length on string)
+SELECT pdb_cypher('RETURN path_length(''hello world'') AS result');
+   pdb_cypher   
+----------------
+ {"result": 11}
+(1 row)
+
+-- path_length on list (same as length on list)
+SELECT pdb_cypher('RETURN path_length([1, 2, 3]) AS result');
+  pdb_cypher   
+---------------
+ {"result": 3}
+(1 row)
+
+-- char_length: alias for size() on strings
+SELECT pdb_cypher('RETURN char_length(''hello'') AS result');
+  pdb_cypher   
+---------------
+ {"result": 5}
+(1 row)
+
+-- char_length on empty string
+SELECT pdb_cypher('RETURN char_length('''') AS result');
+  pdb_cypher   
+---------------
+ {"result": 0}
+(1 row)
+
+-- char_length on list (same as size on list)
+SELECT pdb_cypher('RETURN char_length([1, 2, 3, 4]) AS result');
+  pdb_cypher   
+---------------
+ {"result": 4}
+(1 row)
+
+-- Verify aliases match originals
+SELECT pdb_cypher('RETURN char_length(''test'') = size(''test'') AS same');
+   pdb_cypher   
+----------------
+ {"same": true}
+(1 row)
+
+SELECT pdb_cypher('RETURN path_length([1,2,3]) = length([1,2,3]) AS same');
+   pdb_cypher   
+----------------
+ {"same": true}
+(1 row)
+
+-- Cleanup alias test data
+DELETE FROM pdb_edges WHERE edge_type = 'ROAD';
+DELETE FROM pdb_nodes WHERE node_type = 'GqlAlias1776';
+-- ==============================================================================
+-- Temporal format() function
+-- ==============================================================================
+-- format date with yyyy-MM-dd pattern
+SELECT pdb_cypher('RETURN format(date(''2024-03-15''), ''yyyy-MM-dd'') AS result');
+        pdb_cypher        
+--------------------------
+ {"result": "2024-03-15"}
+(1 row)
+
+-- format date with custom pattern
+SELECT pdb_cypher('RETURN format(date(''2024-12-25''), ''dd/MM/yyyy'') AS result');
+        pdb_cypher        
+--------------------------
+ {"result": "25/12/2024"}
+(1 row)
+
+-- format datetime with full pattern
+SELECT pdb_cypher('RETURN format(datetime(''2024-03-15T14:30:45''), ''yyyy-MM-dd HH:mm:ss'') AS result');
+            pdb_cypher             
+-----------------------------------
+ {"result": "2024-03-15 14:30:45"}
+(1 row)
+
+-- format datetime time-only pattern
+SELECT pdb_cypher('RETURN format(datetime(''2024-03-15T09:05:03''), ''HH:mm:ss'') AS result');
+       pdb_cypher       
+------------------------
+ {"result": "09:05:03"}
+(1 row)
+
+-- format duration with pattern
+SELECT pdb_cypher('RETURN format(duration(''P2Y3M10DT5H30M15S''), ''yyyy years MM months dd days'') AS result');
+                 pdb_cypher                 
+--------------------------------------------
+ {"result": "0002 years 03 months 10 days"}
+(1 row)
+
+-- format duration time components
+SELECT pdb_cypher('RETURN format(duration(''PT12H45M30S''), ''HH:mm:ss'') AS result');
+       pdb_cypher       
+------------------------
+ {"result": "12:45:30"}
+(1 row)
+
+-- format with literal text preserved
+SELECT pdb_cypher('RETURN format(date(''2024-07-04''), ''Date: yyyy/MM/dd'') AS result');
+           pdb_cypher           
+--------------------------------
+ {"result": "Date: 2024/07/04"}
+(1 row)
+
+-- format null returns null
+SELECT pdb_cypher('RETURN format(null, ''yyyy-MM-dd'') AS result');
+    pdb_cypher    
+------------------
+ {"result": null}
+(1 row)
+
+-- ==============================================================================
+-- Duration arithmetic: multiplication and division
+-- ==============================================================================
+-- duration * integer
+SELECT pdb_cypher('RETURN duration(''P1D'') * 3 AS result');
+                                        pdb_cypher                                        
+------------------------------------------------------------------------------------------
+ {"result": {"days": 3, "hours": 0, "years": 0, "months": 0, "minutes": 0, "seconds": 0}}
+(1 row)
+
+-- duration * integer (days)
+SELECT pdb_cypher('RETURN duration(''P2D'') * 5 AS result');
+                                        pdb_cypher                                         
+-------------------------------------------------------------------------------------------
+ {"result": {"days": 10, "hours": 0, "years": 0, "months": 0, "minutes": 0, "seconds": 0}}
+(1 row)
+
+-- integer * duration (commutative)
+SELECT pdb_cypher('RETURN 3 * duration(''P1D'') AS result');
+                                        pdb_cypher                                        
+------------------------------------------------------------------------------------------
+ {"result": {"days": 3, "hours": 0, "years": 0, "months": 0, "minutes": 0, "seconds": 0}}
+(1 row)
+
+-- duration / integer
+SELECT pdb_cypher('RETURN duration(''PT6H'') / 2 AS result');
+                                        pdb_cypher                                        
+------------------------------------------------------------------------------------------
+ {"result": {"days": 0, "hours": 3, "years": 0, "months": 0, "minutes": 0, "seconds": 0}}
+(1 row)
+
+-- duration * float
+SELECT pdb_cypher('RETURN duration(''PT10H'') * 1.5 AS result');
+                                        pdb_cypher                                         
+-------------------------------------------------------------------------------------------
+ {"result": {"days": 0, "hours": 15, "years": 0, "months": 0, "minutes": 0, "seconds": 0}}
+(1 row)
+
+-- duration / float
+SELECT pdb_cypher('RETURN duration(''P10D'') / 2.5 AS result');
+                                        pdb_cypher                                        
+------------------------------------------------------------------------------------------
+ {"result": {"days": 4, "hours": 0, "years": 0, "months": 0, "minutes": 0, "seconds": 0}}
+(1 row)
+
+-- duration with multiple components * integer
+SELECT pdb_cypher('RETURN duration(''P1Y2M3DT4H5M6S'') * 2 AS result');
+                                         pdb_cypher                                         
+--------------------------------------------------------------------------------------------
+ {"result": {"days": 6, "hours": 8, "years": 2, "months": 4, "minutes": 10, "seconds": 12}}
+(1 row)
+
+-- duration / 0 returns null
+SELECT pdb_cypher('RETURN duration(''P1D'') / 0 AS result');
+    pdb_cypher    
+------------------
+ {"result": null}
+(1 row)
+
+-- ==============================================================================
+-- time() temporal constructor
+-- ==============================================================================
+-- time(string) parses ISO time
+SET timezone = 'Etc/GMT+7';
+SELECT pdb_cypher('RETURN time("14:30:00") AS t');
+                              pdb_cypher                              
+----------------------------------------------------------------------
+ {"t": {"hour": 14, "minute": 30, "second": 0, "timezone": "-07:00"}}
+(1 row)
+
+RESET timezone;
+-- time(string) with timezone offset
+SELECT pdb_cypher('RETURN time("09:15:30+05:30") AS t');
+                              pdb_cypher                              
+----------------------------------------------------------------------
+ {"t": {"hour": 9, "minute": 15, "second": 30, "timezone": "+05:30"}}
+(1 row)
+
+-- time({hour, minute, second}) constructs from map
+SELECT pdb_cypher('RETURN time({hour: 10, minute: 30, second: 45}) AS t');
+                              pdb_cypher                               
+-----------------------------------------------------------------------
+ {"t": {"hour": 10, "minute": 30, "second": 45, "timezone": "+00:00"}}
+(1 row)
+
+-- time({...}) with timezone in map
+SELECT pdb_cypher('RETURN time({hour: 8, minute: 0, second: 0, timezone: "-05:00"}) AS t');
+                             pdb_cypher                             
+--------------------------------------------------------------------
+ {"t": {"hour": 8, "minute": 0, "second": 0, "timezone": "-05:00"}}
+(1 row)
+
+-- time() no-arg returns current time (check structure has all keys)
+SELECT pdb_cypher('WITH time() AS t RETURN t.hour < 24 AND t.minute < 60 AND t.second < 60 AS valid');
+   pdb_cypher    
+-----------------
+ {"valid": true}
+(1 row)
+
+-- A second with a fraction of a half or more stays that second: 600 ms
+-- past 22:14:19 UTC is second 19, not 20 (the instant by arithmetic:
+-- 1700000059 = 19675 days + 22 h + 14 min + 19 s).
+SET TimeZone = 'UTC';
+SELECT pdb_cypher('WITH datetime({epochMillis: 1700000059600}) AS d RETURN d.hour AS h, d.minute AS m, d.second AS s');
+         pdb_cypher          
+-----------------------------
+ {"h": 22, "m": 14, "s": 19}
+(1 row)
+
+SELECT pdb_cypher('WITH datetime({epochSeconds: 1700000059.6}) AS d RETURN d.hour AS h, d.minute AS m, d.second AS s');
+         pdb_cypher          
+-----------------------------
+ {"h": 22, "m": 14, "s": 19}
+(1 row)
+
+RESET TimeZone;
+-- ==============================================================================
+-- localdatetime() temporal constructor
+-- ==============================================================================
+-- localdatetime(string) parses ISO datetime
+SELECT pdb_cypher('RETURN localdatetime("2024-06-15T09:30:00") AS ldt');
+                                      pdb_cypher                                      
+--------------------------------------------------------------------------------------
+ {"ldt": {"day": 15, "hour": 9, "year": 2024, "month": 6, "minute": 30, "second": 0}}
+(1 row)
+
+-- localdatetime({year, month, day, hour, minute, second}) from map
+SELECT pdb_cypher('RETURN localdatetime({year: 2024, month: 12, day: 25, hour: 18, minute: 0, second: 0}) AS ldt');
+                                      pdb_cypher                                       
+---------------------------------------------------------------------------------------
+ {"ldt": {"day": 25, "hour": 18, "year": 2024, "month": 12, "minute": 0, "second": 0}}
+(1 row)
+
+-- localdatetime() no-arg returns current (check structure has all keys)
+SELECT pdb_cypher('WITH localdatetime() AS ldt RETURN ldt.year > 2020 AND ldt.month <= 12 AND ldt.day <= 31 AND ldt.hour < 24 AS valid');
+   pdb_cypher    
+-----------------
+ {"valid": true}
+(1 row)
+
+-- localdatetime(string) with date only (no time part)
+SELECT pdb_cypher('RETURN localdatetime("2024-03-15") AS ldt');
+                                     pdb_cypher                                      
+-------------------------------------------------------------------------------------
+ {"ldt": {"day": 15, "hour": 0, "year": 2024, "month": 3, "minute": 0, "second": 0}}
+(1 row)
+
+-- localdatetime map with partial fields (defaults applied)
+SELECT pdb_cypher('RETURN localdatetime({year: 2025, month: 1, day: 1}) AS ldt');
+                                     pdb_cypher                                     
+------------------------------------------------------------------------------------
+ {"ldt": {"day": 1, "hour": 0, "year": 2025, "month": 1, "minute": 0, "second": 0}}
+(1 row)
+
+-- ==============================================================================
+-- allReduce() predicate function
+-- ==============================================================================
+-- allReduce: running sum always <= 10 (true for [1,2,3])
+SELECT pdb_cypher('RETURN allReduce(acc = 0, x IN [1, 2, 3] | acc + x, acc <= 10) AS result');
+    pdb_cypher    
+------------------
+ {"result": true}
+(1 row)
+
+-- allReduce: running sum always <= 5 (false — sum reaches 6 at step 3)
+SELECT pdb_cypher('RETURN allReduce(acc = 0, x IN [1, 2, 3] | acc + x, acc <= 5) AS result');
+    pdb_cypher     
+-------------------
+ {"result": false}
+(1 row)
+
+-- allReduce: empty list returns true (vacuous truth)
+SELECT pdb_cypher('RETURN allReduce(acc = 0, x IN [] | acc + x, acc < 100) AS result');
+    pdb_cypher    
+------------------
+ {"result": true}
+(1 row)
+
+-- allReduce: running product stays positive
+SELECT pdb_cypher('RETURN allReduce(acc = 1, x IN [2, 3, 4] | acc * x, acc > 0) AS result');
+    pdb_cypher    
+------------------
+ {"result": true}
+(1 row)
+
+-- allReduce: predicate uses iteration variable too
+SELECT pdb_cypher('RETURN allReduce(acc = 0, x IN [1, 2, 3] | acc + x, x <= acc + x) AS result');
+    pdb_cypher    
+------------------
+ {"result": true}
+(1 row)
+
+-- allReduce: predicate fails on first step
+SELECT pdb_cypher('RETURN allReduce(acc = 100, x IN [1, 2, 3] | acc + x, acc < 50) AS result');
+    pdb_cypher     
+-------------------
+ {"result": false}
+(1 row)
+
+-- ==============================================================================
+-- Extended temporal property accessors
+-- ==============================================================================
+-- .quarter: March -> Q1
+SELECT pdb_cypher('RETURN date("2024-03-15").quarter AS q');
+ pdb_cypher 
+------------
+ {"q": 1}
+(1 row)
+
+-- .quarter: October -> Q4
+SELECT pdb_cypher('RETURN date("2024-10-01").quarter AS q');
+ pdb_cypher 
+------------
+ {"q": 4}
+(1 row)
+
+-- .week: ISO week number
+SELECT pdb_cypher('RETURN date("2024-01-01").week AS w');
+ pdb_cypher 
+------------
+ {"w": 1}
+(1 row)
+
+-- .weekYear: ISO week-numbering year (Dec 30, 2024 is in ISO week year 2025)
+SELECT pdb_cypher('RETURN date("2024-12-30").weekYear AS wy');
+  pdb_cypher  
+--------------
+ {"wy": 2025}
+(1 row)
+
+-- .ordinalDay: March 1 in leap year = day 61
+SELECT pdb_cypher('RETURN date("2024-03-01").ordinalDay AS od');
+ pdb_cypher 
+------------
+ {"od": 61}
+(1 row)
+
+-- .dayOfWeek: March 25, 2024 = Monday = 1
+SELECT pdb_cypher('RETURN date("2024-03-25").dayOfWeek AS dow');
+ pdb_cypher 
+------------
+ {"dow": 1}
+(1 row)
+
+-- .dayOfQuarter: Feb 15 = day 46 of Q1
+SELECT pdb_cypher('RETURN date("2024-02-15").dayOfQuarter AS doq');
+ pdb_cypher  
+-------------
+ {"doq": 46}
+(1 row)
+
+-- Works on datetime too
+SELECT pdb_cypher('RETURN datetime("2024-06-15T14:30:00").quarter AS q');
+ pdb_cypher 
+------------
+ {"q": 2}
+(1 row)
+
+-- ==============================================================================
+-- ==============================================================================
+-- apoc.* compatibility functions.  These wrap built-in functions so
+-- queries written for Neo4j with the APOC library run on PlexariDB.
+-- ==============================================================================
+SELECT pdb_cypher('RETURN apoc.text.join(["a","b","c"], "-") AS s');
+   pdb_cypher   
+----------------
+ {"s": "a-b-c"}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.text.lpad("x", 5, "0") AS s');
+   pdb_cypher   
+----------------
+ {"s": "0000x"}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.text.rpad("x", 5, "0") AS s');
+   pdb_cypher   
+----------------
+ {"s": "x0000"}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.text.capitalize("hello") AS s');
+   pdb_cypher   
+----------------
+ {"s": "Hello"}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.text.repeat("ab", 3) AS s');
+   pdb_cypher    
+-----------------
+ {"s": "ababab"}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.text.replace("hello world", "o", "0") AS s');
+      pdb_cypher      
+----------------------
+ {"s": "hell0 w0rld"}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.text.replace("foo123bar", "[0-9]+", "#") AS s');
+    pdb_cypher    
+------------------
+ {"s": "foo#bar"}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.text.indexOf("hello world", "world") AS i');
+ pdb_cypher 
+------------
+ {"i": 6}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.text.indexOf("abcabc", "b", 2) AS i');
+ pdb_cypher 
+------------
+ {"i": 4}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.text.indexOf("xyz", "q") AS i');
+ pdb_cypher 
+------------
+ {"i": -1}
+(1 row)
+
+-- The four-argument form searches within [from, to).
+SELECT pdb_cypher('RETURN apoc.text.indexOf("abcabc", "b", 0, 3) AS i');
+ pdb_cypher 
+------------
+ {"i": 1}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.text.indexOf("abcabc", "b", 0, 1) AS i');
+ pdb_cypher 
+------------
+ {"i": -1}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.text.indexOf("abcabc", "b", 2, 6) AS i');
+ pdb_cypher 
+------------
+ {"i": 4}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.text.distance("kitten", "sitting") AS d');
+ pdb_cypher 
+------------
+ {"d": 3}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.text.distance("abc", "abc") AS d');
+ pdb_cypher 
+------------
+ {"d": 0}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.map.merge({a:1, b:2}, {b:3, c:4}) AS m');
+           pdb_cypher            
+---------------------------------
+ {"m": {"a": 1, "b": 3, "c": 4}}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.coll.distinct([1,2,2,3]) AS r');
+    pdb_cypher    
+------------------
+ {"r": [1, 2, 3]}
+(1 row)
+
+-- Cypher 5 / GQL-style aliases
+SELECT pdb_cypher('RETURN btrim("  hi  ") AS r');
+ pdb_cypher  
+-------------
+ {"r": "hi"}
+(1 row)
+
+SELECT pdb_cypher('RETURN lower("HELLO") AS r');
+   pdb_cypher   
+----------------
+ {"r": "hello"}
+(1 row)
+
+SELECT pdb_cypher('RETURN upper("hello") AS r');
+   pdb_cypher   
+----------------
+ {"r": "HELLO"}
+(1 row)
+
+SELECT pdb_cypher('RETURN ceiling(1.2) AS r');
+ pdb_cypher 
+------------
+ {"r": 2.0}
+(1 row)
+
+SELECT pdb_cypher('RETURN ln(1.0) AS r');
+ pdb_cypher 
+------------
+ {"r": 0.0}
+(1 row)
+
+SELECT pdb_cypher('RETURN character_length("hello") AS r');
+ pdb_cypher 
+------------
+ {"r": 5}
+(1 row)
+
+-- toIntegerList / toFloatList parse numeric strings
+SELECT pdb_cypher('RETURN toIntegerList(["1","2","3"]) AS r');
+    pdb_cypher    
+------------------
+ {"r": [1, 2, 3]}
+(1 row)
+
+SELECT pdb_cypher('RETURN toFloatList(["1.5","2.5"]) AS r');
+    pdb_cypher     
+-------------------
+ {"r": [1.5, 2.5]}
+(1 row)
+
+-- duration.inDays — single-arg form extracts total days from a duration
+SELECT pdb_cypher('RETURN duration.inDays(duration({days: 5})) AS r');
+ pdb_cypher 
+------------
+ {"r": 5}
+(1 row)
+
+SELECT pdb_cypher('RETURN duration.inDays(duration({months: 2, days: 5})) AS r');
+ pdb_cypher 
+------------
+ {"r": 65}
+(1 row)
+
+-- Niche apoc.* helpers
+SELECT pdb_cypher('RETURN apoc.text.regexGroups("foo123 bar456", "([a-z]+)([0-9]+)") AS r');
+                         pdb_cypher                          
+-------------------------------------------------------------
+ {"r": [["foo123", "foo", "123"], ["bar456", "bar", "456"]]}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.text.regexGroups("nope", "xyz") AS r');
+ pdb_cypher 
+------------
+ {"r": []}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.coll.zip([1,2,3], ["a","b","c"]) AS r');
+              pdb_cypher               
+---------------------------------------
+ {"r": [[1, "a"], [2, "b"], [3, "c"]]}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.coll.zip([1,2,3,4], ["a","b"]) AS r');
+         pdb_cypher          
+-----------------------------
+ {"r": [[1, "a"], [2, "b"]]}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.coll.union([1,2,3], [3,4,5]) AS r');
+       pdb_cypher       
+------------------------
+ {"r": [1, 2, 3, 4, 5]}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.coll.intersection([1,2,3], [2,3,4]) AS r');
+  pdb_cypher   
+---------------
+ {"r": [2, 3]}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.coll.subtract([1,2,3,4], [2,3]) AS r');
+  pdb_cypher   
+---------------
+ {"r": [1, 4]}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.coll.contains([1,2,3], 2) AS r');
+ pdb_cypher  
+-------------
+ {"r": true}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.coll.contains([1,2,3], 99) AS r');
+  pdb_cypher  
+--------------
+ {"r": false}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.coll.toSet([1,2,2,3,3]) AS r');
+    pdb_cypher    
+------------------
+ {"r": [1, 2, 3]}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.coll.reverse([1,2,3]) AS r');
+    pdb_cypher    
+------------------
+ {"r": [3, 2, 1]}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.coll.sum([1,2,3,4]) AS r');
+ pdb_cypher  
+-------------
+ {"r": 10.0}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.coll.avg([2,4,6,8]) AS r');
+ pdb_cypher 
+------------
+ {"r": 5.0}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.map.fromPairs([["a",1],["b",2]]) AS r');
+       pdb_cypher        
+-------------------------
+ {"r": {"a": 1, "b": 2}}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.map.values({a:1,b:2,c:3}, ["a","c","missing"]) AS r');
+  pdb_cypher   
+---------------
+ {"r": [1, 3]}
+(1 row)
+
+-- apoc.create.uuid is random, so the test checks only its length.
+SELECT pdb_cypher('RETURN size(apoc.create.uuid()) AS len');
+ pdb_cypher  
+-------------
+ {"len": 36}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.convert.toJson({a: 1, b: [2, 3]}) AS j');
+             pdb_cypher             
+------------------------------------
+ {"j": "{\"a\": 1, \"b\": [2, 3]}"}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.convert.fromJson(''{"a":1,"b":2}'') AS o');
+       pdb_cypher        
+-------------------------
+ {"o": {"a": 1, "b": 2}}
+(1 row)
+
+-- fromJsonMap requires a JSON object, and fromJsonList a JSON array.
+SELECT pdb_cypher('RETURN apoc.convert.fromJsonMap(''{"a":1,"b":2}'') AS m');
+       pdb_cypher        
+-------------------------
+ {"m": {"a": 1, "b": 2}}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.convert.fromJsonMap(''[1,2,3]'') AS m');
+ pdb_cypher  
+-------------
+ {"m": null}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.convert.fromJsonList(''[1,2,3]'') AS l');
+    pdb_cypher    
+------------------
+ {"l": [1, 2, 3]}
+(1 row)
+
+SELECT pdb_cypher('RETURN apoc.convert.fromJsonList(''{"a":1}'') AS l');
+ pdb_cypher  
+-------------
+ {"l": null}
+(1 row)
+
+-- ==============================================================================
+-- Chained comparisons:  1 < x < 10  desugars to (1 < x) AND (x < 10).
+-- ==============================================================================
+SELECT pdb_cypher('RETURN 1 < 2 < 3 AS r');
+ pdb_cypher  
+-------------
+ {"r": true}
+(1 row)
+
+SELECT pdb_cypher('RETURN 1 < 5 < 3 AS r');
+  pdb_cypher  
+--------------
+ {"r": false}
+(1 row)
+
+SELECT pdb_cypher('RETURN 1 = 1 = 1 AS r');
+ pdb_cypher  
+-------------
+ {"r": true}
+(1 row)
+
+SELECT pdb_cypher('UNWIND range(1, 5) AS x WITH x WHERE 2 < x < 5 RETURN x');
+ pdb_cypher 
+------------
+ {"x": 3}
+ {"x": 4}
+(2 rows)
+
+-- ==============================================================================
+-- Reserved words as map keys (Neo4j compat).  Identifiers like
+-- match / return / with are accepted unquoted in {key: val} positions.
+-- ==============================================================================
+SELECT pdb_cypher('RETURN {return: 1, match: 2, with: 3} AS m');
+                 pdb_cypher                  
+---------------------------------------------
+ {"m": {"with": 3, "match": 2, "return": 1}}
+(1 row)
+
+-- ==============================================================================
+-- Bare-pattern predicates in WHERE (Cypher 4 shorthand for EXISTS{}).
+-- ==============================================================================
+SELECT pdb_cypher('CREATE (a:BPP {n: "a"})-[:R]->(b:BPP {n: "b"})-[:R]->(c:BPP {n: "c"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 3, "nodes_created": 3, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 3, "_mutation_stats": true, "relationships_created": 2, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (a:BPP {n:"a"}) WHERE (a)-[:R]->(:BPP {n:"b"}) RETURN a.n AS name');
+  pdb_cypher   
+---------------
+ {"name": "a"}
+(1 row)
+
+SELECT pdb_cypher('MATCH (a:BPP) WHERE NOT (a)-[:NOSUCH]->() RETURN a.n AS name ORDER BY name');
+  pdb_cypher   
+---------------
+ {"name": "a"}
+ {"name": "b"}
+ {"name": "c"}
+(3 rows)
+
+SELECT pdb_cypher('MATCH (a:BPP {n:"a"}) WHERE (a)-[:R]->()-[:R]->() RETURN a.n AS name');
+  pdb_cypher   
+---------------
+ {"name": "a"}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:BPP) DETACH DELETE n');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 3, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 2}
+(1 row)
+
+-- ==============================================================================
+-- String slicing: "hello"[1..3] returns "el".  The range counts code
+-- points and is half-open, as a list slice is.
+-- ==============================================================================
+SELECT pdb_cypher('RETURN "hello"[1..3] AS r');
+ pdb_cypher  
+-------------
+ {"r": "el"}
+(1 row)
+
+SELECT pdb_cypher('RETURN "hello"[..2] AS r');
+ pdb_cypher  
+-------------
+ {"r": "he"}
+(1 row)
+
+SELECT pdb_cypher('RETURN "hello"[2..] AS r');
+  pdb_cypher  
+--------------
+ {"r": "llo"}
+(1 row)
+
+SELECT pdb_cypher('RETURN "hello"[-3..] AS r');
+  pdb_cypher  
+--------------
+ {"r": "llo"}
+(1 row)
+
+SELECT pdb_cypher('RETURN "hello"[10..] AS r');
+ pdb_cypher 
+------------
+ {"r": ""}
+(1 row)
+
+SELECT pdb_cypher('RETURN "café"[1..3] AS r');
+ pdb_cypher  
+-------------
+ {"r": "af"}
+(1 row)
+
+SELECT pdb_cypher('RETURN ""[..1] AS r');
+ pdb_cypher 
+------------
+ {"r": ""}
+(1 row)
+
+-- Cleanup; more cases follow on the empty graph
+-- ==============================================================================
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+SELECT 'plexaridb_cypher_functions tests completed' as status;
+                   status                   
+--------------------------------------------
+ plexaridb_cypher_functions tests completed
+(1 row)
+
+-- characterLength counts characters, not bytes, as size and length do
+SELECT pdb_cypher('RETURN characterLength("héllo") AS chars, size("héllo") AS sz');
+      pdb_cypher       
+-----------------------
+ {"sz": 5, "chars": 5}
+(1 row)
+
+-- apoc.agg.* functions run as aggregates
+SELECT pdb_cypher('UNWIND [3,1,4,1,5] AS x RETURN apoc.agg.first(x) AS f, apoc.agg.last(x) AS l, apoc.agg.nth(x,2) AS n, apoc.agg.nth(x,-1) AS nl');
+            pdb_cypher             
+-----------------------------------
+ {"f": 3, "l": 5, "n": 4, "nl": 5}
+(1 row)
+
+SELECT pdb_cypher('UNWIND [3,1,4,1,5] AS x RETURN apoc.agg.slice(x, 1, 3) AS s');
+    pdb_cypher    
+------------------
+ {"s": [1, 4, 1]}
+(1 row)
+
+SELECT pdb_cypher('UNWIND [1,2,3,4] AS x RETURN apoc.agg.median(x) AS m');
+ pdb_cypher 
+------------
+ {"m": 2.5}
+(1 row)
+
+SELECT pdb_cypher('UNWIND [2,3,4] AS x RETURN apoc.agg.product(x) AS p');
+ pdb_cypher 
+------------
+ {"p": 24}
+(1 row)
+
+-- Over no rows, first returns null and product returns 0.0, as APOC does.
+SELECT pdb_cypher('UNWIND [1,2] AS x WITH x WHERE x > 5 RETURN apoc.agg.first(x) AS f, apoc.agg.product(x) AS p');
+      pdb_cypher       
+-----------------------
+ {"f": null, "p": 0.0}
+(1 row)
+
+SELECT pdb_cypher('UNWIND [1,2,3,4,5,6,7,8,9,10] AS x RETURN apoc.agg.percentiles(x) AS p');
+        pdb_cypher        
+--------------------------
+ {"p": [5, 8, 9, 10, 10]}
+(1 row)
+
+SELECT pdb_cypher('UNWIND [1,2,3,4,5] AS x RETURN apoc.agg.statistics(x) AS st');
+                                                                         pdb_cypher                                                                         
+------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"st": {"0.5": 3, "0.9": 5, "max": 5, "min": 1, "0.75": 4, "0.95": 5, "0.99": 5, "mean": 3.0, "stdev": 1.4142135623730951, "total": 5, "minNonZero": 1.0}}
+(1 row)
+
+SELECT pdb_cypher('UNWIND [[1,"a"],[3,"b"],[3,"c"],[2,"d"]] AS p RETURN apoc.agg.maxItems(p[1], p[0]) AS v');
+                pdb_cypher                
+------------------------------------------
+ {"v": {"items": ["b", "c"], "value": 3}}
+(1 row)
+
+SELECT pdb_cypher('UNWIND [[1,"a"],[3,"b"],[3,"c"],[2,"d"]] AS p RETURN apoc.agg.minItems(p[1], p[0], 1) AS v');
+             pdb_cypher              
+-------------------------------------
+ {"v": {"items": ["a"], "value": 1}}
+(1 row)
+
+SELECT pdb_cypher('UNWIND [["x",1],["x",2],["y",5]] AS p RETURN p[0] AS k, apoc.agg.product(p[1]) AS prod ORDER BY k');
+      pdb_cypher       
+-----------------------
+ {"k": "x", "prod": 2}
+ {"k": "y", "prod": 5}
+(2 rows)
+
+-- btrim, ltrim and rtrim take an optional set of characters to trim, as in
+-- Neo4j 5.
+SELECT pdb_cypher('RETURN btrim("xxaxx", "x") AS b, ltrim("xxaxx", "x") AS l, rtrim("xxaxx", "x") AS r');
+             pdb_cypher             
+------------------------------------
+ {"b": "a", "l": "axx", "r": "xxa"}
+(1 row)
+
+SELECT pdb_cypher('RETURN trim("  pad  ") AS t1, btrim("  pad  ") AS t2');
+         pdb_cypher         
+----------------------------
+ {"t1": "pad", "t2": "pad"}
+(1 row)
+
+SELECT pdb_cypher('RETURN btrim("zyxabczyx", "xyz") AS multi');
+    pdb_cypher    
+------------------
+ {"multi": "abc"}
+(1 row)
+
+-- Integer division or modulo by zero raises, as Neo4j's ArithmeticError does.
+SELECT pdb_cypher('RETURN 1/0 AS x');
+ERROR:  / by zero
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+SELECT pdb_cypher('RETURN 1 % 0 AS x');
+ERROR:  / by zero
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+-- Float 0.0/0.0 is NaN, and NaN = NaN is false.
+SELECT pdb_cypher('RETURN 0.0/0.0 = 0.0/0.0 AS nan_neq');
+     pdb_cypher     
+--------------------
+ {"nan_neq": false}
+(1 row)
+
+-- A FLOAT with a whole value divides as a FLOAT wherever it comes from (a
+-- variable, a list, a parameter, a stored property, a function), an
+-- INTEGER as an INTEGER.
+SELECT pdb_cypher('WITH 3.0 AS x, 3 AS y RETURN x / 2 AS xf, y / 2 AS yi, x % 2 AS mf, x * 2 AS pf');
+                 pdb_cypher                 
+--------------------------------------------
+ {"mf": 1.0, "pf": 6.0, "xf": 1.5, "yi": 1}
+(1 row)
+
+SELECT pdb_cypher('UNWIND [3.0, 4] AS x RETURN x / 2 AS q');
+ pdb_cypher 
+------------
+ {"q": 1.5}
+ {"q": 2}
+(2 rows)
+
+SELECT pdb_cypher('WITH $x AS x, $y AS y RETURN x / 2 AS xf, y / 2 AS yi', '{"x": 3.0, "y": 3}');
+      pdb_cypher      
+----------------------
+ {"xf": 1.5, "yi": 1}
+(1 row)
+
+SELECT pdb_cypher('CREATE (n:V90Float {v: 3.0, i: 3}) RETURN n.v / 2 AS vf, n.i / 2 AS vi');
+      pdb_cypher      
+----------------------
+ {"vf": 1.5, "vi": 1}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:V90Float) RETURN n.v / 2 AS vf, n.i / 2 AS vi');
+      pdb_cypher      
+----------------------
+ {"vf": 1.5, "vi": 1}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:V90Float) DETACH DELETE n');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 1, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('RETURN round(150000.0) / 1000000 AS r, abs(-3.0) / 2 AS af, abs(-3) / 2 AS ai, sqrt(9.0) / 2 AS s');
+                pdb_cypher                 
+-------------------------------------------
+ {"r": 0.15, "s": 1.5, "af": 1.5, "ai": 1}
+(1 row)
+
+SELECT pdb_cypher('UNWIND [1, 2, 3] AS x WITH sum(x) AS s, avg(x) AS a RETURN s / 2 AS si, a / 2 AS af');
+      pdb_cypher      
+----------------------
+ {"af": 1.0, "si": 3}
+(1 row)
+
+-- CALL ... YIELD on a procedure written in SQL, over a graph with no
+-- relationships: it warns and returns no rows.
+SELECT pdb_cypher('CALL pdb.degree_centrality("both", 3) YIELD node_id, degree_score RETURN degree_score LIMIT 1');
+WARNING:  No edges found in graph
+NOTICE:  No edges found in graph
+ pdb_cypher 
+------------
+(0 rows)
+
+-- A YIELD name the procedure does not return is refused before it runs,
+-- though the call would return no rows: called alone, after an UNWIND of
+-- nothing (no input row ever reaches it), and under an alias.
+SELECT pdb_cypher('CALL pdb.degree_centrality("both", 3) YIELD node_id, centrality RETURN node_id');
+ERROR:  unknown YIELD item "centrality"
+HINT:  The procedure's output columns are: node_id, degree_score.
+SELECT pdb_cypher('UNWIND [] AS x CALL pdb.degree_centrality("both", 3) YIELD bogus RETURN bogus');
+ERROR:  unknown YIELD item "bogus"
+HINT:  The procedure's output columns are: node_id, degree_score.
+SELECT pdb_cypher('CALL pdb.degree_centrality("both", 3) YIELD node_id AS n, nope AS d RETURN n');
+ERROR:  unknown YIELD item "nope"
+HINT:  The procedure's output columns are: node_id, degree_score.
+-- With relationships it answers: a hub with three spokes ranks first.  A
+-- YIELD of a column the procedure does not have is refused, naming the
+-- columns it has.
+SELECT pdb_cypher('CREATE (h:DegHub {name: "hub"}) WITH h UNWIND range(1, 3) AS i CREATE (h)-[:DEG_SPOKE]->(:DegSpoke {i: i})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 4, "nodes_created": 4, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 4, "_mutation_stats": true, "relationships_created": 3, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('CALL pdb.degree_centrality("both", 3) YIELD node_id, degree_score RETURN degree_score ORDER BY degree_score DESC');
+      pdb_cypher       
+-----------------------
+ {"degree_score": 3.0}
+ {"degree_score": 1.0}
+ {"degree_score": 1.0}
+(3 rows)
+
+SELECT pdb_cypher('CALL pdb.degree_centrality("both", 3) YIELD node_id, centrality RETURN centrality ORDER BY centrality DESC');
+ERROR:  unknown YIELD item "centrality"
+HINT:  The procedure's output columns are: node_id, degree_score.
+SELECT pdb_cypher('MATCH (n) WHERE n:DegHub OR n:DegSpoke DETACH DELETE n');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 4, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 3}
+(1 row)
+
+-- SHOW INDEXES answers one row per index: the label lookup is always there.
+SELECT count(*) > 0 AS found
+FROM pdb_cypher('SHOW INDEXES') AS r
+WHERE r->>'name' = 'pdb_nodes_labels' AND r->>'state' = 'ONLINE';
+ found 
+-------
+ t
+(1 row)
+
+-- ==============================================================================
+-- A key is listed under exactly the name it is stored under
+-- ==============================================================================
+-- Every key a user writes, `_`-prefixed or not, is listed by keys(),
+-- values(), properties() and {.*}, for nodes, relationships and maps; the
+-- engine's own keys (pdb_is_engine_key) are neither listed nor writable.
+SELECT 'Engine keys: user _-keys are listed' AS test;
+                test                 
+-------------------------------------
+ Engine keys: user _-keys are listed
+(1 row)
+
+SELECT * FROM pdb_cypher('CREATE (n:V399 {c: 1}) SET n._x = 5, n.__x = 6, n._idx = 7, n._ID = 8, n._id_ = 9
+  RETURN keys(n) AS ks, size(values(n)) AS nv, properties(n) AS p, n {.*} AS m');
+                                                                                           pdb_cypher                                                                                           
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"m": {"c": 1, "_x": 5, "_ID": 8, "__x": 6, "_id_": 9, "_idx": 7}, "p": {"c": 1, "_x": 5, "_ID": 8, "__x": 6, "_id_": 9, "_idx": 7}, "ks": ["c", "_x", "_ID", "__x", "_id_", "_idx"], "nv": 6}
+(1 row)
+
+SELECT * FROM pdb_cypher('CREATE (:V399 {c: 2})-[r:V399R {_w: 1, c: 2}]->(:V399 {c: 3})
+  RETURN keys(r) AS ks, properties(r) AS p');
+                 pdb_cypher                  
+---------------------------------------------
+ {"p": {"c": 2, "_w": 1}, "ks": ["c", "_w"]}
+(1 row)
+
+SELECT * FROM pdb_cypher('WITH {_a: 1, b: 2} AS m
+  RETURN keys(m) AS ks, values(m) AS vs, properties(m) AS p, m {.*} AS proj');
+                                      pdb_cypher                                      
+--------------------------------------------------------------------------------------
+ {"p": {"b": 2, "_a": 1}, "ks": ["b", "_a"], "vs": [2, 1], "proj": {"b": 2, "_a": 1}}
+(1 row)
+
+-- A map naming an engine key lists without it, as an entity does.
+SELECT * FROM pdb_cypher('RETURN keys({_a: 1, _id: 2, _rev: 3}) AS ks');
+   pdb_cypher   
+----------------
+ {"ks": ["_a"]}
+(1 row)
+
+-- A user write of an engine key raises, through every write path; the
+-- statement's error text is the answer.
+SELECT 'Engine keys: refused on every write' AS test;
+                test                 
+-------------------------------------
+ Engine keys: refused on every write
+(1 row)
+
+CREATE FUNCTION pg_temp.v399_err(stmt text) RETURNS text LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM pdb_cypher(stmt);
+    RETURN 'ok';
+EXCEPTION WHEN OTHERS THEN
+    RETURN regexp_replace(SQLERRM, '\s+', ' ', 'g');
+END;
+$$;
+SELECT w, pg_temp.v399_err(q) AS answer FROM (VALUES
+  ('SET n._rev', 'MATCH (n:V399 {c: 1}) SET n._rev = 1'),
+  ('SET n[$k] _uuid', 'MATCH (n:V399 {c: 1}) WITH n, ''_uuid'' AS k SET n[k] = 1'),
+  ('SET n += {_ttl_expires}', 'MATCH (n:V399 {c: 1}) SET n += {_ttl_expires: 1}'),
+  ('SET n = {_meta_x}', 'MATCH (n:V399 {c: 1}) SET n = {c: 1, _meta_x: 1}'),
+  ('SET n._id', 'MATCH (n:V399 {c: 1}) SET n._id = 1'),
+  ('CREATE {_stub}', 'CREATE (:V399 {_stub: 1})'),
+  ('CREATE rel {_path}', 'MATCH (a:V399 {c: 1}) CREATE (a)-[:V399R {_path: 1}]->(a)'),
+  ('MERGE {_neo4j_id}', 'MERGE (n:V399 {_neo4j_id: 1})'),
+  ('MERGE ON MATCH SET _updated_at', 'MERGE (n:V399 {c: 1}) ON MATCH SET n._updated_at = 1'),
+  ('REMOVE n._neo4j_labels', 'MATCH (n:V399 {c: 1}) REMOVE n._neo4j_labels'),
+  ('a user _-key writes', 'MATCH (n:V399 {c: 1}) SET n._y = 1, n += {__z: 2}')
+) AS t(w, q);
+               w                |                             answer                              
+--------------------------------+-----------------------------------------------------------------
+ SET n._rev                     | property key "_rev" is one the engine manages (SET)
+ SET n[$k] _uuid                | property key "_uuid" is one the engine manages (SET)
+ SET n += {_ttl_expires}        | property key "_ttl_expires" is one the engine manages (SET)
+ SET n = {_meta_x}              | property key "_meta_x" is one the engine manages (SET)
+ SET n._id                      | property key "_id" is reserved for system entity fields (SET)
+ CREATE {_stub}                 | property key "_stub" is one the engine manages (CREATE)
+ CREATE rel {_path}             | property key "_path" is one the engine manages (CREATE)
+ MERGE {_neo4j_id}              | property key "_neo4j_id" is one the engine manages (MERGE)
+ MERGE ON MATCH SET _updated_at | property key "_updated_at" is one the engine manages (SET)
+ REMOVE n._neo4j_labels         | property key "_neo4j_labels" is one the engine manages (REMOVE)
+ a user _-key writes            | ok
+(11 rows)
+
+SELECT * FROM pdb_cypher('MATCH (n:V399 {c: 1}) RETURN keys(n) AS ks');
+                           pdb_cypher                           
+----------------------------------------------------------------
+ {"ks": ["c", "_x", "_y", "_ID", "__x", "__z", "_id_", "_idx"]}
+(1 row)
+
+-- keys() and values() take a map, a node or a relationship: a path is a
+-- type error, never the keys of its wrapper.
+SELECT 'Engine keys: a path is no map' AS test;
+             test              
+-------------------------------
+ Engine keys: a path is no map
+(1 row)
+
+SELECT pg_temp.v399_err('MATCH p = (:V399 {c: 2})-[:V399R]->() RETURN keys(p)') AS keys_of_path,
+       pg_temp.v399_err('MATCH p = (:V399 {c: 2})-[:V399R]->() RETURN values(p)') AS values_of_path;
+                                       keys_of_path                                        |                                       values_of_path                                        
+-------------------------------------------------------------------------------------------+---------------------------------------------------------------------------------------------
+ SyntaxError: InvalidArgumentType — keys() requires a NODE, RELATIONSHIP, or MAP, got PATH | SyntaxError: InvalidArgumentType — values() requires a NODE, RELATIONSHIP, or MAP, got PATH
+(1 row)
+
+-- apoc.map.values given a node names its user properties only.
+SELECT * FROM pdb_cypher('MATCH (n:V399 {c: 1})
+  RETURN apoc.map.values(n, ["_x", "_id", "_labels", "c"]) AS vs');
+   pdb_cypher   
+----------------
+ {"vs": [5, 1]}
+(1 row)
+
+-- The engine's own keys in SQL: the predicate, and an entity read through it.
+SELECT 'Engine keys: the set' AS test;
+         test         
+----------------------
+ Engine keys: the set
+(1 row)
+
+SELECT k, pdb_engine_key(k) AS engine
+  FROM unnest(ARRAY['_id', '_labels', '_type', '_start', '_end', '_stub', '_path',
+                    '_neo4j_id', '_neo4j_labels', '_rev', '_updated_at', '_uuid',
+                    '_ttl_expires', '_meta_age', '_meta_', '_x', '__x', '_idx', '_meta',
+                    'meta_x', '', 'id']) AS k;
+       k       | engine 
+---------------+--------
+ _id           | t
+ _labels       | t
+ _type         | t
+ _start        | t
+ _end          | t
+ _stub         | t
+ _path         | t
+ _neo4j_id     | t
+ _neo4j_labels | t
+ _rev          | t
+ _updated_at   | t
+ _uuid         | t
+ _ttl_expires  | t
+ _meta_age     | t
+ _meta_        | t
+ _x            | f
+ __x           | f
+ _idx          | f
+ _meta         | f
+ meta_x        | f
+               | f
+ id            | f
+(22 rows)
+
+SELECT pdb_entity_user_props('{"_id": 1, "_labels": ["A"], "_x": 1, "_rev": 2, "c": 3}') AS node,
+       pdb_entity_user_props('{"_id": 1, "_type": "T", "_start": 1, "_end": 2, "_uuid": "u", "w": 1}') AS rel,
+       pdb_entity_user_props('{"_id": 1, "_rev": 2}') AS plain_map;
+       node        |   rel    |       plain_map       
+-------------------+----------+-----------------------
+ {"c": 3, "_x": 1} | {"w": 1} | {"_id": 1, "_rev": 2}
+(1 row)
+
+-- The APOC writers refuse an engine key as the Cypher writes do.
+SELECT w, pg_temp.v399_err(q) AS answer FROM (VALUES
+  ('apoc.create.setProperty _rev', 'MATCH (n:V399 {c: 1}) CALL apoc.create.setProperty(n, ''_rev'', 1) YIELD node RETURN 1'),
+  ('apoc.create.node {_uuid}', 'CALL apoc.create.node([''V399''], {_uuid: ''u''}) YIELD node RETURN 1'),
+  ('apoc.merge.node {_meta_k}', 'CALL apoc.merge.node([''V399''], {_meta_k: 1}) YIELD node RETURN 1')
+) AS t(w, q);
+              w               |                         answer                         
+------------------------------+--------------------------------------------------------
+ apoc.create.setProperty _rev | apoc: property key "_rev" is one the engine manages
+ apoc.create.node {_uuid}     | apoc: property key "_uuid" is one the engine manages
+ apoc.merge.node {_meta_k}    | apoc: property key "_meta_k" is one the engine manages
+(3 rows)
+
+-- The APOC map functions given a node or a relationship list its user
+-- properties; given a map, every key.
+SELECT 'Engine keys: the APOC map functions' AS test;
+                test                 
+-------------------------------------
+ Engine keys: the APOC map functions
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:V399 {c: 1})
+  RETURN apoc.map.keys(n) AS ks, size(apoc.map.sortedProperties(n)) AS nsp,
+         apoc.any.properties(n) AS ap, apoc.convert.toMap(n) AS tm,
+         apoc.map.keys({_a: 1, _id: 2}) AS map_ks');
+                                                                                                                                  pdb_cypher                                                                                                                                   
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"ap": {"c": 1, "_x": 5, "_y": 1, "_ID": 8, "__x": 6, "__z": 2, "_id_": 9, "_idx": 7}, "ks": ["_ID", "__x", "__z", "_id_", "_idx", "_x", "_y", "c"], "tm": {"c": 1, "_x": 5, "_y": 1, "_ID": 8, "__x": 6, "__z": 2, "_id_": 9, "_idx": 7}, "nsp": 8, "map_ks": ["_a", "_id"]}
+(1 row)
+
+-- The SQL listers: the export lists a user _-key and hides an engine key
+-- the SQL modules stored; the fingerprint moves with a user _-key only.
+SELECT 'Engine keys: the SQL listers' AS test;
+             test             
+------------------------------
+ Engine keys: the SQL listers
+(1 row)
+
+CREATE TEMP TABLE v399_fp AS
+  SELECT node_id, pdb_node_fingerprint(node_id) AS fp
+    FROM pdb_nodes WHERE node_type = 'V399' AND properties->>'c' = '1';
+UPDATE pdb_nodes SET properties = properties || '{"_rev": 4, "_meta_c": "m"}'
+ WHERE node_id = (SELECT node_id FROM v399_fp);
+SELECT bool_or(strpos(s, '_x: 5') > 0) AS user_key_exported,
+       bool_or(strpos(s, '_rev') > 0 OR strpos(s, '_meta_c') > 0) AS engine_key_exported
+  FROM pdb_export_cypher('{"label": "V399"}') AS s;
+ user_key_exported | engine_key_exported 
+-------------------+---------------------
+ t                 | f
+(1 row)
+
+SELECT pdb_node_fingerprint(node_id) = fp AS engine_key_leaves_fingerprint
+  FROM v399_fp;
+ engine_key_leaves_fingerprint 
+-------------------------------
+ t
+(1 row)
+
+UPDATE pdb_nodes SET properties = properties || '{"_q": 1}'
+ WHERE node_id = (SELECT node_id FROM v399_fp);
+SELECT pdb_node_fingerprint(node_id) <> fp AS user_key_moves_fingerprint
+  FROM v399_fp;
+ user_key_moves_fingerprint 
+----------------------------
+ t
+(1 row)
+
+-- scoped cleanup for the engine-key cases
+SELECT * FROM pdb_cypher('MATCH (n:V399) DETACH DELETE n RETURN count(*) AS deleted');
+   pdb_cypher   
+----------------
+ {"deleted": 3}
+(1 row)
+
+-- A doubled backtick inside a backtick name is one backtick, for a
+-- property, a label and a map key.
+SELECT 'Doubled backtick reads as one' AS test;
+             test              
+-------------------------------
+ Doubled backtick reads as one
+(1 row)
+
+SELECT * FROM pdb_cypher('CREATE (n:`V399``L` {c: 10, `x``y`: 1}) SET n.`a``b` = 2
+  RETURN keys(n) AS ks, n.`a``b` AS ab, labels(n) AS ls');
+                       pdb_cypher                       
+--------------------------------------------------------
+ {"ab": 2, "ks": ["c", "a`b", "x`y"], "ls": ["V399`L"]}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:`V399``L`) DETACH DELETE n RETURN count(*) AS deleted');
+   pdb_cypher   
+----------------
+ {"deleted": 1}
+(1 row)
+
+-- No property holds NaN or an infinity (the values themselves are tested
+-- above): the properties are JSONB, whose text (the form
+-- pg_dump writes) has no NaN or infinity, so a stored one could not be
+-- restored.  Every write refuses it by the property's name.
+SELECT pdb_cypher('CREATE (n:InfProp {x: 1.0 / 0}) RETURN n');
+ERROR:  TypeError: InvalidPropertyType — property "x" cannot hold NaN or an infinity (CREATE)
+DETAIL:  PDB_ERROR: PDB.TypeError.InvalidPropertyType
+HINT:  Store a finite number, or null.
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project > CreateNode (depth 3)
+SELECT pdb_cypher('CREATE (n:InfProp {x: [1.0, 0.0 / 0.0]}) RETURN n');
+ERROR:  TypeError: InvalidPropertyType — property "x" cannot hold NaN or an infinity (CREATE)
+DETAIL:  PDB_ERROR: PDB.TypeError.InvalidPropertyType
+HINT:  Store a finite number, or null.
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project > CreateNode (depth 3)
+SELECT pdb_cypher('CREATE (n:InfProp {y: 1}) SET n.x = -1.0 / 0 RETURN n');
+ERROR:  TypeError: InvalidPropertyType — property "x" cannot hold NaN or an infinity (SET)
+DETAIL:  PDB_ERROR: PDB.TypeError.InvalidPropertyType
+HINT:  Store a finite number, or null.
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project > SetProperty (depth 3)
+SELECT pdb_cypher('CREATE (n:InfProp {y: 2}) SET n += {x: 0.0 / 0.0} RETURN n');
+ERROR:  TypeError: InvalidPropertyType — property "x" cannot hold NaN or an infinity (SET n +=)
+DETAIL:  PDB_ERROR: PDB.TypeError.InvalidPropertyType
+HINT:  Store a finite number, or null.
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project > SetProperty (depth 3)
+SELECT pdb_cypher('CREATE (n:InfProp {y: 3}) SET n = {x: 1.0 / 0} RETURN n');
+ERROR:  TypeError: InvalidPropertyType — property "x" cannot hold NaN or an infinity (SET n =)
+DETAIL:  PDB_ERROR: PDB.TypeError.InvalidPropertyType
+HINT:  Store a finite number, or null.
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project > SetProperty (depth 3)
+SELECT pdb_cypher('MERGE (n:InfProp {x: 1.0 / 0}) RETURN n');
+ERROR:  TypeError: InvalidPropertyType — property "x" cannot hold NaN or an infinity (MERGE)
+DETAIL:  PDB_ERROR: PDB.TypeError.InvalidPropertyType
+HINT:  Store a finite number, or null.
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project > MergeNode (depth 3)
+SELECT pdb_cypher('CREATE (a:InfProp)-[r:INF_REL {w: 1.0 / 0}]->(b:InfProp) RETURN r');
+ERROR:  TypeError: InvalidPropertyType — property "w" cannot hold NaN or an infinity (CREATE)
+DETAIL:  PDB_ERROR: PDB.TypeError.InvalidPropertyType
+HINT:  Store a finite number, or null.
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project > CreateEdge (depth 3)
+SELECT pdb_cypher('CREATE (a:InfProp {y: 4})-[r:INF_REL]->(b:InfProp {y: 5}) SET r.w = 0.0 / 0.0 RETURN r');
+ERROR:  TypeError: InvalidPropertyType — property "w" cannot hold NaN or an infinity (SET)
+DETAIL:  PDB_ERROR: PDB.TypeError.InvalidPropertyType
+HINT:  Store a finite number, or null.
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project > SetProperty (depth 3)
+SELECT pdb_cypher('MATCH (n:InfProp) RETURN count(n) AS stored');
+  pdb_cypher   
+---------------
+ {"stored": 0}
+(1 row)
+
+-- A float is a float at every magnitude.  A Cypher float is held as a
+-- numeric with a fraction digit, so a float of 1e15 or more is written out
+-- in positional digits with ".0" (an exponent keeps no fraction digit in a
+-- numeric).  Every row of the table below is checked under the float
+-- printer's verify mode, which compares its text with the reparse loop's.
+SET plexaridb.jsonb_direct_verify = on;
+-- Literals 1e0 to 1e308, their negatives and 1.25 times each (not whole
+-- below 1e2): every one is FLOAT; the count proves every row ran.
+SELECT count(*) AS literals, count(*) FILTER (WHERE t <> 'FLOAT NOT NULL') AS not_float
+FROM generate_series(0, 308) AS e,
+     LATERAL (VALUES ('1e' || e), ('-1e' || e), ('1.25e' || e), ('-1.25e' || e)) AS l(lit),
+     LATERAL pdb_cypher(format('RETURN valueType(%s) AS t', lit)) AS r,
+     LATERAL (SELECT r->>'t') AS v(t);
+ literals | not_float 
+----------+-----------
+     1236 |         0
+(1 row)
+
+-- The same values stored as properties and read back.
+SELECT pdb_cypher($$UNWIND range(0, 308) AS e
+  CREATE (:Mag592 {e: e, a: 10.0 ^ e, b: -(10.0 ^ e), c: 1.25 * 10.0 ^ e, d: -1.25 * 10.0 ^ e})$$)
+  ->>'nodes_created' AS stored;
+ stored 
+--------
+ 309
+(1 row)
+
+SELECT * FROM pdb_cypher($$MATCH (n:Mag592)
+  RETURN count(n) AS nodes,
+         count(CASE WHEN valueType(n.a) <> 'FLOAT NOT NULL' OR valueType(n.b) <> 'FLOAT NOT NULL'
+                      OR valueType(n.c) <> 'FLOAT NOT NULL' OR valueType(n.d) <> 'FLOAT NOT NULL'
+                    THEN 1 END) AS not_float$$);
+           pdb_cypher           
+--------------------------------
+ {"nodes": 309, "not_float": 0}
+(1 row)
+
+RESET plexaridb.jsonb_direct_verify;
+-- An integer of the same magnitude stays an integer; the float equals it
+-- and the float written out in digits.
+SELECT * FROM pdb_cypher($$RETURN valueType(1000000000000000000) AS int_type,
+  valueType(1e18) AS float_type, 1e18 = 1000000000000000000 AS equal_int,
+  1e20 = 100000000000000000000.0 AS equal_digits, 1e20 AS written$$);
+                                                                  pdb_cypher                                                                   
+-----------------------------------------------------------------------------------------------------------------------------------------------
+ {"written": 100000000000000000000.0, "int_type": "INTEGER NOT NULL", "equal_int": true, "float_type": "FLOAT NOT NULL", "equal_digits": true}
+(1 row)
+
+-- A stored large float reads back as the same float, set by CREATE and by
+-- SET, with the literal-to-parameter rewrite on and off.
+SELECT * FROM pdb_cypher($$CREATE (n:Big592 {x: 1e20}) SET n.y = 2.0e17
+  RETURN valueType(n.x) AS x, valueType(n.y) AS y$$);
+                   pdb_cypher                   
+------------------------------------------------
+ {"x": "FLOAT NOT NULL", "y": "FLOAT NOT NULL"}
+(1 row)
+
+SELECT * FROM pdb_cypher($$MATCH (n:Big592) SET n.z = 3.0e19, n.w = 2.0
+  RETURN valueType(n.z) AS z, valueType(n.w) AS w, n.x = 1e20 AS x_kept$$);
+                           pdb_cypher                           
+----------------------------------------------------------------
+ {"w": "FLOAT NOT NULL", "z": "FLOAT NOT NULL", "x_kept": true}
+(1 row)
+
+SET plexaridb.cypher_lit_normalize = off;
+SELECT * FROM pdb_cypher($$MATCH (n:Big592) SET n.v = 4.0e19
+  RETURN valueType(n.v) AS v$$);
+       pdb_cypher        
+-------------------------
+ {"v": "FLOAT NOT NULL"}
+(1 row)
+
+RESET plexaridb.cypher_lit_normalize;
+-- toString writes a float as Neo4j does (Java's Double.toString):
+-- positional from 1e-3 to below 1e7, otherwise an E exponent; string
+-- concatenation writes it the same way.  An integer keeps its digits.
+SELECT * FROM pdb_cypher($$RETURN toString(1e20) AS a, toString(1.5e-7) AS b,
+  toString(1.0) AS c, toString(123456.7) AS d, toString(1e7) AS e, toString(9999999.0) AS f,
+  toString(0.001) AS g, toString(0.0001) AS h, toString(-2.5e10) AS i,
+  toString(100000000000000000) AS j, 'x' + 1e20 AS k, toStringOrNull(1e300) AS l,
+  toString(0.0) AS m, toString(0.1 + 0.2) AS n$$);
+                                                                                                                 pdb_cypher                                                                                                                  
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"a": "1.0E20", "b": "1.5E-7", "c": "1.0", "d": "123456.7", "e": "1.0E7", "f": "9999999.0", "g": "0.001", "h": "1.0E-4", "i": "-2.5E10", "j": "100000000000000000", "k": "x1.0E20", "l": "1.0E300", "m": "0.0", "n": "0.30000000000000004"}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:Mag592) DETACH DELETE n') IS NOT NULL AS mag_cleanup;
+ mag_cleanup 
+-------------
+ t
+(1 row)
+
+-- An unaliased float literal names its column as written, as Neo4j names
+-- it.  Statements that differ only in how a float is written share a
+-- cached plan (the pattern's literal is rewritten to a parameter, and the
+-- key holds a float by value), and each still names its own column, in
+-- either order in one session.
+SELECT * FROM pdb_cypher('RETURN 1e20, 1e-7, 1.0, -0.5, .5, 1E3, 2.50');
+                                                      pdb_cypher                                                       
+-----------------------------------------------------------------------------------------------------------------------
+ {".5": 0.5, "1.0": 1.0, "1E3": 1000.0, "-0.5": -0.5, "1e-7": 0.0000001, "1e20": 100000000000000000000.0, "2.50": 2.5}
+(1 row)
+
+SELECT pdb_cypher_cache_clear();
+ pdb_cypher_cache_clear 
+------------------------
+ 
+(1 row)
+
+SELECT * FROM pdb_cypher($$MATCH (n:Big592 {x: 1e20}) RETURN 100000000000000000000.0$$);
+                      pdb_cypher                      
+------------------------------------------------------
+ {"100000000000000000000.0": 100000000000000000000.0}
+(1 row)
+
+SELECT * FROM pdb_cypher($$MATCH (n:Big592 {x: 1e20}) RETURN 1e20$$);
+            pdb_cypher             
+-----------------------------------
+ {"1e20": 100000000000000000000.0}
+(1 row)
+
+SELECT * FROM pdb_cypher($$MATCH (n:Big592 {x: 1e20}) RETURN 100000000000000000000.0$$);
+                      pdb_cypher                      
+------------------------------------------------------
+ {"100000000000000000000.0": 100000000000000000000.0}
+(1 row)
+
+SELECT (pdb_cypher_cache_stats()->>'hits')::int AS shared_plan_hits;
+ shared_plan_hits 
+------------------
+                2
+(1 row)
+
+SELECT * FROM pdb_cypher('RETURN 1.0 + 2.5, [1e20, 2.0]');
+                            pdb_cypher                             
+-------------------------------------------------------------------
+ {"1.0 + 2.5": 3.5, "[1e20, 2.0]": [100000000000000000000.0, 2.0]}
+(1 row)
+

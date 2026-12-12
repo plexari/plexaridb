@@ -1,0 +1,63 @@
+Parsed test spec with 3 sessions
+
+starting permutation: s1_bfs s2_dfs
+step s1_bfs: 
+    SELECT array_length(pdb_bfs_traversal(7000, 10), 1) > 0 AS ok;
+
+ok
+--
+t 
+(1 row)
+
+step s2_dfs: 
+    SELECT array_length(pdb_dfs_traversal(7000, 10), 1) > 0 AS ok;
+
+ok
+--
+t 
+(1 row)
+
+
+starting permutation: s1_bfs s2_dfs s3_shortest
+step s1_bfs: 
+    SELECT array_length(pdb_bfs_traversal(7000, 10), 1) > 0 AS ok;
+
+ok
+--
+t 
+(1 row)
+
+step s2_dfs: 
+    SELECT array_length(pdb_dfs_traversal(7000, 10), 1) > 0 AS ok;
+
+ok
+--
+t 
+(1 row)
+
+step s3_shortest: 
+    SELECT array_length(pdb_find_shortest_path(7000, 7019), 1) > 0 AS ok;
+
+ok
+--
+t 
+(1 row)
+
+
+starting permutation: s3_shortest s1_bfs
+step s3_shortest: 
+    SELECT array_length(pdb_find_shortest_path(7000, 7019), 1) > 0 AS ok;
+
+ok
+--
+t 
+(1 row)
+
+step s1_bfs: 
+    SELECT array_length(pdb_bfs_traversal(7000, 10), 1) > 0 AS ok;
+
+ok
+--
+t 
+(1 row)
+

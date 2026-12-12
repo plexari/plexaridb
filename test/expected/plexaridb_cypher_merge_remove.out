@@ -1,0 +1,2836 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- ============================================================
+-- REMOVE inside MERGE ON MATCH / ON CREATE
+-- Tests that MERGE ON CREATE SET, ON MATCH SET, ON CREATE REMOVE,
+-- ON MATCH REMOVE all work correctly, including mixed operations.
+-- Also tests MERGE null semantics (IS NULL vs equality).
+-- ============================================================
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+\getenv abs_srcdir PG_ABS_SRCDIR
+\set test_store_build_file :abs_srcdir '/include/test_store_build.sql'
+\i :test_store_build_file
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- The store built as pdb_graph_store_build() builds it, by this session.
+-- The janitor builds the store in every database on its own schedule, and
+-- a build that finds another in progress is skipped: it returns false and
+-- reports the skip in a notice, and the test loses its own build.  So this
+-- waits, up to a minute, until no janitor is connected to the database,
+-- then builds.  A false result is tried again when a janitor build came in
+-- meanwhile: one is connected, or the build count moved over a graph with
+-- nodes (a build over no node publishes an empty store, moves the count and
+-- still returns false).  Otherwise false means what it means alone.  It is
+-- in public, so a reconnect keeps it.  A regress file includes this file
+-- after CREATE EXTENSION, by the path pg_regress passes in PG_ABS_SRCDIR,
+-- and scripts/check-bare-store-builds.sh refuses a build call made
+-- without it.
+CREATE OR REPLACE FUNCTION public.test_store_build() RETURNS boolean LANGUAGE plpgsql AS $$
+DECLARE
+    builds_before bigint;
+    built boolean;
+BEGIN
+    FOR i IN 1..600 LOOP
+        CONTINUE WHEN EXISTS (SELECT 1 FROM pg_stat_activity
+                               WHERE backend_type = 'pdb_csr_janitor'
+                                 AND datname = current_database())
+                      AND pg_sleep(0.1) IS NOT NULL;
+        builds_before := (SELECT s.built FROM plexaridb.pdb_store_node_stamp s);
+        built := plexaridb.pdb_graph_store_build();  -- bare-build: the helper's own call
+        IF built
+           OR (NOT EXISTS (SELECT 1 FROM pg_stat_activity
+                            WHERE backend_type = 'pdb_csr_janitor'
+                              AND datname = current_database())
+               AND ((SELECT s.built FROM plexaridb.pdb_store_node_stamp s)
+                        IS NOT DISTINCT FROM builds_before
+                    OR NOT EXISTS (SELECT 1 FROM plexaridb.pdb_nodes))) THEN
+            RETURN built;
+        END IF;
+        PERFORM pg_sleep(0.1);
+    END LOOP;
+    RETURN plexaridb.pdb_graph_store_build();  -- bare-build: the helper's own call
+END $$;
+RESET client_min_messages;
+-- Setup: clean graph
+SELECT * FROM pdb_cypher('MATCH (n:MergeRemTest) DETACH DELETE n RETURN count(n)');
+   pdb_cypher    
+-----------------
+ {"count(n)": 0}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:MREdgeTest) DETACH DELETE n RETURN count(n)');
+   pdb_cypher    
+-----------------
+ {"count(n)": 0}
+(1 row)
+
+-- ============================================================
+-- Section 1: MERGE ON MATCH REMOVE property (basic)
+-- ============================================================
+-- Create initial node with properties
+SELECT * FROM pdb_cypher('
+  CREATE (n:MergeRemTest {name: ''Alice'', age: 30, temp: ''remove_me''})
+  RETURN n.name, n.age, n.temp
+');
+                       pdb_cypher                        
+---------------------------------------------------------
+ {"n.age": 30, "n.name": "Alice", "n.temp": "remove_me"}
+(1 row)
+
+-- MERGE finds Alice, ON MATCH REMOVE n.temp should remove the property
+SELECT * FROM pdb_cypher('
+  MERGE (n:MergeRemTest {name: ''Alice''})
+  ON MATCH REMOVE n.temp
+  RETURN n.name, n.age, n.temp
+');
+                    pdb_cypher                    
+--------------------------------------------------
+ {"n.age": 30, "n.name": "Alice", "n.temp": null}
+(1 row)
+
+-- Verify temp is gone from the database
+SELECT * FROM pdb_cypher('
+  MATCH (n:MergeRemTest {name: ''Alice''})
+  RETURN n.name, n.age, n.temp
+');
+                    pdb_cypher                    
+--------------------------------------------------
+ {"n.age": 30, "n.name": "Alice", "n.temp": null}
+(1 row)
+
+-- ============================================================
+-- Section 2: MERGE ON CREATE REMOVE property
+-- ============================================================
+-- MERGE with a new node — ON CREATE SET then ON CREATE REMOVE
+SELECT * FROM pdb_cypher('
+  MERGE (n:MergeRemTest {name: ''Bob'', score: 100})
+  ON CREATE SET n.created = true
+  ON CREATE REMOVE n.score
+  RETURN n.name, n.created, n.score
+');
+                      pdb_cypher                       
+-------------------------------------------------------
+ {"n.name": "Bob", "n.score": null, "n.created": true}
+(1 row)
+
+-- Verify score is gone
+SELECT * FROM pdb_cypher('
+  MATCH (n:MergeRemTest {name: ''Bob''})
+  RETURN n.name, n.created, n.score
+');
+                      pdb_cypher                       
+-------------------------------------------------------
+ {"n.name": "Bob", "n.score": null, "n.created": true}
+(1 row)
+
+-- ============================================================
+-- Section 3: MERGE ON MATCH SET + ON MATCH REMOVE (mixed)
+-- ============================================================
+-- Add a property to Alice
+SELECT * FROM pdb_cypher('
+  MATCH (n:MergeRemTest {name: ''Alice''})
+  SET n.status = ''active'', n.old_field = ''legacy''
+  RETURN n.name, n.status, n.old_field
+');
+                             pdb_cypher                             
+--------------------------------------------------------------------
+ {"n.name": "Alice", "n.status": "active", "n.old_field": "legacy"}
+(1 row)
+
+-- MERGE with mixed ON MATCH SET + ON MATCH REMOVE
+SELECT * FROM pdb_cypher('
+  MERGE (n:MergeRemTest {name: ''Alice''})
+  ON MATCH SET n.updated = true
+  ON MATCH REMOVE n.old_field
+  RETURN n.name, n.updated, n.old_field
+');
+                         pdb_cypher                          
+-------------------------------------------------------------
+ {"n.name": "Alice", "n.updated": true, "n.old_field": null}
+(1 row)
+
+-- Verify final state
+SELECT * FROM pdb_cypher('
+  MATCH (n:MergeRemTest {name: ''Alice''})
+  RETURN n.name, n.status, n.updated, n.old_field
+');
+                                    pdb_cypher                                     
+-----------------------------------------------------------------------------------
+ {"n.name": "Alice", "n.status": "active", "n.updated": true, "n.old_field": null}
+(1 row)
+
+-- ============================================================
+-- Section 4: MERGE ON CREATE SET + ON MATCH REMOVE
+-- ============================================================
+-- New node (Charlie) — ON CREATE SET runs, ON MATCH REMOVE does not
+SELECT * FROM pdb_cypher('
+  MERGE (n:MergeRemTest {name: ''Charlie''})
+  ON CREATE SET n.fresh = true
+  ON MATCH REMOVE n.fresh
+  RETURN n.name, n.fresh
+');
+               pdb_cypher               
+----------------------------------------
+ {"n.name": "Charlie", "n.fresh": true}
+(1 row)
+
+-- Second MERGE for Charlie — now ON MATCH REMOVE runs
+SELECT * FROM pdb_cypher('
+  MERGE (n:MergeRemTest {name: ''Charlie''})
+  ON CREATE SET n.fresh = true
+  ON MATCH REMOVE n.fresh
+  RETURN n.name, n.fresh
+');
+               pdb_cypher               
+----------------------------------------
+ {"n.name": "Charlie", "n.fresh": null}
+(1 row)
+
+-- ============================================================
+-- Section 5: MERGE ON MATCH REMOVE multiple properties
+-- ============================================================
+SELECT * FROM pdb_cypher('
+  CREATE (n:MergeRemTest {name: ''Dave'', x: 1, y: 2, z: 3})
+  RETURN n.name
+');
+     pdb_cypher     
+--------------------
+ {"n.name": "Dave"}
+(1 row)
+
+SELECT * FROM pdb_cypher('
+  MERGE (n:MergeRemTest {name: ''Dave''})
+  ON MATCH REMOVE n.x, n.y
+  RETURN n.name, n.x, n.y, n.z
+');
+                       pdb_cypher                       
+--------------------------------------------------------
+ {"n.x": null, "n.y": null, "n.z": 3, "n.name": "Dave"}
+(1 row)
+
+-- Verify
+SELECT * FROM pdb_cypher('
+  MATCH (n:MergeRemTest {name: ''Dave''})
+  RETURN n.name, n.x, n.y, n.z
+');
+                       pdb_cypher                       
+--------------------------------------------------------
+ {"n.x": null, "n.y": null, "n.z": 3, "n.name": "Dave"}
+(1 row)
+
+-- ============================================================
+-- Section 6: REMOVE on relationship in MERGE
+-- ============================================================
+SELECT * FROM pdb_cypher('
+  CREATE (a:MREdgeTest {name: ''X''}), (b:MREdgeTest {name: ''Y''})
+  RETURN a.name, b.name
+');
+           pdb_cypher           
+--------------------------------
+ {"a.name": "X", "b.name": "Y"}
+(1 row)
+
+SELECT * FROM pdb_cypher('
+  MATCH (a:MREdgeTest {name: ''X''}), (b:MREdgeTest {name: ''Y''})
+  MERGE (a)-[r:KNOWS]->(b)
+  ON CREATE SET r.since = 2020, r.temp = ''cleanup''
+  RETURN r.since, r.temp
+');
+               pdb_cypher               
+----------------------------------------
+ {"r.temp": "cleanup", "r.since": 2020}
+(1 row)
+
+-- MERGE again — match path, remove temp
+SELECT * FROM pdb_cypher('
+  MATCH (a:MREdgeTest {name: ''X''}), (b:MREdgeTest {name: ''Y''})
+  MERGE (a)-[r:KNOWS]->(b)
+  ON MATCH REMOVE r.temp
+  RETURN r.since, r.temp
+');
+            pdb_cypher             
+-----------------------------------
+ {"r.temp": null, "r.since": 2020}
+(1 row)
+
+-- ============================================================
+-- Section 7: MERGE null semantics
+-- ============================================================
+-- Create node with no "status" property
+SELECT * FROM pdb_cypher('
+  CREATE (n:MergeRemTest {name: ''Eve''})
+  RETURN n.name, n.status
+');
+             pdb_cypher              
+-------------------------------------
+ {"n.name": "Eve", "n.status": null}
+(1 row)
+
+-- MERGE on {name: "Eve"} should find the existing node
+SELECT * FROM pdb_cypher('
+  MERGE (n:MergeRemTest {name: ''Eve''})
+  ON CREATE SET n.shouldNotExist = true
+  ON MATCH SET n.found = true
+  RETURN n.name, n.found, n.shouldNotExist
+');
+                          pdb_cypher                          
+--------------------------------------------------------------
+ {"n.name": "Eve", "n.found": true, "n.shouldNotExist": null}
+(1 row)
+
+-- ============================================================
+-- Section 8: REMOVE non-existent property (should be a no-op)
+-- ============================================================
+SELECT * FROM pdb_cypher('
+  MERGE (n:MergeRemTest {name: ''Eve''})
+  ON MATCH REMOVE n.nonexistent_prop
+  RETURN n.name, n.found
+');
+             pdb_cypher             
+------------------------------------
+ {"n.name": "Eve", "n.found": true}
+(1 row)
+
+-- REMOVE of a label in an ON CREATE or ON MATCH action is refused, and the
+-- message says so; a node may hold many labels, so the refusal is not
+-- about a one-label rule.
+SELECT * FROM pdb_cypher('
+  MERGE (n:MergeRemTest {name: ''Eve''})
+  ON MATCH REMOVE n:MergeRemTest
+  RETURN n.name
+');
+ERROR:  REMOVE of a label is not supported in ON CREATE or ON MATCH
+DETAIL:  An ON CREATE or ON MATCH action can set properties and labels and remove properties.
+HINT:  Remove the label in a REMOVE clause after the MERGE; it applies to every row the MERGE yields.
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project > MergeNode (depth 3)
+-- ============================================================
+-- MERGE matches each pattern property by Cypher equality.
+-- On a node: the string '9' is not the number 9, a list or map value
+-- must be equal (not merely present), and 9.0 is 9.  On a relationship:
+-- the pattern's properties filter (an edge with more properties
+-- matches), and lists compare as lists.  Each case runs on a fresh
+-- pair, rolled back, and reports the merged value and how many
+-- nodes or edges exist after.
+-- ============================================================
+CREATE TEMP TABLE m84 (k text, merged text, after_count bigint);
+CREATE FUNCTION pg_temp.m84_node(k text, existing text, pattern text) RETURNS void
+LANGUAGE plpgsql AS $F$
+DECLARE merged text; cnt bigint;
+BEGIN
+  PERFORM count(*) FROM pdb_cypher(format('CREATE (:M84N %s)', existing));
+  SELECT string_agg(r->>'k', ',') INTO merged
+    FROM pdb_cypher(format('MERGE (n:M84N %s) RETURN n.k AS k', pattern)) r;
+  SELECT count(*) INTO cnt FROM pdb_nodes WHERE node_type = 'M84N';
+  INSERT INTO m84 VALUES (k, merged, cnt);
+  DELETE FROM pdb_nodes WHERE node_type = 'M84N';
+END $F$;
+CREATE FUNCTION pg_temp.m84_rel(k text, existing text, pattern text) RETURNS void
+LANGUAGE plpgsql AS $F$
+DECLARE merged text; cnt bigint;
+BEGIN
+  PERFORM count(*) FROM pdb_cypher(format(
+    'CREATE (:M84N {id: 1})-[:M84R %s]->(:M84N {id: 2})', existing));
+  SELECT string_agg(r->>'p', ',') INTO merged
+    FROM pdb_cypher(format(
+      'MATCH (a:M84N {id: 1}), (b:M84N {id: 2}) MERGE (a)-[r:M84R %s]->(b) RETURN properties(r) AS p',
+      pattern)) r;
+  SELECT count(*) INTO cnt FROM pdb_edges WHERE edge_type = 'M84R';
+  INSERT INTO m84 VALUES (k, merged, cnt);
+  DELETE FROM pdb_edges WHERE edge_type = 'M84R';
+  DELETE FROM pdb_nodes WHERE node_type = 'M84N';
+END $F$;
+SELECT pg_temp.m84_node('node: string pattern, number stored',  '{k: 9}',      $$ {k: '9'} $$);
+ m84_node 
+----------
+ 
+(1 row)
+
+SELECT pg_temp.m84_node('node: number pattern, string stored',  $$ {k: '9'} $$, '{k: 9}');
+ m84_node 
+----------
+ 
+(1 row)
+
+SELECT pg_temp.m84_node('node: 9.0 pattern, 9 stored',          '{k: 9}',      '{k: 9.0}');
+ m84_node 
+----------
+ 
+(1 row)
+
+SELECT pg_temp.m84_node('node: list pattern, scalar stored',    '{k: 1}',      '{k: [1, 2]}');
+ m84_node 
+----------
+ 
+(1 row)
+
+SELECT pg_temp.m84_node('node: list pattern, equal list',       '{k: [1, 2]}', '{k: [1.0, 2]}');
+ m84_node 
+----------
+ 
+(1 row)
+
+SELECT pg_temp.m84_node('node: map pattern, scalar stored',     '{k: 1}',      '{k: {a: 1}}');
+ m84_node 
+----------
+ 
+(1 row)
+
+SELECT pg_temp.m84_node('node: boolean pattern, equal',         '{k: true}',   '{k: true}');
+ m84_node 
+----------
+ 
+(1 row)
+
+SELECT pg_temp.m84_rel('rel: subset pattern, extra stored',     '{x: 1, y: 2}', '{x: 1}');
+ m84_rel 
+---------
+ 
+(1 row)
+
+SELECT pg_temp.m84_rel('rel: string pattern, number stored',    '{x: 9}',       $$ {x: '9'} $$);
+ m84_rel 
+---------
+ 
+(1 row)
+
+SELECT pg_temp.m84_rel('rel: list pattern, longer list stored', '{x: [1, 2, 2]}', '{x: [1, 2]}');
+ m84_rel 
+---------
+ 
+(1 row)
+
+SELECT pg_temp.m84_rel('rel: list pattern, equal list',         '{x: [1, 2], z: 0}', '{x: [1, 2]}');
+ m84_rel 
+---------
+ 
+(1 row)
+
+SELECT k, merged, after_count FROM m84 ORDER BY k;
+                   k                   |        merged         | after_count 
+---------------------------------------+-----------------------+-------------
+ node: 9.0 pattern, 9 stored           | 9                     |           1
+ node: boolean pattern, equal          | true                  |           1
+ node: list pattern, equal list        | [1, 2]                |           1
+ node: list pattern, scalar stored     | [1, 2]                |           2
+ node: map pattern, scalar stored      | {"a": 1}              |           2
+ node: number pattern, string stored   | 9                     |           2
+ node: string pattern, number stored   | 9                     |           2
+ rel: list pattern, equal list         | {"x": [1, 2], "z": 0} |           1
+ rel: list pattern, longer list stored | {"x": [1, 2]}         |           2
+ rel: string pattern, number stored    | {"x": "9"}            |           2
+ rel: subset pattern, extra stored     | {"x": 1, "y": 2}      |           1
+(11 rows)
+
+-- ============================================================
+-- A node MERGE that matches gives one row per match, each with its
+-- ON MATCH; a node pattern may not name a variable in scope (after a
+-- WITH too), but a name a WITH did not project is a new variable; and
+-- a value only ON CREATE SET or ON MATCH SET reads is kept.  V349
+-- labels are this section's own.
+-- ============================================================
+SELECT count(*) AS made FROM pdb_cypher('CREATE (:V349D {k: 1, i: 1}), (:V349D {k: 1, i: 2})');
+ made 
+------
+    1
+(1 row)
+
+SELECT r->>'i' AS i FROM pdb_cypher('MERGE (n:V349D {k: 1}) ON MATCH SET n.m = 1 RETURN n.i AS i') r ORDER BY 1;
+ i 
+---
+ 1
+ 2
+(2 rows)
+
+SELECT r->>'i' AS i, r->>'m' AS m FROM pdb_cypher('MATCH (n:V349D) RETURN n.i AS i, n.m AS m') r ORDER BY 1;
+ i | m 
+---+---
+ 1 | 1
+ 2 | 1
+(2 rows)
+
+-- later clauses see every match, per input row
+SELECT r->>'c' AS rows_per_two_inputs FROM pdb_cypher('UNWIND [1, 2] AS x MERGE (n:V349D {k: 1}) RETURN count(*) AS c') r;
+ rows_per_two_inputs 
+---------------------
+ 4
+(1 row)
+
+-- nothing matches: one node created, ON CREATE on it
+SELECT r->>'c' AS created FROM pdb_cypher('MERGE (n:V349D {k: 2}) ON CREATE SET n.c = true RETURN count(*) AS c') r;
+ created 
+---------
+ 1
+(1 row)
+
+SELECT r->>'c' AS d_nodes FROM pdb_cypher('MATCH (n:V349D) RETURN count(*) AS c') r;
+ d_nodes 
+---------
+ 3
+(1 row)
+
+-- a variable in scope: refused, as Neo4j does (Variable already declared)
+SELECT count(*) AS made FROM pdb_cypher('UNWIND range(1, 3) AS i CREATE (:V349L {i: i})');
+ made 
+------
+    1
+(1 row)
+
+\set VERBOSITY terse
+SELECT * FROM pdb_cypher('MATCH (n:V349L {i: 1}) WITH n MERGE (n) RETURN count(*) AS c');
+ERROR:  Cypher plan error: SyntaxError: VariableAlreadyBound — node variable 'n' is already bound; cannot re-create at line 1, column 37
+SELECT * FROM pdb_cypher('MATCH (n:V349L {i: 1}) WITH n AS x, 1 AS one MERGE (x) RETURN count(*) AS c');
+ERROR:  Cypher plan error: SyntaxError: VariableAlreadyBound — node variable 'x' is already bound; cannot re-create at line 1, column 52
+SELECT * FROM pdb_cypher('MATCH (n:V349L {i: 1}) WITH n MERGE (n:V349L) RETURN count(*) AS c');
+ERROR:  Cypher plan error: SyntaxError: VariableAlreadyBound — node variable 'n' is already bound; cannot re-bind with new labels or properties at line 1, column 37
+SELECT * FROM pdb_cypher('MATCH (n:V349L {i: 1}) WITH n AS x CREATE (x) RETURN count(*) AS c');
+ERROR:  Cypher plan error: SyntaxError: VariableAlreadyBound — node variable 'x' is already bound; cannot re-create at line 1, column 43
+\set VERBOSITY default
+-- a name the WITH did not project is a new variable
+SELECT r->>'c' AS fresh_merge_matches_all FROM pdb_cypher('MATCH (n:V349L {i: 1}) WITH n AS x MERGE (n:V349L) RETURN count(*) AS c') r;
+ fresh_merge_matches_all 
+-------------------------
+ 3
+(1 row)
+
+SELECT r->>'c' AS fresh_create FROM pdb_cypher('MATCH (n:V349L {i: 1}) WITH n AS x CREATE (n:V349C) RETURN count(*) AS c') r;
+ fresh_create 
+--------------
+ 1
+(1 row)
+
+SELECT r->>'c' AS c_nodes FROM pdb_cypher('MATCH (n:V349C) RETURN count(*) AS c') r;
+ c_nodes 
+---------
+ 1
+(1 row)
+
+-- a bound end of a relationship MERGE is still a reference
+SELECT r->>'c' AS rel_merged FROM pdb_cypher('MATCH (a:V349L {i: 1}), (b:V349L {i: 2}) WITH a, b MERGE (a)-[:V349R]->(b) RETURN count(*) AS c') r;
+ rel_merged 
+------------
+ 1
+(1 row)
+
+SELECT r->>'c' AS l_nodes FROM pdb_cypher('MATCH (n:V349L) RETURN count(*) AS c') r;
+ l_nodes 
+---------
+ 3
+(1 row)
+
+-- a WITH item, or an end node's property, read only by ON CREATE SET or
+-- ON MATCH SET
+SELECT count(*) AS made FROM pdb_cypher('CREATE (:V349X {v: 7})-[:V349S]->(:V349Z {v: 9})');
+ made 
+------
+    1
+(1 row)
+
+SELECT r->>'v' AS on_create_item FROM pdb_cypher('MATCH (a:V349X) WITH a, a.v AS av MERGE (b:V349Y {k: 1}) ON CREATE SET b.v = av RETURN b.v AS v') r;
+ on_create_item 
+----------------
+ 7
+(1 row)
+
+SELECT r->>'v' AS on_create_only_item FROM pdb_cypher('MATCH (a:V349X) WITH a.v AS av MERGE (b:V349Y2 {k: 1}) ON CREATE SET b.v = av RETURN b.v AS v') r;
+ on_create_only_item 
+---------------------
+ 7
+(1 row)
+
+SELECT r->>'w' AS on_match_item FROM pdb_cypher('MATCH (a:V349X) WITH a, a.v AS av MERGE (b:V349Y {k: 1}) ON MATCH SET b.w = av RETURN b.w AS w') r;
+ on_match_item 
+---------------
+ 7
+(1 row)
+
+SELECT r->>'k' AS k FROM pdb_cypher('MATCH (a:V349X)-[:V349S]->(c) MERGE (b:V349Y3 {k: 1}) ON CREATE SET b.v = c.v RETURN b.k AS k') r;
+ k 
+---
+ 1
+(1 row)
+
+SELECT r->>'v' AS on_create_end_prop FROM pdb_cypher('MATCH (b:V349Y3) RETURN b.v AS v') r;
+ on_create_end_prop 
+--------------------
+ 9
+(1 row)
+
+SELECT r->>'k' AS k FROM pdb_cypher('MATCH (a:V349X)-[:V349S]->(c) WITH c MERGE (b:V349Y4 {k: 1}) ON CREATE SET b.v = c.v RETURN b.k AS k') r;
+ k 
+---
+ 1
+(1 row)
+
+SELECT r->>'v' AS on_create_with_end_prop FROM pdb_cypher('MATCH (b:V349Y4) RETURN b.v AS v') r;
+ on_create_with_end_prop 
+-------------------------
+ 9
+(1 row)
+
+-- ============================================================
+-- A MERGE on an indexed key finds its node through the store's pairs
+-- (plexaridb.merge_key_pairs), as a MATCH's scan does, and answers as
+-- reading the whole label does: nodes written or removed since the build
+-- included, and what this statement wrote.
+-- ============================================================
+SELECT pdb_cypher('CREATE CONSTRAINT w459_k FOR (n:W459M) REQUIRE n.k IS UNIQUE') ->> 'status' AS created;
+ created 
+---------
+ created
+(1 row)
+
+SELECT pdb_cypher('CREATE CONSTRAINT w459_s FOR (n:W459S) REQUIRE n.s IS UNIQUE') ->> 'status' AS created;
+ created 
+---------
+ created
+(1 row)
+
+SELECT count(*) AS made FROM pdb_cypher(
+  'UNWIND range(1, 40) AS i CREATE (:W459M {k: i, name: ''n'' + toString(i)}), (:W459S {s: ''s'' + toString(i)})');
+ made 
+------
+    1
+(1 row)
+
+-- a node with a second label goes on its own label: the store's pairs for a
+-- label holding it cannot answer, so the lookup reads the label instead
+SELECT count(*) AS made FROM pdb_cypher('CREATE (:W459T:W459X {k: 41, name: ''both''})');
+ made 
+------
+    1
+(1 row)
+
+SELECT public.test_store_build() AS built;
+NOTICE:  graph_store_build: node payload staged: 101 rows, 40 covered by the typed columns, 61 records planned
+ built 
+-------
+ t
+(1 row)
+
+-- after the build: one node added, one written as a float, one removed
+SELECT count(*) AS made FROM pdb_cypher('CREATE (:W459M {k: 1000, name: ''late''})');
+ made 
+------
+    1
+(1 row)
+
+SELECT count(*) AS made FROM pdb_cypher('CREATE (:W459M {k: 2000.0, name: ''float''})');
+ made 
+------
+    1
+(1 row)
+
+SELECT count(*) AS removed FROM pdb_cypher('MATCH (n:W459M {k: 3}) DETACH DELETE n');
+ removed 
+---------
+       1
+(1 row)
+
+-- and one written since with a value of every kind the match compares
+SELECT count(*) AS made FROM pdb_cypher(
+  'CREATE (:W459M {k: 3000, flag: true, w: 7.5, tags: [1, 2], q: "it''s"})');
+ made 
+------
+    1
+(1 row)
+
+-- Each statement twice, the switch on and off, each in a subtransaction rolled
+-- back so a MERGE that creates leaves nothing for the other run; an error is
+-- its answer.
+CREATE FUNCTION pg_temp.w459_both(q text) RETURNS TABLE (switch_on jsonb, switch_off jsonb)
+LANGUAGE plpgsql AS $$
+DECLARE r_on jsonb; r_off jsonb;
+BEGIN
+    BEGIN
+        PERFORM set_config('plexaridb.merge_key_pairs', 'on', true);
+        BEGIN
+            SELECT jsonb_agg(x ORDER BY x::text) INTO r_on FROM pdb_cypher(q) x;
+        EXCEPTION WHEN OTHERS THEN
+            r_on := to_jsonb('ERROR: ' || SQLERRM);
+        END;
+        RAISE EXCEPTION 'w459 rollback';
+    EXCEPTION WHEN raise_exception THEN NULL;
+    END;
+    BEGIN
+        PERFORM set_config('plexaridb.merge_key_pairs', 'off', true);
+        BEGIN
+            SELECT jsonb_agg(x ORDER BY x::text) INTO r_off FROM pdb_cypher(q) x;
+        EXCEPTION WHEN OTHERS THEN
+            r_off := to_jsonb('ERROR: ' || SQLERRM);
+        END;
+        RAISE EXCEPTION 'w459 rollback';
+    EXCEPTION WHEN raise_exception THEN NULL;
+    END;
+    PERFORM set_config('plexaridb.merge_key_pairs', 'on', true);
+    RETURN QUERY SELECT r_on, r_off;
+END $$;
+-- Found; 7.0 is 7; '7' is not 7 (creates); added and removed since the build;
+-- a second label; a string key; not found (creates, so the name is null); and a
+-- node this statement created.
+SELECT q, b.switch_on, b.switch_on = b.switch_off AS same
+  FROM unnest(ARRAY[
+    'MERGE (n:W459M {k: 7}) RETURN n.name AS name',
+    'MERGE (n:W459M {k: 7.0}) RETURN n.name AS name',
+    'MERGE (n:W459M {k: ''7''}) RETURN n.name AS name',
+    'MERGE (n:W459M {k: 1000}) RETURN n.name AS name',
+    'MERGE (n:W459M {k: 2000}) RETURN n.name AS name',
+    'MERGE (n:W459M {k: 3}) RETURN n.name AS name',
+    'MERGE (n:W459T:W459X {k: 41}) RETURN n.name AS name',
+    'MERGE (n:W459T {k: 41}) RETURN n.name AS name',
+    'MERGE (n:W459S {s: ''s7''}) RETURN n.s AS s',
+    'MERGE (n:W459M {k: 99}) RETURN n.name AS name',
+    'CREATE (a:W459M {k: 500}) WITH a MERGE (b:W459M {k: 500}) RETURN id(a) = id(b) AS same',
+    'UNWIND [8, 8] AS x MERGE (n:W459M {k: x}) RETURN n.name AS name',
+    'UNWIND [600, 600] AS x MERGE (n:W459M {k: x}) RETURN count(*) AS c',
+    'MERGE (n:W459M {k: 7, name: ''n7''}) RETURN n.k AS k',
+    'MERGE (n:W459M {k: 7, name: ''other''}) RETURN n.name AS name',
+    'MERGE (n:W459M {k: 3000, flag: true, w: 7.5, tags: [1, 2], q: "it''s"}) RETURN n.k AS k',
+    'MERGE (n:W459M {k: 3000, flag: false}) RETURN n.k AS k',
+    'MERGE (n:W459M {k: 3000, w: 7.50}) RETURN n.k AS k',
+    'MERGE (n:W459M {k: 3000, tags: [1, 2.0]}) RETURN n.k AS k',
+    'MERGE (n:W459M {k: 3000, q: "it''s"}) RETURN n.q AS q',
+    'MERGE (n:W459S {s: "it''s"}) RETURN n.s AS s'
+  ]) AS q, LATERAL pg_temp.w459_both(q) b
+ ORDER BY 1;
+                                           q                                            |                           switch_on                           | same 
+----------------------------------------------------------------------------------------+---------------------------------------------------------------+------
+ CREATE (a:W459M {k: 500}) WITH a MERGE (b:W459M {k: 500}) RETURN id(a) = id(b) AS same | [{"same": true}]                                              | t
+ MERGE (n:W459M {k: '7'}) RETURN n.name AS name                                         | [{"name": null}]                                              | t
+ MERGE (n:W459M {k: 1000}) RETURN n.name AS name                                        | [{"name": "late"}]                                            | t
+ MERGE (n:W459M {k: 2000}) RETURN n.name AS name                                        | [{"name": "float"}]                                           | t
+ MERGE (n:W459M {k: 3000, flag: false}) RETURN n.k AS k                                 | "ERROR: a node with label :W459M already has this value of k" | t
+ MERGE (n:W459M {k: 3000, flag: true, w: 7.5, tags: [1, 2], q: "it's"}) RETURN n.k AS k | [{"k": 3000}]                                                 | t
+ MERGE (n:W459M {k: 3000, q: "it's"}) RETURN n.q AS q                                   | [{"q": "it's"}]                                               | t
+ MERGE (n:W459M {k: 3000, tags: [1, 2.0]}) RETURN n.k AS k                              | [{"k": 3000}]                                                 | t
+ MERGE (n:W459M {k: 3000, w: 7.50}) RETURN n.k AS k                                     | [{"k": 3000}]                                                 | t
+ MERGE (n:W459M {k: 3}) RETURN n.name AS name                                           | [{"name": null}]                                              | t
+ MERGE (n:W459M {k: 7, name: 'n7'}) RETURN n.k AS k                                     | [{"k": 7}]                                                    | t
+ MERGE (n:W459M {k: 7, name: 'other'}) RETURN n.name AS name                            | "ERROR: a node with label :W459M already has this value of k" | t
+ MERGE (n:W459M {k: 7.0}) RETURN n.name AS name                                         | [{"name": "n7"}]                                              | t
+ MERGE (n:W459M {k: 7}) RETURN n.name AS name                                           | [{"name": "n7"}]                                              | t
+ MERGE (n:W459M {k: 99}) RETURN n.name AS name                                          | [{"name": null}]                                              | t
+ MERGE (n:W459S {s: "it's"}) RETURN n.s AS s                                            | [{"s": "it's"}]                                               | t
+ MERGE (n:W459S {s: 's7'}) RETURN n.s AS s                                              | [{"s": "s7"}]                                                 | t
+ MERGE (n:W459T {k: 41}) RETURN n.name AS name                                          | [{"name": "both"}]                                            | t
+ MERGE (n:W459T:W459X {k: 41}) RETURN n.name AS name                                    | [{"name": "both"}]                                            | t
+ UNWIND [600, 600] AS x MERGE (n:W459M {k: x}) RETURN count(*) AS c                     | [{"c": 2}]                                                    | t
+ UNWIND [8, 8] AS x MERGE (n:W459M {k: x}) RETURN n.name AS name                        | [{"name": "n8"}, {"name": "n8"}]                              | t
+(21 rows)
+
+-- A node written as 2000.0 since the build is 2000 to a key's equality, as to
+-- Cypher: the store's index compares the nodes written since the build by value.
+SELECT pdb_cypher('MATCH (n:W459M {k: 2000}) RETURN n.name AS name');
+    pdb_cypher     
+-------------------
+ {"name": "float"}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:W459M) WHERE n.k = 2000 RETURN n.name AS name');
+    pdb_cypher     
+-------------------
+ {"name": "float"}
+(1 row)
+
+-- The pairs are what it reads: the statement's lookup is logged with the switch
+-- on, and not with it off.
+SET plexaridb.log_expand_sql = on;
+SET client_min_messages = log;
+SET plexaridb.merge_key_pairs = on;
+SELECT pdb_cypher('MATCH (n:W459M {k: 7}) RETURN n.name AS name');
+LOG:  pdb_scan_sql[pairs/k]: 1 ids
+   pdb_cypher   
+----------------
+ {"name": "n7"}
+(1 row)
+
+SELECT pdb_cypher('MERGE (n:W459M {k: 7}) RETURN n.name AS name');
+LOG:  pdb_scan_sql[pairs/k]: 1 ids
+   pdb_cypher   
+----------------
+ {"name": "n7"}
+(1 row)
+
+-- a key no node holds: the pairs name none, and the match is not run
+SELECT pdb_cypher('MERGE (n:W459M {k: 77777}) RETURN n.k AS k');
+LOG:  pdb_scan_sql[pairs/k]: 0 ids
+  pdb_cypher  
+--------------
+ {"k": 77777}
+(1 row)
+
+SET plexaridb.merge_key_pairs = off;
+SELECT pdb_cypher('MERGE (n:W459M {k: 7}) RETURN n.name AS name');
+   pdb_cypher   
+----------------
+ {"name": "n7"}
+(1 row)
+
+RESET plexaridb.merge_key_pairs;
+RESET client_min_messages;
+RESET plexaridb.log_expand_sql;
+SET client_min_messages = warning;
+SELECT count(*) FROM pdb_cypher('DROP CONSTRAINT w459_k');
+ count 
+-------
+     1
+(1 row)
+
+SELECT count(*) FROM pdb_cypher('DROP CONSTRAINT w459_s');
+ count 
+-------
+     1
+(1 row)
+
+SELECT count(*) FROM pdb_cypher('MATCH (n) WHERE n:W459M OR n:W459S OR n:W459T DETACH DELETE n');
+ count 
+-------
+     1
+(1 row)
+
+RESET client_min_messages;
+-- ============================================================
+-- A MERGE whose key the pairs resolve reads its nodes, checks the pattern
+-- on each and takes the row lock itself (plexaridb.merge_match_native),
+-- where the caller could run the locking read with nothing else in force;
+-- merge_match_native in pdb_expand_cache_stats counts those.  The rows are
+-- the locking statement's (the switch off), and wherever that statement
+-- could answer differently -- a value compared another way, a scope, a
+-- tenant, row security on the table in any form, a caller without UPDATE
+-- -- the statement runs, so its refusal stays the answer.
+-- ============================================================
+SELECT pdb_cypher('CREATE CONSTRAINT w495_k FOR (n:W495M) REQUIRE n.k IS UNIQUE') ->> 'status' AS created;
+ created 
+---------
+ created
+(1 row)
+
+SELECT pdb_cypher('CREATE CONSTRAINT w495_s FOR (n:W495S) REQUIRE n.s IS UNIQUE') ->> 'status' AS created;
+ created 
+---------
+ created
+(1 row)
+
+SELECT count(*) AS made FROM pdb_cypher(
+  'UNWIND range(1, 20) AS i CREATE (:W495M {k: i, name: ''n'' + toString(i)}), (:W495S {s: ''s'' + toString(i)})');
+ made 
+------
+    1
+(1 row)
+
+SELECT count(*) AS made FROM pdb_cypher('CREATE (:W495M:W495X {k: 30, name: ''both''})');
+ made 
+------
+    1
+(1 row)
+
+SELECT public.test_store_build() IS NOT NULL AS built;
+NOTICE:  graph_store_build: node payload staged: 61 rows, 20 covered by the typed columns, 41 records planned
+ built 
+-------
+ t
+(1 row)
+
+SELECT count(*) AS made FROM pdb_cypher(
+  'CREATE (:W495M {k: 1000, name: ''late'', flag: true, w: 7.5, tags: [1, 2], q: "it''s"})');
+ made 
+------
+    1
+(1 row)
+
+SELECT count(*) AS removed FROM pdb_cypher('MATCH (n:W495M {k: 3}) DETACH DELETE n');
+ removed 
+---------
+       1
+(1 row)
+
+CREATE FUNCTION pg_temp.w495_native() RETURNS bigint LANGUAGE sql AS
+  $$ SELECT (plexaridb.pdb_expand_cache_stats() ->> 'merge_match_native')::bigint $$;
+-- Each statement with the switch on and off, each in a subtransaction rolled
+-- back; an error is its answer.  native: the match answered with the switch on.
+CREATE FUNCTION pg_temp.w495_both(q text)
+RETURNS TABLE (switch_on jsonb, switch_off jsonb, native boolean)
+LANGUAGE plpgsql AS $$
+DECLARE r_on jsonb; r_off jsonb; c0 bigint := pg_temp.w495_native(); c1 bigint;
+BEGIN
+    BEGIN
+        PERFORM set_config('plexaridb.merge_match_native', 'on', true);
+        BEGIN
+            SELECT jsonb_agg(x ORDER BY x::text) INTO r_on FROM plexaridb.pdb_cypher(q) x;
+        EXCEPTION WHEN OTHERS THEN
+            r_on := to_jsonb('ERROR: ' || SQLERRM);
+        END;
+        RAISE EXCEPTION 'w495 rollback';
+    EXCEPTION WHEN raise_exception THEN NULL;
+    END;
+    c1 := pg_temp.w495_native();
+    BEGIN
+        PERFORM set_config('plexaridb.merge_match_native', 'off', true);
+        BEGIN
+            SELECT jsonb_agg(x ORDER BY x::text) INTO r_off FROM plexaridb.pdb_cypher(q) x;
+        EXCEPTION WHEN OTHERS THEN
+            r_off := to_jsonb('ERROR: ' || SQLERRM);
+        END;
+        RAISE EXCEPTION 'w495 rollback';
+    EXCEPTION WHEN raise_exception THEN NULL;
+    END;
+    IF pg_temp.w495_native() <> c1 THEN
+        RAISE EXCEPTION 'the match answered with the switch off';
+    END IF;
+    PERFORM set_config('plexaridb.merge_match_native', 'on', true);
+    RETURN QUERY SELECT r_on, r_off, c1 > c0;
+END $$;
+-- Found; 7.0 is 7; written since the build, with a second pair; a second
+-- label; a string key; ON MATCH writes the node it locked; a row matched
+-- twice; a node this statement created, matched by its next row; removed
+-- since the build (creates); a pair the node does not hold (the constraint
+-- refuses the create); a label the node does not carry.
+SELECT q, b.switch_on, b.switch_on = b.switch_off AS same, b.native
+  FROM unnest(ARRAY[
+    'MERGE (n:W495M {k: 7}) RETURN n.name AS name',
+    'MERGE (n:W495M {k: 7.0}) RETURN n.name AS name',
+    'MERGE (n:W495M {k: 1000, flag: true}) RETURN n.name AS name, n.w AS w',
+    'MERGE (n:W495M {k: 1000, q: "it''s", w: 7.5}) RETURN n.name AS name',
+    'MERGE (n:W495X {k: 30}) RETURN n.name AS name, labels(n) AS l',
+    'MERGE (n:W495S {s: "s4"}) RETURN n.s AS s',
+    'MERGE (n:W495M {k: 8}) ON MATCH SET n.seen = 1 ON CREATE SET n.made = 1 RETURN n.name AS name, n.seen AS seen, n.made AS made',
+    'UNWIND [9, 9.0, 10] AS i MERGE (n:W495M {k: i}) ON MATCH SET n.hits = coalesce(n.hits, 0) + 1 RETURN n.name AS name, n.hits AS hits',
+    'UNWIND [1, 2] AS i MERGE (n:W495M {k: 5000}) ON CREATE SET n.made = i ON MATCH SET n.seen = i RETURN n.made AS made, n.seen AS seen',
+    'MERGE (n:W495M {k: 3}) ON CREATE SET n.made = 1 RETURN n.name AS name, n.made AS made',
+    'MERGE (n:W495M {k: 7, name: "other"}) RETURN n.name AS name',
+    'MERGE (n:W495M {k: 1000, flag: false}) RETURN n.name AS name'
+  ]) AS q, LATERAL pg_temp.w495_both(q) AS b;
+                                                                  q                                                                  |                                     switch_on                                      | same | native 
+-------------------------------------------------------------------------------------------------------------------------------------+------------------------------------------------------------------------------------+------+--------
+ MERGE (n:W495M {k: 7}) RETURN n.name AS name                                                                                        | [{"name": "n7"}]                                                                   | t    | t
+ MERGE (n:W495M {k: 7.0}) RETURN n.name AS name                                                                                      | [{"name": "n7"}]                                                                   | t    | t
+ MERGE (n:W495M {k: 1000, flag: true}) RETURN n.name AS name, n.w AS w                                                               | [{"w": 7.5, "name": "late"}]                                                       | t    | t
+ MERGE (n:W495M {k: 1000, q: "it's", w: 7.5}) RETURN n.name AS name                                                                  | [{"name": "late"}]                                                                 | t    | t
+ MERGE (n:W495X {k: 30}) RETURN n.name AS name, labels(n) AS l                                                                       | [{"l": ["W495M", "W495X"], "name": "both"}]                                        | t    | f
+ MERGE (n:W495S {s: "s4"}) RETURN n.s AS s                                                                                           | [{"s": "s4"}]                                                                      | t    | t
+ MERGE (n:W495M {k: 8}) ON MATCH SET n.seen = 1 ON CREATE SET n.made = 1 RETURN n.name AS name, n.seen AS seen, n.made AS made       | [{"made": null, "name": "n8", "seen": 1}]                                          | t    | t
+ UNWIND [9, 9.0, 10] AS i MERGE (n:W495M {k: i}) ON MATCH SET n.hits = coalesce(n.hits, 0) + 1 RETURN n.name AS name, n.hits AS hits | [{"hits": 1, "name": "n10"}, {"hits": 2, "name": "n9"}, {"hits": 2, "name": "n9"}] | t    | t
+ UNWIND [1, 2] AS i MERGE (n:W495M {k: 5000}) ON CREATE SET n.made = i ON MATCH SET n.seen = i RETURN n.made AS made, n.seen AS seen | [{"made": 1, "seen": 2}, {"made": 1, "seen": 2}]                                   | t    | t
+ MERGE (n:W495M {k: 3}) ON CREATE SET n.made = 1 RETURN n.name AS name, n.made AS made                                               | [{"made": 1, "name": null}]                                                        | t    | f
+ MERGE (n:W495M {k: 7, name: "other"}) RETURN n.name AS name                                                                         | "ERROR: a node with label :W495M already has this value of k"                      | t    | t
+ MERGE (n:W495M {k: 1000, flag: false}) RETURN n.name AS name                                                                        | "ERROR: a node with label :W495M already has this value of k"                      | t    | t
+(12 rows)
+
+-- What the match does not take, each the statement's answer: a list among
+-- the pattern's values; a label scope; a tenant.
+SELECT q, b.switch_on, b.switch_on = b.switch_off AS same, b.native
+  FROM unnest(ARRAY[
+    'MERGE (n:W495M {k: 1000, tags: [1, 2]}) RETURN n.name AS name'
+  ]) AS q, LATERAL pg_temp.w495_both(q) AS b;
+                               q                               |     switch_on      | same | native 
+---------------------------------------------------------------+--------------------+------+--------
+ MERGE (n:W495M {k: 1000, tags: [1, 2]}) RETURN n.name AS name | [{"name": "late"}] | t    | f
+(1 row)
+
+SET plexaridb.allowed_labels = 'W495M';
+SELECT b.switch_on, b.switch_on = b.switch_off AS same, b.native AS native_under_label_scope
+  FROM pg_temp.w495_both('MERGE (n:W495M {k: 7}) RETURN n.name AS name') b;
+    switch_on     | same | native_under_label_scope 
+------------------+------+--------------------------
+ [{"name": "n7"}] | t    | f
+(1 row)
+
+RESET plexaridb.allowed_labels;
+SET plexaridb.tenant_id = 'w495t';
+SELECT b.switch_on = b.switch_off AS same, b.native AS native_under_tenant
+  FROM pg_temp.w495_both('MERGE (n:W495M {k: 7}) RETURN n.name AS name') b;
+ same | native_under_tenant 
+------+---------------------
+ t    | f
+(1 row)
+
+RESET plexaridb.tenant_id;
+-- Row security on the node table, though it does not bind its owner.
+ALTER TABLE plexaridb.pdb_nodes ENABLE ROW LEVEL SECURITY;
+SELECT b.switch_on, b.switch_on = b.switch_off AS same, b.native AS native_on_rls_table
+  FROM pg_temp.w495_both('MERGE (n:W495M {k: 7}) RETURN n.name AS name') b;
+    switch_on     | same | native_on_rls_table 
+------------------+------+---------------------
+ [{"name": "n7"}] | t    | f
+(1 row)
+
+ALTER TABLE plexaridb.pdb_nodes DISABLE ROW LEVEL SECURITY;
+SELECT b.switch_on, b.native AS native_after_rls
+  FROM pg_temp.w495_both('MERGE (n:W495M {k: 7}) RETURN n.name AS name') b;
+    switch_on     | native_after_rls 
+------------------+------------------
+ [{"name": "n7"}] | t
+(1 row)
+
+-- A switched identity is a restricted session.
+SELECT current_user AS w495_owner \gset
+SET client_min_messages = warning;
+DROP ROLE IF EXISTS w495_login;
+RESET client_min_messages;
+CREATE ROLE w495_login LOGIN;
+SELECT pdb_grant_tenant_access('w495_login') IS NOT NULL AS granted;
+ granted 
+---------
+ t
+(1 row)
+
+SELECT pg_temp.w495_native() AS w495_n0 \gset
+SET ROLE w495_login;
+SELECT pdb_cypher('MERGE (n:W495M {k: 7}) RETURN n.name AS name');
+   pdb_cypher   
+----------------
+ {"name": "n7"}
+(1 row)
+
+RESET ROLE;
+SELECT pg_temp.w495_native() - :w495_n0 AS native_under_set_role;
+ native_under_set_role 
+-----------------------
+                     0
+(1 row)
+
+SELECT pdb_cypher('MERGE (n:W495M {k: 7}) RETURN n.name AS name');
+   pdb_cypher   
+----------------
+ {"name": "n7"}
+(1 row)
+
+SELECT pg_temp.w495_native() - :w495_n0 AS native_after_reset_role;
+ native_after_reset_role 
+-------------------------
+                       1
+(1 row)
+
+-- A role of its own, logged in: with SELECT and UPDATE on the node table the
+-- match answers; without UPDATE the locking statement runs and refuses, as
+-- FOR UPDATE does.
+\connect - w495_login
+SELECT pdb_cypher('MERGE (n:W495M {k: 7}) RETURN n.name AS name');
+   pdb_cypher   
+----------------
+ {"name": "n7"}
+(1 row)
+
+SELECT (pdb_expand_cache_stats() ->> 'merge_match_native')::bigint AS native_as_role;
+ native_as_role 
+----------------
+              1
+(1 row)
+
+\connect - :w495_owner
+REVOKE UPDATE ON plexaridb.pdb_nodes FROM w495_login;
+\connect - w495_login
+\set VERBOSITY terse
+SELECT pdb_cypher('MERGE (n:W495M {k: 7}) RETURN n.name AS name');
+ERROR:  permission denied for table pdb_nodes
+\set VERBOSITY default
+SELECT (pdb_expand_cache_stats() ->> 'merge_match_native')::bigint AS native_without_update;
+ native_without_update 
+-----------------------
+                     0
+(1 row)
+
+\connect - :w495_owner
+SET client_min_messages = warning;
+DROP OWNED BY w495_login;
+DROP ROLE w495_login;
+SELECT count(*) FROM pdb_cypher('DROP CONSTRAINT w495_k');
+ count 
+-------
+     1
+(1 row)
+
+SELECT count(*) FROM pdb_cypher('DROP CONSTRAINT w495_s');
+ count 
+-------
+     1
+(1 row)
+
+SELECT count(*) FROM pdb_cypher('MATCH (n) WHERE n:W495M OR n:W495S OR n:W495X DETACH DELETE n');
+ count 
+-------
+     1
+(1 row)
+
+RESET client_min_messages;
+-- ============================================================
+-- A MERGE that creates writes the SET items directly above it into its
+-- insert (plexaridb.merge_set_on_create) instead of inserting the node and
+-- then updating it: the rows, the counters and the node as with the switch
+-- off.  Where the update could differ -- ON CREATE between them, a value
+-- that is not a plain scalar, a key of the pattern, several rows, a
+-- required property -- the MERGE inserts and the SET updates, as with the switch off.
+-- ============================================================
+-- The change-capture module's triggers on the node table record an insert
+-- and an update apart, so with them the MERGE never folds; this database
+-- loads every module, and the section runs without them, as an install
+-- without that module does (pinned below with and without).
+ALTER TABLE pdb_nodes DISABLE TRIGGER pdb_cdc_node_trigger;
+ALTER TABLE pdb_nodes DISABLE TRIGGER pdb_cdc_node_update_trigger;
+SELECT pdb_cypher('CREATE CONSTRAINT w459f_u FOR (n:W459F) REQUIRE n.u IS UNIQUE') ->> 'status' AS created;
+ created 
+---------
+ created
+(1 row)
+
+SELECT pdb_cypher('CREATE CONSTRAINT w459f_e FOR (n:W459E) REQUIRE n.name IS NOT NULL') ->> 'status' AS created;
+ created 
+---------
+ created
+(1 row)
+
+SELECT count(*) AS made FROM pdb_cypher('CREATE (:W459F {k: 1, name: ''one'', u: 1})');
+ made 
+------
+    1
+(1 row)
+
+-- Each statement with the switch on and off, each in a subtransaction
+-- rolled back: what it returned (or the error it raised), then every W459*
+-- node.
+CREATE FUNCTION pg_temp.w459f_both(q text, params jsonb DEFAULT NULL)
+RETURNS TABLE (switch_on jsonb, switch_off jsonb)
+LANGUAGE plpgsql AS $$
+DECLARE r jsonb; n jsonb; res jsonb[] := ARRAY[]::jsonb[]; s text;
+BEGIN
+    FOREACH s IN ARRAY ARRAY['on', 'off'] LOOP
+        BEGIN
+            PERFORM set_config('plexaridb.merge_set_on_create', s, true);
+            BEGIN
+                IF params IS NULL THEN
+                    SELECT jsonb_agg(x ORDER BY x::text) INTO r FROM pdb_cypher(q) x;
+                ELSE
+                    SELECT jsonb_agg(x ORDER BY x::text) INTO r FROM pdb_cypher(q, params) x;
+                END IF;
+            EXCEPTION WHEN OTHERS THEN
+                r := to_jsonb('ERROR: ' || SQLERRM);
+            END;
+            SELECT jsonb_agg(x - '_id' ORDER BY x::text) INTO n
+              FROM (SELECT (x -> 'n') - '_id' AS x
+                      FROM pdb_cypher('MATCH (n) WHERE n:W459F OR n:W459E RETURN n {.*, labels: labels(n)} AS n') x) y;
+            res := res || jsonb_build_object('result', r, 'nodes', n);
+            RAISE EXCEPTION 'w459f rollback';
+        EXCEPTION WHEN raise_exception THEN NULL;
+        END;
+    END LOOP;
+    PERFORM set_config('plexaridb.merge_set_on_create', 'on', true);
+    RETURN QUERY SELECT res[1], res[2];
+END $$;
+-- Creates (the counters, then the row); matches; several items with a key
+-- set twice; a SET clause after another; the pattern's own key; null; a
+-- list; a map; +=; ON CREATE before the SET; rows of an UNWIND, one key
+-- twice; a uniqueness violation on the SET's key; a required property; a
+-- named path; two labels; the node read back in the same statement.
+SELECT q, b.switch_on, b.switch_on = b.switch_off AS same
+  FROM unnest(ARRAY[
+    'MERGE (p:W459F {k: 2}) SET p.name = ''two''',
+    'MERGE (p:W459F {k: 2}) SET p.name = ''two'' RETURN p {.*} AS p',
+    'MERGE (p:W459F {k: 1}) SET p.name = ''uno'' RETURN p.name AS name',
+    'MERGE (p:W459F {k: 3}) SET p.a = 1, p.b = true, p.a = 2.5 RETURN p {.*} AS p',
+    'MERGE (p:W459F {k: 4}) SET p.name = ''a'' SET p.name = ''b'' RETURN p.name AS name',
+    'MERGE (p:W459F {k: 5}) SET p.k = 50 RETURN p.k AS k',
+    'MERGE (p:W459F {k: 6}) SET p.name = null RETURN p {.*} AS p',
+    'MERGE (p:W459F {k: 7}) SET p.tags = [''a'', ''b''] RETURN p.tags AS tags',
+    'MERGE (p:W459F {k: 8}) SET p.m = {a: 1} RETURN p.m AS m',
+    'MERGE (p:W459F {k: 9}) SET p += {name: ''plus''} RETURN p.name AS name',
+    'MERGE (p:W459F {k: 10}) ON CREATE SET p.c = 1 SET p.name = ''oc'' RETURN p {.*} AS p',
+    'UNWIND [11, 11, 12] AS x MERGE (p:W459F {k: x}) SET p.name = ''u'' RETURN p.k AS k, p.name AS name',
+    'MERGE (p:W459F {k: 13}) SET p.u = 1',
+    'MERGE (p:W459E {k: 14}) SET p.name = ''required''',
+    'MERGE path = (p:W459F {k: 15}) SET p.name = ''path'' RETURN length(path) AS len, p.name AS name',
+    'MERGE (p:W459F:W459G {k: 16}) SET p.name = ''g'' RETURN labels(p) AS l, p.name AS name',
+    'MERGE (p:W459F {k: 17}) SET p.name = ''x'' WITH p MATCH (q:W459F {k: 17}) RETURN q.name AS name, id(q) = id(p) AS same_node'
+  ]) AS q, LATERAL pg_temp.w459f_both(q) b
+ ORDER BY 1;
+                                                             q                                                             |                                                                                                                                                      switch_on                                                                                                                                                      | same 
+---------------------------------------------------------------------------------------------------------------------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+------
+ MERGE (p:W459E {k: 14}) SET p.name = 'required'                                                                           | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}], "result": "ERROR: node with label :W459E must have the property 'name'"}                                                                                                                                                                          | t
+ MERGE (p:W459F {k: 10}) ON CREATE SET p.c = 1 SET p.name = 'oc' RETURN p {.*} AS p                                        | {"nodes": [{"c": 1, "k": 10, "name": "oc", "labels": ["W459F"]}, {"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}], "result": [{"p": {"c": 1, "k": 10, "name": "oc"}}]}                                                                                                                                         | t
+ MERGE (p:W459F {k: 13}) SET p.u = 1                                                                                       | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}], "result": "ERROR: a node with label :W459F already has this value of u"}                                                                                                                                                                          | t
+ MERGE (p:W459F {k: 17}) SET p.name = 'x' WITH p MATCH (q:W459F {k: 17}) RETURN q.name AS name, id(q) = id(p) AS same_node | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 17, "name": "x", "labels": ["W459F"]}], "result": [{"name": "x", "same_node": true}]}                                                                                                                                                        | t
+ MERGE (p:W459F {k: 1}) SET p.name = 'uno' RETURN p.name AS name                                                           | {"nodes": [{"k": 1, "u": 1, "name": "uno", "labels": ["W459F"]}], "result": [{"name": "uno"}]}                                                                                                                                                                                                                      | t
+ MERGE (p:W459F {k: 2}) SET p.name = 'two'                                                                                 | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 2, "name": "two", "labels": ["W459F"]}], "result": [{"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}]} | t
+ MERGE (p:W459F {k: 2}) SET p.name = 'two' RETURN p {.*} AS p                                                              | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 2, "name": "two", "labels": ["W459F"]}], "result": [{"p": {"k": 2, "name": "two"}}]}                                                                                                                                                         | t
+ MERGE (p:W459F {k: 3}) SET p.a = 1, p.b = true, p.a = 2.5 RETURN p {.*} AS p                                              | {"nodes": [{"a": 2.5, "b": true, "k": 3, "labels": ["W459F"]}, {"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}], "result": [{"p": {"a": 2.5, "b": true, "k": 3}}]}                                                                                                                                             | t
+ MERGE (p:W459F {k: 4}) SET p.name = 'a' SET p.name = 'b' RETURN p.name AS name                                            | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 4, "name": "b", "labels": ["W459F"]}], "result": [{"name": "b"}]}                                                                                                                                                                            | t
+ MERGE (p:W459F {k: 5}) SET p.k = 50 RETURN p.k AS k                                                                       | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 50, "labels": ["W459F"]}], "result": [{"k": 50}]}                                                                                                                                                                                            | t
+ MERGE (p:W459F {k: 6}) SET p.name = null RETURN p {.*} AS p                                                               | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 6, "labels": ["W459F"]}], "result": [{"p": {"k": 6}}]}                                                                                                                                                                                       | t
+ MERGE (p:W459F {k: 7}) SET p.tags = ['a', 'b'] RETURN p.tags AS tags                                                      | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 7, "tags": ["a", "b"], "labels": ["W459F"]}], "result": [{"tags": ["a", "b"]}]}                                                                                                                                                              | t
+ MERGE (p:W459F {k: 8}) SET p.m = {a: 1} RETURN p.m AS m                                                                   | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 8, "m": {"a": 1}, "labels": ["W459F"]}], "result": [{"m": {"a": 1}}]}                                                                                                                                                                        | t
+ MERGE (p:W459F {k: 9}) SET p += {name: 'plus'} RETURN p.name AS name                                                      | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 9, "name": "plus", "labels": ["W459F"]}], "result": [{"name": "plus"}]}                                                                                                                                                                      | t
+ MERGE (p:W459F:W459G {k: 16}) SET p.name = 'g' RETURN labels(p) AS l, p.name AS name                                      | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 16, "name": "g", "labels": ["W459F", "W459G"]}], "result": [{"l": ["W459F", "W459G"], "name": "g"}]}                                                                                                                                         | t
+ MERGE path = (p:W459F {k: 15}) SET p.name = 'path' RETURN length(path) AS len, p.name AS name                             | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 15, "name": "path", "labels": ["W459F"]}], "result": [{"len": 0, "name": "path"}]}                                                                                                                                                           | t
+ UNWIND [11, 11, 12] AS x MERGE (p:W459F {k: x}) SET p.name = 'u' RETURN p.k AS k, p.name AS name                          | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 11, "name": "u", "labels": ["W459F"]}, {"k": 12, "name": "u", "labels": ["W459F"]}], "result": [{"k": 11, "name": "u"}, {"k": 11, "name": "u"}, {"k": 12, "name": "u"}]}                                                                     | t
+(17 rows)
+
+-- Parameters, as a driver sends them: a scalar folds; a list and a map do not.
+SELECT q, b.switch_on, b.switch_on = b.switch_off AS same
+  FROM (VALUES
+    ('MERGE (p:W459F {k: $k}) SET p.name = $v RETURN p {.*} AS p', '{"k": 20, "v": "param"}'::jsonb),
+    ('MERGE (p:W459F {k: $k}) SET p.l = $v RETURN p {.*} AS p', '{"k": 21, "v": [1, 2]}'::jsonb),
+    ('MERGE (p:W459F {k: $k}) SET p.m = $v RETURN p {.*} AS p', '{"k": 22, "v": {"a": 1}}'::jsonb)
+  ) AS t(q, params), LATERAL pg_temp.w459f_both(t.q, t.params) b
+ ORDER BY 1;
+                             q                              |                                                                             switch_on                                                                             | same 
+------------------------------------------------------------+-------------------------------------------------------------------------------------------------------------------------------------------------------------------+------
+ MERGE (p:W459F {k: $k}) SET p.l = $v RETURN p {.*} AS p    | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 21, "l": [1, 2], "labels": ["W459F"]}], "result": [{"p": {"k": 21, "l": [1, 2]}}]}         | t
+ MERGE (p:W459F {k: $k}) SET p.m = $v RETURN p {.*} AS p    | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 22, "m": {"a": 1}, "labels": ["W459F"]}], "result": [{"p": {"k": 22, "m": {"a": 1}}}]}     | t
+ MERGE (p:W459F {k: $k}) SET p.name = $v RETURN p {.*} AS p | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 20, "name": "param", "labels": ["W459F"]}], "result": [{"p": {"k": 20, "name": "param"}}]} | t
+(3 rows)
+
+-- The fold is what ran: a MERGE ... SET that creates fires no UPDATE
+-- trigger with the switch on, one with it off.  A trigger on the node table
+-- the fold does not know -- a new one of the extension's, a hook, a user's
+-- -- makes it insert and update, so this pins that an install of the
+-- extension's own triggers folds; with the change-capture triggers back it
+-- does not.
+CREATE FUNCTION pg_temp.w459f_update_triggers(k int, fold text) RETURNS bigint
+LANGUAGE plpgsql AS $$
+DECLARE c0 bigint; c1 bigint;
+BEGIN
+    SELECT coalesce(sum(calls), 0) INTO c0 FROM pg_stat_xact_user_functions
+     WHERE funcname = '_pdb_label_counts_maintain_upd';
+    PERFORM set_config('plexaridb.merge_set_on_create', fold, true);
+    PERFORM count(*) FROM pdb_cypher(format('MERGE (p:W459F {k: %s}) SET p.name = ''t''', k));
+    PERFORM set_config('plexaridb.merge_set_on_create', 'on', true);
+    SELECT coalesce(sum(calls), 0) INTO c1 FROM pg_stat_xact_user_functions
+     WHERE funcname = '_pdb_label_counts_maintain_upd';
+    RETURN c1 - c0;
+END $$;
+BEGIN;
+SET LOCAL track_functions = 'all';
+SELECT pg_temp.w459f_update_triggers(30, 'on') AS update_triggers_on,
+       pg_temp.w459f_update_triggers(31, 'off') AS update_triggers_off;
+ update_triggers_on | update_triggers_off 
+--------------------+---------------------
+                  0 |                   1
+(1 row)
+
+ALTER TABLE pdb_nodes ENABLE TRIGGER pdb_cdc_node_trigger;
+ALTER TABLE pdb_nodes ENABLE TRIGGER pdb_cdc_node_update_trigger;
+SELECT pg_temp.w459f_update_triggers(32, 'on') AS with_change_capture_on,
+       pg_temp.w459f_update_triggers(33, 'off') AS with_change_capture_off;
+ with_change_capture_on | with_change_capture_off 
+------------------------+-------------------------
+                      1 |                       1
+(1 row)
+
+ROLLBACK;
+-- A trigger of the user's on the node table: the MERGE inserts and the SET
+-- updates, so the trigger sees an update, as with the switch off.
+CREATE TABLE w459f_seen (op text, props jsonb);
+CREATE FUNCTION pg_temp.w459f_seen() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO w459f_seen VALUES (TG_OP, NEW.properties - '_id');
+    RETURN NULL;
+END $$;
+CREATE TRIGGER w459f_seen AFTER INSERT OR UPDATE ON pdb_nodes
+    FOR EACH ROW WHEN (NEW.node_type = 'W459F') EXECUTE FUNCTION pg_temp.w459f_seen();
+SELECT count(*) FROM pdb_cypher('MERGE (p:W459F {k: 40}) SET p.name = ''seen''');
+ count 
+-------
+     1
+(1 row)
+
+SELECT op, props FROM w459f_seen ORDER BY op;
+   op   |           props           
+--------+---------------------------
+ INSERT | {"k": 40}
+ UPDATE | {"k": 40, "name": "seen"}
+(2 rows)
+
+DROP TRIGGER w459f_seen ON pdb_nodes;
+DROP TABLE w459f_seen;
+-- A role that may insert nodes but not update them is refused the SET,
+-- the switch on or off.
+SET client_min_messages TO warning;
+DROP ROLE IF EXISTS w459f_insert;
+RESET client_min_messages;
+CREATE ROLE w459f_insert;
+GRANT USAGE ON SCHEMA plexaridb TO w459f_insert;
+GRANT SELECT, INSERT ON pdb_nodes TO w459f_insert;
+SET ROLE w459f_insert;
+\set VERBOSITY terse
+SELECT count(*) FROM pdb_cypher('MERGE (p:W459F {k: 41}) SET p.name = ''ins''');
+ERROR:  permission denied for table pdb_nodes
+SET plexaridb.merge_set_on_create = off;
+SELECT count(*) FROM pdb_cypher('MERGE (p:W459F {k: 41}) SET p.name = ''ins''');
+ERROR:  permission denied for table pdb_nodes
+RESET plexaridb.merge_set_on_create;
+\set VERBOSITY default
+RESET ROLE;
+SET client_min_messages TO warning;
+DROP OWNED BY w459f_insert;
+DROP ROLE w459f_insert;
+RESET client_min_messages;
+-- A store-served property written by the fold reads as the update left it.
+SELECT pdb_store_register_node_column('W459F', 'score', 'int64');
+ pdb_store_register_node_column 
+--------------------------------
+ 
+(1 row)
+
+SELECT public.test_store_build() IS NOT NULL AS built;
+NOTICE:  graph_store_build: node payload staged: 22 rows, 0 covered by the typed columns, 22 records planned
+ built 
+-------
+ t
+(1 row)
+
+SELECT q, b.switch_on, b.switch_on = b.switch_off AS same
+  FROM unnest(ARRAY[
+    'MERGE (p:W459F {k: 50}) SET p.score = 7 WITH p MATCH (q:W459F) WHERE q.score = 7 RETURN q.k AS k',
+    'MERGE (p:W459F {k: 51}) SET p.score = 8 WITH count(*) AS c MATCH (q:W459F) WHERE q.score >= 8 RETURN count(q) AS n'
+  ]) AS q, LATERAL pg_temp.w459f_both(q) b
+ ORDER BY 1;
+                                                         q                                                          |                                                                                      switch_on                                                                                       | same 
+--------------------------------------------------------------------------------------------------------------------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+------
+ MERGE (p:W459F {k: 50}) SET p.score = 7 WITH p MATCH (q:W459F) WHERE q.score = 7 RETURN q.k AS k                   | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 40, "name": "seen", "labels": ["W459F"]}, {"k": 50, "score": 7, "labels": ["W459F"]}], "result": [{"k": 50}]} | t
+ MERGE (p:W459F {k: 51}) SET p.score = 8 WITH count(*) AS c MATCH (q:W459F) WHERE q.score >= 8 RETURN count(q) AS n | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 40, "name": "seen", "labels": ["W459F"]}, {"k": 51, "score": 8, "labels": ["W459F"]}], "result": [{"n": 1}]}  | t
+(2 rows)
+
+SELECT count(*) FROM pdb_cypher('MERGE (p:W459F {k: 52}) SET p.score = 9');
+ count 
+-------
+     1
+(1 row)
+
+SELECT pdb_cypher('MATCH (q:W459F) WHERE q.score = 9 RETURN q.k AS k');
+ pdb_cypher 
+------------
+ {"k": 52}
+(1 row)
+
+DELETE FROM pdb_store_node_columns WHERE node_type = 'W459F';
+-- Over many rows the MERGE batch writes the SET items into the nodes it
+-- creates, a value per row (an UNWIND's item, a parameter's field); and a
+-- row whose node the MERGE matched, which no other row of the SET names, and
+-- which already holds the value is passed on unwritten.  The answers with
+-- the switch on and off: a later row of the key the first created (its SET
+-- writes again, and the RETURN sees the last value), two items, a SET after
+-- another reading the first, an item on the pattern's key, a null and a list
+-- (not folded), a value read off another node, unchanged and changed values
+-- on matched nodes, 1 against 1.0, a node two rows match, and a parameter.
+SELECT q, b.switch_on, b.switch_on = b.switch_off AS same
+  FROM unnest(ARRAY[
+    'UNWIND [{k: 60, n: "a"}, {k: 61, n: "b"}, {k: 60, n: "c"}] AS r MERGE (p:W459F {k: r.k}) SET p.name = r.n RETURN r.k AS k, p.name AS name',
+    'UNWIND [{k: 62, n: "x", m: 1}, {k: 62, n: "y", m: 2}, {k: 63, n: "z", m: 3}] AS r MERGE (p:W459F {k: r.k}) SET p.name = r.n, p.m = r.m * 10 RETURN r.k AS k, p {.*} AS p',
+    'UNWIND [64, 65, 64] AS x MERGE (p:W459F {k: x}) SET p.v = x + 100 SET p.w = p.v RETURN x, p.v AS v, p.w AS w',
+    'UNWIND [66, 67] AS x MERGE (p:W459F {k: x}) SET p.k2 = x, p.k = x RETURN x, p {.*} AS p',
+    'UNWIND [{k: 68, n: null}, {k: 69, n: [1, 2]}, {k: 70, n: "s"}] AS r MERGE (p:W459F {k: r.k}) SET p.name = r.n RETURN r.k AS k, p {.*} AS p',
+    'MATCH (q:W459F {k: 1}) UNWIND [71, 72] AS x MERGE (p:W459F {k: x}) SET p.from = q.name RETURN x, p.from AS f',
+    'UNWIND [{k: 1, n: "one"}, {k: 1, n: "uno"}, {k: 73, n: "n"}] AS r MERGE (p:W459F {k: r.k}) SET p.name = r.n RETURN r.k AS k, p.name AS name',
+    'UNWIND [{k: 1, n: "one"}, {k: 74, n: "n"}] AS r MERGE (p:W459F {k: r.k}) SET p.name = r.n RETURN r.k AS k, p.name AS name',
+    'UNWIND [{k: 1, n: "changed"}, {k: 75, n: "n"}] AS r MERGE (p:W459F {k: r.k}) SET p.name = r.n RETURN r.k AS k, p.name AS name',
+    'UNWIND [{k: 1, n: 1.0}, {k: 76, n: 1}] AS r MERGE (p:W459F {k: r.k}) SET p.u2 = r.n WITH p MATCH (q:W459F) WHERE q.k IN [1, 76] RETURN q.k AS k, q.u2 AS u2, toString(q.u2) AS t',
+    'UNWIND [{k: 1, n: "one"}, {k: 1, n: "x"}, {k: 1, n: "one"}] AS r MERGE (p:W459F {k: r.k}) SET p.name = r.n WITH p MATCH (q:W459F {k: 1}) RETURN DISTINCT q.name AS name',
+    -- an ON MATCH action of a later row writes the node an earlier row's SET
+    -- names: that SET sees the write, as it does row by row
+    'MATCH (a:W459F {k: 1}) UNWIND [1, 40] AS x MERGE (p:W459F {k: x}) ON MATCH SET a.name = CASE WHEN x = 40 THEN "z" ELSE a.name END SET p.name = "one" RETURN x, p.name AS name',
+    -- the counters, a statement without RETURN answering them
+    'UNWIND [{k: 1, n: "one"}, {k: 81, n: "a"}, {k: 81, n: "b"}, {k: 82, n: "c"}] AS r MERGE (p:W459F {k: r.k}) SET p.name = r.n, p.m = r.k',
+    'UNWIND [{k: 1, n: "one"}, {k: 40, n: "seen"}, {k: 83, n: null}] AS r MERGE (p:W459F {k: r.k}) SET p.name = r.n',
+    -- a value that raises
+    'UNWIND [{k: 84, n: 1}, {k: 85, n: 0}] AS r MERGE (p:W459F {k: r.k}) SET p.q = 10 / r.n RETURN r.k AS k',
+    -- inside FOREACH and CALL
+    'FOREACH (r IN [{k: 86, n: "f"}, {k: 1, n: "one"}, {k: 86, n: "g"}] | MERGE (p:W459F {k: r.k}) SET p.name = r.n)',
+    'UNWIND [{k: 87, n: "c1"}, {k: 1, n: "one"}] AS r CALL { WITH r UNWIND [r, r] AS s MERGE (p:W459F {k: s.k}) SET p.name = s.n RETURN count(*) AS c } RETURN r.k AS k, c'
+  ]) AS q, LATERAL pg_temp.w459f_both(q) b
+ ORDER BY 1;
+                                                                                        q                                                                                         |                                                                                                                                                                                                                                       switch_on                                                                                                                                                                                                                                        | same 
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+------
+ FOREACH (r IN [{k: 86, n: "f"}, {k: 1, n: "one"}, {k: 86, n: "g"}] | MERGE (p:W459F {k: r.k}) SET p.name = r.n)                                                                  | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 40, "name": "seen", "labels": ["W459F"]}, {"k": 52, "score": 9, "labels": ["W459F"]}, {"k": 86, "name": "g", "labels": ["W459F"]}], "result": [{"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 4, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}]}                                                                         | t
+ MATCH (a:W459F {k: 1}) UNWIND [1, 40] AS x MERGE (p:W459F {k: x}) ON MATCH SET a.name = CASE WHEN x = 40 THEN "z" ELSE a.name END SET p.name = "one" RETURN x, p.name AS name    | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 40, "name": "one", "labels": ["W459F"]}, {"k": 52, "score": 9, "labels": ["W459F"]}], "result": [{"x": 1, "name": "one"}, {"x": 40, "name": "one"}]}                                                                                                                                                                                                                                                            | t
+ MATCH (q:W459F {k: 1}) UNWIND [71, 72] AS x MERGE (p:W459F {k: x}) SET p.from = q.name RETURN x, p.from AS f                                                                     | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 40, "name": "seen", "labels": ["W459F"]}, {"k": 52, "score": 9, "labels": ["W459F"]}, {"k": 71, "from": "one", "labels": ["W459F"]}, {"k": 72, "from": "one", "labels": ["W459F"]}], "result": [{"f": "one", "x": 71}, {"f": "one", "x": 72}]}                                                                                                                                                                  | t
+ UNWIND [64, 65, 64] AS x MERGE (p:W459F {k: x}) SET p.v = x + 100 SET p.w = p.v RETURN x, p.v AS v, p.w AS w                                                                     | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 40, "name": "seen", "labels": ["W459F"]}, {"k": 52, "score": 9, "labels": ["W459F"]}, {"k": 64, "v": 164, "w": 164, "labels": ["W459F"]}, {"k": 65, "v": 165, "w": 165, "labels": ["W459F"]}], "result": [{"v": 164, "w": 164, "x": 64}, {"v": 164, "w": 164, "x": 64}, {"v": 165, "w": 165, "x": 65}]}                                                                                                         | t
+ UNWIND [66, 67] AS x MERGE (p:W459F {k: x}) SET p.k2 = x, p.k = x RETURN x, p {.*} AS p                                                                                          | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 40, "name": "seen", "labels": ["W459F"]}, {"k": 52, "score": 9, "labels": ["W459F"]}, {"k": 66, "k2": 66, "labels": ["W459F"]}, {"k": 67, "k2": 67, "labels": ["W459F"]}], "result": [{"p": {"k": 66, "k2": 66}, "x": 66}, {"p": {"k": 67, "k2": 67}, "x": 67}]}                                                                                                                                                | t
+ UNWIND [{k: 1, n: "changed"}, {k: 75, n: "n"}] AS r MERGE (p:W459F {k: r.k}) SET p.name = r.n RETURN r.k AS k, p.name AS name                                                    | {"nodes": [{"k": 1, "u": 1, "name": "changed", "labels": ["W459F"]}, {"k": 40, "name": "seen", "labels": ["W459F"]}, {"k": 52, "score": 9, "labels": ["W459F"]}, {"k": 75, "name": "n", "labels": ["W459F"]}], "result": [{"k": 1, "name": "changed"}, {"k": 75, "name": "n"}]}                                                                                                                                                                                                        | t
+ UNWIND [{k: 1, n: "one"}, {k: 1, n: "uno"}, {k: 73, n: "n"}] AS r MERGE (p:W459F {k: r.k}) SET p.name = r.n RETURN r.k AS k, p.name AS name                                      | {"nodes": [{"k": 1, "u": 1, "name": "uno", "labels": ["W459F"]}, {"k": 40, "name": "seen", "labels": ["W459F"]}, {"k": 52, "score": 9, "labels": ["W459F"]}, {"k": 73, "name": "n", "labels": ["W459F"]}], "result": [{"k": 1, "name": "uno"}, {"k": 1, "name": "uno"}, {"k": 73, "name": "n"}]}                                                                                                                                                                                       | t
+ UNWIND [{k: 1, n: "one"}, {k: 1, n: "x"}, {k: 1, n: "one"}] AS r MERGE (p:W459F {k: r.k}) SET p.name = r.n WITH p MATCH (q:W459F {k: 1}) RETURN DISTINCT q.name AS name          | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 40, "name": "seen", "labels": ["W459F"]}, {"k": 52, "score": 9, "labels": ["W459F"]}], "result": [{"name": "one"}]}                                                                                                                                                                                                                                                                                             | t
+ UNWIND [{k: 1, n: "one"}, {k: 40, n: "seen"}, {k: 83, n: null}] AS r MERGE (p:W459F {k: r.k}) SET p.name = r.n                                                                   | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 40, "name": "seen", "labels": ["W459F"]}, {"k": 52, "score": 9, "labels": ["W459F"]}, {"k": 83, "labels": ["W459F"]}], "result": [{"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 3, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}]}                                                                                      | t
+ UNWIND [{k: 1, n: "one"}, {k: 74, n: "n"}] AS r MERGE (p:W459F {k: r.k}) SET p.name = r.n RETURN r.k AS k, p.name AS name                                                        | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 40, "name": "seen", "labels": ["W459F"]}, {"k": 52, "score": 9, "labels": ["W459F"]}, {"k": 74, "name": "n", "labels": ["W459F"]}], "result": [{"k": 1, "name": "one"}, {"k": 74, "name": "n"}]}                                                                                                                                                                                                                | t
+ UNWIND [{k: 1, n: "one"}, {k: 81, n: "a"}, {k: 81, n: "b"}, {k: 82, n: "c"}] AS r MERGE (p:W459F {k: r.k}) SET p.name = r.n, p.m = r.k                                           | {"nodes": [{"k": 1, "m": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 40, "name": "seen", "labels": ["W459F"]}, {"k": 52, "score": 9, "labels": ["W459F"]}, {"k": 81, "m": 81, "name": "b", "labels": ["W459F"]}, {"k": 82, "m": 82, "name": "c", "labels": ["W459F"]}], "result": [{"labels_added": 2, "nodes_created": 2, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 10, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}]} | t
+ UNWIND [{k: 1, n: 1.0}, {k: 76, n: 1}] AS r MERGE (p:W459F {k: r.k}) SET p.u2 = r.n WITH p MATCH (q:W459F) WHERE q.k IN [1, 76] RETURN q.k AS k, q.u2 AS u2, toString(q.u2) AS t | {"nodes": [{"k": 1, "u": 1, "u2": 1.0, "name": "one", "labels": ["W459F"]}, {"k": 40, "name": "seen", "labels": ["W459F"]}, {"k": 52, "score": 9, "labels": ["W459F"]}, {"k": 76, "u2": 1, "labels": ["W459F"]}], "result": [{"k": 1, "t": "1.0", "u2": 1.0}, {"k": 1, "t": "1.0", "u2": 1.0}, {"k": 76, "t": "1", "u2": 1}, {"k": 76, "t": "1", "u2": 1}]}                                                                                                                            | t
+ UNWIND [{k: 60, n: "a"}, {k: 61, n: "b"}, {k: 60, n: "c"}] AS r MERGE (p:W459F {k: r.k}) SET p.name = r.n RETURN r.k AS k, p.name AS name                                        | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 40, "name": "seen", "labels": ["W459F"]}, {"k": 52, "score": 9, "labels": ["W459F"]}, {"k": 60, "name": "c", "labels": ["W459F"]}, {"k": 61, "name": "b", "labels": ["W459F"]}], "result": [{"k": 60, "name": "c"}, {"k": 60, "name": "c"}, {"k": 61, "name": "b"}]}                                                                                                                                            | t
+ UNWIND [{k: 62, n: "x", m: 1}, {k: 62, n: "y", m: 2}, {k: 63, n: "z", m: 3}] AS r MERGE (p:W459F {k: r.k}) SET p.name = r.n, p.m = r.m * 10 RETURN r.k AS k, p {.*} AS p         | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 40, "name": "seen", "labels": ["W459F"]}, {"k": 52, "score": 9, "labels": ["W459F"]}, {"k": 62, "m": 20, "name": "y", "labels": ["W459F"]}, {"k": 63, "m": 30, "name": "z", "labels": ["W459F"]}], "result": [{"k": 62, "p": {"k": 62, "m": 20, "name": "y"}}, {"k": 62, "p": {"k": 62, "m": 20, "name": "y"}}, {"k": 63, "p": {"k": 63, "m": 30, "name": "z"}}]}                                               | t
+ UNWIND [{k: 68, n: null}, {k: 69, n: [1, 2]}, {k: 70, n: "s"}] AS r MERGE (p:W459F {k: r.k}) SET p.name = r.n RETURN r.k AS k, p {.*} AS p                                       | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 40, "name": "seen", "labels": ["W459F"]}, {"k": 52, "score": 9, "labels": ["W459F"]}, {"k": 68, "labels": ["W459F"]}, {"k": 69, "name": [1, 2], "labels": ["W459F"]}, {"k": 70, "name": "s", "labels": ["W459F"]}], "result": [{"k": 68, "p": {"k": 68}}, {"k": 69, "p": {"k": 69, "name": [1, 2]}}, {"k": 70, "p": {"k": 70, "name": "s"}}]}                                                                   | t
+ UNWIND [{k: 84, n: 1}, {k: 85, n: 0}] AS r MERGE (p:W459F {k: r.k}) SET p.q = 10 / r.n RETURN r.k AS k                                                                           | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 40, "name": "seen", "labels": ["W459F"]}, {"k": 52, "score": 9, "labels": ["W459F"]}], "result": "ERROR: / by zero"}                                                                                                                                                                                                                                                                                            | t
+ UNWIND [{k: 87, n: "c1"}, {k: 1, n: "one"}] AS r CALL { WITH r UNWIND [r, r] AS s MERGE (p:W459F {k: s.k}) SET p.name = s.n RETURN count(*) AS c } RETURN r.k AS k, c            | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 40, "name": "seen", "labels": ["W459F"]}, {"k": 52, "score": 9, "labels": ["W459F"]}, {"k": 87, "name": "c1", "labels": ["W459F"]}], "result": [{"c": 2, "k": 1}, {"c": 2, "k": 87}]}                                                                                                                                                                                                                           | t
+(17 rows)
+
+SELECT q, b.switch_on, b.switch_on = b.switch_off AS same
+  FROM (VALUES
+    ('UNWIND $rows AS r MERGE (p:W459F {k: r.k}) SET p.name = r.n RETURN r.k AS k, p.name AS name',
+     '{"rows": [{"k": 80, "n": "p"}, {"k": 1, "n": "one"}, {"k": 80, "n": "q"}]}'::jsonb)
+  ) AS t(q, params), LATERAL pg_temp.w459f_both(t.q, t.params) b;
+                                              q                                              |                                                                                                                                            switch_on                                                                                                                                            | same 
+---------------------------------------------------------------------------------------------+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+------
+ UNWIND $rows AS r MERGE (p:W459F {k: r.k}) SET p.name = r.n RETURN r.k AS k, p.name AS name | {"nodes": [{"k": 1, "u": 1, "name": "one", "labels": ["W459F"]}, {"k": 40, "name": "seen", "labels": ["W459F"]}, {"k": 52, "score": 9, "labels": ["W459F"]}, {"k": 80, "name": "q", "labels": ["W459F"]}], "result": [{"k": 1, "name": "one"}, {"k": 80, "name": "q"}, {"k": 80, "name": "q"}]} | t
+(1 row)
+
+-- What ran: the UPDATE trigger's calls for a load of three new keys and the
+-- same load again (every row matches a node holding its value), the switch
+-- on and off.  On, neither updates; off, each does.
+CREATE FUNCTION pg_temp.w459f_load_updates(q text, fold text) RETURNS bigint
+LANGUAGE plpgsql AS $$
+DECLARE c0 bigint; c1 bigint;
+BEGIN
+    SELECT coalesce(sum(calls), 0) INTO c0 FROM pg_stat_xact_user_functions
+     WHERE funcname = '_pdb_label_counts_maintain_upd';
+    PERFORM set_config('plexaridb.merge_set_on_create', fold, true);
+    PERFORM count(*) FROM pdb_cypher(q);
+    PERFORM set_config('plexaridb.merge_set_on_create', 'on', true);
+    SELECT coalesce(sum(calls), 0) INTO c1 FROM pg_stat_xact_user_functions
+     WHERE funcname = '_pdb_label_counts_maintain_upd';
+    RETURN c1 - c0;
+END $$;
+BEGIN;
+SET LOCAL track_functions = 'all';
+SELECT pg_temp.w459f_load_updates('UNWIND [{k: 90, n: "a"}, {k: 91, n: "b"}, {k: 92, n: "c"}] AS r MERGE (p:W459F {k: r.k}) SET p.name = r.n', 'on') AS creates_on,
+       pg_temp.w459f_load_updates('UNWIND [{k: 90, n: "a"}, {k: 91, n: "b"}, {k: 92, n: "c"}] AS r MERGE (p:W459F {k: r.k}) SET p.name = r.n', 'on') AS unchanged_on,
+       pg_temp.w459f_load_updates('UNWIND [{k: 90, n: "a"}, {k: 91, n: "b"}, {k: 92, n: "c"}] AS r MERGE (p:W459F {k: r.k}) SET p.name = r.n', 'off') AS unchanged_off,
+       pg_temp.w459f_load_updates('UNWIND [{k: 93, n: "a"}, {k: 94, n: "b"}, {k: 95, n: "c"}] AS r MERGE (p:W459F {k: r.k}) SET p.name = r.n', 'off') AS creates_off;
+ creates_on | unchanged_on | unchanged_off | creates_off 
+------------+--------------+---------------+-------------
+          0 |            0 |             1 |           1
+(1 row)
+
+ROLLBACK;
+SET client_min_messages = warning;
+SELECT count(*) FROM pdb_cypher('DROP CONSTRAINT w459f_u');
+ count 
+-------
+     1
+(1 row)
+
+SELECT count(*) FROM pdb_cypher('DROP CONSTRAINT w459f_e');
+ count 
+-------
+     1
+(1 row)
+
+SELECT count(*) FROM pdb_cypher('MATCH (n) WHERE n:W459F OR n:W459E DETACH DELETE n');
+ count 
+-------
+     1
+(1 row)
+
+RESET client_min_messages;
+ALTER TABLE pdb_nodes ENABLE TRIGGER pdb_cdc_node_trigger;
+ALTER TABLE pdb_nodes ENABLE TRIGGER pdb_cdc_node_update_trigger;
+-- ============================================================
+-- A MERGE over many rows creates its nodes in one statement, and a SET of
+-- one property over many rows, a value per row, updates them in one
+-- (plexaridb.merge_node_batch, plexaridb.set_row_batch).  With both off, a
+-- load such as UNWIND $rows AS r MERGE (p:L {id: r.id}) SET p.name = r.name
+-- writes a row at a time.  The answers must match that: each shape below runs
+-- with both switches on and with both off, in a rolled-back transaction,
+-- and the two answers are compared -- repeated keys (a later row binds the
+-- node an earlier row created), a number written 1.0, rows whose keys
+-- differ, two labels, a null value, a value read off the node itself, a
+-- node the row cannot see, and the counters.
+-- ============================================================
+SELECT count(*) FROM pdb_cypher('MATCH (n) WHERE n:W489M OR n:W489K DETACH DELETE n');
+ count 
+-------
+     1
+(1 row)
+
+SELECT count(*) FROM pdb_cypher('CREATE (n:W489M {id: 2, name: "pre"}) RETURN 1 AS x');
+ count 
+-------
+     1
+(1 row)
+
+CREATE FUNCTION pg_temp.w489_shapes() RETURNS TABLE (q int, r jsonb) LANGUAGE plpgsql AS $F$
+DECLARE i int; qs text[] := ARRAY[
+ 'UNWIND [1, 2, 1, 3, 1.0, 3] AS k MERGE (n:W489M {id: k}) RETURN k, n.id AS id',
+ 'UNWIND [{id: 4}, {id: 4, x: 1}, {id: 4}, {name: "pre"}, {id: 5}] AS m MERGE (n:W489M {id: coalesce(m.id, -1)}) RETURN m, n.id AS id',
+ 'UNWIND [{id: 6, name: "a"}, {id: 6}, {id: 6, name: "a"}] AS m MERGE (n:W489M {id: m.id, name: coalesce(m.name, "b")}) RETURN m, n.name AS name',
+ 'UNWIND [7, 8, 7] AS k MERGE (n:W489M:W489K {id: k}) RETURN k, labels(n) AS l',
+ 'UNWIND [{id: 9, v: "x"}, {id: 9, v: "y"}, {id: 10, v: null}, {id: 2, v: "z"}] AS r MERGE (n:W489M {id: r.id}) SET n.v = r.v RETURN r.id AS id, n.v AS v, n.name AS name',
+ 'UNWIND [1, 1, 3] AS k MATCH (n:W489M {id: k}) SET n.c = coalesce(n.c, 0) + 1 RETURN k, n.c AS c',
+ 'UNWIND [1, 99, 3] AS k OPTIONAL MATCH (n:W489M {id: k}) SET n.w = k RETURN k, n.w AS w',
+ 'UNWIND [20, 21, 20, 22.0, 22] AS k MERGE (n:W489M {id: k})',
+ 'UNWIND [1, 3] AS k MATCH (n:W489M {id: k}) SET n.id = k + 100 RETURN k, n.id AS id',
+ 'UNWIND [101, 1, 103] AS k MERGE (n:W489M {id: k}) RETURN k, n.id AS id, n.c AS c',
+ 'MATCH (n:W489M) RETURN n.id AS id, n.v AS v, n.w AS w, n.c AS c, n.name AS name, labels(n) AS l ORDER BY id'];
+BEGIN
+  FOR i IN 1..array_length(qs, 1) LOOP
+    RETURN QUERY SELECT i, x FROM pdb_cypher(qs[i]) x;
+  END LOOP;
+END $F$;
+CREATE FUNCTION pg_temp.w489_fresh() RETURNS void LANGUAGE plpgsql AS $F$
+BEGIN
+  PERFORM pdb_cypher('MATCH (n) WHERE n:W489M OR n:W489K DETACH DELETE n');
+  PERFORM pdb_cypher('CREATE (n:W489M {id: 2, name: "pre"}) RETURN 1 AS x');
+END $F$;
+SELECT pg_temp.w489_fresh();
+ w489_fresh 
+------------
+ 
+(1 row)
+
+CREATE TEMP TABLE w489_batched AS SELECT row_number() OVER () AS n, * FROM pg_temp.w489_shapes();
+SELECT pg_temp.w489_fresh();
+ w489_fresh 
+------------
+ 
+(1 row)
+
+SET plexaridb.merge_node_batch = off;
+SET plexaridb.set_row_batch = off;
+CREATE TEMP TABLE w489_row AS SELECT row_number() OVER () AS n, * FROM pg_temp.w489_shapes();
+RESET plexaridb.merge_node_batch;
+RESET plexaridb.set_row_batch;
+SELECT (SELECT count(*) FROM w489_batched) AS w489_rows,
+       (SELECT count(*) FROM (SELECT * FROM w489_batched EXCEPT SELECT * FROM w489_row) d) +
+       (SELECT count(*) FROM (SELECT * FROM w489_row EXCEPT SELECT * FROM w489_batched) d) AS w489_differ;
+ w489_rows | w489_differ 
+-----------+-------------
+        49 |           0
+(1 row)
+
+SELECT q, r FROM w489_batched ORDER BY n;
+ q  |                                                                                           r                                                                                            
+----+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+  1 | {"k": 1, "id": 1}
+  1 | {"k": 2, "id": 2}
+  1 | {"k": 1, "id": 1}
+  1 | {"k": 3, "id": 3}
+  1 | {"k": 1.0, "id": 1}
+  1 | {"k": 3, "id": 3}
+  2 | {"m": {"id": 4}, "id": 4}
+  2 | {"m": {"x": 1, "id": 4}, "id": 4}
+  2 | {"m": {"id": 4}, "id": 4}
+  2 | {"m": {"name": "pre"}, "id": -1}
+  2 | {"m": {"id": 5}, "id": 5}
+  3 | {"m": {"id": 6, "name": "a"}, "name": "a"}
+  3 | {"m": {"id": 6}, "name": "b"}
+  3 | {"m": {"id": 6, "name": "a"}, "name": "a"}
+  4 | {"k": 7, "l": ["W489M", "W489K"]}
+  4 | {"k": 8, "l": ["W489M", "W489K"]}
+  4 | {"k": 7, "l": ["W489M", "W489K"]}
+  5 | {"v": "y", "id": 9, "name": null}
+  5 | {"v": "y", "id": 9, "name": null}
+  5 | {"v": null, "id": 10, "name": null}
+  5 | {"v": "z", "id": 2, "name": "pre"}
+  6 | {"c": 2, "k": 1}
+  6 | {"c": 2, "k": 1}
+  6 | {"c": 1, "k": 3}
+  7 | {"k": 1, "w": 1}
+  7 | {"k": 99, "w": null}
+  7 | {"k": 3, "w": 3}
+  8 | {"labels_added": 3, "nodes_created": 3, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 3, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+  9 | {"k": 1, "id": 101}
+  9 | {"k": 3, "id": 103}
+ 10 | {"c": 2, "k": 101, "id": 101}
+ 10 | {"c": null, "k": 1, "id": 1}
+ 10 | {"c": 1, "k": 103, "id": 103}
+ 11 | {"c": null, "l": ["W489M"], "v": null, "w": null, "id": -1, "name": null}
+ 11 | {"c": null, "l": ["W489M"], "v": null, "w": null, "id": 1, "name": null}
+ 11 | {"c": null, "l": ["W489M"], "v": "z", "w": null, "id": 2, "name": "pre"}
+ 11 | {"c": null, "l": ["W489M"], "v": null, "w": null, "id": 4, "name": null}
+ 11 | {"c": null, "l": ["W489M"], "v": null, "w": null, "id": 5, "name": null}
+ 11 | {"c": null, "l": ["W489M"], "v": null, "w": null, "id": 6, "name": "a"}
+ 11 | {"c": null, "l": ["W489M"], "v": null, "w": null, "id": 6, "name": "b"}
+ 11 | {"c": null, "l": ["W489M", "W489K"], "v": null, "w": null, "id": 7, "name": null}
+ 11 | {"c": null, "l": ["W489M", "W489K"], "v": null, "w": null, "id": 8, "name": null}
+ 11 | {"c": null, "l": ["W489M"], "v": "y", "w": null, "id": 9, "name": null}
+ 11 | {"c": null, "l": ["W489M"], "v": null, "w": null, "id": 10, "name": null}
+ 11 | {"c": null, "l": ["W489M"], "v": null, "w": null, "id": 20, "name": null}
+ 11 | {"c": null, "l": ["W489M"], "v": null, "w": null, "id": 21, "name": null}
+ 11 | {"c": null, "l": ["W489M"], "v": null, "w": null, "id": 22.0, "name": null}
+ 11 | {"c": 2, "l": ["W489M"], "v": null, "w": 1, "id": 101, "name": null}
+ 11 | {"c": 1, "l": ["W489M"], "v": null, "w": 3, "id": 103, "name": null}
+(49 rows)
+
+-- A savepoint's rollback takes back the nodes the batch wrote after it,
+-- and a later MERGE of the same keys creates them again, once.
+SELECT pg_temp.w489_fresh();
+ w489_fresh 
+------------
+ 
+(1 row)
+
+BEGIN;
+SELECT count(*) AS w489_sp_first FROM pdb_cypher('UNWIND range(1, 50) AS k MERGE (n:W489M {id: k}) RETURN n.id AS id');
+ w489_sp_first 
+---------------
+            50
+(1 row)
+
+SAVEPOINT w489_sp;
+SELECT count(*) AS w489_sp_second FROM pdb_cypher('UNWIND range(40, 90) AS k MERGE (n:W489M {id: k}) SET n.s = k RETURN n.id AS id');
+ w489_sp_second 
+----------------
+             51
+(1 row)
+
+ROLLBACK TO SAVEPOINT w489_sp;
+SELECT * FROM pdb_cypher('MATCH (n:W489M) RETURN count(n) AS nodes, count(n.s) AS with_s, max(n.id) AS top');
+              pdb_cypher               
+---------------------------------------
+ {"top": 50, "nodes": 50, "with_s": 0}
+(1 row)
+
+SELECT r FROM pdb_cypher('UNWIND range(45, 60) AS k MERGE (n:W489M {id: k})') r;
+                                                                                             r                                                                                             
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 10, "nodes_created": 10, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 10, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+COMMIT;
+SELECT * FROM pdb_cypher('MATCH (n:W489M) RETURN count(n) AS nodes, count(DISTINCT n.id) AS keys, max(n.id) AS top');
+              pdb_cypher              
+--------------------------------------
+ {"top": 60, "keys": 60, "nodes": 60}
+(1 row)
+
+SELECT count(*) FROM pdb_cypher('MATCH (n) WHERE n:W489M OR n:W489K DETACH DELETE n');
+ count 
+-------
+     1
+(1 row)
+
+DROP TABLE w489_batched, w489_row;
+-- ============================================================
+-- An equality on a label the last build holds no node of.  The base half of
+-- the store's answer is empty, so the value maps over the nodes written
+-- since the build -- this transaction's included -- answer it, where a
+-- uniqueness constraint's keys or every node of the label did.  Each read
+-- runs with plexaridb.pairs_unbuilt_label on, then off with
+-- plexaridb.store_key_section: `same` says the rows agree, `store` that the
+-- store checked candidates (pdb_value_probe_evals) and the constraint's keys'
+-- table was not read (pdb_constraint_key_lookups).  It is false where no
+-- candidate holds the value (a miss) and where the build holds the label.
+-- W547B is in the build; one of its nodes gains W547K after it.  The
+-- constraint keeps its keys in the table (plexaridb.constraint_keys_in_store
+-- off when it is made), so the switch off reads them; a later section moves
+-- them into the store.
+-- ============================================================
+SELECT count(*) AS w547_base FROM pdb_cypher('CREATE (:W547B {id: 500, v: 5000})');
+ w547_base 
+-----------
+         1
+(1 row)
+
+SELECT public.test_store_build() IS NOT NULL AS w547_built;
+NOTICE:  graph_store_build: node payload staged: 21 rows, 0 covered by the typed columns, 21 records planned
+ w547_built 
+------------
+ t
+(1 row)
+
+SET plexaridb.constraint_keys_in_store = off;
+SELECT pdb_cypher('CREATE CONSTRAINT w547k_id FOR (n:W547K) REQUIRE n.id IS UNIQUE') ->> 'status' AS w547_constraint;
+ w547_constraint 
+-----------------
+ created
+(1 row)
+
+SELECT count(*) AS w547_created FROM pdb_cypher('UNWIND range(1, 40) AS i CREATE (:W547K {id: i, v: i * 10})');
+ w547_created 
+--------------
+            1
+(1 row)
+
+SELECT count(*) AS w547_created FROM pdb_cypher('CREATE (:W547K {id: 60.0, v: 600}), (:W547K {id: ''61'', v: 610}), (:W547S {name: ''ann''}), (:W547S {name: ''bo''})');
+ w547_created 
+--------------
+            1
+(1 row)
+
+SELECT count(*) AS w547_labelled FROM pdb_cypher('MATCH (b:W547B) SET b:W547K');
+ w547_labelled 
+---------------
+             1
+(1 row)
+
+CREATE FUNCTION pg_temp.w547(q text) RETURNS TABLE (same boolean, store boolean, nrows bigint)
+LANGUAGE plpgsql AS $f$
+DECLARE
+    e0 bigint; e1 bigint; k0 bigint; k1 bigint;
+    r_on jsonb; r_off jsonb;
+BEGIN
+    e0 := plexaridb.pdb_value_probe_evals();
+    k0 := plexaridb.pdb_constraint_key_lookups();
+    SELECT coalesce(jsonb_agg(r ORDER BY r::text), '[]') INTO r_on FROM plexaridb.pdb_cypher(q) AS p(r);
+    e1 := plexaridb.pdb_value_probe_evals();
+    k1 := plexaridb.pdb_constraint_key_lookups();
+    PERFORM set_config('plexaridb.pairs_unbuilt_label', 'off', true);
+    PERFORM set_config('plexaridb.store_key_section', 'off', true);
+    SELECT coalesce(jsonb_agg(r ORDER BY r::text), '[]') INTO r_off FROM plexaridb.pdb_cypher(q) AS p(r);
+    PERFORM set_config('plexaridb.pairs_unbuilt_label', 'on', true);
+    PERFORM set_config('plexaridb.store_key_section', 'on', true);
+    RETURN QUERY SELECT r_on = r_off, e1 > e0 AND k1 = k0, jsonb_array_length(r_on)::bigint;
+END $f$;
+SELECT v.cell, w.* FROM (VALUES
+    ('b01 map',              'MATCH (p:W547K {v: 70}) RETURN p.id AS id'),
+    ('b02 where',            'MATCH (p:W547K) WHERE p.v = 70 RETURN p.id AS id'),
+    ('b03 key, where',       'MATCH (p:W547K) WHERE p.id = 7 RETURN p.v AS v'),
+    ('b04 float stored',     'MATCH (p:W547K) WHERE p.id = 60 RETURN p.v AS v'),
+    ('b05 string stored',    'MATCH (p:W547K) WHERE p.id = 61 RETURN p.v AS v'),
+    ('b06 string asked',     'MATCH (p:W547K) WHERE p.id = ''61'' RETURN p.v AS v'),
+    ('b07 miss',             'MATCH (p:W547K) WHERE p.id = 999 RETURN p.v AS v'),
+    ('b08 string key',       'MATCH (s:W547S {name: ''bo''}) RETURN s.name AS n'),
+    ('b09 label gained',     'MATCH (p:W547K) WHERE p.id = 500 RETURN p.v AS v'),
+    ('b10 label in build',   'MATCH (p:W547B {v: 5000}) RETURN p.id AS id'),
+    ('b11 merge found',      'MERGE (p:W547K {id: 3}) RETURN p.v AS v'),
+    ('b12 unwind',           'UNWIND [1, 2, 3, 999] AS x MATCH (p:W547K {id: x}) RETURN p.v AS v')
+) AS v(cell, q), LATERAL pg_temp.w547(v.q) AS w ORDER BY v.cell;
+        cell        | same | store | nrows 
+--------------------+------+-------+-------
+ b01 map            | t    | t     |     1
+ b02 where          | t    | t     |     1
+ b03 key, where     | t    | t     |     1
+ b04 float stored   | t    | t     |     1
+ b05 string stored  | t    | f     |     0
+ b06 string asked   | t    | t     |     1
+ b07 miss           | t    | f     |     0
+ b08 string key     | t    | t     |     1
+ b09 label gained   | t    | t     |     1
+ b10 label in build | t    | f     |     1
+ b11 merge found    | t    | t     |     1
+ b12 unwind         | t    | t     |     3
+(12 rows)
+
+-- A MERGE load whose rows create a key then match it, in one statement, and
+-- a second load over the same keys and one more: the same rows and nodes with
+-- the switch on and off (off with plexaridb.store_key_section), each rolled
+-- back; on, no key of the constraint read.
+BEGIN;
+SET LOCAL plexaridb.pairs_unbuilt_label = on;
+SELECT pdb_constraint_key_lookups() AS w547_k0 \gset
+SELECT 'on' AS sw, r FROM pdb_cypher('UNWIND [5, 5, 900, 900, 901] AS x MERGE (p:W547K {id: x}) SET p.w = x RETURN p.id AS id, p.v AS v, p.w AS w') r ORDER BY r::text;
+ sw |                r                 
+----+----------------------------------
+ on | {"v": 50, "w": 5, "id": 5}
+ on | {"v": 50, "w": 5, "id": 5}
+ on | {"v": null, "w": 900, "id": 900}
+ on | {"v": null, "w": 900, "id": 900}
+ on | {"v": null, "w": 901, "id": 901}
+(5 rows)
+
+SELECT 'on' AS sw, r FROM pdb_cypher('UNWIND [5, 900, 901, 902] AS x MERGE (p:W547K {id: x}) RETURN p.id AS id, p.w AS w') r ORDER BY r::text;
+ sw |           r            
+----+------------------------
+ on | {"w": 5, "id": 5}
+ on | {"w": 900, "id": 900}
+ on | {"w": 901, "id": 901}
+ on | {"w": null, "id": 902}
+(4 rows)
+
+SELECT 'on' AS sw, count(*) AS nodes, count(DISTINCT properties->>'id') AS keys
+  FROM pdb_nodes WHERE 'W547K' = ANY (node_labels);
+ sw | nodes | keys 
+----+-------+------
+ on |    46 |   46
+(1 row)
+
+SELECT 'on' AS sw, pdb_constraint_key_lookups() - :w547_k0 AS key_reads;
+ sw | key_reads 
+----+-----------
+ on |         0
+(1 row)
+
+ROLLBACK;
+BEGIN;
+SET LOCAL plexaridb.pairs_unbuilt_label = off;
+SET LOCAL plexaridb.store_key_section = off;
+SELECT pdb_constraint_key_lookups() AS w547_k0 \gset
+SELECT 'off' AS sw, r FROM pdb_cypher('UNWIND [5, 5, 900, 900, 901] AS x MERGE (p:W547K {id: x}) SET p.w = x RETURN p.id AS id, p.v AS v, p.w AS w') r ORDER BY r::text;
+ sw  |                r                 
+-----+----------------------------------
+ off | {"v": 50, "w": 5, "id": 5}
+ off | {"v": 50, "w": 5, "id": 5}
+ off | {"v": null, "w": 900, "id": 900}
+ off | {"v": null, "w": 900, "id": 900}
+ off | {"v": null, "w": 901, "id": 901}
+(5 rows)
+
+SELECT 'off' AS sw, r FROM pdb_cypher('UNWIND [5, 900, 901, 902] AS x MERGE (p:W547K {id: x}) RETURN p.id AS id, p.w AS w') r ORDER BY r::text;
+ sw  |           r            
+-----+------------------------
+ off | {"w": 5, "id": 5}
+ off | {"w": 900, "id": 900}
+ off | {"w": 901, "id": 901}
+ off | {"w": null, "id": 902}
+(4 rows)
+
+SELECT 'off' AS sw, count(*) AS nodes, count(DISTINCT properties->>'id') AS keys
+  FROM pdb_nodes WHERE 'W547K' = ANY (node_labels);
+ sw  | nodes | keys 
+-----+-------+------
+ off |    46 |   46
+(1 row)
+
+SELECT 'off' AS sw, pdb_constraint_key_lookups() - :w547_k0 AS key_reads;
+ sw  | key_reads 
+-----+-----------
+ off |         8
+(1 row)
+
+ROLLBACK;
+-- ============================================================
+-- A uniqueness constraint's key read from the store's node-keys section.  The
+-- build now holds W547K, and the pairs cannot answer for it: a node of
+-- another type carries the label, and the id column holds a float and a
+-- string.  So the key lookup reads the section (the digests of the base
+-- nodes' keys), less the nodes written since, plus those that hold the value
+-- now.  Each read runs with plexaridb.store_key_section on and off: `same`
+-- says the rows agree; `reads_on` and `reads_off` are the reads of the keys'
+-- table (pdb_constraint_key_lookups), none with the switch on.
+-- ============================================================
+SELECT public.test_store_build() IS NOT NULL AS w547_rebuilt;
+NOTICE:  graph_store_build: node payload staged: 65 rows, 0 covered by the typed columns, 65 records planned
+ w547_rebuilt 
+--------------
+ t
+(1 row)
+
+CREATE FUNCTION pg_temp.w547c(q text) RETURNS TABLE (same boolean, reads_on bigint, reads_off bigint, nrows bigint)
+LANGUAGE plpgsql AS $f$
+DECLARE
+    k0 bigint; k1 bigint; k2 bigint;
+    r_on jsonb; r_off jsonb;
+BEGIN
+    k0 := plexaridb.pdb_constraint_key_lookups();
+    SELECT coalesce(jsonb_agg(r ORDER BY r::text), '[]') INTO r_on FROM plexaridb.pdb_cypher(q) AS p(r);
+    k1 := plexaridb.pdb_constraint_key_lookups();
+    PERFORM set_config('plexaridb.store_key_section', 'off', true);
+    SELECT coalesce(jsonb_agg(r ORDER BY r::text), '[]') INTO r_off FROM plexaridb.pdb_cypher(q) AS p(r);
+    k2 := plexaridb.pdb_constraint_key_lookups();
+    PERFORM set_config('plexaridb.store_key_section', 'on', true);
+    RETURN QUERY SELECT r_on = r_off, k1 - k0, k2 - k1, jsonb_array_length(r_on)::bigint;
+END $f$;
+SELECT v.cell, w.* FROM (VALUES
+    ('c01 key',              'MATCH (p:W547K {id: 7}) RETURN p.v AS v'),
+    ('c02 float stored',     'MATCH (p:W547K {id: 60}) RETURN p.v AS v'),
+    ('c03 string stored',    'MATCH (p:W547K {id: ''61''}) RETURN p.v AS v'),
+    ('c04 miss',             'MATCH (p:W547K {id: 999}) RETURN p.v AS v'),
+    ('c05 another type',     'MATCH (p:W547K {id: 500}) RETURN p.v AS v'),
+    ('c06 merge found',      'MERGE (p:W547K {id: 3}) RETURN p.v AS v'),
+    ('c07 unwind',           'UNWIND [1, 2, 500, 999] AS x MATCH (p:W547K {id: x}) RETURN p.v AS v')
+) AS v(cell, q), LATERAL pg_temp.w547c(v.q) AS w ORDER BY v.cell;
+       cell        | same | reads_on | reads_off | nrows 
+-------------------+------+----------+-----------+-------
+ c01 key           | t    |        0 |         1 |     1
+ c02 float stored  | t    |        0 |         1 |     1
+ c03 string stored | t    |        0 |         1 |     1
+ c04 miss          | t    |        0 |         1 |     0
+ c05 another type  | t    |        0 |         1 |     1
+ c06 merge found   | t    |        0 |         1 |     1
+ c07 unwind        | t    |        0 |         4 |     3
+(7 rows)
+
+-- Nodes written after the build, in one transaction, with the switch on and
+-- then off: a key moved, a node deleted, the label removed, a new node, a
+-- MERGE of a moved key and of a new one.  The two blocks give the same rows;
+-- on, the keys' table is not read.
+BEGIN;
+SET LOCAL plexaridb.store_key_section = on;
+SELECT pdb_constraint_key_lookups() AS w547_k0 \gset
+SELECT count(*) AS w547_written FROM pdb_cypher('MATCH (p:W547K {id: 7}) SET p.id = 7007');
+ w547_written 
+--------------
+            1
+(1 row)
+
+SELECT count(*) AS w547_written FROM pdb_cypher('MATCH (p:W547K {id: 8}) DETACH DELETE p');
+ w547_written 
+--------------
+            1
+(1 row)
+
+SELECT count(*) AS w547_written FROM pdb_cypher('MATCH (p:W547K {id: 9}) REMOVE p:W547K');
+ w547_written 
+--------------
+            1
+(1 row)
+
+SELECT count(*) AS w547_written FROM pdb_cypher('CREATE (:W547K {id: 950, v: 9500})');
+ w547_written 
+--------------
+            1
+(1 row)
+
+SELECT 'on' AS sw, r FROM pdb_cypher('UNWIND [7, 7007, 8, 9, 950, 10] AS x MATCH (p:W547K {id: x}) RETURN x, p.v AS v') r ORDER BY r::text;
+ sw |           r           
+----+-----------------------
+ on | {"v": 100, "x": 10}
+ on | {"v": 70, "x": 7007}
+ on | {"v": 9500, "x": 950}
+(3 rows)
+
+SELECT 'on' AS sw, r FROM pdb_cypher('UNWIND [7, 9, 11] AS x MERGE (p:W547K {id: x}) RETURN x, p.v AS v') r ORDER BY r::text;
+ sw |          r          
+----+---------------------
+ on | {"v": 110, "x": 11}
+ on | {"v": null, "x": 7}
+ on | {"v": null, "x": 9}
+(3 rows)
+
+SELECT 'on' AS sw, count(*) AS nodes FROM pdb_nodes WHERE 'W547K' = ANY (node_labels);
+ sw | nodes 
+----+-------
+ on |    44
+(1 row)
+
+SELECT 'on' AS sw, pdb_constraint_key_lookups() - :w547_k0 AS key_reads;
+ sw | key_reads 
+----+-----------
+ on |         0
+(1 row)
+
+ROLLBACK;
+BEGIN;
+SET LOCAL plexaridb.store_key_section = off;
+SELECT pdb_constraint_key_lookups() AS w547_k0 \gset
+SELECT count(*) AS w547_written FROM pdb_cypher('MATCH (p:W547K {id: 7}) SET p.id = 7007');
+ w547_written 
+--------------
+            1
+(1 row)
+
+SELECT count(*) AS w547_written FROM pdb_cypher('MATCH (p:W547K {id: 8}) DETACH DELETE p');
+ w547_written 
+--------------
+            1
+(1 row)
+
+SELECT count(*) AS w547_written FROM pdb_cypher('MATCH (p:W547K {id: 9}) REMOVE p:W547K');
+ w547_written 
+--------------
+            1
+(1 row)
+
+SELECT count(*) AS w547_written FROM pdb_cypher('CREATE (:W547K {id: 950, v: 9500})');
+ w547_written 
+--------------
+            1
+(1 row)
+
+SELECT 'off' AS sw, r FROM pdb_cypher('UNWIND [7, 7007, 8, 9, 950, 10] AS x MATCH (p:W547K {id: x}) RETURN x, p.v AS v') r ORDER BY r::text;
+ sw  |           r           
+-----+-----------------------
+ off | {"v": 100, "x": 10}
+ off | {"v": 70, "x": 7007}
+ off | {"v": 9500, "x": 950}
+(3 rows)
+
+SELECT 'off' AS sw, r FROM pdb_cypher('UNWIND [7, 9, 11] AS x MERGE (p:W547K {id: x}) RETURN x, p.v AS v') r ORDER BY r::text;
+ sw  |          r          
+-----+---------------------
+ off | {"v": 110, "x": 11}
+ off | {"v": null, "x": 7}
+ off | {"v": null, "x": 9}
+(3 rows)
+
+SELECT 'off' AS sw, count(*) AS nodes FROM pdb_nodes WHERE 'W547K' = ANY (node_labels);
+ sw  | nodes 
+-----+-------
+ off |    44
+(1 row)
+
+SELECT 'off' AS sw, pdb_constraint_key_lookups() - :w547_k0 > 0 AS key_reads;
+ sw  | key_reads 
+-----+-----------
+ off | t
+(1 row)
+
+ROLLBACK;
+-- ============================================================
+-- The same constraint with its keys in the store
+-- (pdb_graph_constraint_keys_home): the table's rows go, and a write claims
+-- each key it gives a node.  The cells read the same rows with the section on
+-- and off, neither reading the table (off, the label's scan answers); the
+-- writes of the block above give the same rows; a key held is refused, in
+-- one statement or across two, by a SET or a label added, and a key given up
+-- is free.  Moved back, the table is rebuilt from the nodes.
+-- ============================================================
+SELECT pdb_graph_constraint_keys_home('w547k_id', true) AS w547_moved_keys;
+ w547_moved_keys 
+-----------------
+              43
+(1 row)
+
+SELECT keys_in_store, keys_complete,
+       (SELECT count(*) FROM pdb_node_unique_keys WHERE constraint_name = 'w547k_id') AS table_keys
+  FROM pdb_declared_constraints WHERE constraint_name = 'w547k_id';
+ keys_in_store | keys_complete | table_keys 
+---------------+---------------+------------
+ t             | f             |          0
+(1 row)
+
+SELECT v.cell, w.* FROM (VALUES
+    ('e01 key',              'MATCH (p:W547K {id: 7}) RETURN p.v AS v'),
+    ('e02 float stored',     'MATCH (p:W547K {id: 60}) RETURN p.v AS v'),
+    ('e03 string stored',    'MATCH (p:W547K {id: ''61''}) RETURN p.v AS v'),
+    ('e04 miss',             'MATCH (p:W547K {id: 999}) RETURN p.v AS v'),
+    ('e05 another type',     'MATCH (p:W547K {id: 500}) RETURN p.v AS v'),
+    ('e06 merge found',      'MERGE (p:W547K {id: 3}) RETURN p.v AS v'),
+    ('e07 unwind',           'UNWIND [1, 2, 500, 999] AS x MATCH (p:W547K {id: x}) RETURN p.v AS v')
+) AS v(cell, q), LATERAL pg_temp.w547c(v.q) AS w ORDER BY v.cell;
+       cell        | same | reads_on | reads_off | nrows 
+-------------------+------+----------+-----------+-------
+ e01 key           | t    |        0 |         0 |     1
+ e02 float stored  | t    |        0 |         0 |     1
+ e03 string stored | t    |        0 |         0 |     1
+ e04 miss          | t    |        0 |         0 |     0
+ e05 another type  | t    |        0 |         0 |     1
+ e06 merge found   | t    |        0 |         0 |     1
+ e07 unwind        | t    |        0 |         0 |     3
+(7 rows)
+
+BEGIN;
+SELECT count(*) AS w547_written FROM pdb_cypher('MATCH (p:W547K {id: 7}) SET p.id = 7007');
+ w547_written 
+--------------
+            1
+(1 row)
+
+SELECT count(*) AS w547_written FROM pdb_cypher('MATCH (p:W547K {id: 8}) DETACH DELETE p');
+ w547_written 
+--------------
+            1
+(1 row)
+
+SELECT count(*) AS w547_written FROM pdb_cypher('MATCH (p:W547K {id: 9}) REMOVE p:W547K');
+ w547_written 
+--------------
+            1
+(1 row)
+
+SELECT count(*) AS w547_written FROM pdb_cypher('CREATE (:W547K {id: 950, v: 9500})');
+ w547_written 
+--------------
+            1
+(1 row)
+
+SELECT 'store' AS sw, r FROM pdb_cypher('UNWIND [7, 7007, 8, 9, 950, 10] AS x MATCH (p:W547K {id: x}) RETURN x, p.v AS v') r ORDER BY r::text;
+  sw   |           r           
+-------+-----------------------
+ store | {"v": 100, "x": 10}
+ store | {"v": 70, "x": 7007}
+ store | {"v": 9500, "x": 950}
+(3 rows)
+
+SELECT 'store' AS sw, r FROM pdb_cypher('UNWIND [7, 9, 11] AS x MERGE (p:W547K {id: x}) RETURN x, p.v AS v') r ORDER BY r::text;
+  sw   |          r          
+-------+---------------------
+ store | {"v": 110, "x": 11}
+ store | {"v": null, "x": 7}
+ store | {"v": null, "x": 9}
+(3 rows)
+
+SELECT 'store' AS sw, count(*) AS nodes FROM pdb_nodes WHERE 'W547K' = ANY (node_labels);
+  sw   | nodes 
+-------+-------
+ store |    44
+(1 row)
+
+-- Terse: a refusal's context names the statement, and some name a node id.
+\set VERBOSITY terse
+SAVEPOINT w547_dup;
+SELECT count(*) FROM pdb_cypher('CREATE (:W547K {id: 950})');
+ERROR:  a node with label :W547K already has this value of id
+ROLLBACK TO w547_dup;
+SELECT count(*) FROM pdb_cypher('UNWIND [4000, 4000.0] AS x CREATE (:W547K {id: x})');
+ERROR:  a node with label :W547K already has this value of id
+ROLLBACK TO w547_dup;
+SELECT count(*) FROM pdb_cypher('MATCH (p:W547K {id: 12}) SET p.id = ''61''');
+ERROR:  a node with label :W547K already has this value of id
+ROLLBACK TO w547_dup;
+SELECT count(*) FROM pdb_cypher('CREATE (:W547T {id: 13})');
+ count 
+-------
+     1
+(1 row)
+
+SELECT count(*) FROM pdb_cypher('MATCH (p:W547T {id: 13}) SET p:W547K');
+ERROR:  a node with label :W547K already has this value of id
+ROLLBACK TO w547_dup;
+SELECT count(*) AS w547_freed FROM pdb_cypher('MATCH (p:W547K {id: 13}) DETACH DELETE p');
+ w547_freed 
+------------
+          1
+(1 row)
+
+SELECT count(*) AS w547_taken FROM pdb_cypher('MATCH (p:W547K {id: 14}) SET p.id = 13');
+ w547_taken 
+------------
+          1
+(1 row)
+
+SELECT count(*) AS w547_unkeyed FROM pdb_cypher('CREATE (:W547K {v: 1}), (:W547K {v: 2})');
+ w547_unkeyed 
+--------------
+            1
+(1 row)
+
+-- The writers no statement trigger sees: the store's property primitive and
+-- a replica session's row, each refused the key held and given a free one.
+SAVEPOINT w547_dup;
+SELECT pdb_node_props_write(n.node_id, '{"id": 950}') FROM pdb_nodes n
+ WHERE 'W547K' = ANY (n.node_labels) AND n.properties ->> 'id' = '15';
+ERROR:  a node with label :W547K already has this value of id
+ROLLBACK TO w547_dup;
+SELECT pdb_node_props_write(n.node_id, '{"id": 4015}') IS NOT NULL AS w547_props_written FROM pdb_nodes n
+ WHERE 'W547K' = ANY (n.node_labels) AND n.properties ->> 'id' = '15';
+ w547_props_written 
+--------------------
+ t
+(1 row)
+
+SAVEPOINT w547_dup;
+SET LOCAL session_replication_role = replica;
+INSERT INTO pdb_nodes (node_id, node_type, properties, node_labels)
+VALUES (pdb_next_node_id(), 'W547K', '{"id": 4015}', ARRAY['W547K']);
+ERROR:  a node with label :W547K already has this value of id
+ROLLBACK TO w547_dup;
+SET LOCAL session_replication_role = replica;
+INSERT INTO pdb_nodes (node_id, node_type, properties, node_labels)
+VALUES (pdb_next_node_id(), 'W547K', '{"id": 4016}', ARRAY['W547K']);
+SET LOCAL session_replication_role = origin;
+SELECT r FROM pdb_cypher('UNWIND [15, 4015, 4016] AS x MATCH (p:W547K {id: x}) RETURN x') r ORDER BY r::text;
+      r      
+-------------
+ {"x": 4015}
+ {"x": 4016}
+(2 rows)
+
+ROLLBACK;
+\set VERBOSITY default
+SELECT pdb_graph_constraint_keys_home('w547k_id', false) AS w547_moved_keys;
+ w547_moved_keys 
+-----------------
+              43
+(1 row)
+
+SELECT keys_in_store, keys_complete,
+       (SELECT count(*) FROM pdb_node_unique_keys WHERE constraint_name = 'w547k_id') AS table_keys
+  FROM pdb_declared_constraints WHERE constraint_name = 'w547k_id';
+ keys_in_store | keys_complete | table_keys 
+---------------+---------------+------------
+ f             | t             |         43
+(1 row)
+
+-- A constraint re-created under the same name on another property finds no
+-- section of its old definition: the lookup reads the keys' table, and
+-- answers the same.  Its keys cannot move into the store until a build
+-- holds them.
+SELECT pdb_cypher('DROP CONSTRAINT w547k_id') ->> 'status' AS w547_dropped;
+ w547_dropped 
+--------------
+ dropped
+(1 row)
+
+SELECT pdb_cypher('CREATE CONSTRAINT w547k_id FOR (n:W547K) REQUIRE n.v IS UNIQUE') ->> 'status' AS w547_constraint;
+ w547_constraint 
+-----------------
+ created
+(1 row)
+
+SELECT v.cell, w.* FROM (VALUES
+    ('d01 redefined',        'MATCH (p:W547K {v: 70}) RETURN p.id AS id')
+) AS v(cell, q), LATERAL pg_temp.w547c(v.q) AS w ORDER BY v.cell;
+     cell      | same | reads_on | reads_off | nrows 
+---------------+------+----------+-----------+-------
+ d01 redefined | t    |        1 |         1 |     1
+(1 row)
+
+SELECT pdb_graph_constraint_keys_home('w547k_id', true);
+ERROR:  the graph store's last build holds no keys of constraint "w547k_id"
+HINT:  Rebuild the store (pdb_graph_store_build()), then move the keys.
+RESET plexaridb.constraint_keys_in_store;
+SELECT count(*) AS w547_removed FROM pdb_cypher('MATCH (n) WHERE n:W547K OR n:W547S OR n:W547B DETACH DELETE n');
+ w547_removed 
+--------------
+            1
+(1 row)
+
+SELECT pdb_cypher('DROP CONSTRAINT w547k_id') ->> 'status' AS w547_dropped;
+ w547_dropped 
+--------------
+ dropped
+(1 row)
+
+-- ============================================================
+-- A base node read several times a row: the last one assembled is kept
+-- (plexaridb.base_node_memo), stamped with the mapped base.  A SET over
+-- built nodes answers the same with the memo on and off.  The isolation spec
+-- base_node_memo checks the stamp against another session's build.
+-- ============================================================
+SELECT count(*) AS w548_nodes FROM pdb_cypher(
+    'UNWIND range(1, 40) AS i CREATE (:W548M {id: 548000 + i, name: ''a'' + toString(i), n: i})');
+ w548_nodes 
+------------
+          1
+(1 row)
+
+SELECT public.test_store_build() IS NOT NULL AS w548_built;
+NOTICE:  graph_store_build: node payload staged: 60 rows, 0 covered by the typed columns, 60 records planned
+ w548_built 
+------------
+ t
+(1 row)
+
+BEGIN;
+SET LOCAL plexaridb.base_node_memo = on;
+SELECT jsonb_agg(r ORDER BY r::text) AS w548_on FROM pdb_cypher(
+    'UNWIND range(1, 40) AS i MERGE (p:W548M {id: 548000 + i}) SET p.name = ''b'' + toString(i) RETURN p.id AS id, p.name AS name, p.n AS n') r \gset
+ROLLBACK;
+BEGIN;
+SET LOCAL plexaridb.base_node_memo = off;
+SELECT jsonb_agg(r ORDER BY r::text) AS w548_off FROM pdb_cypher(
+    'UNWIND range(1, 40) AS i MERGE (p:W548M {id: 548000 + i}) SET p.name = ''b'' + toString(i) RETURN p.id AS id, p.name AS name, p.n AS n') r \gset
+ROLLBACK;
+SELECT jsonb_array_length(:'w548_on'::jsonb) AS w548_rows,
+       :'w548_on'::jsonb = :'w548_off'::jsonb AS w548_same_answers,
+       :'w548_on'::jsonb -> 0 AS w548_first;
+ w548_rows | w548_same_answers |              w548_first              
+-----------+-------------------+--------------------------------------
+        40 | t                 | {"n": 1, "id": 548001, "name": "b1"}
+(1 row)
+
+-- A SET over many rows of nodes in the store's base, written as store
+-- versions (plexaridb.set_row_version) and not by the UPDATE: the same
+-- answers, and every reader of the transaction -- SQL, Cypher, the property
+-- reader -- reads what was written; a null value removes the key; a second
+-- SET writes over the first's versions.  set_row_versions counts the nodes.
+-- This database captures changes (the change-capture trigger on the node
+-- table), which a version would skip: with it, the UPDATE runs.
+BEGIN;
+SELECT (pdb_expand_cache_stats() ->> 'set_row_versions')::bigint AS w548v_c0 \gset
+SELECT count(*) AS w548v_captured FROM pdb_cypher(
+    'UNWIND range(1, 40) AS i MATCH (p:W548M {id: 548000 + i}) SET p.name = ''v'' + toString(i)');
+ w548v_captured 
+----------------
+              1
+(1 row)
+
+SELECT (pdb_expand_cache_stats() ->> 'set_row_versions')::bigint - :w548v_c0 AS w548v_captured_versions;
+ w548v_captured_versions 
+-------------------------
+                       0
+(1 row)
+
+ROLLBACK;
+BEGIN;
+ALTER TABLE pdb_nodes DISABLE TRIGGER pdb_cdc_node_update_trigger;
+SET LOCAL plexaridb.set_row_version = on;
+SELECT (pdb_expand_cache_stats() ->> 'set_row_versions')::bigint AS w548v_c0 \gset
+SELECT jsonb_agg(r ORDER BY r::text) AS w548v_on_ans FROM pdb_cypher(
+    'UNWIND range(1, 40) AS i MATCH (p:W548M {id: 548000 + i}) SET p.name = CASE WHEN i % 5 = 0 THEN null ELSE ''v'' + toString(i) END RETURN p.id AS id, p.name AS name, p.n AS n') r \gset
+SELECT (pdb_expand_cache_stats() ->> 'set_row_versions')::bigint - :w548v_c0 AS w548v_on_versions \gset
+SELECT jsonb_agg(properties ORDER BY node_id) AS w548v_on_sql FROM pdb_nodes WHERE 'W548M' = ANY(node_labels) \gset
+SELECT jsonb_agg(r ORDER BY r::text) AS w548v_on_cy FROM pdb_cypher('MATCH (p:W548M) RETURN p.id AS id, p.name AS name, p.n AS n') r \gset
+SELECT jsonb_agg(pdb_node_props_read(node_id) ORDER BY node_id) AS w548v_on_prim FROM pdb_nodes WHERE 'W548M' = ANY(node_labels) \gset
+SELECT count(*) AS w548v_again FROM pdb_cypher(
+    'UNWIND range(1, 40) AS i MATCH (p:W548M {id: 548000 + i}) SET p.name = ''w'' + toString(i)') \gset
+SELECT jsonb_agg(properties ORDER BY node_id) AS w548v_on_sql2 FROM pdb_nodes WHERE 'W548M' = ANY(node_labels) \gset
+ROLLBACK;
+BEGIN;
+ALTER TABLE pdb_nodes DISABLE TRIGGER pdb_cdc_node_update_trigger;
+SET LOCAL plexaridb.set_row_version = off;
+SELECT (pdb_expand_cache_stats() ->> 'set_row_versions')::bigint AS w548v_c0 \gset
+SELECT jsonb_agg(r ORDER BY r::text) AS w548v_off_ans FROM pdb_cypher(
+    'UNWIND range(1, 40) AS i MATCH (p:W548M {id: 548000 + i}) SET p.name = CASE WHEN i % 5 = 0 THEN null ELSE ''v'' + toString(i) END RETURN p.id AS id, p.name AS name, p.n AS n') r \gset
+SELECT (pdb_expand_cache_stats() ->> 'set_row_versions')::bigint - :w548v_c0 AS w548v_off_versions \gset
+SELECT jsonb_agg(properties ORDER BY node_id) AS w548v_off_sql FROM pdb_nodes WHERE 'W548M' = ANY(node_labels) \gset
+SELECT jsonb_agg(r ORDER BY r::text) AS w548v_off_cy FROM pdb_cypher('MATCH (p:W548M) RETURN p.id AS id, p.name AS name, p.n AS n') r \gset
+SELECT jsonb_agg(pdb_node_props_read(node_id) ORDER BY node_id) AS w548v_off_prim FROM pdb_nodes WHERE 'W548M' = ANY(node_labels) \gset
+SELECT count(*) AS w548v_again FROM pdb_cypher(
+    'UNWIND range(1, 40) AS i MATCH (p:W548M {id: 548000 + i}) SET p.name = ''w'' + toString(i)') \gset
+SELECT jsonb_agg(properties ORDER BY node_id) AS w548v_off_sql2 FROM pdb_nodes WHERE 'W548M' = ANY(node_labels) \gset
+ROLLBACK;
+SELECT :w548v_on_versions AS w548v_on_versions, :w548v_off_versions AS w548v_off_versions,
+       :'w548v_on_ans'::jsonb = :'w548v_off_ans'::jsonb AS w548v_same_answers,
+       :'w548v_on_sql'::jsonb = :'w548v_off_sql'::jsonb AS w548v_same_sql,
+       :'w548v_on_cy'::jsonb = :'w548v_off_cy'::jsonb AS w548v_same_cypher,
+       :'w548v_on_prim'::jsonb = :'w548v_off_prim'::jsonb AS w548v_same_reader,
+       :'w548v_on_sql2'::jsonb = :'w548v_off_sql2'::jsonb AS w548v_same_second,
+       :'w548v_on_sql'::jsonb -> 4 AS w548v_fifth_no_name,
+       :'w548v_on_sql'::jsonb -> 0 AS w548v_first;
+ w548v_on_versions | w548v_off_versions | w548v_same_answers | w548v_same_sql | w548v_same_cypher | w548v_same_reader | w548v_same_second |  w548v_fifth_no_name   |             w548v_first              
+-------------------+--------------------+--------------------+----------------+-------------------+-------------------+-------------------+------------------------+--------------------------------------
+                40 |                  0 | t                  | t              | t                 | t                 | t                 | {"n": 5, "id": 548005} | {"n": 1, "id": 548001, "name": "v1"}
+(1 row)
+
+-- A node named by several rows, written as versions: each earlier row passes
+-- on the node with k at that row's value, as its own UPDATE would leave it
+-- (the rows answer the same with the versions on and off).
+BEGIN;
+ALTER TABLE pdb_nodes DISABLE TRIGGER pdb_cdc_node_update_trigger;
+SET LOCAL plexaridb.set_row_version = on;
+SELECT (pdb_expand_cache_stats() ->> 'set_row_versions')::bigint AS w548v_c0 \gset
+SELECT jsonb_agg(r ORDER BY r::text) AS w548v_rep_on FROM pdb_cypher(
+    'UNWIND [1, 2, 1, 1] AS i MATCH (p:W548M {id: 548000 + i}) SET p.name = ''r'' + toString(i) RETURN p.id AS id, p.name AS name') r \gset
+SELECT (pdb_expand_cache_stats() ->> 'set_row_versions')::bigint - :w548v_c0 AS w548v_rep_versions;
+ w548v_rep_versions 
+--------------------
+                  2
+(1 row)
+
+ROLLBACK;
+BEGIN;
+ALTER TABLE pdb_nodes DISABLE TRIGGER pdb_cdc_node_update_trigger;
+SET LOCAL plexaridb.set_row_version = off;
+SELECT jsonb_agg(r ORDER BY r::text) AS w548v_rep_off FROM pdb_cypher(
+    'UNWIND [1, 2, 1, 1] AS i MATCH (p:W548M {id: 548000 + i}) SET p.name = ''r'' + toString(i) RETURN p.id AS id, p.name AS name') r \gset
+ROLLBACK;
+SELECT :'w548v_rep_on'::jsonb = :'w548v_rep_off'::jsonb AS w548v_rep_same, :'w548v_rep_on'::jsonb AS w548v_rep_rows;
+ w548v_rep_same |                                                      w548v_rep_rows                                                      
+----------------+--------------------------------------------------------------------------------------------------------------------------
+ t              | [{"id": 548001, "name": "r1"}, {"id": 548001, "name": "r1"}, {"id": 548001, "name": "r1"}, {"id": 548002, "name": "r2"}]
+(1 row)
+
+-- Committed: the versions are what every reader reads, and still after a build.
+BEGIN;
+ALTER TABLE pdb_nodes DISABLE TRIGGER pdb_cdc_node_update_trigger;
+SET LOCAL plexaridb.set_row_version = on;
+SELECT (pdb_expand_cache_stats() ->> 'set_row_versions')::bigint AS w548v_c0 \gset
+SELECT count(*) AS w548v_committed FROM pdb_cypher(
+    'UNWIND range(1, 40) AS i MATCH (p:W548M {id: 548000 + i}) SET p.name = ''c'' + toString(i)');
+ w548v_committed 
+-----------------
+               1
+(1 row)
+
+SELECT (pdb_expand_cache_stats() ->> 'set_row_versions')::bigint - :w548v_c0 AS w548v_committed_versions;
+ w548v_committed_versions 
+--------------------------
+                       40
+(1 row)
+
+ALTER TABLE pdb_nodes ENABLE TRIGGER pdb_cdc_node_update_trigger;
+COMMIT;
+SELECT jsonb_agg(properties ->> 'name' ORDER BY node_id) AS w548v_c FROM pdb_nodes WHERE 'W548M' = ANY(node_labels) \gset
+SELECT public.test_store_build() IS NOT NULL AS w548v_rebuilt;
+NOTICE:  graph_store_build: node payload staged: 60 rows, 0 covered by the typed columns, 60 records planned
+ w548v_rebuilt 
+---------------
+ t
+(1 row)
+
+SELECT jsonb_agg(properties ->> 'name' ORDER BY node_id) AS w548v_c_built FROM pdb_nodes WHERE 'W548M' = ANY(node_labels) \gset
+SELECT :'w548v_c'::jsonb ->> 0 AS w548v_c_first, :'w548v_c'::jsonb = :'w548v_c_built'::jsonb AS w548v_same_after_build,
+       (SELECT count(*) FROM pdb_cypher('MATCH (p:W548M) WHERE p.name STARTS WITH ''c'' RETURN p')) AS w548v_cypher_reads;
+ w548v_c_first | w548v_same_after_build | w548v_cypher_reads 
+---------------+------------------------+--------------------
+ c1            | t                      |                 40
+(1 row)
+
+-- Where a trigger or a registry the UPDATE would answer to names the write,
+-- the UPDATE runs (no versions) and answers: a uniqueness constraint on the
+-- key refuses two nodes one value; a typed column registered for the key
+-- and label; an immutable property, the extension's optional trigger, is
+-- refused by it.
+BEGIN;
+ALTER TABLE pdb_nodes DISABLE TRIGGER pdb_cdc_node_update_trigger;
+SELECT count(*) FROM pdb_cypher('CREATE CONSTRAINT w548v_name FOR (n:W548M) REQUIRE n.name IS UNIQUE');
+ count 
+-------
+     1
+(1 row)
+
+SELECT count(*) FROM pdb_cypher(
+    'UNWIND range(1, 2) AS i MATCH (p:W548M {id: 548000 + i}) SET p.name = CASE WHEN i > 0 THEN ''same'' END');
+ERROR:  a node with label :W548M already has this value of name
+DETAIL:  Constraint "w548v_name" requires it to be unique.
+CONTEXT:  SQL statement "UPDATE pdb_nodes SET properties = CASE WHEN u.v IS NULL THEN COALESCE(properties, '{}'::jsonb) - $3::text ELSE jsonb_set(COALESCE(properties, '{}'::jsonb), $4::text[], u.v, true) END FROM ROWS FROM (unnest($1), unnest($2)) AS u (id, v) WHERE pdb_nodes.node_id = u.id RETURNING pdb_nodes.node_id, array_to_string(COALESCE(node_labels, ARRAY[node_type]), ','), properties"
+Cypher query stack trace: at ProduceResults > SetProperty (depth 2)
+ROLLBACK;
+BEGIN;
+ALTER TABLE pdb_nodes DISABLE TRIGGER pdb_cdc_node_update_trigger;
+SELECT (pdb_expand_cache_stats() ->> 'set_row_versions')::bigint AS w548v_c0 \gset
+SELECT pdb_store_register_node_column('W548M', 'n') IS NULL AS w548v_column;
+ w548v_column 
+--------------
+ t
+(1 row)
+
+SELECT count(*) AS w548v_column_set FROM pdb_cypher(
+    'UNWIND range(1, 40) AS i MATCH (p:W548M {id: 548000 + i}) SET p.n = i * 2');
+ w548v_column_set 
+------------------
+                1
+(1 row)
+
+SELECT (pdb_expand_cache_stats() ->> 'set_row_versions')::bigint - :w548v_c0 AS w548v_column_versions,
+       (SELECT sum((properties ->> 'n')::int) FROM pdb_nodes WHERE 'W548M' = ANY(node_labels)) AS w548v_column_sum;
+ w548v_column_versions | w548v_column_sum 
+-----------------------+------------------
+                     0 |             1640
+(1 row)
+
+ROLLBACK;
+BEGIN;
+ALTER TABLE pdb_nodes DISABLE TRIGGER pdb_cdc_node_update_trigger;
+SELECT pdb_add_immutable_constraint('node', 'W548M', 'name') IS NOT NULL AS w548v_immutable;
+ w548v_immutable 
+-----------------
+ t
+(1 row)
+
+SELECT pdb_enable_immutable_checks() IS NOT NULL AS w548v_immutable_on;
+ w548v_immutable_on 
+--------------------
+ t
+(1 row)
+
+SELECT count(*) FROM pdb_cypher(
+    'UNWIND range(1, 40) AS i MATCH (p:W548M {id: 548000 + i}) SET p.name = ''x'' + toString(i)');
+ERROR:  Cannot modify immutable property "name" on node 499
+CONTEXT:  PL/pgSQL function pdb_check_immutable_node() line 20 at RAISE
+SQL statement "UPDATE pdb_nodes SET properties = CASE WHEN u.v IS NULL THEN COALESCE(properties, '{}'::jsonb) - $3::text ELSE jsonb_set(COALESCE(properties, '{}'::jsonb), $4::text[], u.v, true) END FROM ROWS FROM (unnest($1), unnest($2)) AS u (id, v) WHERE pdb_nodes.node_id = u.id RETURNING pdb_nodes.node_id, array_to_string(COALESCE(node_labels, ARRAY[node_type]), ','), properties"
+Cypher query stack trace: at ProduceResults > SetProperty (depth 2)
+ROLLBACK;
+SELECT count(*) AS w548_removed FROM pdb_cypher('MATCH (n:W548M) DETACH DELETE n');
+ w548_removed 
+--------------
+            1
+(1 row)
+
+-- ============================================================
+-- UNWIND $rows MERGE (n:L {k: r.k}) SET n.p = r.p, every key naming one
+-- node or none under a uniqueness constraint on L.k, run as passes over the
+-- batch (plexaridb.merge_batch_operator): the keys looked up together, the
+-- nodes held written as store versions, one node created for each key no
+-- node holds.  The answer is that of running a row at a time: a repeated key's last row
+-- is the value, a null removes the key, every row counts.  Any other batch
+-- runs a row at a time, the operator's count (merge_batch_operator)
+-- unmoved.
+-- ============================================================
+SELECT pdb_cypher('CREATE CONSTRAINT w550_k FOR (n:W550M) REQUIRE n.k IS UNIQUE') ->> 'status' AS w550_created;
+ w550_created 
+--------------
+ created
+(1 row)
+
+SELECT count(*) AS w550_made FROM pdb_cypher(
+    'UNWIND range(1, 30) AS i CREATE (:W550M {k: i, name: ''n'' + toString(i)})');
+ w550_made 
+-----------
+         1
+(1 row)
+
+SELECT public.test_store_build() IS NOT NULL AS w550_built;
+NOTICE:  graph_store_build: node payload staged: 50 rows, 0 covered by the typed columns, 50 records planned
+ w550_built 
+------------
+ t
+(1 row)
+
+CREATE FUNCTION pg_temp.w550_runs() RETURNS bigint LANGUAGE sql AS
+$$ SELECT (pdb_expand_cache_stats() ->> 'merge_batch_operator')::bigint $$;
+CREATE FUNCTION pg_temp.w550_props() RETURNS jsonb LANGUAGE sql AS
+$$ SELECT jsonb_agg(properties ORDER BY (properties ->> 'k')::int) FROM pdb_nodes
+   WHERE 'W550M' = ANY(node_labels) $$;
+\set w550_q 'UNWIND $rows AS r MERGE (n:W550M {k: r.k}) SET n.name = r.v'
+\set w550_rows '{"rows": [{"k": 1, "v": "a"}, {"k": 2, "v": null}, {"k": 1, "v": "b"}, {"k": 3, "v": 7}, {"k": 4, "v": [1, 2]}]}'
+-- Every key names a node: the operator, then the same batch a row at a time.
+BEGIN;
+ALTER TABLE pdb_nodes DISABLE TRIGGER pdb_cdc_node_update_trigger;
+SELECT pg_temp.w550_runs() AS w550_r0 \gset
+SELECT r AS w550_on_stats FROM pdb_cypher(:'w550_q', :'w550_rows') r \gset
+SELECT pg_temp.w550_runs() - :w550_r0 AS w550_on_runs;
+ w550_on_runs 
+--------------
+            1
+(1 row)
+
+SELECT pg_temp.w550_props() AS w550_on_props \gset
+SELECT jsonb_agg(r ORDER BY r::text) AS w550_on_cy FROM pdb_cypher(
+    'MATCH (n:W550M) WHERE n.k <= 4 RETURN n.k AS k, n.name AS name') r \gset
+ROLLBACK;
+BEGIN;
+ALTER TABLE pdb_nodes DISABLE TRIGGER pdb_cdc_node_update_trigger;
+SET LOCAL plexaridb.merge_batch_operator = off;
+SELECT pg_temp.w550_runs() AS w550_r0 \gset
+SELECT r AS w550_off_stats FROM pdb_cypher(:'w550_q', :'w550_rows') r \gset
+SELECT pg_temp.w550_runs() - :w550_r0 AS w550_off_runs;
+ w550_off_runs 
+---------------
+             0
+(1 row)
+
+SELECT pg_temp.w550_props() AS w550_off_props \gset
+SELECT jsonb_agg(r ORDER BY r::text) AS w550_off_cy FROM pdb_cypher(
+    'MATCH (n:W550M) WHERE n.k <= 4 RETURN n.k AS k, n.name AS name') r \gset
+ROLLBACK;
+SELECT :'w550_on_stats'::jsonb = :'w550_off_stats'::jsonb AS w550_same_stats,
+       :'w550_on_props'::jsonb = :'w550_off_props'::jsonb AS w550_same_nodes,
+       :'w550_on_cy'::jsonb = :'w550_off_cy'::jsonb AS w550_same_reads,
+       :'w550_on_stats'::jsonb ->> 'properties_set' AS w550_props_set,
+       :'w550_on_cy'::jsonb AS w550_written;
+ w550_same_stats | w550_same_nodes | w550_same_reads | w550_props_set |                                          w550_written                                          
+-----------------+-----------------+-----------------+----------------+------------------------------------------------------------------------------------------------
+ t               | t               | t               | 5              | [{"k": 1, "name": "b"}, {"k": 2, "name": null}, {"k": 3, "name": 7}, {"k": 4, "name": [1, 2]}]
+(1 row)
+
+-- Keys no node holds, created by the operator (`runs` is 1), with the answer and
+-- the nodes of the switch off: every key new, a mix, a new key on several
+-- rows (its last row's value), values of each kind the create folds, and
+-- (below) the string "1", which no node holds beside the integer 1.
+-- Then the batches the operator does not take, each answered a row at a time as with the
+-- switch off: a new key whose row has a value the create does not fold (a
+-- null, a list), an ON CREATE, a RETURN after the SET, a SET of the MERGE's
+-- own key, a key that is not a string or an exact integer (1.0), and change
+-- capture on the table (a trigger the versions would skip).
+CREATE FUNCTION pg_temp.w550_both(q text, rows jsonb, capture bool DEFAULT false)
+RETURNS TABLE (runs bigint, same_answer bool, same_nodes bool, answer jsonb)
+LANGUAGE plpgsql AS $$
+DECLARE a_on jsonb; a_off jsonb; p_on jsonb; p_off jsonb; r0 bigint; r1 bigint;
+BEGIN
+    BEGIN
+        IF NOT capture THEN
+            EXECUTE 'ALTER TABLE pdb_nodes DISABLE TRIGGER pdb_cdc_node_update_trigger';
+        END IF;
+        r0 := pg_temp.w550_runs();
+        SELECT jsonb_agg(x ORDER BY x::text) INTO a_on FROM pdb_cypher(q, rows) x;
+        r1 := pg_temp.w550_runs();
+        p_on := pg_temp.w550_props();
+        RAISE EXCEPTION 'w550 rollback';
+    EXCEPTION WHEN raise_exception THEN NULL;
+    END;
+    BEGIN
+        IF NOT capture THEN
+            EXECUTE 'ALTER TABLE pdb_nodes DISABLE TRIGGER pdb_cdc_node_update_trigger';
+        END IF;
+        PERFORM set_config('plexaridb.merge_batch_operator', 'off', true);
+        SELECT jsonb_agg(x ORDER BY x::text) INTO a_off FROM pdb_cypher(q, rows) x;
+        p_off := pg_temp.w550_props();
+        PERFORM set_config('plexaridb.merge_batch_operator', 'on', true);
+        RAISE EXCEPTION 'w550 rollback';
+    EXCEPTION WHEN raise_exception THEN NULL;
+    END;
+    RETURN QUERY SELECT r1 - r0, a_on = a_off, p_on = p_off, a_on;
+END $$;
+SELECT 'creates' AS w550_case, * FROM pg_temp.w550_both(:'w550_q',
+    '{"rows": [{"k": 1, "v": "a"}, {"k": 99, "v": "new"}]}');
+ w550_case | runs | same_answer | same_nodes |                                                                                          answer                                                                                          
+-----------+------+-------------+------------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ creates   |    1 | t           | t          | [{"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 3, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}]
+(1 row)
+
+SELECT 'all new' AS w550_case, * FROM pg_temp.w550_both(:'w550_q',
+    '{"rows": [{"k": 101, "v": "a"}, {"k": 102, "v": 2}, {"k": 103, "v": true}]}');
+ w550_case | runs | same_answer | same_nodes |                                                                                          answer                                                                                          
+-----------+------+-------------+------------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ all new   |    1 | t           | t          | [{"labels_added": 3, "nodes_created": 3, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 6, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}]
+(1 row)
+
+SELECT 'new twice' AS w550_case, * FROM pg_temp.w550_both(:'w550_q',
+    '{"rows": [{"k": 99, "v": "a"}, {"k": 1, "v": null}, {"k": 99, "v": 2.5}, {"k": 1, "v": "c"}]}');
+ w550_case | runs | same_answer | same_nodes |                                                                                          answer                                                                                          
+-----------+------+-------------+------------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ new twice |    1 | t           | t          | [{"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 5, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}]
+(1 row)
+
+SELECT 'new null' AS w550_case, * FROM pg_temp.w550_both(:'w550_q',
+    '{"rows": [{"k": 99, "v": null}, {"k": 1, "v": "a"}]}');
+ w550_case | runs | same_answer | same_nodes |                                                                                          answer                                                                                          
+-----------+------+-------------+------------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ new null  |    0 | t           | t          | [{"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}]
+(1 row)
+
+SELECT 'new list' AS w550_case, * FROM pg_temp.w550_both(:'w550_q',
+    '{"rows": [{"k": 99, "v": [1, 2]}, {"k": 1, "v": "a"}]}');
+ w550_case | runs | same_answer | same_nodes |                                                                                          answer                                                                                          
+-----------+------+-------------+------------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ new list  |    0 | t           | t          | [{"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 3, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}]
+(1 row)
+
+SELECT 'new, null after' AS w550_case, * FROM pg_temp.w550_both(:'w550_q',
+    '{"rows": [{"k": 99, "v": "a"}, {"k": 99, "v": null}]}');
+    w550_case    | runs | same_answer | same_nodes |                                                                                          answer                                                                                          
+-----------------+------+-------------+------------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ new, null after |    0 | t           | t          | [{"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 3, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}]
+(1 row)
+
+SELECT 'on create' AS w550_case, * FROM pg_temp.w550_both(
+    'UNWIND $rows AS r MERGE (n:W550M {k: r.k}) ON CREATE SET n.c = true SET n.name = r.v',
+    '{"rows": [{"k": 99, "v": "a"}, {"k": 98, "v": "b"}]}');
+ w550_case | runs | same_answer | same_nodes |                                                                                          answer                                                                                          
+-----------+------+-------------+------------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ on create |    0 | t           | t          | [{"labels_added": 2, "nodes_created": 2, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 6, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}]
+(1 row)
+
+SELECT 'returns' AS w550_case, * FROM pg_temp.w550_both(
+    'UNWIND $rows AS r MERGE (n:W550M {k: r.k}) SET n.name = r.v RETURN count(*) AS c',
+    '{"rows": [{"k": 1, "v": "a"}, {"k": 2, "v": "b"}]}');
+ w550_case | runs | same_answer | same_nodes |   answer   
+-----------+------+-------------+------------+------------
+ returns   |    0 | t           | t          | [{"c": 2}]
+(1 row)
+
+SELECT 'own key' AS w550_case, * FROM pg_temp.w550_both(
+    'UNWIND $rows AS r MERGE (n:W550M {k: r.k}) SET n.k = r.v',
+    '{"rows": [{"k": 1, "v": 101}, {"k": 2, "v": 102}]}');
+ w550_case | runs | same_answer | same_nodes |                                                                                          answer                                                                                          
+-----------+------+-------------+------------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ own key   |    0 | t           | t          | [{"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}]
+(1 row)
+
+SELECT 'float key' AS w550_case, * FROM pg_temp.w550_both(:'w550_q',
+    '{"rows": [{"k": 1.0, "v": "a"}, {"k": 2, "v": "b"}]}');
+ w550_case | runs | same_answer | same_nodes |                                                                                          answer                                                                                          
+-----------+------+-------------+------------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ float key |    0 | t           | t          | [{"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}]
+(1 row)
+
+SELECT 'string key' AS w550_case, * FROM pg_temp.w550_both(:'w550_q',
+    '{"rows": [{"k": "1", "v": "a"}, {"k": 2, "v": "b"}]}');
+ w550_case  | runs | same_answer | same_nodes |                                                                                          answer                                                                                          
+------------+------+-------------+------------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ string key |    1 | t           | t          | [{"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 3, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}]
+(1 row)
+
+SELECT 'capture' AS w550_case, * FROM pg_temp.w550_both(:'w550_q',
+    '{"rows": [{"k": 1, "v": "a"}, {"k": 2, "v": "b"}]}', true);
+ w550_case | runs | same_answer | same_nodes |                                                                                          answer                                                                                          
+-----------+------+-------------+------------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ capture   |    0 | t           | t          | [{"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}]
+(1 row)
+
+SELECT 'one row' AS w550_case, * FROM pg_temp.w550_both(:'w550_q',
+    '{"rows": [{"k": 1, "v": "a"}]}');
+ w550_case | runs | same_answer | same_nodes |                                                                                          answer                                                                                          
+-----------+------+-------------+------------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ one row   |    0 | t           | t          | [{"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}]
+(1 row)
+
+-- A value the SET refuses: the same error either way, nothing written.
+BEGIN;
+ALTER TABLE pdb_nodes DISABLE TRIGGER pdb_cdc_node_update_trigger;
+SELECT pdb_cypher(:'w550_q', '{"rows": [{"k": 1, "v": "a"}, {"k": 2, "v": [[1], 2]}]}');
+ERROR:  TypeError: InvalidPropertyType — property value cannot be an array containing maps or lists
+DETAIL:  PDB_ERROR: PDB.TypeError.InvalidPropertyType
+CONTEXT:  Cypher query stack trace: at ProduceResults > SetProperty (depth 2)
+ROLLBACK;
+BEGIN;
+ALTER TABLE pdb_nodes DISABLE TRIGGER pdb_cdc_node_update_trigger;
+SET LOCAL plexaridb.merge_batch_operator = off;
+SELECT pdb_cypher(:'w550_q', '{"rows": [{"k": 1, "v": "a"}, {"k": 2, "v": [[1], 2]}]}');
+ERROR:  TypeError: InvalidPropertyType — property value cannot be an array containing maps or lists
+DETAIL:  PDB_ERROR: PDB.TypeError.InvalidPropertyType
+CONTEXT:  Cypher query stack trace: at ProduceResults > SetProperty (depth 2)
+ROLLBACK;
+-- The gates are asked at each run: the same statement in one session, under
+-- a switched identity (a restricted session) and then as its owner.
+SET client_min_messages TO warning;
+DROP ROLE IF EXISTS w550_login;
+RESET client_min_messages;
+CREATE ROLE w550_login;
+SELECT pdb_grant_tenant_access('w550_login') IS NOT NULL AS w550_granted;
+ w550_granted 
+--------------
+ t
+(1 row)
+
+BEGIN;
+ALTER TABLE pdb_nodes DISABLE TRIGGER pdb_cdc_node_update_trigger;
+SELECT pg_temp.w550_runs() AS w550_r0 \gset
+SET LOCAL ROLE w550_login;
+SELECT count(*) AS w550_as_role FROM pdb_cypher(:'w550_q', '{"rows": [{"k": 5, "v": "x"}, {"k": 6, "v": "y"}]}');
+ w550_as_role 
+--------------
+            1
+(1 row)
+
+RESET ROLE;
+SELECT pg_temp.w550_runs() - :w550_r0 AS w550_runs_as_role;
+ w550_runs_as_role 
+-------------------
+                 0
+(1 row)
+
+-- (other nodes: the role's run wrote 5 and 6 through the table, so this
+-- transaction holds them as records, and the versions leave such nodes to
+-- the UPDATE)
+SELECT count(*) AS w550_as_owner FROM pdb_cypher(:'w550_q', '{"rows": [{"k": 7, "v": "x"}, {"k": 8, "v": "y"}]}');
+ w550_as_owner 
+---------------
+             1
+(1 row)
+
+SELECT pg_temp.w550_runs() - :w550_r0 AS w550_runs_as_owner;
+ w550_runs_as_owner 
+--------------------
+                  1
+(1 row)
+
+ROLLBACK;
+DROP OWNED BY w550_login;
+DROP ROLE w550_login;
+SELECT count(*) AS w550_removed FROM pdb_cypher('MATCH (n:W550M) DETACH DELETE n');
+ w550_removed 
+--------------
+            1
+(1 row)
+
+SELECT pdb_cypher('DROP CONSTRAINT w550_k') ->> 'status' AS w550_dropped;
+ w550_dropped 
+--------------
+ dropped
+(1 row)
+
+-- ============================================================
+-- Ids past 2^53: an id is read exactly, never through a double (a double
+-- holds 2^53 + 1 as 2^53, so the node next to the one matched was written).
+-- ============================================================
+INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties) VALUES
+    (9007199254740992, 'W549Big', ARRAY['W549Big'], '{"k": 2}'),
+    (9007199254740993, 'W549Big', ARRAY['W549Big'], '{"k": 1}'),
+    (9007199254740994, 'W549Big', ARRAY['W549Big'], '{"k": 3}');
+SELECT * FROM pdb_cypher('MATCH (a:W549Big {k: 1}), (b:W549Big {k: 2}) CREATE (a)-[:W549R]->(b)');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 1, "relationships_deleted": 0}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (a:W549Big {k: 3}), (b:W549Big {k: 1}) CREATE (a)-[:W549R]->(b)');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 1, "relationships_deleted": 0}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:W549Big {k: 1}) SET n.x = 7 RETURN id(n) AS i');
+       pdb_cypher        
+-------------------------
+ {"i": 9007199254740993}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:W549Big {k: 1}) RETURN toString(id(n)) AS s, n.x AS x');
+            pdb_cypher             
+-----------------------------------
+ {"s": "9007199254740993", "x": 7}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:W549Big) RETURN n.k AS k, n.x AS x ORDER BY k');
+     pdb_cypher      
+---------------------
+ {"k": 1, "x": 7}
+ {"k": 2, "x": null}
+ {"k": 3, "x": null}
+(3 rows)
+
+SELECT * FROM pdb_cypher('UNWIND [1, 2, 3] AS k MATCH (n:W549Big {k: k}) SET n.y = k RETURN k, id(n) AS i ORDER BY k');
+           pdb_cypher            
+---------------------------------
+ {"i": 9007199254740993, "k": 1}
+ {"i": 9007199254740992, "k": 2}
+ {"i": 9007199254740994, "k": 3}
+(3 rows)
+
+SELECT * FROM pdb_cypher('MATCH (n:W549Big {k: 2}) REMOVE n.y RETURN id(n) AS i');
+       pdb_cypher        
+-------------------------
+ {"i": 9007199254740992}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:W549Big) RETURN n.k AS k, n.y AS y ORDER BY k');
+     pdb_cypher      
+---------------------
+ {"k": 1, "y": 1}
+ {"k": 2, "y": null}
+ {"k": 3, "y": 3}
+(3 rows)
+
+SELECT * FROM pdb_cypher('MERGE (n:W549Big {k: 1}) ON MATCH SET n.m = true RETURN id(n) AS i');
+       pdb_cypher        
+-------------------------
+ {"i": 9007199254740993}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:W549Big) WHERE n.m RETURN n.k AS k');
+ pdb_cypher 
+------------
+ {"k": 1}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (a:W549Big)-[:W549R]->(b) RETURN a.k AS from, b.k AS to ORDER BY from');
+      pdb_cypher      
+----------------------
+ {"to": 2, "from": 1}
+ {"to": 1, "from": 3}
+(2 rows)
+
+SELECT * FROM pdb_cypher('MATCH (a:W549Big {k: 1}) MATCH (a)-[:W549R]-(b) RETURN b.k AS k ORDER BY k');
+ pdb_cypher 
+------------
+ {"k": 2}
+ {"k": 3}
+(2 rows)
+
+SELECT * FROM pdb_cypher('RETURN range(9007199254740993, 9007199254740995) AS r');
+                          pdb_cypher                           
+---------------------------------------------------------------
+ {"r": [9007199254740993, 9007199254740994, 9007199254740995]}
+(1 row)
+
+SELECT * FROM pdb_cypher('RETURN toInteger(9007199254740993) AS i, toInteger(2.7) AS t');
+           pdb_cypher            
+---------------------------------
+ {"i": 9007199254740993, "t": 2}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:W549Big {k: 3}) DETACH DELETE n RETURN count(*) AS c');
+ pdb_cypher 
+------------
+ {"c": 1}
+(1 row)
+
+SELECT node_id, properties->>'k' AS k FROM pdb_nodes WHERE node_type = 'W549Big' ORDER BY node_id;
+     node_id      | k 
+------------------+---
+ 9007199254740992 | 2
+ 9007199254740993 | 1
+(2 rows)
+
+SELECT count(*) AS w549_removed FROM pdb_cypher('MATCH (n:W549Big) DETACH DELETE n');
+ w549_removed 
+--------------
+            1
+(1 row)
+
+-- ============================================================
+-- Cleanup
+-- ============================================================
+SELECT * FROM pdb_cypher('MATCH (n:MergeRemTest) DETACH DELETE n RETURN count(n)');
+   pdb_cypher    
+-----------------
+ {"count(n)": 5}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:MREdgeTest) DETACH DELETE n RETURN count(n)');
+   pdb_cypher    
+-----------------
+ {"count(n)": 2}
+(1 row)
+
+-- No statement of this file takes a row out of the default graph: its
+-- deletes delete.  A departure recorded here would turn the store's
+-- single-graph tiers off for the rest of the database's life.
+SELECT count(*) AS departure_marker FROM pdb_default_graph_partial;
+ departure_marker 
+------------------
+                0
+(1 row)
+
+SELECT default_graph_partial FROM pdb_graph_store_health();
+ default_graph_partial 
+-----------------------
+ f
+(1 row)
+

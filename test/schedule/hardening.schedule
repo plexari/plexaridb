@@ -1,0 +1,17 @@
+# Hardening tests — run after main
+test: plexaridb_cypher_hardening
+test: plexaridb_cypher_crash_safety
+test: plexaridb_cypher_dos_guards
+test: plexaridb_packed_params
+test: plexaridb_cypher_constraints
+test: plexaridb_write_constraints
+test: plexaridb_cypher_label_bugs
+test: plexaridb_cypher_pattern_bugs
+test: plexaridb_cypher_null_merge
+test: plexaridb_named_graph_key_pairs
+test: plexaridb_cypher_nullif
+test: plexaridb_null_handling
+test: plexaridb_merge_errors
+test: plexaridb_tenant_isolation
+test: plexaridb_algorithm_roles
+test: plexaridb_role_reads_sweep

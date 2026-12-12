@@ -1,0 +1,1 @@
+NOT (a AND b) OR c XOR d

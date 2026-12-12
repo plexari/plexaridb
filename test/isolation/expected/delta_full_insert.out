@@ -1,0 +1,87 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_fill s1_stale s2_write s1_read s1_build s1_after
+built
+-----
+t    
+(1 row)
+
+step s1_fill: 
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    SELECT 9223000000 + g, 922301, 922303, 'iso_delta_full'
+    FROM generate_series(1, current_setting('plexaridb.delta_capacity')::int / 2 + 100) g;
+
+step s1_stale: 
+    SELECT pdb_graph_store_info() LIKE '%stale=YES%' AS stale,
+           pdb_graph_store_info() LIKE '%dropped=0%' AS none_dropped;
+
+stale|none_dropped
+-----+------------
+t    |f           
+(1 row)
+
+step s2_write: 
+    BEGIN;
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+    VALUES (922350, 'IsoDeltaFull', ARRAY['IsoDeltaFull'],
+            jsonb_build_object('id', 922350));
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    VALUES (922351, 922350, 922302, 'iso_delta_full'),
+           (922352, 922350, 922303, 'iso_delta_full');
+    COMMIT;
+    SELECT pdb_graph_store_info() LIKE '%stale=YES%' AS still_stale;
+
+still_stale
+-----------
+t          
+(1 row)
+
+step s1_read: 
+    SET plexaridb.cypher_supernode_degree_cap = 0;
+    SELECT (SELECT count(*)
+              FROM pdb_cypher('MATCH (a:IsoDeltaFull)-[:iso_delta_full]->(b) WHERE id(a) = 922301 RETURN b') r)
+         = current_setting('plexaridb.delta_capacity')::int / 2 + 101 AS every_edge_from_a;
+    SELECT count(*) AS edges_from_new_node
+    FROM pdb_cypher('MATCH (a:IsoDeltaFull)-[:iso_delta_full]->(b) WHERE id(a) = 922350 RETURN b') r;
+
+every_edge_from_a
+-----------------
+t                
+(1 row)
+
+edges_from_new_node
+-------------------
+                  2
+(1 row)
+
+step s1_build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step s1_after: 
+    SELECT pdb_graph_store_info() LIKE '%stale=no%' AS fresh;
+    SELECT count(*) AS edges_from_new_node FROM pdb_edges WHERE from_node = 922350;
+    SELECT pdb_graph_store_bfs(922350, 1) AS reach_from_new_node;
+
+fresh
+-----
+t    
+(1 row)
+
+edges_from_new_node
+-------------------
+                  2
+(1 row)
+
+reach_from_new_node   
+----------------------
+{922350,922302,922303}
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+

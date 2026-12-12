@@ -1,0 +1,87 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_begin s1_values s2_drop s1_commit s2_count s2_mapped
+nodes_synced
+------------
+           2
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_values: SELECT * FROM plexaridb.pdb_cypher('MATCH (n:IsoTdPet) RETURN n.name AS name ORDER BY name');
+pdb_cypher     
+---------------
+{"name": "rex"}
+{"name": "tom"}
+(2 rows)
+
+step s2_drop: DROP TABLE public.iso_td_pet CASCADE; <waiting ...>
+step s1_commit: COMMIT;
+step s2_drop: <... completed>
+step s2_count: SELECT * FROM plexaridb.pdb_cypher('MATCH (n:IsoTdPet) RETURN count(n) AS c');
+pdb_cypher
+----------
+{"c": 0}  
+(1 row)
+
+step s2_mapped: SELECT count(*) AS mappings FROM plexaridb.pdb_mapped_graph_mappings WHERE graph_name = 'iso_td';
+mappings
+--------
+       0
+(1 row)
+
+
+starting permutation: s2_begin s2_drop s1_count s2_commit s1_count s2_mapped
+nodes_synced
+------------
+           2
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_drop: DROP TABLE public.iso_td_pet CASCADE;
+step s1_count: SELECT * FROM plexaridb.pdb_cypher('MATCH (n:IsoTdPet) RETURN count(n) AS c');
+pdb_cypher
+----------
+{"c": 2}  
+(1 row)
+
+step s2_commit: COMMIT;
+step s1_count: SELECT * FROM plexaridb.pdb_cypher('MATCH (n:IsoTdPet) RETURN count(n) AS c');
+pdb_cypher
+----------
+{"c": 0}  
+(1 row)
+
+step s2_mapped: SELECT count(*) AS mappings FROM plexaridb.pdb_mapped_graph_mappings WHERE graph_name = 'iso_td';
+mappings
+--------
+       0
+(1 row)
+
+
+starting permutation: s2_begin s2_drop s1_count s2_abort s1_count s2_mapped
+nodes_synced
+------------
+           2
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_drop: DROP TABLE public.iso_td_pet CASCADE;
+step s1_count: SELECT * FROM plexaridb.pdb_cypher('MATCH (n:IsoTdPet) RETURN count(n) AS c');
+pdb_cypher
+----------
+{"c": 2}  
+(1 row)
+
+step s2_abort: ROLLBACK;
+step s1_count: SELECT * FROM plexaridb.pdb_cypher('MATCH (n:IsoTdPet) RETURN count(n) AS c');
+pdb_cypher
+----------
+{"c": 2}  
+(1 row)
+
+step s2_mapped: SELECT count(*) AS mappings FROM plexaridb.pdb_mapped_graph_mappings WHERE graph_name = 'iso_td';
+mappings
+--------
+       1
+(1 row)
+

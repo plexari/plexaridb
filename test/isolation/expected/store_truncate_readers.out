@@ -1,0 +1,167 @@
+Parsed test spec with 2 sessions
+
+starting permutation: r_begin r_edges t_truncate r_edges r_commit r_edges
+built
+-----
+t    
+(1 row)
+
+step r_begin: BEGIN ISOLATION LEVEL READ COMMITTED;
+step r_edges: SELECT count(*) AS edges FROM pdb_edges_topology
+                  WHERE from_node BETWEEN 926700 AND 926799;
+edges
+-----
+    3
+(1 row)
+
+step t_truncate: TRUNCATE pdb_nodes; <waiting ...>
+step r_edges: SELECT count(*) AS edges FROM pdb_edges_topology
+                  WHERE from_node BETWEEN 926700 AND 926799;
+edges
+-----
+    3
+(1 row)
+
+step r_commit: COMMIT;
+step t_truncate: <... completed>
+step r_edges: SELECT count(*) AS edges FROM pdb_edges_topology
+                  WHERE from_node BETWEEN 926700 AND 926799;
+edges
+-----
+    0
+(1 row)
+
+
+starting permutation: r_begin r_payload t_truncate r_payload r_commit r_payload
+built
+-----
+t    
+(1 row)
+
+step r_begin: BEGIN ISOLATION LEVEL READ COMMITTED;
+step r_payload: SELECT count(*) AS payloads FROM pdb_edge_payload
+                  WHERE properties ? 'iso_trunc_readers';
+payloads
+--------
+       3
+(1 row)
+
+step t_truncate: TRUNCATE pdb_nodes; <waiting ...>
+step r_payload: SELECT count(*) AS payloads FROM pdb_edge_payload
+                  WHERE properties ? 'iso_trunc_readers';
+payloads
+--------
+       3
+(1 row)
+
+step r_commit: COMMIT;
+step t_truncate: <... completed>
+step r_payload: SELECT count(*) AS payloads FROM pdb_edge_payload
+                  WHERE properties ? 'iso_trunc_readers';
+payloads
+--------
+       0
+(1 row)
+
+
+starting permutation: r_begin r_edges t_truncate r_scope r_commit r_edges
+built
+-----
+t    
+(1 row)
+
+step r_begin: BEGIN ISOLATION LEVEL READ COMMITTED;
+step r_edges: SELECT count(*) AS edges FROM pdb_edges_topology
+                  WHERE from_node BETWEEN 926700 AND 926799;
+edges
+-----
+    3
+(1 row)
+
+step t_truncate: TRUNCATE pdb_nodes; <waiting ...>
+step r_scope: SELECT count(*) AS scoped FROM pdb_edge_scope;
+scoped
+------
+     0
+(1 row)
+
+step r_commit: COMMIT;
+step t_truncate: <... completed>
+step r_edges: SELECT count(*) AS edges FROM pdb_edges_topology
+                  WHERE from_node BETWEEN 926700 AND 926799;
+edges
+-----
+    0
+(1 row)
+
+
+starting permutation: r_begin r_label t_truncate t_reuse r_label r_commit r_label
+built
+-----
+t    
+(1 row)
+
+step r_begin: BEGIN ISOLATION LEVEL READ COMMITTED;
+step r_label: SELECT pdb_node_has_label(926701, 'IsoTruncReaders') AS old_label,
+                         pdb_node_has_label(926701, 'IsoTruncReused') AS new_label,
+                         pdb_node_has_label(926702, 'IsoTruncReaders') AS truncated;
+old_label|new_label|truncated
+---------+---------+---------
+t        |f        |t        
+(1 row)
+
+step t_truncate: TRUNCATE pdb_nodes;
+step t_reuse: INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+                  VALUES (926701, 'IsoTruncReused', ARRAY['IsoTruncReused']);
+step r_label: SELECT pdb_node_has_label(926701, 'IsoTruncReaders') AS old_label,
+                         pdb_node_has_label(926701, 'IsoTruncReused') AS new_label,
+                         pdb_node_has_label(926702, 'IsoTruncReaders') AS truncated;
+ERROR:  could not serialize access: the graph store was truncated after this transaction mapped its base
+step r_commit: COMMIT;
+step r_label: SELECT pdb_node_has_label(926701, 'IsoTruncReaders') AS old_label,
+                         pdb_node_has_label(926701, 'IsoTruncReused') AS new_label,
+                         pdb_node_has_label(926702, 'IsoTruncReaders') AS truncated;
+old_label|new_label|truncated
+---------+---------+---------
+f        |t        |f        
+(1 row)
+
+
+starting permutation: r_begin r_label t_build t_truncate t_reuse r_parallel r_commit r_edges
+built
+-----
+t    
+(1 row)
+
+step r_begin: BEGIN ISOLATION LEVEL READ COMMITTED;
+step r_label: SELECT pdb_node_has_label(926701, 'IsoTruncReaders') AS old_label,
+                         pdb_node_has_label(926701, 'IsoTruncReused') AS new_label,
+                         pdb_node_has_label(926702, 'IsoTruncReaders') AS truncated;
+old_label|new_label|truncated
+---------+---------+---------
+t        |f        |t        
+(1 row)
+
+step t_build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step t_truncate: TRUNCATE pdb_nodes;
+step t_reuse: INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+                  VALUES (926701, 'IsoTruncReused', ARRAY['IsoTruncReused']);
+step r_parallel: 
+    SET LOCAL debug_parallel_query = on;
+    SET LOCAL parallel_leader_participation = off;
+    SELECT count(*) AS parallel_count FROM pdb_nodes WHERE node_id BETWEEN 926700 AND 926799;
+
+ERROR:  could not serialize access: the graph store was truncated after this transaction mapped its base
+step r_commit: COMMIT;
+step r_edges: SELECT count(*) AS edges FROM pdb_edges_topology
+                  WHERE from_node BETWEEN 926700 AND 926799;
+edges
+-----
+    0
+(1 row)
+

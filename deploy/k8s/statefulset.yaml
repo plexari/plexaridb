@@ -1,0 +1,181 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: plexaridb
+  namespace: plexaridb
+  labels:
+    app.kubernetes.io/name: plexaridb
+spec:
+  serviceName: plexaridb
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: plexaridb
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: plexaridb
+    spec:
+      terminationGracePeriodSeconds: 30
+      # SEC: Pod-level security context — non-root, no privilege escalation.
+      # The postgres image's `postgres` user is uid 999; we run as it.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        # PostgreSQL with PlexariDB extension
+        - name: postgresql
+          # docker build -f docker/Dockerfile --target runtime -t plexaridb:latest .
+          image: plexaridb:latest
+          imagePullPolicy: IfNotPresent
+          # SEC: per-container — drop all caps, no privilege escalation,
+          # read-only root FS (data dir is a mounted volume).
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: false   # PG writes to /var/run/postgresql, /tmp
+          # The postgres image entrypoint forwards `-c key=value` args to the
+          # server. plexaridb MUST be preloaded or projections and the WAL-apply
+          # pipeline are silently lost. Edit this list to add tuning settings.
+          args:
+            - "-c"
+            - "shared_preload_libraries=plexaridb"
+          ports:
+            - name: postgresql
+              containerPort: 5432
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: plexaridb-config
+            - secretRef:
+                name: plexaridb-secret
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+              subPath: pgdata
+          resources:
+            requests:
+              memory: "512Mi"
+              cpu: "250m"
+            limits:
+              memory: "2Gi"
+              cpu: "2000m"
+          livenessProbe:
+            exec:
+              command:
+                - pg_isready
+                - -U
+                - postgres
+            initialDelaySeconds: 15
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            exec:
+              command:
+                - pg_isready
+                - -U
+                - postgres
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+
+        # Bolt + HTTP server (sidecar)
+        - name: bolt
+          image: plexaridb:latest
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true   # Bolt server doesn't write to disk
+          command:
+            - /usr/local/bin/plexaridb-bolt
+          # SEC / CWE-798: don't pass the password on the command line —
+          # it would be visible in container PS output and /proc/PID/cmdline.
+          # plexaridb-bolt reads PLEXARIDB_USER/PLEXARIDB_PASSWORD from env
+          # (set below via secretKeyRef) and appends them to the connstr.
+          args:
+            - --port
+            - "7687"
+            # The metrics port serves /health (the probes below) and
+            # /metrics; it binds loopback unless told otherwise, and the
+            # kubelet and scrapers reach the pod address.
+            - --metrics-port
+            - "8080"
+            - --metrics-bind-address
+            - "0.0.0.0"
+            - --pg-connstr
+            - "host=localhost dbname=$(POSTGRES_DB)"
+            - --max-connections
+            - "$(BOLT_MAX_CONNECTIONS)"
+            - --log-level
+            - "$(BOLT_LOG_LEVEL)"
+            # No credential is configured here, so the server binds only
+            # loopback and is unreachable rather than open.  Configure
+            # --api-key-map / --jwt-secret with an authenticator login
+            # (docs/security/multi-tenant.md).  For development only, the
+            # next line lets every client in as the pool login:
+            # - --insecure-open-access
+          ports:
+            - name: bolt
+              containerPort: 7687
+              protocol: TCP
+            - name: metrics
+              containerPort: 8080
+              protocol: TCP
+          env:
+            # Map the existing secret keys to the names plexaridb-bolt expects.
+            - name: PLEXARIDB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: plexaridb-secret
+                  key: PGUSER
+            - name: PLEXARIDB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: plexaridb-secret
+                  key: POSTGRES_PASSWORD
+          envFrom:
+            - configMapRef:
+                name: plexaridb-config
+            - secretRef:
+                name: plexaridb-secret
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "1000m"
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: metrics
+            initialDelaySeconds: 20
+            periodSeconds: 30
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: metrics
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 5
+
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 10Gi

@@ -1,0 +1,110 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s2_insert_committed s1_count_neighbors
+step s2_insert_committed: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (921050, 'IsoCsrOverlay', ARRAY['IsoCsrOverlay']);
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    VALUES (921050, 921001, 921050, 'overlay_edge');
+
+step s1_count_neighbors: 
+    SELECT count(*) AS neighbors
+    FROM pdb_cypher(
+        'MATCH (a:IsoCsrOverlay)-[:overlay_edge]->(b) '
+        || 'WHERE id(a) = 921001 RETURN id(b) AS bid');
+
+neighbors
+---------
+        5
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: s1_rr s1_count_neighbors s2_insert_committed s1_count_neighbors s1_commit s1_count_neighbors
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step s1_count_neighbors: 
+    SELECT count(*) AS neighbors
+    FROM pdb_cypher(
+        'MATCH (a:IsoCsrOverlay)-[:overlay_edge]->(b) '
+        || 'WHERE id(a) = 921001 RETURN id(b) AS bid');
+
+neighbors
+---------
+        4
+(1 row)
+
+step s2_insert_committed: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (921050, 'IsoCsrOverlay', ARRAY['IsoCsrOverlay']);
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    VALUES (921050, 921001, 921050, 'overlay_edge');
+
+step s1_count_neighbors: 
+    SELECT count(*) AS neighbors
+    FROM pdb_cypher(
+        'MATCH (a:IsoCsrOverlay)-[:overlay_edge]->(b) '
+        || 'WHERE id(a) = 921001 RETURN id(b) AS bid');
+
+neighbors
+---------
+        4
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_count_neighbors: 
+    SELECT count(*) AS neighbors
+    FROM pdb_cypher(
+        'MATCH (a:IsoCsrOverlay)-[:overlay_edge]->(b) '
+        || 'WHERE id(a) = 921001 RETURN id(b) AS bid');
+
+neighbors
+---------
+        5
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: s2_begin s2_insert_committed s1_count_neighbors s2_commit s1_count_neighbors
+step s2_begin: BEGIN;
+step s2_insert_committed: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (921050, 'IsoCsrOverlay', ARRAY['IsoCsrOverlay']);
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    VALUES (921050, 921001, 921050, 'overlay_edge');
+
+step s1_count_neighbors: 
+    SELECT count(*) AS neighbors
+    FROM pdb_cypher(
+        'MATCH (a:IsoCsrOverlay)-[:overlay_edge]->(b) '
+        || 'WHERE id(a) = 921001 RETURN id(b) AS bid');
+
+neighbors
+---------
+        4
+(1 row)
+
+step s2_commit: COMMIT;
+step s1_count_neighbors: 
+    SELECT count(*) AS neighbors
+    FROM pdb_cypher(
+        'MATCH (a:IsoCsrOverlay)-[:overlay_edge]->(b) '
+        || 'WHERE id(a) = 921001 RETURN id(b) AS bid');
+
+neighbors
+---------
+        5
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+

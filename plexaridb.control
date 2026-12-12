@@ -1,0 +1,15 @@
+# PlexariDB extension control file
+#
+# default_version is the one definition of the version: the Makefile
+# reads it to name the install script and to build it into the binary,
+# and scripts/check-version.sh fails when anything else disagrees.
+# Version 0.1.0 is the first release, so it has no upgrade script; a
+# later schema change ships `plexaridb--0.1.0--0.2.0.sql` under
+# sql/extension/versions/.
+comment = 'PlexariDB: unified graph, vector, and full-text search in PostgreSQL'
+default_version = '0.1.0'
+module_pathname = '$libdir/plexaridb'
+relocatable = false
+schema = plexaridb
+requires = ''
+superuser = false

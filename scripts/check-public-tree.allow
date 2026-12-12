@@ -1,0 +1,14 @@
+# scripts/check-public-tree.sh exemptions: <rule> <path>  # why
+# One rule for one file.  Keep each reason true; remove a line when its file
+# no longer needs it.
+
+tracking-id   scripts/check_comment_hygiene.py   # documents the id shapes it flags
+private-doc   docs/COMMENT_STYLE.md              # shows the comment the style forbids
+private-doc   .gitignore                         # ignores the private directories' files
+stale-source  docs/security/audit-2026-05.md     # a dated audit of the layout at that date
+personal-path scripts/check-rule-teeth.sh        # plants each finding on purpose
+private-doc   scripts/check-rule-teeth.sh        # plants each finding on purpose
+tracking-id   scripts/check-rule-teeth.sh        # plants each finding on purpose
+commit-link   scripts/check-rule-teeth.sh        # plants each finding on purpose
+stale-source  scripts/check-rule-teeth.sh        # plants each finding on purpose
+stale-source  scripts/test-check-mapped-edge-deletes.sh  # a synthetic file name for its fixture

@@ -1,0 +1,33 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s2_hold s1_begin s1_use_store s1_build s2_inval s2_release s1_commit
+step s2_hold: SELECT pg_advisory_lock(x'5044425041555345'::bigint + 8) IS NOT NULL AS held;
+held
+----
+t   
+(1 row)
+
+step s1_begin: BEGIN; SET LOCAL plexaridb.debug_store_pause = 'build_lock';
+step s1_use_store: SELECT count(*) AS read_store FROM plexaridb.pdb_nodes WHERE node_type = 'IsoIdentityInval';
+read_store
+----------
+         1
+(1 row)
+
+step s1_build: 
+    SELECT plexaridb.pdb_graph_store_build() AS built;  -- bare-build: the build under the invalidation is this spec's subject
+ <waiting ...>
+step s2_inval: ALTER TABLE plexaridb.pdb_store_identity SET (autovacuum_enabled = off);
+step s2_release: SELECT pg_advisory_unlock(x'5044425041555345'::bigint + 8) AS released;
+released
+--------
+t       
+(1 row)
+
+step s1_build: <... completed>
+built
+-----
+t    
+(1 row)
+
+step s1_commit: COMMIT;

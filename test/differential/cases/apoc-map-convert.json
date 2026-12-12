@@ -1,0 +1,109 @@
+{
+  "category": "apoc-map-convert",
+  "cases": [
+    {
+      "name": "map.fromPairs",
+      "query": "RETURN apoc.map.fromPairs([['a',1],['b',2]]) AS v"
+    },
+    {
+      "name": "map.fromLists",
+      "query": "RETURN apoc.map.fromLists(['a','b'],[1,2]) AS v"
+    },
+    {
+      "name": "map.fromValues",
+      "query": "RETURN apoc.map.fromValues(['a',1,'b',2]) AS v"
+    },
+    {
+      "name": "map.merge",
+      "query": "RETURN apoc.map.merge({a:1},{b:2}) AS v"
+    },
+    {
+      "name": "map.setKey",
+      "query": "RETURN apoc.map.setKey({a:1}, 'b', 2) AS v"
+    },
+    {
+      "name": "map.removeKeys",
+      "query": "RETURN apoc.map.removeKeys({a:1,b:2,c:3}, ['a','c']) AS v"
+    },
+    {
+      "name": "map.clean",
+      "query": "RETURN apoc.map.clean({a:1,b:null,c:''}, [], [null,'']) AS v"
+    },
+    {
+      "name": "map.sortedProperties",
+      "query": "RETURN apoc.map.sortedProperties({b:2,a:1}) AS v"
+    },
+    {
+      "name": "map.values",
+      "query": "RETURN apoc.map.values({a:1,b:2}, ['a','b']) AS v"
+    },
+    {
+      "name": "convert.toJson-list",
+      "query": "RETURN apoc.convert.toJson([1,2,3]) AS v",
+      "xfail": "cosmetic: PG canonical jsonb text uses \", \" separators"
+    },
+    {
+      "name": "convert.fromJsonList",
+      "query": "RETURN apoc.convert.fromJsonList('[1,2,3]') AS v"
+    },
+    {
+      "name": "convert.fromJsonMap",
+      "query": "RETURN apoc.convert.fromJsonMap('{\"a\":1}') AS v"
+    },
+    {
+      "name": "number.format",
+      "query": "RETURN apoc.number.format(12345.67) AS v"
+    },
+    {
+      "name": "number.parseInt",
+      "query": "RETURN apoc.number.parseInt('123') AS v"
+    },
+    {
+      "name": "number.parseFloat",
+      "query": "RETURN apoc.number.parseFloat('1.5') AS v",
+      "float_tol": 1e-09
+    },
+    {
+      "name": "math.maxLong",
+      "query": "RETURN apoc.math.maxLong() AS v"
+    },
+    {
+      "name": "math.minLong",
+      "query": "RETURN apoc.math.minLong() AS v"
+    },
+    {
+      "name": "math.round",
+      "query": "RETURN apoc.math.round(1.2345, 2) AS v",
+      "float_tol": 1e-09,
+      "xfail": "PDB extension: absent in APOC/Neo4j 5.15"
+    },
+    {
+      "name": "meta.type-int",
+      "query": "RETURN apoc.meta.type(1) AS v",
+      "xfail": "PDB extension: absent in APOC/Neo4j 5.15"
+    },
+    {
+      "name": "meta.type-string",
+      "query": "RETURN apoc.meta.type('x') AS v",
+      "xfail": "PDB extension: absent in APOC/Neo4j 5.15"
+    },
+    {
+      "name": "meta.type-list",
+      "query": "RETURN apoc.meta.type([1]) AS v",
+      "xfail": "PDB extension: absent in APOC/Neo4j 5.15"
+    },
+    {
+      "name": "date.format-epoch",
+      "query": "RETURN apoc.date.format(0, 's', 'yyyy-MM-dd') AS v"
+    },
+    {
+      "name": "date.parse-iso",
+      "query": "RETURN apoc.date.parse('2024-01-15 00:00:00', 's', 'yyyy-MM-dd HH:mm:ss') AS v"
+    },
+    {
+      "name": "create.uuid",
+      "query": "RETURN apoc.create.uuid() AS v",
+      "skip": "nondeterministic"
+    }
+  ]
+}

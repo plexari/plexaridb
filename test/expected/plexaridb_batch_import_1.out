@@ -1,0 +1,261 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- Load extension
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+-- Test batch data import functions
+-- Bulk/batch data import for large graphs
+-- Clean slate
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+ALTER SEQUENCE pdb_edge_id_seq RESTART WITH 1;
+---------------------------------------------------
+-- Section 1: pdb_batch_create_nodes - basic
+---------------------------------------------------
+-- Batch create 5 nodes
+SELECT pdb_batch_create_nodes(
+    ARRAY[100,101,102,103,104]::bigint[],
+    ARRAY['Person','Person','Person','Company','Company'],
+    ARRAY['{"name":"Alice","age":30}','{"name":"Bob","age":25}','{"name":"Charlie","age":35}','{"name":"TechCorp","employees":100}','{"name":"DataCo","employees":50}']::jsonb[]
+);
+ pdb_batch_create_nodes 
+------------------------
+                      5
+(1 row)
+
+-- Verify all 5 nodes exist
+SELECT count(*) AS node_count FROM pdb_nodes WHERE node_id BETWEEN 100 AND 104;
+ node_count 
+------------
+          5
+(1 row)
+
+-- Verify properties are correct
+SELECT node_id, node_type, properties->>'name' AS name
+FROM pdb_nodes WHERE node_id BETWEEN 100 AND 104 ORDER BY node_id;
+ node_id | node_type |   name   
+---------+-----------+----------
+     100 | Person    | Alice
+     101 | Person    | Bob
+     102 | Person    | Charlie
+     103 | Company   | TechCorp
+     104 | Company   | DataCo
+(5 rows)
+
+---------------------------------------------------
+-- Section 2: pdb_batch_create_nodes - upsert
+---------------------------------------------------
+-- Update 2 existing nodes (upsert)
+SELECT pdb_batch_create_nodes(
+    ARRAY[100,101]::bigint[],
+    ARRAY['Person','Developer'],
+    ARRAY['{"name":"Alice","age":31}','{"name":"Bob","age":26,"role":"dev"}']::jsonb[]
+);
+ pdb_batch_create_nodes 
+------------------------
+                      2
+(1 row)
+
+-- Verify updated values
+SELECT node_id, node_type, properties->>'age' AS age
+FROM pdb_nodes WHERE node_id IN (100,101) ORDER BY node_id;
+ node_id | node_type | age 
+---------+-----------+-----
+     100 | Person    | 31
+     101 | Developer | 26
+(2 rows)
+
+---------------------------------------------------
+-- Section 3: pdb_batch_create_edges - basic
+---------------------------------------------------
+-- Batch create 4 edges
+SELECT pdb_batch_create_edges(
+    ARRAY[100,100,101,102]::bigint[],
+    ARRAY[101,102,102,103]::bigint[],
+    ARRAY['KNOWS','KNOWS','KNOWS','WORKS_AT'],
+    ARRAY['{"since":2020}','{"since":2021}','{"since":2019}','{"role":"engineer"}']::jsonb[]
+);
+ pdb_batch_create_edges 
+------------------------
+                      4
+(1 row)
+
+-- Verify 4 edges exist
+SELECT count(*) AS edge_count FROM pdb_edges;
+ edge_count 
+------------
+          4
+(1 row)
+
+-- Verify edge details
+SELECT from_node, to_node, edge_type, properties->>'since' AS since
+FROM pdb_edges ORDER BY from_node, to_node;
+ from_node | to_node | edge_type | since 
+-----------+---------+-----------+-------
+       100 |     101 | KNOWS     | 2020
+       100 |     102 | KNOWS     | 2021
+       101 |     102 | KNOWS     | 2019
+       102 |     103 | WORKS_AT  | 
+(4 rows)
+
+---------------------------------------------------
+-- Section 4: pdb_batch_create_nodes - empty array
+---------------------------------------------------
+SELECT pdb_batch_create_nodes(
+    ARRAY[]::bigint[],
+    ARRAY[]::text[],
+    ARRAY[]::jsonb[]
+);
+ pdb_batch_create_nodes 
+------------------------
+                      0
+(1 row)
+
+---------------------------------------------------
+-- Section 5: pdb_import_json - basic
+---------------------------------------------------
+-- Clean slate for JSON import test
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+ALTER SEQUENCE pdb_edge_id_seq RESTART WITH 1;
+SELECT pdb_import_json('
+{
+    "nodes": [
+        {"id": 200, "label": "City", "properties": {"name": "New York", "pop": 8336817}},
+        {"id": 201, "label": "City", "properties": {"name": "Los Angeles", "pop": 3979576}},
+        {"id": 202, "label": "City", "properties": {"name": "Chicago", "pop": 2693976}}
+    ],
+    "edges": [
+        {"from": 200, "to": 201, "label": "CONNECTED_TO", "properties": {"distance": 2789}},
+        {"from": 200, "to": 202, "label": "CONNECTED_TO", "properties": {"distance": 790}},
+        {"from": 201, "to": 202, "label": "CONNECTED_TO", "properties": {"distance": 2015}}
+    ]
+}
+'::jsonb);
+             pdb_import_json              
+------------------------------------------
+ {"edges_created": 3, "nodes_created": 3}
+(1 row)
+
+-- Verify nodes
+SELECT count(*) AS node_count FROM pdb_nodes;
+ node_count 
+------------
+          3
+(1 row)
+
+SELECT node_id, node_type, properties->>'name' AS name
+FROM pdb_nodes ORDER BY node_id;
+ node_id | node_type |    name     
+---------+-----------+-------------
+     200 | City      | New York
+     201 | City      | Los Angeles
+     202 | City      | Chicago
+(3 rows)
+
+-- Verify edges
+SELECT count(*) AS edge_count FROM pdb_edges;
+ edge_count 
+------------
+          3
+(1 row)
+
+SELECT from_node, to_node, edge_type, properties->>'distance' AS distance
+FROM pdb_edges ORDER BY from_node, to_node;
+ from_node | to_node |  edge_type   | distance 
+-----------+---------+--------------+----------
+       200 |     201 | CONNECTED_TO | 2789
+       200 |     202 | CONNECTED_TO | 790
+       201 |     202 | CONNECTED_TO | 2015
+(3 rows)
+
+---------------------------------------------------
+-- Section 6: pdb_import_json - nodes only
+---------------------------------------------------
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+SELECT pdb_import_json('
+{
+    "nodes": [
+        {"id": 300, "label": "Tag", "properties": {"name": "postgres"}},
+        {"id": 301, "label": "Tag", "properties": {"name": "graph"}}
+    ]
+}
+'::jsonb);
+             pdb_import_json              
+------------------------------------------
+ {"edges_created": 0, "nodes_created": 2}
+(1 row)
+
+SELECT count(*) AS node_count FROM pdb_nodes;
+ node_count 
+------------
+          2
+(1 row)
+
+---------------------------------------------------
+-- Section 7: pdb_import_json - with "type" key for edges
+---------------------------------------------------
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+ALTER SEQUENCE pdb_edge_id_seq RESTART WITH 1;
+-- Some tools export "type" instead of "label" for edges
+SELECT pdb_import_json('
+{
+    "nodes": [
+        {"id": 400, "label": "A"},
+        {"id": 401, "label": "B"}
+    ],
+    "edges": [
+        {"from": 400, "to": 401, "type": "LINK"}
+    ]
+}
+'::jsonb);
+             pdb_import_json              
+------------------------------------------
+ {"edges_created": 1, "nodes_created": 2}
+(1 row)
+
+SELECT from_node, to_node, edge_type FROM pdb_edges;
+ from_node | to_node | edge_type 
+-----------+---------+-----------
+       400 |     401 | LINK
+(1 row)
+
+---------------------------------------------------
+-- Section 8: Error cases
+---------------------------------------------------
+-- Array length mismatch (should error)
+DO $$
+BEGIN
+    PERFORM pdb_batch_create_nodes(
+        ARRAY[1,2]::bigint[],
+        ARRAY['A']::text[],
+        ARRAY['{}'::jsonb]
+    );
+    RAISE NOTICE 'ERROR: should have thrown';
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'PASS: array mismatch caught: %', SQLERRM;
+END;
+$$;
+NOTICE:  PASS: array mismatch caught: all arrays must have the same length (got 2, 1, 1)
+-- Negative node_id (should error)
+DO $$
+BEGIN
+    PERFORM pdb_batch_create_nodes(
+        ARRAY[-1]::bigint[],
+        ARRAY['Bad']::text[],
+        ARRAY['{}'::jsonb]
+    );
+    RAISE NOTICE 'ERROR: should have thrown';
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'PASS: negative node_id caught: %', SQLERRM;
+END;
+$$;
+NOTICE:  PASS: negative node_id caught: node_id must be positive (got -1 at index 0)
+-- Cleanup
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;

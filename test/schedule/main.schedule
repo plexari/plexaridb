@@ -1,0 +1,38 @@
+# PlexariDB Main Test Schedule
+# Run with: pg_regress --schedule=test/schedule/main.schedule
+
+# Core functionality
+test: plexaridb_basic
+test: plexaridb_types
+test: plexaridb_traversal
+test: plexaridb_algorithms
+test: plexaridb_performance
+test: plexaridb_edge_cases
+test: plexaridb_errors
+
+# Cypher engine
+test: plexaridb_cypher_lex
+test: plexaridb_cypher_parse
+test: plexaridb_cypher_plan
+test: plexaridb_cypher_read
+test: plexaridb_cypher_write
+test: plexaridb_cypher_advanced
+test: plexaridb_cypher_functions
+test: plexaridb_cypher_call
+test: plexaridb_cypher_comprehensions
+test: plexaridb_cypher_vector
+test: plexaridb_cypher_unwind
+test: plexaridb_cypher_correlated_anchor
+test: plexaridb_cypher_optional
+test: plexaridb_cypher_patterncomp
+test: plexaridb_cypher_subqueries
+test: plexaridb_cypher_id_in_sql
+
+# Graph store (CSR engine, delta buffer, DFS fast path)
+test: plexaridb_graph_store
+test: plexaridb_edge_split
+
+# NOTE: reduce/temporal/foreach were once held out of the scheduled runs
+# on the premise that they DROP the extension.  They do not — they use
+# CREATE EXTENSION IF NOT EXISTS — so they now run in
+# test/schedule/cypher_extra.schedule like any other Cypher test.

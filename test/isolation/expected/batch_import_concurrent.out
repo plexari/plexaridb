@@ -1,0 +1,162 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_begin s1_batch_nodes s2_batch_nodes s2_count s1_commit s2_count
+step s1_begin: BEGIN;
+step s1_batch_nodes: 
+    SELECT pdb_batch_create_nodes(
+        ARRAY[7001,7002,7003,7004,7005]::bigint[],
+        ARRAY['IsoBatchA','IsoBatchA','IsoBatchA','IsoBatchA','IsoBatchA']::text[],
+        ARRAY[
+            jsonb_build_object('name', 'a1'), jsonb_build_object('name', 'a2'),
+            jsonb_build_object('name', 'a3'), jsonb_build_object('name', 'a4'),
+            jsonb_build_object('name', 'a5')
+        ]
+    );
+
+pdb_batch_create_nodes
+----------------------
+                     5
+(1 row)
+
+step s2_batch_nodes: 
+    SELECT pdb_batch_create_nodes(
+        ARRAY[7101,7102,7103,7104,7105]::bigint[],
+        ARRAY['IsoBatchB','IsoBatchB','IsoBatchB','IsoBatchB','IsoBatchB']::text[],
+        ARRAY[
+            jsonb_build_object('name', 'b1'), jsonb_build_object('name', 'b2'),
+            jsonb_build_object('name', 'b3'), jsonb_build_object('name', 'b4'),
+            jsonb_build_object('name', 'b5')
+        ]
+    );
+
+pdb_batch_create_nodes
+----------------------
+                     5
+(1 row)
+
+step s2_count: 
+    SELECT count(*) AS total FROM pdb_nodes
+    WHERE node_type IN ('IsoBatchA', 'IsoBatchB');
+
+total
+-----
+    5
+(1 row)
+
+step s1_commit: COMMIT;
+step s2_count: 
+    SELECT count(*) AS total FROM pdb_nodes
+    WHERE node_type IN ('IsoBatchA', 'IsoBatchB');
+
+total
+-----
+   10
+(1 row)
+
+
+starting permutation: s1_batch_nodes s1_batch_edges s2_batch_nodes s2_count
+step s1_batch_nodes: 
+    SELECT pdb_batch_create_nodes(
+        ARRAY[7001,7002,7003,7004,7005]::bigint[],
+        ARRAY['IsoBatchA','IsoBatchA','IsoBatchA','IsoBatchA','IsoBatchA']::text[],
+        ARRAY[
+            jsonb_build_object('name', 'a1'), jsonb_build_object('name', 'a2'),
+            jsonb_build_object('name', 'a3'), jsonb_build_object('name', 'a4'),
+            jsonb_build_object('name', 'a5')
+        ]
+    );
+
+pdb_batch_create_nodes
+----------------------
+                     5
+(1 row)
+
+step s1_batch_edges: 
+    SELECT pdb_batch_create_edges(
+        ARRAY[7001,7002,7003,7004]::bigint[],
+        ARRAY[7002,7003,7004,7005]::bigint[],
+        ARRAY['BATCH_LINK','BATCH_LINK','BATCH_LINK','BATCH_LINK']::text[],
+        ARRAY[jsonb_build_object(), jsonb_build_object(), jsonb_build_object(), jsonb_build_object()]
+    );
+
+pdb_batch_create_edges
+----------------------
+                     4
+(1 row)
+
+step s2_batch_nodes: 
+    SELECT pdb_batch_create_nodes(
+        ARRAY[7101,7102,7103,7104,7105]::bigint[],
+        ARRAY['IsoBatchB','IsoBatchB','IsoBatchB','IsoBatchB','IsoBatchB']::text[],
+        ARRAY[
+            jsonb_build_object('name', 'b1'), jsonb_build_object('name', 'b2'),
+            jsonb_build_object('name', 'b3'), jsonb_build_object('name', 'b4'),
+            jsonb_build_object('name', 'b5')
+        ]
+    );
+
+pdb_batch_create_nodes
+----------------------
+                     5
+(1 row)
+
+step s2_count: 
+    SELECT count(*) AS total FROM pdb_nodes
+    WHERE node_type IN ('IsoBatchA', 'IsoBatchB');
+
+total
+-----
+   10
+(1 row)
+
+
+starting permutation: s1_begin s1_batch_nodes s1_batch_edges s2_dup s1_commit s2_count
+step s1_begin: BEGIN;
+step s1_batch_nodes: 
+    SELECT pdb_batch_create_nodes(
+        ARRAY[7001,7002,7003,7004,7005]::bigint[],
+        ARRAY['IsoBatchA','IsoBatchA','IsoBatchA','IsoBatchA','IsoBatchA']::text[],
+        ARRAY[
+            jsonb_build_object('name', 'a1'), jsonb_build_object('name', 'a2'),
+            jsonb_build_object('name', 'a3'), jsonb_build_object('name', 'a4'),
+            jsonb_build_object('name', 'a5')
+        ]
+    );
+
+pdb_batch_create_nodes
+----------------------
+                     5
+(1 row)
+
+step s1_batch_edges: 
+    SELECT pdb_batch_create_edges(
+        ARRAY[7001,7002,7003,7004]::bigint[],
+        ARRAY[7002,7003,7004,7005]::bigint[],
+        ARRAY['BATCH_LINK','BATCH_LINK','BATCH_LINK','BATCH_LINK']::text[],
+        ARRAY[jsonb_build_object(), jsonb_build_object(), jsonb_build_object(), jsonb_build_object()]
+    );
+
+pdb_batch_create_edges
+----------------------
+                     4
+(1 row)
+
+step s2_dup: 
+    SELECT pdb_batch_create_nodes(
+        ARRAY[7005,7106]::bigint[],
+        ARRAY['IsoBatchB','IsoBatchB']::text[],
+        ARRAY[jsonb_build_object('name', 'dup'), jsonb_build_object('name', 'b6')]
+    );
+ <waiting ...>
+step s1_commit: COMMIT;
+step s2_dup: <... completed>
+ERROR:  duplicate key value violates unique constraint "pdb_nodes_pkey"
+step s2_count: 
+    SELECT count(*) AS total FROM pdb_nodes
+    WHERE node_type IN ('IsoBatchA', 'IsoBatchB');
+
+total
+-----
+    5
+(1 row)
+

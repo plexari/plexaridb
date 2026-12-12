@@ -1,0 +1,193 @@
+Parsed test spec with 3 sessions
+
+starting permutation: s1_create_nodes s1_read s2_read_count
+step s1_create_nodes: 
+    SELECT * FROM pdb_cypher('CREATE (n:CypherIso)');
+    SELECT * FROM pdb_cypher('CREATE (n:CypherIso)');
+    SELECT * FROM pdb_cypher('CREATE (n:CypherIso)');
+
+pdb_cypher                                                                                                                                                                            
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+{"labels_added": 0, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+pdb_cypher                                                                                                                                                                            
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+{"labels_added": 0, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+pdb_cypher                                                                                                                                                                            
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+{"labels_added": 0, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+step s1_read: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (n:CypherIso) RETURN count(n) AS total'
+    );
+
+pdb_cypher  
+------------
+{"total": 3}
+(1 row)
+
+step s2_read_count: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (n:CypherIso) RETURN count(n) AS total'
+    );
+
+pdb_cypher  
+------------
+{"total": 3}
+(1 row)
+
+
+starting permutation: s1_create_nodes s1_create_edges s2_read_edges
+step s1_create_nodes: 
+    SELECT * FROM pdb_cypher('CREATE (n:CypherIso)');
+    SELECT * FROM pdb_cypher('CREATE (n:CypherIso)');
+    SELECT * FROM pdb_cypher('CREATE (n:CypherIso)');
+
+pdb_cypher                                                                                                                                                                            
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+{"labels_added": 0, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+pdb_cypher                                                                                                                                                                            
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+{"labels_added": 0, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+pdb_cypher                                                                                                                                                                            
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+{"labels_added": 0, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+step s1_create_edges: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (a:CypherIso), (b:CypherIso) WHERE id(a) <> id(b) CREATE (a)-[:CYPHER_LINK]->(b)'
+    );
+
+pdb_cypher                                                                                                                                                                            
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+{"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 6, "relationships_deleted": 0}
+(1 row)
+
+step s2_read_edges: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (a:CypherIso)-[r:CYPHER_LINK]->(b:CypherIso) RETURN count(r) AS edge_count'
+    );
+
+pdb_cypher       
+-----------------
+{"edge_count": 6}
+(1 row)
+
+
+starting permutation: s1_create_nodes s2_read_count s1_create_edges s2_read_edges
+step s1_create_nodes: 
+    SELECT * FROM pdb_cypher('CREATE (n:CypherIso)');
+    SELECT * FROM pdb_cypher('CREATE (n:CypherIso)');
+    SELECT * FROM pdb_cypher('CREATE (n:CypherIso)');
+
+pdb_cypher                                                                                                                                                                            
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+{"labels_added": 0, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+pdb_cypher                                                                                                                                                                            
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+{"labels_added": 0, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+pdb_cypher                                                                                                                                                                            
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+{"labels_added": 0, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+step s2_read_count: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (n:CypherIso) RETURN count(n) AS total'
+    );
+
+pdb_cypher  
+------------
+{"total": 3}
+(1 row)
+
+step s1_create_edges: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (a:CypherIso), (b:CypherIso) WHERE id(a) <> id(b) CREATE (a)-[:CYPHER_LINK]->(b)'
+    );
+
+pdb_cypher                                                                                                                                                                            
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+{"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 6, "relationships_deleted": 0}
+(1 row)
+
+step s2_read_edges: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (a:CypherIso)-[r:CYPHER_LINK]->(b:CypherIso) RETURN count(r) AS edge_count'
+    );
+
+pdb_cypher       
+-----------------
+{"edge_count": 6}
+(1 row)
+
+
+starting permutation: s1_create_nodes s3_create_more s3_read s1_read
+step s1_create_nodes: 
+    SELECT * FROM pdb_cypher('CREATE (n:CypherIso)');
+    SELECT * FROM pdb_cypher('CREATE (n:CypherIso)');
+    SELECT * FROM pdb_cypher('CREATE (n:CypherIso)');
+
+pdb_cypher                                                                                                                                                                            
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+{"labels_added": 0, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+pdb_cypher                                                                                                                                                                            
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+{"labels_added": 0, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+pdb_cypher                                                                                                                                                                            
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+{"labels_added": 0, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+step s3_create_more: 
+    SELECT * FROM pdb_cypher('CREATE (n:CypherIso)');
+    SELECT * FROM pdb_cypher('CREATE (n:CypherIso)');
+
+pdb_cypher                                                                                                                                                                            
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+{"labels_added": 0, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+pdb_cypher                                                                                                                                                                            
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+{"labels_added": 0, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+step s3_read: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (n:CypherIso) RETURN count(n) AS total'
+    );
+
+pdb_cypher  
+------------
+{"total": 5}
+(1 row)
+
+step s1_read: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (n:CypherIso) RETURN count(n) AS total'
+    );
+
+pdb_cypher  
+------------
+{"total": 5}
+(1 row)
+

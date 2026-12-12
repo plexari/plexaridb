@@ -1,0 +1,500 @@
+# PlexariDB .gitignore
+# Comprehensive ignore rules for PostgreSQL extension development
+
+# =============================================================================
+# Build Artifacts
+# =============================================================================
+
+# C/C++ build artifacts
+*.o
+*.a
+*.so
+*.so.*
+*.dylib
+*.dll
+*.lib
+*.exe
+
+# PostgreSQL extension build artifacts
+*.bc
+*.sql~
+regression.out
+regression.diffs
+results/
+expected/*.out~
+
+# Make and build system
+Makefile.local
+config.log
+config.status
+autom4te.cache/
+
+# =============================================================================
+# PostgreSQL Specific
+# =============================================================================
+
+# PostgreSQL data directory
+/data/
+/pgdata/
+
+# PostgreSQL logs
+*.log
+pg_log/
+log/
+
+# PostgreSQL configuration backups
+postgresql.conf.backup
+pg_hba.conf.backup
+pg_ident.conf.backup
+
+# PostgreSQL temporary files
+postmaster.pid
+postmaster.opts
+
+# =============================================================================
+# Development Tools
+# =============================================================================
+
+# IDE and Editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*.tmp
+*~
+.DS_Store
+Thumbs.db
+
+# Vim
+*.swp
+*.swo
+*.un~
+Session.vim
+.netrwhist
+
+# Emacs
+*~
+\#*\#
+/.emacs.desktop
+/.emacs.desktop.lock
+*.elc
+auto-save-list
+tramp
+.\#*
+
+# Sublime Text
+*.sublime-workspace
+*.sublime-project
+
+# Visual Studio Code
+.vscode/
+*.code-workspace
+
+# JetBrains IDEs
+.idea/
+*.iws
+*.iml
+*.ipr
+
+# =============================================================================
+# Docker
+# =============================================================================
+
+# Docker volumes and data (when using local development)
+docker-data/
+postgres-data/
+pgadmin-data/
+
+# Docker build context (if needed)
+.dockerignore.bak
+
+# =============================================================================
+# Operating System
+# =============================================================================
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon
+._*
+.DocumentRevisions-V100
+.fseventsd
+.Spotlight-V100
+.TemporaryItems
+.Trashes
+.VolumeIcon.icns
+.com.apple.timemachine.donotpresent
+.AppleDB
+.AppleDesktop
+Network Trash Folder
+Temporary Items
+.apdisk
+
+# Windows
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+*.stackdump
+[Dd]esktop.ini
+$RECYCLE.BIN/
+*.cab
+*.msi
+*.msix
+*.msm
+*.msp
+*.lnk
+
+# Linux
+*~
+.fuse_hidden*
+.directory
+.Trash-*
+.nfs*
+
+# =============================================================================
+# Development and Testing
+# =============================================================================
+
+# Test artifacts
+test-results/
+coverage/
+*.gcov
+*.gcda
+*.gcno
+
+# Performance profiling
+gmon.out
+perf.data*
+*.prof
+
+# Valgrind output
+vgcore.*
+*.valgrind
+
+# Address Sanitizer
+*.asan
+
+# Core dumps
+/core.*
+/*.core
+
+# =============================================================================
+# Documentation
+# =============================================================================
+
+# Generated documentation
+docs/build/
+docs/_build/
+docs/dist/
+docs/.astro/
+*.pdf
+*.epub
+
+# Sphinx
+_build/
+_static/
+_templates/
+
+# =============================================================================
+# Backup and Temporary Files
+# =============================================================================
+
+# Backup files
+*.bak
+*.backup
+*.disabled
+*.orig
+*.rej
+*.tmp
+
+# Patch files
+*.patch
+*.diff
+
+# Archive files (unless needed)
+*.tar
+*.tar.gz
+*.tar.bz2
+*.tar.xz
+*.zip
+*.rar
+*.7z
+
+# =============================================================================
+# Environment and Configuration
+# =============================================================================
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# Local configuration
+config.local
+settings.local
+
+# Secrets and keys
+*.key
+*.pem
+*.crt
+*.p12
+secrets.json
+
+# =============================================================================
+# Language Specific
+# =============================================================================
+
+# Python (if any Python tools are used)
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+# The fuzz build's stand-in for PostgreSQL's lib/ headers.
+!fuzz/include/lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Node.js (if any JS tools are used)
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+package-lock.json
+!docs/package-lock.json
+yarn.lock
+
+# =============================================================================
+# Project Specific
+# =============================================================================
+
+# Custom build directories
+build/
+out/
+bin/
+obj/
+
+# Benchmark results
+benchmark/results/
+benchmark/data/
+*.benchmark
+!docker/Dockerfile.benchmark
+
+# Performance analysis
+*.perf
+*.strace
+
+# Custom logs
+plexaridb.log
+plexaridb-*.log
+
+# Local development overrides
+docker-compose.override.yml
+docker-compose.local.yml
+
+# =============================================================================
+# Git Specific
+# =============================================================================
+
+# Git patch files
+*.patch
+
+# =============================================================================
+# Optional: Advanced PostgreSQL Development
+# =============================================================================
+
+# Extension development artifacts
+*.control~
+*.sql.in~
+
+# Custom PostgreSQL builds (if building PG from source)
+postgresql/
+postgres-build/
+
+# pgbench and testing data
+pgbench.log
+pgbench_*.log
+
+# =============================================================================
+# IDE Project Files
+# =============================================================================
+
+# CLion
+cmake-build-*/
+
+# Code::Blocks
+*.cbp
+*.layout
+*.depend
+
+# DevCpp
+*.dev
+
+# =============================================================================
+# Datasets and Test Data
+# =============================================================================
+
+# Downloaded datasets directory
+datasets/
+*.edgelist
+*.gml
+*.graphml
+*.mtx
+
+# Real-world dataset downloads
+facebook-combined.*
+email-eu-core.*
+wiki-Talk.txt
+
+# Benchmark result files
+*_results.json
+*_results.csv
+comprehensive_leiden_results.json
+real_dataset_results.json
+tck/results.json
+tck/report.json
+tck/report.html
+tck/report2.json
+
+# Large data files
+*.csv
+*.tsv
+*.txt
+*.json
+!package.json
+!tsconfig.json
+.mcp.json
+!features/*.json
+# Labelling and benchmark definitions are versioned inputs the paper cites,
+# not data: each label and answer records the version it was made under.
+!paper/eval/definitions/*.json
+# The published memory systems the paper compares against, at pinned versions.
+!paper/bench/requirements-baselines.txt
+# The *.txt rule above targets large data files. A pinned dependency list is
+# config, not data: the kit pins the engine by image digest, so leaving the
+# host-side client drivers unpinned would leave the one variable the kit
+# exists to control ambient.
+!bench/kit/requirements.txt
+# The Python packages the local gate imports on the host: docker-dev.sh
+# check refuses to start without them, and
+# scripts/check-gate-python-deps.sh holds the list to the imports.
+!requirements-dev.txt
+# the TCK's committed pass list: the gate's TCK step checks every run
+# against it (scripts/ci/tck-diff.sh)
+!tck/baseline_pass.txt
+# The TCK runner's one package, held to the release its results were recorded with.
+!tck/requirements.txt
+# Dated conformance reports the README and tck/README.md cite.
+!tck/reports/*.json
+!test/fastpath/switches.txt
+!test/fastpath/known.txt
+# the SQL text classes and the module-test baseline (scripts/check-*.sh)
+!sql/generated/sql_text_classes.tsv
+!sql/generated/extension_functions.txt
+!sql/generated/function_arguments.txt
+!sql/generated/released_surface.txt
+!enterprise/released_surface.txt
+!scripts/ci/module-tests-baseline.txt
+# Dated evidence artifacts ARE the record a claim cites — specs/artifacts/
+# holds the .md summary and the per-scenario .json it points readers at.
+# The blanket *.json rule above kept those JSONs untracked, so every
+# artifact saying "per-scenario detail in the .json alongside it" was
+# citing a file that only existed on the machine that ran it.
+!specs/artifacts/*.json
+!specs/artifacts/*.txt
+!benchmarks/*/domain_config.json
+!bench/comparisons/*.json
+!bench/comparisons/params/*.json
+!docs/src/data/stats.json
+!test/differential/cases/*.json
+!app_spec.txt
+!claude-progress.txt
+!**/plexaridb_context.txt
+
+# =============================================================================
+# Python Virtual Environment
+# =============================================================================
+
+venv/
+.venv/
+env/
+.env/
+
+# Rust build artifacts
+**/target/
+
+# =============================================================================
+# End of .gitignore
+# =============================================================================
+# Autonomous Kit
+
+.claude/worktrees/
+.claude/scheduled_tasks.lock
+logs/
+CLAUDE.local.md
+archive/
+
+# Generated extension SQL — built from sql/extension/versions/* by
+# tools/build_extension_sql.sh
+/plexaridb--*.sql
+
+# Bolt server binary (built by make bolt) — see also plexaridb-bolt below
+/expected
+/results
+test/results/
+test/regression.*
+# Timestamped archives of failing runs (test/run_regress.sh step 5) —
+# kept so an intermittent failure's diff survives the next run.
+test/failures/
+.venv/
+.env
+.venv-bench/
+
+# Auto-generated header dependency files (see Makefile DEPDIR_LOCAL).
+# One .deps subdir per source directory holding GCC -MMD output.
+src/**/.deps/
+# The Bolt and REST objects write theirs beside the object (Makefile).
+src/protocol/**/*.d
+plexaridb-bolt
+plexaridb-bolt-c
+plexaridb-bolt-tsan
+.venv-ci/
+.venv-tck/
+
+# Fuzz corpus: track only hand-curated *.cypher and regress-* files.
+# libFuzzer adds thousands of hex-named files during a run — those expand
+# coverage locally but shouldn't bloat git history.
+fuzz/corpus/*/[0-9a-f]*
+scratch/
+
+# sql/generated/ is generated but TRACKED: the gate compares against it, so it
+# must be in the repo or check-extension-inventory.sh has nothing to check.
+# The blanket *.txt rule above would otherwise swallow the inventory manifest.
+!sql/generated/extension_functions.txt
+bench/snb/.venv/
+bench/snb/params_cache.json
+
+# The bench-only embedding environment (the sentence-transformers venv that
+# bench/embed_ldbc_content.py runs in) and that embedder's resume state
+bench/.venv-embed/
+bench/.embed_state/
+
+# Internal material: never published.  The files stay on disk for local
+# tooling; the public mirror is rewritten without them.
+.internal/

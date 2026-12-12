@@ -1,0 +1,195 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- Test: ORDER BY performance optimizations
+-- Verifies:
+--   - EXPLAIN shows a top-K Sort pushed into the SQL, and the LIMIT passed
+--     down to ScanNodes (cases 1 and 8; with SKIP the top-K is SKIP + LIMIT);
+--   - ORDER BY with LIMIT returns the right rows, descending and ascending,
+--     with SKIP, on a string key, with a LIMIT equal to the row count, and
+--     on a computed expression (cases 2 to 7).
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+RESET client_min_messages;
+-- The EXPLAIN cases below print est-rows unmasked: a scan's estimate is
+-- capped at its pushed-down LIMIT (SKIP + LIMIT), far below the label's
+-- 50 nodes, so the cap decides it and the figure is part of what they
+-- check.
+-- Setup: create 50 nodes with deterministic properties
+SELECT pdb_create_node(20000 + i, 'SortPerf',
+    jsonb_build_object('val', (50 - i), 'name', 'node_' || lpad(i::text, 3, '0')))
+FROM generate_series(0, 49) AS i;
+ pdb_create_node 
+-----------------
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+(50 rows)
+
+-- 1. Top-K in EXPLAIN plan
+SELECT * FROM pdb_cypher('EXPLAIN MATCH (n:SortPerf) RETURN n.val AS v ORDER BY n.val DESC LIMIT 3');
+                                                                                                   pdb_cypher                                                                                                   
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"plan": "Cypher Query Plan (cache: miss)\nProduceResults\n  Limit(3)\n    Project(v)\n      Sort(DESC [top-K: 3] [pushed-to-sql])\n        ScanNodes(n:SortPerf [sort-pushdown=1] [limit=3] [est-rows=3])\n"}
+(1 row)
+
+-- 2. ORDER BY DESC LIMIT — should return top 3 values (50, 49, 48)
+SELECT * FROM pdb_cypher('MATCH (n:SortPerf) RETURN n.val AS v ORDER BY n.val DESC LIMIT 3');
+ pdb_cypher 
+------------
+ {"v": 50}
+ {"v": 49}
+ {"v": 48}
+(3 rows)
+
+-- 3. ORDER BY ASC LIMIT — should return bottom 3 values (1, 2, 3)
+SELECT * FROM pdb_cypher('MATCH (n:SortPerf) RETURN n.val AS v ORDER BY n.val ASC LIMIT 3');
+ pdb_cypher 
+------------
+ {"v": 1}
+ {"v": 2}
+ {"v": 3}
+(3 rows)
+
+-- 4. ORDER BY + SKIP + LIMIT — skip 2, take 3 (values: 48, 47, 46)
+SELECT * FROM pdb_cypher('MATCH (n:SortPerf) RETURN n.val AS v ORDER BY n.val DESC SKIP 2 LIMIT 3');
+ pdb_cypher 
+------------
+ {"v": 48}
+ {"v": 47}
+ {"v": 46}
+(3 rows)
+
+-- 5. Sort on a string key: ORDER BY name ASC LIMIT
+SELECT * FROM pdb_cypher('MATCH (n:SortPerf) RETURN n.name AS name, n.val AS v ORDER BY n.name ASC LIMIT 3');
+          pdb_cypher           
+-------------------------------
+ {"v": 50, "name": "node_000"}
+ {"v": 49, "name": "node_001"}
+ {"v": 48, "name": "node_002"}
+(3 rows)
+
+-- 6. A LIMIT equal to the row count returns every row in order
+SELECT * FROM pdb_cypher('MATCH (n:SortPerf) RETURN n.val AS v ORDER BY n.val DESC LIMIT 50');
+ pdb_cypher 
+------------
+ {"v": 50}
+ {"v": 49}
+ {"v": 48}
+ {"v": 47}
+ {"v": 46}
+ {"v": 45}
+ {"v": 44}
+ {"v": 43}
+ {"v": 42}
+ {"v": 41}
+ {"v": 40}
+ {"v": 39}
+ {"v": 38}
+ {"v": 37}
+ {"v": 36}
+ {"v": 35}
+ {"v": 34}
+ {"v": 33}
+ {"v": 32}
+ {"v": 31}
+ {"v": 30}
+ {"v": 29}
+ {"v": 28}
+ {"v": 27}
+ {"v": 26}
+ {"v": 25}
+ {"v": 24}
+ {"v": 23}
+ {"v": 22}
+ {"v": 21}
+ {"v": 20}
+ {"v": 19}
+ {"v": 18}
+ {"v": 17}
+ {"v": 16}
+ {"v": 15}
+ {"v": 14}
+ {"v": 13}
+ {"v": 12}
+ {"v": 11}
+ {"v": 10}
+ {"v": 9}
+ {"v": 8}
+ {"v": 7}
+ {"v": 6}
+ {"v": 5}
+ {"v": 4}
+ {"v": 3}
+ {"v": 2}
+ {"v": 1}
+(50 rows)
+
+-- 7. ORDER BY expression: ORDER BY computed value
+SELECT * FROM pdb_cypher('MATCH (n:SortPerf) RETURN n.val AS v, n.val * 2 AS doubled ORDER BY n.val * 2 DESC LIMIT 3');
+        pdb_cypher         
+---------------------------
+ {"v": 50, "doubled": 100}
+ {"v": 49, "doubled": 98}
+ {"v": 48, "doubled": 96}
+(3 rows)
+
+-- 8. EXPLAIN shows a top-K of SKIP + LIMIT when the query has both
+SELECT * FROM pdb_cypher('EXPLAIN MATCH (n:SortPerf) RETURN n.val AS v ORDER BY n.val DESC SKIP 5 LIMIT 3');
+                                                                                                            pdb_cypher                                                                                                             
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"plan": "Cypher Query Plan (cache: miss)\nProduceResults\n  Limit(3)\n    Skip(5)\n      Project(v)\n        Sort(DESC [top-K: 8] [pushed-to-sql])\n          ScanNodes(n:SortPerf [sort-pushdown=1] [limit=8] [est-rows=8])\n"}
+(1 row)
+
+-- Cleanup
+DELETE FROM pdb_nodes WHERE node_id BETWEEN 20000 AND 20049;

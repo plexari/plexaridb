@@ -1,0 +1,51 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_betweenness s2_add_nodes
+step s1_betweenness: 
+    SELECT count(*) > 0 AS ok FROM pdb_betweenness_centrality(10);
+
+ok
+--
+t 
+(1 row)
+
+step s2_add_nodes: 
+    INSERT INTO pdb_nodes (node_id, node_type)
+    SELECT i, 'iso_algmut'
+    FROM generate_series(4050, 4054) i;
+
+
+starting permutation: s1_betweenness s2_add_edges
+step s1_betweenness: 
+    SELECT count(*) > 0 AS ok FROM pdb_betweenness_centrality(10);
+
+ok
+--
+t 
+(1 row)
+
+step s2_add_edges: 
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    SELECT 40050 + (i - 4050), 4000, i, 'new_link'
+    FROM generate_series(4050, 4054) i;
+
+
+starting permutation: s1_betweenness s2_add_nodes s2_add_edges
+step s1_betweenness: 
+    SELECT count(*) > 0 AS ok FROM pdb_betweenness_centrality(10);
+
+ok
+--
+t 
+(1 row)
+
+step s2_add_nodes: 
+    INSERT INTO pdb_nodes (node_id, node_type)
+    SELECT i, 'iso_algmut'
+    FROM generate_series(4050, 4054) i;
+
+step s2_add_edges: 
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    SELECT 40050 + (i - 4050), 4000, i, 'new_link'
+    FROM generate_series(4050, 4054) i;
+

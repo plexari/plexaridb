@@ -1,0 +1,236 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- ============================================================================
+-- Regression tests: ORDER BY Pattern Comprehension + values()
+--
+-- Tests pattern comprehension in ORDER BY, ORDER BY non-RETURN variables,
+-- ORDER BY with SKIP/LIMIT, list sorting semantics, and values() function.
+-- ============================================================================
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+-- ============================================================================
+-- Setup test data
+-- ============================================================================
+SELECT * FROM pdb_cypher('
+  CREATE (a:OBPTest {name: "Alice", age: 30})-[:KNOWS]->(b:OBPTest {name: "Bob", age: 25}),
+         (a)-[:KNOWS]->(c:OBPTest {name: "Charlie", age: 35}),
+         (b)-[:KNOWS]->(c),
+         (d:OBPTest {name: "Dave", age: 20})
+  RETURN count(*) AS created
+');
+   pdb_cypher   
+----------------
+ {"created": 1}
+(1 row)
+
+-- ============================================================================
+-- 1. Pattern comprehension in ORDER BY (the reported crash scenario)
+-- ============================================================================
+-- ORDER BY size of pattern comprehension
+SELECT * FROM pdb_cypher('
+  MATCH (n:OBPTest)
+  RETURN n.name AS name
+  ORDER BY size([(n)-[:KNOWS]->() | 1]) DESC
+');
+     pdb_cypher      
+---------------------
+ {"name": "Alice"}
+ {"name": "Bob"}
+ {"name": "Charlie"}
+ {"name": "Dave"}
+(4 rows)
+
+-- ORDER BY pattern comprehension with WHERE filter
+SELECT * FROM pdb_cypher('
+  MATCH (n:OBPTest)
+  RETURN n.name AS name
+  ORDER BY size([(n)-[:KNOWS]->(m) WHERE m.age > 25 | 1]) DESC
+');
+     pdb_cypher      
+---------------------
+ {"name": "Alice"}
+ {"name": "Bob"}
+ {"name": "Charlie"}
+ {"name": "Dave"}
+(4 rows)
+
+-- Pattern comprehension in both RETURN and ORDER BY
+SELECT * FROM pdb_cypher('
+  MATCH (n:OBPTest)
+  RETURN n.name AS name, [(n)-[:KNOWS]->(m) | m.name] AS friends
+  ORDER BY size([(n)-[:KNOWS]->(m) | m.name]) DESC
+');
+                    pdb_cypher                    
+--------------------------------------------------
+ {"name": "Alice", "friends": ["Bob", "Charlie"]}
+ {"name": "Bob", "friends": ["Charlie"]}
+ {"name": "Charlie", "friends": []}
+ {"name": "Dave", "friends": []}
+(4 rows)
+
+-- ============================================================================
+-- 2. ORDER BY on variables not in RETURN
+-- ============================================================================
+-- Sort by property not in RETURN
+SELECT * FROM pdb_cypher('
+  MATCH (n:OBPTest)
+  RETURN n.name AS name
+  ORDER BY n.age
+');
+     pdb_cypher      
+---------------------
+ {"name": "Dave"}
+ {"name": "Bob"}
+ {"name": "Alice"}
+ {"name": "Charlie"}
+(4 rows)
+
+-- Sort by expression on non-RETURN variable
+SELECT * FROM pdb_cypher('
+  MATCH (n:OBPTest)
+  RETURN n.name AS name
+  ORDER BY n.age DESC
+');
+     pdb_cypher      
+---------------------
+ {"name": "Charlie"}
+ {"name": "Alice"}
+ {"name": "Bob"}
+ {"name": "Dave"}
+(4 rows)
+
+-- ============================================================================
+-- 3. ORDER BY with SKIP and LIMIT
+-- ============================================================================
+-- SKIP + LIMIT
+SELECT * FROM pdb_cypher('
+  MATCH (n:OBPTest)
+  RETURN n.name AS name
+  ORDER BY n.age
+  SKIP 1 LIMIT 2
+');
+    pdb_cypher     
+-------------------
+ {"name": "Bob"}
+ {"name": "Alice"}
+(2 rows)
+
+-- Just LIMIT
+SELECT * FROM pdb_cypher('
+  MATCH (n:OBPTest)
+  RETURN n.name AS name
+  ORDER BY n.age
+  LIMIT 2
+');
+    pdb_cypher     
+-------------------
+ {"name": "Bob"}
+ {"name": "Alice"}
+(2 rows)
+
+-- ============================================================================
+-- 4. ORDER BY on labels()
+-- ============================================================================
+SELECT * FROM pdb_cypher('
+  MATCH (n:OBPTest)
+  RETURN n.name AS name, labels(n) AS lbls
+  ORDER BY n.name
+');
+                pdb_cypher                
+------------------------------------------
+ {"lbls": ["OBPTest"], "name": "Alice"}
+ {"lbls": ["OBPTest"], "name": "Bob"}
+ {"lbls": ["OBPTest"], "name": "Charlie"}
+ {"lbls": ["OBPTest"], "name": "Dave"}
+(4 rows)
+
+-- ============================================================================
+-- 5. values() function (new)
+-- ============================================================================
+-- Basic values()
+SELECT * FROM pdb_cypher('
+  MATCH (n:OBPTest {name: "Alice"})
+  RETURN values(n) AS vals
+');
+       pdb_cypher        
+-------------------------
+ {"vals": [30, "Alice"]}
+(1 row)
+
+-- keys() and values() together
+SELECT * FROM pdb_cypher('
+  MATCH (n:OBPTest {name: "Alice"})
+  RETURN keys(n) AS ks, values(n) AS vals
+');
+                   pdb_cypher                   
+------------------------------------------------
+ {"ks": ["age", "name"], "vals": [30, "Alice"]}
+(1 row)
+
+-- values() on node with different properties
+SELECT * FROM pdb_cypher('
+  CREATE (n:OBPTest {x: 1, y: "hello", z: true})
+  RETURN values(n) AS vals
+');
+          pdb_cypher          
+------------------------------
+ {"vals": [1, "hello", true]}
+(1 row)
+
+-- values() on empty map
+SELECT * FROM pdb_cypher('RETURN values({}) AS vals');
+  pdb_cypher  
+--------------
+ {"vals": []}
+(1 row)
+
+-- values() with non-map returns null
+SELECT * FROM pdb_cypher('RETURN values(null) AS vals');
+   pdb_cypher   
+----------------
+ {"vals": null}
+(1 row)
+
+-- ============================================================================
+-- 6. ORDER BY correctness checks
+-- ============================================================================
+-- Ascending default
+SELECT * FROM pdb_cypher('
+  MATCH (n:OBPTest) WHERE n.age IS NOT NULL
+  RETURN n.name AS name, n.age AS age
+  ORDER BY n.age ASC
+');
+           pdb_cypher           
+--------------------------------
+ {"age": 20, "name": "Dave"}
+ {"age": 25, "name": "Bob"}
+ {"age": 30, "name": "Alice"}
+ {"age": 35, "name": "Charlie"}
+(4 rows)
+
+-- Descending
+SELECT * FROM pdb_cypher('
+  MATCH (n:OBPTest) WHERE n.age IS NOT NULL
+  RETURN n.name AS name, n.age AS age
+  ORDER BY n.age DESC
+');
+           pdb_cypher           
+--------------------------------
+ {"age": 35, "name": "Charlie"}
+ {"age": 30, "name": "Alice"}
+ {"age": 25, "name": "Bob"}
+ {"age": 20, "name": "Dave"}
+(4 rows)
+
+-- ============================================================================
+-- Cleanup
+-- ============================================================================
+SELECT * FROM pdb_cypher('MATCH (n:OBPTest) DETACH DELETE n RETURN count(*) AS deleted');
+   pdb_cypher   
+----------------
+ {"deleted": 5}
+(1 row)
+

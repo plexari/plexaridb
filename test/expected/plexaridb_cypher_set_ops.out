@@ -1,0 +1,557 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- Test: Cypher set operators - UNION, UNION ALL, EXCEPT, EXCEPT ALL, INTERSECT, INTERSECT ALL
+-- Each operator works on whole queries and on graph data.
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+RESET client_min_messages;
+-- ============================================================================
+-- Section 1: UNION
+-- ============================================================================
+-- UNION DISTINCT: removes duplicates
+SELECT * FROM pdb_cypher('RETURN 1 AS x UNION RETURN 1 AS x UNION RETURN 2 AS x');
+ pdb_cypher 
+------------
+ {"x": 1}
+ {"x": 2}
+(2 rows)
+
+-- UNION ALL: keeps duplicates
+SELECT * FROM pdb_cypher('RETURN 1 AS x UNION ALL RETURN 1 AS x UNION ALL RETURN 2 AS x');
+ pdb_cypher 
+------------
+ {"x": 1}
+ {"x": 1}
+ {"x": 2}
+(3 rows)
+
+-- UNION with strings
+SELECT * FROM pdb_cypher('RETURN "hello" AS s UNION RETURN "world" AS s UNION RETURN "hello" AS s');
+   pdb_cypher   
+----------------
+ {"s": "hello"}
+ {"s": "world"}
+(2 rows)
+
+-- UNION with multiple columns
+SELECT * FROM pdb_cypher('RETURN 1 AS a, "x" AS b UNION RETURN 2 AS a, "y" AS b UNION RETURN 1 AS a, "x" AS b');
+     pdb_cypher     
+--------------------
+ {"a": 1, "b": "x"}
+ {"a": 2, "b": "y"}
+(2 rows)
+
+-- UNION with UNWIND: each branch binds its own x.
+SELECT * FROM pdb_cypher('UNWIND [1, 2] AS x RETURN x UNION RETURN 2 AS x');
+ pdb_cypher 
+------------
+ {"x": 1}
+ {"x": 2}
+(2 rows)
+
+-- UNION DISTINCT deduplicates left side too: {1,1,2} UNION {2} = {1,2}
+SELECT * FROM pdb_cypher('UNWIND [1, 1, 2] AS x RETURN x UNION UNWIND [2] AS x RETURN x');
+ pdb_cypher 
+------------
+ {"x": 1}
+ {"x": 2}
+(2 rows)
+
+-- ============================================================================
+-- Section 2: EXCEPT (set difference, distinct)
+-- ============================================================================
+-- Basic EXCEPT: {1,2,3} - {2} = {1,3}
+SELECT * FROM pdb_cypher('
+UNWIND [1, 2, 3] AS x RETURN x
+EXCEPT
+UNWIND [2] AS x RETURN x
+');
+ pdb_cypher 
+------------
+ {"x": 1}
+ {"x": 3}
+(2 rows)
+
+-- EXCEPT with no overlap: {1,2,3} - {4,5} = {1,2,3}
+SELECT * FROM pdb_cypher('
+UNWIND [1, 2, 3] AS x RETURN x
+EXCEPT
+UNWIND [4, 5] AS x RETURN x
+');
+ pdb_cypher 
+------------
+ {"x": 1}
+ {"x": 2}
+ {"x": 3}
+(3 rows)
+
+-- EXCEPT removes all matching: {1,1,2,3} - {1} = {2,3} (EXCEPT is distinct)
+SELECT * FROM pdb_cypher('
+UNWIND [1, 1, 2, 3] AS x RETURN x
+EXCEPT
+UNWIND [1] AS x RETURN x
+');
+ pdb_cypher 
+------------
+ {"x": 2}
+ {"x": 3}
+(2 rows)
+
+-- EXCEPT with full overlap: {1,2} - {1,2,3} = {} (empty)
+SELECT * FROM pdb_cypher('
+UNWIND [1, 2] AS x RETURN x
+EXCEPT
+UNWIND [1, 2, 3] AS x RETURN x
+');
+ pdb_cypher 
+------------
+(0 rows)
+
+-- EXCEPT with empty right: {1,2} - {} = {1,2}
+SELECT * FROM pdb_cypher('
+UNWIND [1, 2] AS x RETURN x
+EXCEPT
+UNWIND [] AS x RETURN x
+');
+ pdb_cypher 
+------------
+ {"x": 1}
+ {"x": 2}
+(2 rows)
+
+-- EXCEPT with strings
+SELECT * FROM pdb_cypher('
+UNWIND ["Alice", "Bob", "Charlie"] AS name RETURN name
+EXCEPT
+UNWIND ["Bob"] AS name RETURN name
+');
+     pdb_cypher      
+---------------------
+ {"name": "Alice"}
+ {"name": "Charlie"}
+(2 rows)
+
+-- ============================================================================
+-- Section 3: EXCEPT ALL (multiset difference)
+-- ============================================================================
+-- EXCEPT ALL: {1,1,2} - {1} = {1,2} (removes only one occurrence)
+SELECT * FROM pdb_cypher('
+UNWIND [1, 1, 2] AS x RETURN x
+EXCEPT ALL
+UNWIND [1] AS x RETURN x
+');
+ pdb_cypher 
+------------
+ {"x": 1}
+ {"x": 2}
+(2 rows)
+
+-- EXCEPT ALL: {1,1,1,2,2,3} - {1,2,2} = {1,1,3}
+SELECT * FROM pdb_cypher('
+UNWIND [1, 1, 1, 2, 2, 3] AS x RETURN x
+EXCEPT ALL
+UNWIND [1, 2, 2] AS x RETURN x
+');
+ pdb_cypher 
+------------
+ {"x": 1}
+ {"x": 1}
+ {"x": 3}
+(3 rows)
+
+-- EXCEPT ALL with no matches: {1,2,3} - {4,5} = {1,2,3}
+SELECT * FROM pdb_cypher('
+UNWIND [1, 2, 3] AS x RETURN x
+EXCEPT ALL
+UNWIND [4, 5] AS x RETURN x
+');
+ pdb_cypher 
+------------
+ {"x": 1}
+ {"x": 2}
+ {"x": 3}
+(3 rows)
+
+-- ============================================================================
+-- Section 4: INTERSECT (set intersection, distinct)
+-- ============================================================================
+-- Basic INTERSECT: {1,2,3} intersect {2,3,4} = {2,3}
+SELECT * FROM pdb_cypher('
+UNWIND [1, 2, 3] AS x RETURN x
+INTERSECT
+UNWIND [2, 3, 4] AS x RETURN x
+');
+ pdb_cypher 
+------------
+ {"x": 2}
+ {"x": 3}
+(2 rows)
+
+-- INTERSECT with no overlap: {1,2} intersect {3,4} = {} (empty)
+SELECT * FROM pdb_cypher('
+UNWIND [1, 2] AS x RETURN x
+INTERSECT
+UNWIND [3, 4] AS x RETURN x
+');
+ pdb_cypher 
+------------
+(0 rows)
+
+-- INTERSECT deduplicates: {1,1,2,2,3} intersect {1,2} = {1,2}
+SELECT * FROM pdb_cypher('
+UNWIND [1, 1, 2, 2, 3] AS x RETURN x
+INTERSECT
+UNWIND [1, 2] AS x RETURN x
+');
+ pdb_cypher 
+------------
+ {"x": 1}
+ {"x": 2}
+(2 rows)
+
+-- INTERSECT with full overlap: {1,2,3} intersect {1,2,3} = {1,2,3}
+SELECT * FROM pdb_cypher('
+UNWIND [1, 2, 3] AS x RETURN x
+INTERSECT
+UNWIND [1, 2, 3] AS x RETURN x
+');
+ pdb_cypher 
+------------
+ {"x": 1}
+ {"x": 2}
+ {"x": 3}
+(3 rows)
+
+-- INTERSECT with strings
+SELECT * FROM pdb_cypher('
+UNWIND ["Alice", "Bob", "Charlie"] AS name RETURN name
+INTERSECT
+UNWIND ["Bob", "Charlie", "Diana"] AS name RETURN name
+');
+     pdb_cypher      
+---------------------
+ {"name": "Bob"}
+ {"name": "Charlie"}
+(2 rows)
+
+-- ============================================================================
+-- Section 5: INTERSECT ALL (multiset intersection)
+-- ============================================================================
+-- INTERSECT ALL: {1,1,2} intersect {1,2,2} = {1,2} (min count per value)
+SELECT * FROM pdb_cypher('
+UNWIND [1, 1, 2] AS x RETURN x
+INTERSECT ALL
+UNWIND [1, 2, 2] AS x RETURN x
+');
+ pdb_cypher 
+------------
+ {"x": 1}
+ {"x": 2}
+(2 rows)
+
+-- INTERSECT ALL: {1,1,1,2,2} intersect {1,1,2,2,2} = {1,1,2,2}
+SELECT * FROM pdb_cypher('
+UNWIND [1, 1, 1, 2, 2] AS x RETURN x
+INTERSECT ALL
+UNWIND [1, 1, 2, 2, 2] AS x RETURN x
+');
+ pdb_cypher 
+------------
+ {"x": 1}
+ {"x": 1}
+ {"x": 2}
+ {"x": 2}
+(4 rows)
+
+-- INTERSECT ALL with no overlap: {1,2} intersect {3,4} = {} (empty)
+SELECT * FROM pdb_cypher('
+UNWIND [1, 2] AS x RETURN x
+INTERSECT ALL
+UNWIND [3, 4] AS x RETURN x
+');
+ pdb_cypher 
+------------
+(0 rows)
+
+-- ============================================================================
+-- Section 6: Chained set operations (left-associative)
+-- ============================================================================
+-- Chain: UNION then EXCEPT
+-- ({1} UNION ALL {2} UNION ALL {3}) EXCEPT {2} = {1,3}
+SELECT * FROM pdb_cypher('
+RETURN 1 AS x UNION ALL RETURN 2 AS x UNION ALL RETURN 3 AS x
+EXCEPT
+RETURN 2 AS x
+');
+ERROR:  Cypher plan error: SyntaxError: InvalidClauseComposition — cannot mix UNION and UNION ALL in the same query
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+-- Chain: INTERSECT then UNION
+-- ({1,2,3} INTERSECT {2,3,4}) UNION {5} = {2,3,5}
+SELECT * FROM pdb_cypher('
+UNWIND [1, 2, 3] AS x RETURN x
+INTERSECT
+UNWIND [2, 3, 4] AS x RETURN x
+UNION
+RETURN 5 AS x
+');
+ pdb_cypher 
+------------
+ {"x": 2}
+ {"x": 3}
+ {"x": 5}
+(3 rows)
+
+-- Chain: EXCEPT then UNION
+-- ({1,2,3} EXCEPT {3}) UNION {4} = {1,2,4}
+SELECT * FROM pdb_cypher('
+UNWIND [1, 2, 3] AS x RETURN x
+EXCEPT
+UNWIND [3] AS x RETURN x
+UNION
+RETURN 4 AS x
+');
+ pdb_cypher 
+------------
+ {"x": 1}
+ {"x": 2}
+ {"x": 4}
+(3 rows)
+
+-- ============================================================================
+-- Section 7: Set operations with graph data
+-- ============================================================================
+-- Setup test data
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+ALTER SEQUENCE pdb_node_id_seq RESTART WITH 1;
+ALTER SEQUENCE pdb_edge_id_seq RESTART WITH 1;
+SELECT pdb_cypher('CREATE (a:Person {name: "Alice", dept: "Engineering"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('CREATE (b:Person {name: "Bob", dept: "Engineering"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('CREATE (c:Person {name: "Charlie", dept: "Sales"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('CREATE (d:Person {name: "Diana", dept: "Engineering"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('CREATE (e:Person {name: "Eve", dept: "Sales"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+-- People in Engineering EXCEPT people named Alice
+SELECT * FROM pdb_cypher('
+MATCH (n:Person {dept: "Engineering"}) RETURN n.name AS name ORDER BY name
+EXCEPT
+MATCH (n:Person {name: "Alice"}) RETURN n.name AS name
+');
+    pdb_cypher     
+-------------------
+ {"name": "Bob"}
+ {"name": "Diana"}
+(2 rows)
+
+-- People in Engineering INTERSECT people in Sales (should be empty)
+SELECT * FROM pdb_cypher('
+MATCH (n:Person {dept: "Engineering"}) RETURN n.name AS name
+INTERSECT
+MATCH (n:Person {dept: "Sales"}) RETURN n.name AS name
+');
+ pdb_cypher 
+------------
+(0 rows)
+
+-- All people EXCEPT Sales people
+SELECT * FROM pdb_cypher('
+MATCH (n:Person) RETURN n.name AS name ORDER BY name
+EXCEPT
+MATCH (n:Person {dept: "Sales"}) RETURN n.name AS name
+');
+    pdb_cypher     
+-------------------
+ {"name": "Alice"}
+ {"name": "Bob"}
+ {"name": "Diana"}
+(3 rows)
+
+-- ============================================================================
+-- Section 8: Edge cases
+-- ============================================================================
+-- EXCEPT with NULL values: {null, 1} - {null} = {1}
+SELECT * FROM pdb_cypher('
+UNWIND [null, 1] AS x RETURN x
+EXCEPT
+UNWIND [null] AS x RETURN x
+');
+ pdb_cypher 
+------------
+ {"x": 1}
+(1 row)
+
+-- INTERSECT with NULL values: {null, 1} intersect {null, 2} = {null}
+SELECT * FROM pdb_cypher('
+UNWIND [null, 1] AS x RETURN x
+INTERSECT
+UNWIND [null, 2] AS x RETURN x
+');
+ pdb_cypher  
+-------------
+ {"x": null}
+(1 row)
+
+-- Single-row EXCEPT (identity)
+SELECT * FROM pdb_cypher('
+RETURN 42 AS x
+EXCEPT
+RETURN 43 AS x
+');
+ pdb_cypher 
+------------
+ {"x": 42}
+(1 row)
+
+-- EXCEPT resulting in empty set
+SELECT * FROM pdb_cypher('
+RETURN 42 AS x
+EXCEPT
+RETURN 42 AS x
+');
+ pdb_cypher 
+------------
+(0 rows)
+
+-- Mixed types: numbers and strings
+SELECT * FROM pdb_cypher('
+UNWIND [1, "a", 2, "b"] AS x RETURN x
+EXCEPT
+UNWIND ["a", 3] AS x RETURN x
+');
+ pdb_cypher 
+------------
+ {"x": 1}
+ {"x": 2}
+ {"x": "b"}
+(3 rows)
+
+-- EXCEPT with NULL handling
+SELECT * FROM pdb_cypher('UNWIND [null, 1] AS x RETURN x EXCEPT UNWIND [null] AS x RETURN x');
+ pdb_cypher 
+------------
+ {"x": 1}
+(1 row)
+
+-- INTERSECT with NULL
+SELECT * FROM pdb_cypher('UNWIND [null, 1] AS x RETURN x INTERSECT UNWIND [null, 2] AS x RETURN x');
+ pdb_cypher  
+-------------
+ {"x": null}
+(1 row)
+
+-- EXCEPT self = empty
+SELECT * FROM pdb_cypher('RETURN 42 AS x EXCEPT RETURN 42 AS x');
+ pdb_cypher 
+------------
+(0 rows)
+
+-- EXCEPT ALL multiset (removes one occurrence)
+SELECT count(*) AS cnt FROM pdb_cypher('UNWIND [1, 1, 2] AS x RETURN x EXCEPT ALL UNWIND [1] AS x RETURN x');
+ cnt 
+-----
+   2
+(1 row)
+
+-- INTERSECT ALL complex (min count per value)
+SELECT count(*) AS cnt FROM pdb_cypher('UNWIND [1, 1, 1, 2, 2] AS x RETURN x INTERSECT ALL UNWIND [1, 1, 2, 2, 2] AS x RETURN x');
+ cnt 
+-----
+   4
+(1 row)
+
+-- EXCEPT no overlap preserves all
+SELECT count(*) AS cnt FROM pdb_cypher('UNWIND [1, 2, 3] AS x RETURN x EXCEPT UNWIND [4, 5] AS x RETURN x');
+ cnt 
+-----
+   3
+(1 row)
+
+-- graph-level EXCEPT
+SELECT * FROM pdb_cypher('CREATE (a:SetOp52 {name: "Alice", dept: "Eng"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT * FROM pdb_cypher('CREATE (b:SetOp52 {name: "Bob", dept: "Eng"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT * FROM pdb_cypher('CREATE (c:SetOp52 {name: "Charlie", dept: "Sales"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT * FROM pdb_cypher('
+  MATCH (n:SetOp52 {dept: "Eng"}) RETURN n.name AS name
+  EXCEPT
+  MATCH (n:SetOp52 {name: "Alice"}) RETURN n.name AS name
+');
+   pdb_cypher    
+-----------------
+ {"name": "Bob"}
+(1 row)
+
+-- graph-level INTERSECT disjoint = empty
+SELECT * FROM pdb_cypher('
+  MATCH (n:SetOp52 {dept: "Eng"}) RETURN n.name AS name
+  INTERSECT
+  MATCH (n:SetOp52 {dept: "Sales"}) RETURN n.name AS name
+');
+ pdb_cypher 
+------------
+(0 rows)
+
+-- chained set operations
+SELECT count(*) AS cnt FROM pdb_cypher('
+  UNWIND [1, 2, 3] AS x RETURN x
+  INTERSECT
+  UNWIND [2, 3, 4] AS x RETURN x
+  UNION
+  RETURN 5 AS x
+');
+ cnt 
+-----
+   3
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:SetOp52) DETACH DELETE n RETURN count(*) AS deleted');
+   pdb_cypher   
+----------------
+ {"deleted": 3}
+(1 row)
+
+-- Cleanup
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;

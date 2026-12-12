@@ -1,0 +1,262 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- STARTS WITH, ENDS WITH and CONTAINS in a MATCH are pushed down into the
+-- SQL the executor writes.  The tests check the answers, that LIKE's
+-- metacharacters in the operand are escaped, and the EXPLAIN output.
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+RESET client_min_messages;
+-- Helper: strip non-deterministic est-rows from EXPLAIN output
+CREATE OR REPLACE FUNCTION _test_explain(q text) RETURNS text
+LANGUAGE SQL AS $$
+    SELECT regexp_replace(pdb_cypher_explain(q), '\[est-rows=[0-9]+\]', '[est-rows=N]', 'g');
+$$;
+-- ====================================================================
+-- Setup
+-- ====================================================================
+SELECT pdb_cypher('CREATE (n:SW297 {name: "hello_world"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('CREATE (n:SW297 {name: "hello%test"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('CREATE (n:SW297 {name: "helloXtest"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('CREATE (n:SW297 {name: "goodbye_world"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+-- ====================================================================
+-- Test 1: STARTS WITH basic
+-- ====================================================================
+SELECT pdb_cypher('MATCH (n:SW297) WHERE n.name STARTS WITH "hello" RETURN n.name AS name ORDER BY n.name');
+       pdb_cypher        
+-------------------------
+ {"name": "hello%test"}
+ {"name": "helloXtest"}
+ {"name": "hello_world"}
+(3 rows)
+
+-- ====================================================================
+-- Test 2: STARTS WITH with % metachar — must match only literal %
+-- ====================================================================
+SELECT pdb_cypher('MATCH (n:SW297) WHERE n.name STARTS WITH "hello%" RETURN n.name AS name ORDER BY n.name');
+       pdb_cypher       
+------------------------
+ {"name": "hello%test"}
+(1 row)
+
+-- ====================================================================
+-- Test 3: STARTS WITH with _ metachar — must match only literal _
+-- ====================================================================
+SELECT pdb_cypher('MATCH (n:SW297) WHERE n.name STARTS WITH "hello_" RETURN n.name AS name ORDER BY n.name');
+       pdb_cypher        
+-------------------------
+ {"name": "hello_world"}
+(1 row)
+
+-- ====================================================================
+-- Test 4: ENDS WITH basic
+-- ====================================================================
+SELECT pdb_cypher('MATCH (n:SW297) WHERE n.name ENDS WITH "world" RETURN n.name AS name ORDER BY n.name');
+        pdb_cypher         
+---------------------------
+ {"name": "goodbye_world"}
+ {"name": "hello_world"}
+(2 rows)
+
+-- ====================================================================
+-- Test 5: ENDS WITH with % metachar
+-- ====================================================================
+SELECT pdb_cypher('MATCH (n:SW297) WHERE n.name ENDS WITH "%test" RETURN n.name AS name ORDER BY n.name');
+       pdb_cypher       
+------------------------
+ {"name": "hello%test"}
+(1 row)
+
+-- ====================================================================
+-- Test 6: CONTAINS basic
+-- ====================================================================
+SELECT pdb_cypher('MATCH (n:SW297) WHERE n.name CONTAINS "lo" RETURN n.name AS name ORDER BY n.name');
+       pdb_cypher        
+-------------------------
+ {"name": "hello%test"}
+ {"name": "helloXtest"}
+ {"name": "hello_world"}
+(3 rows)
+
+-- ====================================================================
+-- Test 7: CONTAINS with % metachar
+-- ====================================================================
+SELECT pdb_cypher('MATCH (n:SW297) WHERE n.name CONTAINS "lo%" RETURN n.name AS name ORDER BY n.name');
+       pdb_cypher       
+------------------------
+ {"name": "hello%test"}
+(1 row)
+
+-- ====================================================================
+-- Test 8: CONTAINS with _ metachar — only literal _ matches
+-- ====================================================================
+SELECT pdb_cypher('MATCH (n:SW297) WHERE n.name CONTAINS "o_w" RETURN n.name AS name ORDER BY n.name');
+       pdb_cypher        
+-------------------------
+ {"name": "hello_world"}
+(1 row)
+
+-- ====================================================================
+-- Test 9: EXPLAIN shows pushdown
+-- ====================================================================
+SELECT pdb_cypher('EXPLAIN MATCH (n:SW297) WHERE n.name STARTS WITH "hello" RETURN n.name');
+                                                            pdb_cypher                                                            
+----------------------------------------------------------------------------------------------------------------------------------
+ {"plan": "Cypher Query Plan (cache: miss)\nProduceResults\n  Project(n.name)\n    ScanNodes(n:SW297 [pushdown] [est-rows=1])\n"}
+(1 row)
+
+-- ====================================================================
+-- Cleanup
+-- ====================================================================
+SELECT pdb_cypher('MATCH (n:SW297) DELETE n');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 4, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+-- ====================================================================
+-- CONTAINS expression pushdown for index usage
+-- CONTAINS, STARTS WITH, ENDS WITH predicates pushed to SQL WHERE.
+-- ====================================================================
+-- Setup: SW525 nodes and SW525_ACT edges
+SELECT pdb_create_node(52501, 'SW525', '{"title": "The Matrix", "year": 1999}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(52502, 'SW525', '{"title": "Matrix Reloaded", "year": 2003}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(52503, 'SW525', '{"title": "Matrix Revolutions", "year": 2003}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(52504, 'SW525', '{"title": "Batman Begins", "year": 2005}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(52505, 'SW525', '{"title": "Batman Returns", "year": 1992}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(52506, 'SW525A', '{"name": "Keanu"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(52506, 52501, 'SW525_ACT', '{"character": "Neo Anderson"}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(52506, 52502, 'SW525_ACT', '{"character": "Neo"}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+-- CONTAINS on ScanNodes
+SELECT pdb_cypher('MATCH (m:SW525) WHERE m.title CONTAINS "Matrix" RETURN m.title ORDER BY m.title');
+            pdb_cypher             
+-----------------------------------
+ {"m.title": "Matrix Reloaded"}
+ {"m.title": "Matrix Revolutions"}
+ {"m.title": "The Matrix"}
+(3 rows)
+
+-- CONTAINS case-sensitive (no match)
+SELECT pdb_cypher('MATCH (m:SW525) WHERE m.title CONTAINS "matrix" RETURN m.title');
+ pdb_cypher 
+------------
+(0 rows)
+
+-- STARTS WITH
+SELECT pdb_cypher('MATCH (m:SW525) WHERE m.title STARTS WITH "Bat" RETURN m.title ORDER BY m.title');
+          pdb_cypher           
+-------------------------------
+ {"m.title": "Batman Begins"}
+ {"m.title": "Batman Returns"}
+(2 rows)
+
+-- ENDS WITH
+SELECT pdb_cypher('MATCH (m:SW525) WHERE m.title ENDS WITH "turns" RETURN m.title');
+          pdb_cypher           
+-------------------------------
+ {"m.title": "Batman Returns"}
+(1 row)
+
+-- EXPLAIN: CONTAINS pushdown
+SELECT _test_explain('MATCH (m:SW525) WHERE m.title CONTAINS "Matrix" RETURN m.title')
+    LIKE '%pushdown%' AS contains_pushdown;
+ contains_pushdown 
+-------------------
+ t
+(1 row)
+
+-- CONTAINS on Expand destination
+SELECT pdb_cypher('MATCH (p:SW525A)-[:SW525_ACT]->(m:SW525) WHERE m.title CONTAINS "Reload" RETURN m.title');
+           pdb_cypher           
+--------------------------------
+ {"m.title": "Matrix Reloaded"}
+(1 row)
+
+-- CONTAINS on edge property
+SELECT pdb_cypher('MATCH (p:SW525A)-[r:SW525_ACT]->(m:SW525) WHERE r.character CONTAINS "Neo" RETURN p.name, r.character ORDER BY r.character');
+                     pdb_cypher                     
+----------------------------------------------------
+ {"p.name": "Keanu", "r.character": "Neo"}
+ {"p.name": "Keanu", "r.character": "Neo Anderson"}
+(2 rows)
+
+-- CONTAINS + equality combined
+SELECT pdb_cypher('MATCH (m:SW525) WHERE m.title CONTAINS "Matrix" AND m.year = 2003 RETURN m.title ORDER BY m.title');
+            pdb_cypher             
+-----------------------------------
+ {"m.title": "Matrix Reloaded"}
+ {"m.title": "Matrix Revolutions"}
+(2 rows)
+
+-- Non-matching CONTAINS returns empty
+SELECT pdb_cypher('MATCH (m:SW525) WHERE m.title CONTAINS "Spiderman" RETURN m.title');
+ pdb_cypher 
+------------
+(0 rows)
+
+-- Cleanup of the SW525 rows
+DELETE FROM pdb_edges WHERE from_node BETWEEN 52501 AND 52506;
+DELETE FROM pdb_nodes WHERE node_id BETWEEN 52501 AND 52506;

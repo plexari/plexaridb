@@ -1,0 +1,181 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- Test the schema introspection functions an MCP (Model Context Protocol)
+-- server calls to describe the graph.
+-- Clean slate
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+ALTER SEQUENCE pdb_edge_id_seq RESTART WITH 1;
+-- Create test data
+SELECT pdb_create_node(1001, 'Person', '{"name": "Alice", "age": 30}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(1002, 'Person', '{"name": "Bob", "age": 25}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(1003, 'Company', '{"name": "Acme", "industry": "Tech"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(1004, 'City', '{"name": "Portland"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(1001, 1002, 'KNOWS', '{"since": 2020}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(1001, 1003, 'WORKS_AT', '{"role": "Engineer"}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(1002, 1003, 'WORKS_AT', '{"role": "Designer"}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(1001, 1004, 'LIVES_IN', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+-- Test 1: pdb_schema_labels returns all labels with counts
+SELECT * FROM pdb_schema_labels() ORDER BY label;
+  label  | node_count 
+---------+------------
+ City    |          1
+ Company |          1
+ Person  |          2
+(3 rows)
+
+-- Test 2: pdb_schema_edge_types returns all edge types with counts
+SELECT * FROM pdb_schema_edge_types() ORDER BY edge_type;
+ edge_type | edge_count 
+-----------+------------
+ KNOWS     |          1
+ LIVES_IN  |          1
+ WORKS_AT  |          2
+(3 rows)
+
+-- Test 3: pdb_schema_node_properties returns property keys per label
+SELECT * FROM pdb_schema_node_properties() ORDER BY label, property_key;
+  label  | property_key | sample_count 
+---------+--------------+--------------
+ City    | name         |            1
+ Company | industry     |            1
+ Company | name         |            1
+ Person  | age          |            2
+ Person  | name         |            2
+(5 rows)
+
+-- Test 4: pdb_schema_edge_properties returns property keys per edge type
+SELECT * FROM pdb_schema_edge_properties() ORDER BY edge_type, property_key;
+ edge_type | property_key | sample_count 
+-----------+--------------+--------------
+ KNOWS     | since        |            1
+ WORKS_AT  | role         |            2
+(2 rows)
+
+-- Test 5: pdb_schema_info returns valid JSONB
+SELECT jsonb_typeof(pdb_schema_info()) AS schema_type;
+ schema_type 
+-------------
+ object
+(1 row)
+
+-- Test 6: pdb_schema_info contains correct counts
+SELECT
+    (pdb_schema_info()->>'node_count')::int AS node_count,
+    (pdb_schema_info()->>'edge_count')::int AS edge_count;
+ node_count | edge_count 
+------------+------------
+          4 |          4
+(1 row)
+
+-- Test 7: pdb_schema_info contains labels array
+SELECT jsonb_array_length(pdb_schema_info()->'labels') AS label_count;
+ label_count 
+-------------
+           3
+(1 row)
+
+-- Test 8: pdb_schema_info contains edge_types array
+SELECT jsonb_array_length(pdb_schema_info()->'edge_types') AS edge_type_count;
+ edge_type_count 
+-----------------
+               3
+(1 row)
+
+-- Test 9: pdb_list_algorithms returns more than 300 rows
+SELECT COUNT(*) > 300 AS has_many_algorithms FROM pdb_list_algorithms();
+ has_many_algorithms 
+---------------------
+ t
+(1 row)
+
+-- Test 10: pdb_list_algorithms can filter
+SELECT algorithm_name FROM pdb_list_algorithms()
+WHERE algorithm_name LIKE '%pagerank%'
+ORDER BY algorithm_name;
+         algorithm_name         
+--------------------------------
+ pdb_graph_store_pagerank
+ pdb_mem_project_pagerank
+ pdb_pagerank
+ pdb_pagerank_clear
+ pdb_pagerank_init
+ pdb_pagerank_personalized
+ pdb_pagerank_query
+ pdb_pagerank_state
+ pdb_pagerank_stream
+ pdb_pagerank_update
+ pdb_pagerank_weighted
+ pdb_pagerank_weighted_clear
+ pdb_pagerank_weighted_init
+ pdb_pagerank_weighted_query
+ pdb_pagerank_weighted_update
+ pdb_pagerank_write
+ pdb_personalized_pagerank
+ pdb_personalized_pagerank_safe
+(18 rows)
+
+-- Test 11: The functions work on an empty graph
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+SELECT * FROM pdb_schema_labels();
+ label | node_count 
+-------+------------
+(0 rows)
+
+SELECT jsonb_typeof(pdb_schema_info()) AS empty_schema_type;
+ empty_schema_type 
+-------------------
+ object
+(1 row)
+
+SELECT (pdb_schema_info()->>'node_count')::int AS empty_node_count;
+ empty_node_count 
+------------------
+                0
+(1 row)
+

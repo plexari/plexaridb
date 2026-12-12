@@ -1,0 +1,666 @@
+Parsed test spec with 3 sessions
+
+starting permutation: s1_begin s2_begin s1_create s2_create s1_commit s2_rollback s3_read
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s1_begin: BEGIN;
+step s2_begin: BEGIN;
+step s1_create: SELECT public.iso_store_cypher('CREATE (:IsoStoreKey <k: 1, by: ''s1''>)');
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s2_create: SELECT public.iso_store_cypher('CREATE (:IsoStoreKey <k: 1, by: ''s2''>)'); <waiting ...>
+step s1_commit: COMMIT;
+step s2_create: <... completed>
+ERROR:  a node with label :IsoStoreKey already has this value of k
+step s2_rollback: ROLLBACK;
+step s3_read: 
+    SELECT n.properties ->> 'by' AS held_by, count(*) AS nodes
+      FROM pdb_nodes n WHERE n.node_type = 'IsoStoreKey' GROUP BY 1 ORDER BY 1;
+    SELECT keys_in_store, (SELECT count(*) FROM pdb_node_unique_keys
+                            WHERE constraint_name = 'iso_store_key') AS table_keys
+      FROM pdb_declared_constraints WHERE constraint_name = 'iso_store_key';
+
+held_by|nodes
+-------+-----
+s1     |    1
+(1 row)
+
+keys_in_store|table_keys
+-------------+----------
+t            |         0
+(1 row)
+
+
+starting permutation: s1_begin s2_begin s1_create s2_create s1_rollback s2_commit s3_read
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s1_begin: BEGIN;
+step s2_begin: BEGIN;
+step s1_create: SELECT public.iso_store_cypher('CREATE (:IsoStoreKey <k: 1, by: ''s1''>)');
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s2_create: SELECT public.iso_store_cypher('CREATE (:IsoStoreKey <k: 1, by: ''s2''>)'); <waiting ...>
+step s1_rollback: ROLLBACK;
+step s2_create: <... completed>
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s2_commit: COMMIT;
+step s3_read: 
+    SELECT n.properties ->> 'by' AS held_by, count(*) AS nodes
+      FROM pdb_nodes n WHERE n.node_type = 'IsoStoreKey' GROUP BY 1 ORDER BY 1;
+    SELECT keys_in_store, (SELECT count(*) FROM pdb_node_unique_keys
+                            WHERE constraint_name = 'iso_store_key') AS table_keys
+      FROM pdb_declared_constraints WHERE constraint_name = 'iso_store_key';
+
+held_by|nodes
+-------+-----
+s2     |    1
+(1 row)
+
+keys_in_store|table_keys
+-------------+----------
+t            |         0
+(1 row)
+
+
+starting permutation: s3_seed s1_begin s2_begin s1_delete s2_create s1_commit s2_commit s3_read
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s3_seed: SELECT public.iso_store_cypher('CREATE (:IsoStoreKey <k: 1, by: ''seed''>)');
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s1_begin: BEGIN;
+step s2_begin: BEGIN;
+step s1_delete: SELECT public.iso_store_cypher('MATCH (n:IsoStoreKey <k: 1>) DETACH DELETE n');
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s2_create: SELECT public.iso_store_cypher('CREATE (:IsoStoreKey <k: 1, by: ''s2''>)'); <waiting ...>
+step s1_commit: COMMIT;
+step s2_create: <... completed>
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s2_commit: COMMIT;
+step s3_read: 
+    SELECT n.properties ->> 'by' AS held_by, count(*) AS nodes
+      FROM pdb_nodes n WHERE n.node_type = 'IsoStoreKey' GROUP BY 1 ORDER BY 1;
+    SELECT keys_in_store, (SELECT count(*) FROM pdb_node_unique_keys
+                            WHERE constraint_name = 'iso_store_key') AS table_keys
+      FROM pdb_declared_constraints WHERE constraint_name = 'iso_store_key';
+
+held_by|nodes
+-------+-----
+s2     |    1
+(1 row)
+
+keys_in_store|table_keys
+-------------+----------
+t            |         0
+(1 row)
+
+
+starting permutation: s3_seed s1_begin s2_begin s1_delete s2_create s1_rollback s2_rollback s3_read
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s3_seed: SELECT public.iso_store_cypher('CREATE (:IsoStoreKey <k: 1, by: ''seed''>)');
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s1_begin: BEGIN;
+step s2_begin: BEGIN;
+step s1_delete: SELECT public.iso_store_cypher('MATCH (n:IsoStoreKey <k: 1>) DETACH DELETE n');
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s2_create: SELECT public.iso_store_cypher('CREATE (:IsoStoreKey <k: 1, by: ''s2''>)'); <waiting ...>
+step s1_rollback: ROLLBACK;
+step s2_create: <... completed>
+ERROR:  a node with label :IsoStoreKey already has this value of k
+step s2_rollback: ROLLBACK;
+step s3_read: 
+    SELECT n.properties ->> 'by' AS held_by, count(*) AS nodes
+      FROM pdb_nodes n WHERE n.node_type = 'IsoStoreKey' GROUP BY 1 ORDER BY 1;
+    SELECT keys_in_store, (SELECT count(*) FROM pdb_node_unique_keys
+                            WHERE constraint_name = 'iso_store_key') AS table_keys
+      FROM pdb_declared_constraints WHERE constraint_name = 'iso_store_key';
+
+held_by|nodes
+-------+-----
+seed   |    1
+(1 row)
+
+keys_in_store|table_keys
+-------------+----------
+t            |         0
+(1 row)
+
+
+starting permutation: s1_begin s2_begin s1_merge s2_merge s1_commit s2_rollback s3_read
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s1_begin: BEGIN;
+step s2_begin: BEGIN;
+step s1_merge: SELECT public.iso_store_cypher('MERGE (n:IsoStoreKey <k: 1>) ON CREATE SET n.by = ''s1''');
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s2_merge: SELECT public.iso_store_cypher('MERGE (n:IsoStoreKey <k: 1, other: 2>) ON CREATE SET n.by = ''s2'''); <waiting ...>
+step s1_commit: COMMIT;
+step s2_merge: <... completed>
+ERROR:  a node with label :IsoStoreKey already has this value of k
+step s2_rollback: ROLLBACK;
+step s3_read: 
+    SELECT n.properties ->> 'by' AS held_by, count(*) AS nodes
+      FROM pdb_nodes n WHERE n.node_type = 'IsoStoreKey' GROUP BY 1 ORDER BY 1;
+    SELECT keys_in_store, (SELECT count(*) FROM pdb_node_unique_keys
+                            WHERE constraint_name = 'iso_store_key') AS table_keys
+      FROM pdb_declared_constraints WHERE constraint_name = 'iso_store_key';
+
+held_by|nodes
+-------+-----
+s1     |    1
+(1 row)
+
+keys_in_store|table_keys
+-------------+----------
+t            |         0
+(1 row)
+
+
+starting permutation: s1_begin s2_begin s1_merge s2_merge_same s1_commit s2_commit s3_read
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s1_begin: BEGIN;
+step s2_begin: BEGIN;
+step s1_merge: SELECT public.iso_store_cypher('MERGE (n:IsoStoreKey <k: 1>) ON CREATE SET n.by = ''s1''');
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s2_merge_same: SELECT public.iso_store_cypher('MERGE (n:IsoStoreKey <k: 1>) ON CREATE SET n.by = ''s2'''); <waiting ...>
+step s1_commit: COMMIT;
+step s2_merge_same: <... completed>
+iso_store_cypher
+----------------
+               0
+(1 row)
+
+step s2_commit: COMMIT;
+step s3_read: 
+    SELECT n.properties ->> 'by' AS held_by, count(*) AS nodes
+      FROM pdb_nodes n WHERE n.node_type = 'IsoStoreKey' GROUP BY 1 ORDER BY 1;
+    SELECT keys_in_store, (SELECT count(*) FROM pdb_node_unique_keys
+                            WHERE constraint_name = 'iso_store_key') AS table_keys
+      FROM pdb_declared_constraints WHERE constraint_name = 'iso_store_key';
+
+held_by|nodes
+-------+-----
+s1     |    1
+(1 row)
+
+keys_in_store|table_keys
+-------------+----------
+t            |         0
+(1 row)
+
+
+starting permutation: s1_begin s1_save s1_create s1_undo s2_create s1_commit s3_read
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_save: SAVEPOINT p;
+step s1_create: SELECT public.iso_store_cypher('CREATE (:IsoStoreKey <k: 1, by: ''s1''>)');
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s1_undo: ROLLBACK TO SAVEPOINT p;
+step s2_create: SELECT public.iso_store_cypher('CREATE (:IsoStoreKey <k: 1, by: ''s2''>)');
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s1_commit: COMMIT;
+step s3_read: 
+    SELECT n.properties ->> 'by' AS held_by, count(*) AS nodes
+      FROM pdb_nodes n WHERE n.node_type = 'IsoStoreKey' GROUP BY 1 ORDER BY 1;
+    SELECT keys_in_store, (SELECT count(*) FROM pdb_node_unique_keys
+                            WHERE constraint_name = 'iso_store_key') AS table_keys
+      FROM pdb_declared_constraints WHERE constraint_name = 'iso_store_key';
+
+held_by|nodes
+-------+-----
+s2     |    1
+(1 row)
+
+keys_in_store|table_keys
+-------------+----------
+t            |         0
+(1 row)
+
+
+starting permutation: s1_rr s3_seed s1_create s1_rollback s3_read
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT count(*) AS seen FROM pdb_nodes WHERE node_type = 'IsoStoreKey';
+seen
+----
+   0
+(1 row)
+
+step s3_seed: SELECT public.iso_store_cypher('CREATE (:IsoStoreKey <k: 1, by: ''seed''>)');
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s1_create: SELECT public.iso_store_cypher('CREATE (:IsoStoreKey <k: 1, by: ''s1''>)');
+ERROR:  a node with label :IsoStoreKey already has this value of k
+step s1_rollback: ROLLBACK;
+step s3_read: 
+    SELECT n.properties ->> 'by' AS held_by, count(*) AS nodes
+      FROM pdb_nodes n WHERE n.node_type = 'IsoStoreKey' GROUP BY 1 ORDER BY 1;
+    SELECT keys_in_store, (SELECT count(*) FROM pdb_node_unique_keys
+                            WHERE constraint_name = 'iso_store_key') AS table_keys
+      FROM pdb_declared_constraints WHERE constraint_name = 'iso_store_key';
+
+held_by|nodes
+-------+-----
+seed   |    1
+(1 row)
+
+keys_in_store|table_keys
+-------------+----------
+t            |         0
+(1 row)
+
+
+starting permutation: s1_begin s2_begin s1_many s2_last s1_commit s2_commit s3_read
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s1_begin: BEGIN;
+step s2_begin: BEGIN;
+step s1_many: SELECT public.iso_store_cypher('UNWIND range(1000, 1299) AS i CREATE (:IsoStoreKey <k: i, by: ''s1''>)');
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s2_last: SELECT public.iso_store_cypher('CREATE (:IsoStoreKey <k: 1299, by: ''s2''>)');
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s1_commit: COMMIT;
+step s2_commit: COMMIT;
+ERROR:  a node with label :IsoStoreKey already has this value of k
+step s3_read: 
+    SELECT n.properties ->> 'by' AS held_by, count(*) AS nodes
+      FROM pdb_nodes n WHERE n.node_type = 'IsoStoreKey' GROUP BY 1 ORDER BY 1;
+    SELECT keys_in_store, (SELECT count(*) FROM pdb_node_unique_keys
+                            WHERE constraint_name = 'iso_store_key') AS table_keys
+      FROM pdb_declared_constraints WHERE constraint_name = 'iso_store_key';
+
+held_by|nodes
+-------+-----
+s1     |  300
+(1 row)
+
+keys_in_store|table_keys
+-------------+----------
+t            |         0
+(1 row)
+
+
+starting permutation: s1_begin s2_begin s1_many s2_last s2_commit s1_commit s3_read
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s1_begin: BEGIN;
+step s2_begin: BEGIN;
+step s1_many: SELECT public.iso_store_cypher('UNWIND range(1000, 1299) AS i CREATE (:IsoStoreKey <k: i, by: ''s1''>)');
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s2_last: SELECT public.iso_store_cypher('CREATE (:IsoStoreKey <k: 1299, by: ''s2''>)');
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s2_commit: COMMIT;
+step s1_commit: COMMIT;
+ERROR:  a node with label :IsoStoreKey already has this value of k
+step s3_read: 
+    SELECT n.properties ->> 'by' AS held_by, count(*) AS nodes
+      FROM pdb_nodes n WHERE n.node_type = 'IsoStoreKey' GROUP BY 1 ORDER BY 1;
+    SELECT keys_in_store, (SELECT count(*) FROM pdb_node_unique_keys
+                            WHERE constraint_name = 'iso_store_key') AS table_keys
+      FROM pdb_declared_constraints WHERE constraint_name = 'iso_store_key';
+
+held_by|nodes
+-------+-----
+s2     |    1
+(1 row)
+
+keys_in_store|table_keys
+-------------+----------
+t            |         0
+(1 row)
+
+
+starting permutation: s1_begin s2_begin s2_many s1_create s2_create s1_commit s2_rollback s3_read
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s1_begin: BEGIN;
+step s2_begin: BEGIN;
+step s2_many: SELECT public.iso_store_cypher('UNWIND range(2000, 2299) AS i CREATE (:IsoStoreKey <k: i, by: ''s2''>)');
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s1_create: SELECT public.iso_store_cypher('CREATE (:IsoStoreKey <k: 1, by: ''s1''>)');
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s2_create: SELECT public.iso_store_cypher('CREATE (:IsoStoreKey <k: 1, by: ''s2''>)'); <waiting ...>
+step s1_commit: COMMIT;
+step s2_create: <... completed>
+ERROR:  a node with label :IsoStoreKey already has this value of k
+step s2_rollback: ROLLBACK;
+step s3_read: 
+    SELECT n.properties ->> 'by' AS held_by, count(*) AS nodes
+      FROM pdb_nodes n WHERE n.node_type = 'IsoStoreKey' GROUP BY 1 ORDER BY 1;
+    SELECT keys_in_store, (SELECT count(*) FROM pdb_node_unique_keys
+                            WHERE constraint_name = 'iso_store_key') AS table_keys
+      FROM pdb_declared_constraints WHERE constraint_name = 'iso_store_key';
+
+held_by|nodes
+-------+-----
+s1     |    1
+(1 row)
+
+keys_in_store|table_keys
+-------------+----------
+t            |         0
+(1 row)
+
+
+starting permutation: s1_begin s2_begin s2_many s1_create s2_create s1_rollback s2_commit s3_read
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s1_begin: BEGIN;
+step s2_begin: BEGIN;
+step s2_many: SELECT public.iso_store_cypher('UNWIND range(2000, 2299) AS i CREATE (:IsoStoreKey <k: i, by: ''s2''>)');
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s1_create: SELECT public.iso_store_cypher('CREATE (:IsoStoreKey <k: 1, by: ''s1''>)');
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s2_create: SELECT public.iso_store_cypher('CREATE (:IsoStoreKey <k: 1, by: ''s2''>)'); <waiting ...>
+step s1_rollback: ROLLBACK;
+step s2_create: <... completed>
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s2_commit: COMMIT;
+step s3_read: 
+    SELECT n.properties ->> 'by' AS held_by, count(*) AS nodes
+      FROM pdb_nodes n WHERE n.node_type = 'IsoStoreKey' GROUP BY 1 ORDER BY 1;
+    SELECT keys_in_store, (SELECT count(*) FROM pdb_node_unique_keys
+                            WHERE constraint_name = 'iso_store_key') AS table_keys
+      FROM pdb_declared_constraints WHERE constraint_name = 'iso_store_key';
+
+held_by|nodes
+-------+-----
+s2     |  301
+(1 row)
+
+keys_in_store|table_keys
+-------------+----------
+t            |         0
+(1 row)
+
+
+starting permutation: s1_begin s1_stmt s2_begin s1_many s2_last s1_commit s2_commit s3_read
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_stmt: SET LOCAL plexaridb.create_node_batch_direct = off;
+step s2_begin: BEGIN;
+step s1_many: SELECT public.iso_store_cypher('UNWIND range(1000, 1299) AS i CREATE (:IsoStoreKey <k: i, by: ''s1''>)');
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s2_last: SELECT public.iso_store_cypher('CREATE (:IsoStoreKey <k: 1299, by: ''s2''>)');
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s1_commit: COMMIT;
+step s2_commit: COMMIT;
+ERROR:  a node with label :IsoStoreKey already has this value of k
+step s3_read: 
+    SELECT n.properties ->> 'by' AS held_by, count(*) AS nodes
+      FROM pdb_nodes n WHERE n.node_type = 'IsoStoreKey' GROUP BY 1 ORDER BY 1;
+    SELECT keys_in_store, (SELECT count(*) FROM pdb_node_unique_keys
+                            WHERE constraint_name = 'iso_store_key') AS table_keys
+      FROM pdb_declared_constraints WHERE constraint_name = 'iso_store_key';
+
+held_by|nodes
+-------+-----
+s1     |  300
+(1 row)
+
+keys_in_store|table_keys
+-------------+----------
+t            |         0
+(1 row)
+
+
+starting permutation: s1_begin s2_begin s2_stmt s2_many s1_create s2_create s1_commit s2_rollback s3_read
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s1_begin: BEGIN;
+step s2_begin: BEGIN;
+step s2_stmt: SET LOCAL plexaridb.create_node_batch_direct = off;
+step s2_many: SELECT public.iso_store_cypher('UNWIND range(2000, 2299) AS i CREATE (:IsoStoreKey <k: i, by: ''s2''>)');
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s1_create: SELECT public.iso_store_cypher('CREATE (:IsoStoreKey <k: 1, by: ''s1''>)');
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s2_create: SELECT public.iso_store_cypher('CREATE (:IsoStoreKey <k: 1, by: ''s2''>)'); <waiting ...>
+step s1_commit: COMMIT;
+step s2_create: <... completed>
+ERROR:  a node with label :IsoStoreKey already has this value of k
+step s2_rollback: ROLLBACK;
+step s3_read: 
+    SELECT n.properties ->> 'by' AS held_by, count(*) AS nodes
+      FROM pdb_nodes n WHERE n.node_type = 'IsoStoreKey' GROUP BY 1 ORDER BY 1;
+    SELECT keys_in_store, (SELECT count(*) FROM pdb_node_unique_keys
+                            WHERE constraint_name = 'iso_store_key') AS table_keys
+      FROM pdb_declared_constraints WHERE constraint_name = 'iso_store_key';
+
+held_by|nodes
+-------+-----
+s1     |    1
+(1 row)
+
+keys_in_store|table_keys
+-------------+----------
+t            |         0
+(1 row)
+
+
+starting permutation: s1_begin s2_begin s2_stmt s2_many s1_create s2_create s1_rollback s2_commit s3_read
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s1_begin: BEGIN;
+step s2_begin: BEGIN;
+step s2_stmt: SET LOCAL plexaridb.create_node_batch_direct = off;
+step s2_many: SELECT public.iso_store_cypher('UNWIND range(2000, 2299) AS i CREATE (:IsoStoreKey <k: i, by: ''s2''>)');
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s1_create: SELECT public.iso_store_cypher('CREATE (:IsoStoreKey <k: 1, by: ''s1''>)');
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s2_create: SELECT public.iso_store_cypher('CREATE (:IsoStoreKey <k: 1, by: ''s2''>)'); <waiting ...>
+step s1_rollback: ROLLBACK;
+step s2_create: <... completed>
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s2_commit: COMMIT;
+step s3_read: 
+    SELECT n.properties ->> 'by' AS held_by, count(*) AS nodes
+      FROM pdb_nodes n WHERE n.node_type = 'IsoStoreKey' GROUP BY 1 ORDER BY 1;
+    SELECT keys_in_store, (SELECT count(*) FROM pdb_node_unique_keys
+                            WHERE constraint_name = 'iso_store_key') AS table_keys
+      FROM pdb_declared_constraints WHERE constraint_name = 'iso_store_key';
+
+held_by|nodes
+-------+-----
+s2     |  301
+(1 row)
+
+keys_in_store|table_keys
+-------------+----------
+t            |         0
+(1 row)
+
+
+starting permutation: s3_seed s2_begin s2_table s2_rollback s3_read
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s3_seed: SELECT public.iso_store_cypher('CREATE (:IsoStoreKey <k: 1, by: ''seed''>)');
+iso_store_cypher
+----------------
+               1
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_table: SET LOCAL plexaridb.constraint_keys_in_store = off; SELECT public.iso_store_cypher('CREATE (:IsoStoreKey <k: 1, by: ''s2''>)');
+ERROR:  a node with label :IsoStoreKey already has this value of k
+step s2_rollback: ROLLBACK;
+step s3_read: 
+    SELECT n.properties ->> 'by' AS held_by, count(*) AS nodes
+      FROM pdb_nodes n WHERE n.node_type = 'IsoStoreKey' GROUP BY 1 ORDER BY 1;
+    SELECT keys_in_store, (SELECT count(*) FROM pdb_node_unique_keys
+                            WHERE constraint_name = 'iso_store_key') AS table_keys
+      FROM pdb_declared_constraints WHERE constraint_name = 'iso_store_key';
+
+held_by|nodes
+-------+-----
+seed   |    1
+(1 row)
+
+keys_in_store|table_keys
+-------------+----------
+t            |         0
+(1 row)
+

@@ -1,0 +1,83 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s2_begin s2_write s1_read s2_commit s1_read
+pdb_store_register_node_index
+-----------------------------
+                             
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_write: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+    VALUES (925010, 'IsoPairs', ARRAY['IsoPairs'], jsonb_build_object('n', 7));
+    UPDATE pdb_nodes SET properties = jsonb_build_object('n', 8) WHERE node_id = 925003;
+    DELETE FROM pdb_nodes WHERE node_id = 925004;
+
+step s1_read: SELECT array_agg(n ORDER BY n) AS ids FROM pdb_store_node_lookup('IsoPairs', 'n', 3, 10) n;
+ids                   
+----------------------
+{925003,925004,925005}
+(1 row)
+
+step s2_commit: COMMIT;
+step s1_read: SELECT array_agg(n ORDER BY n) AS ids FROM pdb_store_node_lookup('IsoPairs', 'n', 3, 10) n;
+ids                   
+----------------------
+{925003,925005,925010}
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: s1_rr s1_read s2_begin s2_write s2_commit s1_read s1_commit s1_read
+pdb_store_register_node_index
+-----------------------------
+                             
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step s1_read: SELECT array_agg(n ORDER BY n) AS ids FROM pdb_store_node_lookup('IsoPairs', 'n', 3, 10) n;
+ids                   
+----------------------
+{925003,925004,925005}
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_write: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+    VALUES (925010, 'IsoPairs', ARRAY['IsoPairs'], jsonb_build_object('n', 7));
+    UPDATE pdb_nodes SET properties = jsonb_build_object('n', 8) WHERE node_id = 925003;
+    DELETE FROM pdb_nodes WHERE node_id = 925004;
+
+step s2_commit: COMMIT;
+step s1_read: SELECT array_agg(n ORDER BY n) AS ids FROM pdb_store_node_lookup('IsoPairs', 'n', 3, 10) n;
+ids                   
+----------------------
+{925003,925004,925005}
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_read: SELECT array_agg(n ORDER BY n) AS ids FROM pdb_store_node_lookup('IsoPairs', 'n', 3, 10) n;
+ids                   
+----------------------
+{925003,925005,925010}
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+

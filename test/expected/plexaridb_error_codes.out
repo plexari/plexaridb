@@ -1,0 +1,240 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- Structured error code support
+-- Tests pdb_error_codes() catalog function and PDB error codes in DETAIL field
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+RESET client_min_messages;
+-- ============================================================================
+-- Section 1: Error code catalog function exists and returns rows
+-- ============================================================================
+SELECT count(*) > 0 AS has_error_codes FROM pdb_error_codes();
+ has_error_codes 
+-----------------
+ t
+(1 row)
+
+-- ============================================================================
+-- Section 2: Verify catalog has all expected categories
+-- ============================================================================
+SELECT DISTINCT category FROM pdb_error_codes() ORDER BY category;
+  category   
+-------------
+ Arithmetic
+ Auth
+ Constraint
+ Internal
+ Limit
+ NotFound
+ Parse
+ Request
+ Schema
+ Transaction
+ Type
+ Unsupported
+(12 rows)
+
+-- ============================================================================
+-- Section 3: Verify specific error codes exist
+-- ============================================================================
+SELECT code, description FROM pdb_error_codes()
+WHERE code IN (
+    'PDB.Parse.SyntaxError',
+    'PDB.Constraint.UniqueViolation',
+    'PDB.Constraint.ForeignKeyViolation',
+    'PDB.Type.Mismatch',
+    'PDB.Limit.ResultRows',
+    'PDB.Limit.Memory',
+    'PDB.NotFound.Node',
+    'PDB.Unsupported.Feature',
+    'PDB.Internal.Error'
+)
+ORDER BY code;
+                code                |          description           
+------------------------------------+--------------------------------
+ PDB.Constraint.ForeignKeyViolation | Constraint ForeignKeyViolation
+ PDB.Constraint.UniqueViolation     | Constraint UniqueViolation
+ PDB.Internal.Error                 | Internal Error
+ PDB.Limit.Memory                   | Limit Memory
+ PDB.Limit.ResultRows               | Limit ResultRows
+ PDB.NotFound.Node                  | NotFound Node
+ PDB.Parse.SyntaxError              | Parse SyntaxError
+ PDB.Type.Mismatch                  | Type Mismatch
+ PDB.Unsupported.Feature            | Unsupported Feature
+(9 rows)
+
+-- ============================================================================
+-- Section 4: Error code catalog returns correct column types
+-- ============================================================================
+SELECT
+    pg_typeof(code) AS code_type,
+    pg_typeof(category) AS category_type,
+    pg_typeof(description) AS desc_type
+FROM pdb_error_codes()
+LIMIT 1;
+ code_type | category_type | desc_type 
+-----------+---------------+-----------
+ text      | text          | text
+(1 row)
+
+-- ============================================================================
+-- Section 5: Filter by category works
+-- ============================================================================
+SELECT count(*) AS parse_count FROM pdb_error_codes() WHERE category = 'Parse';
+ parse_count 
+-------------
+           4
+(1 row)
+
+SELECT count(*) AS constraint_count FROM pdb_error_codes() WHERE category = 'Constraint';
+ constraint_count 
+------------------
+                5
+(1 row)
+
+SELECT count(*) AS limit_count FROM pdb_error_codes() WHERE category = 'Limit';
+ limit_count 
+-------------
+           9
+(1 row)
+
+-- ============================================================================
+-- Section 6: Verify parse error includes PDB error code in DETAIL
+-- ============================================================================
+-- This should fail with a parse error that includes PDB.Parse.SyntaxError in DETAIL
+DO $$
+DECLARE
+    v_detail text;
+BEGIN
+    PERFORM pdb_cypher('THIS IS NOT VALID CYPHER !!!');
+EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS v_detail = PG_EXCEPTION_DETAIL;
+    RAISE NOTICE 'Error SQLSTATE: %', SQLSTATE;
+    RAISE NOTICE 'Error message: %', SQLERRM;
+    RAISE NOTICE 'Has PDB code in detail: %', v_detail LIKE '%PDB.Parse.SyntaxError%';
+END;
+$$;
+NOTICE:  Error SQLSTATE: 42601
+NOTICE:  Error message: Cypher parse error: Expected clause keyword (MATCH, RETURN, CREATE, etc.) at line 1, column 1
+THIS IS NOT VALID CYPHER !!!
+^
+NOTICE:  Has PDB code in detail: t
+-- ============================================================================
+-- Section 7: Verify all codes follow PDB.<Category>.<Subcategory> format
+-- ============================================================================
+SELECT count(*) AS invalid_format_count
+FROM pdb_error_codes()
+WHERE code !~ '^PDB\.[A-Z][a-zA-Z]+\.[A-Z][a-zA-Z]+$';
+ invalid_format_count 
+----------------------
+                    0
+(1 row)
+
+-- ============================================================================
+-- Section 8: Total error code count (should be >= 40)
+-- ============================================================================
+SELECT count(*) >= 40 AS sufficient_codes FROM pdb_error_codes();
+ sufficient_codes 
+------------------
+ t
+(1 row)
+
+-- ==============================================================================
+-- Error raising functions
+-- ==============================================================================
+-- The table of numbered codes the SQL helpers raise: twenty, listed whole
+-- or by category.
+SELECT count(*) AS numbered_codes FROM pdb_list_error_codes();
+ numbered_codes 
+----------------
+             20
+(1 row)
+
+SELECT code, message, http_status FROM pdb_list_error_codes('auth');
+ code  |        message        | http_status 
+-------+-----------------------+-------------
+ QE017 | Permission denied     |         403
+ QE018 | Authentication failed |         401
+(2 rows)
+
+-- pdb_error looks one up; an unknown code finds no row.
+SELECT * FROM pdb_error('QE001');
+ code  |    message     | category | http_status 
+-------+----------------+----------+-------------
+ QE001 | Node not found | node     |         404
+(1 row)
+
+SELECT count(*) AS unknown_code_rows FROM pdb_error('QE999');
+ unknown_code_rows 
+-------------------
+                 0
+(1 row)
+
+-- pdb_raise_error raises the code's message with the detail appended; an
+-- unknown code raises 'Unknown error'.  The message is quoted so its
+-- trailing space shows.
+DO $$
+BEGIN
+    PERFORM pdb_raise_error('QE001', 'id 5');
+EXCEPTION WHEN raise_exception THEN
+    RAISE NOTICE 'raised %: %', SQLSTATE, quote_literal(SQLERRM);
+END $$;
+NOTICE:  raised P0001: 'QE001: Node not found - id 5'
+DO $$
+BEGIN
+    PERFORM pdb_raise_error('QE999');
+EXCEPTION WHEN raise_exception THEN
+    RAISE NOTICE 'raised %: %', SQLSTATE, quote_literal(SQLERRM);
+END $$;
+NOTICE:  raised P0001: 'QE999: Unknown error '
+-- A code added with pdb_add_error_code is looked up and raised like the rest.
+SELECT pdb_add_error_code('QE900', 'Custom refusal', 'custom', 418);
+ pdb_add_error_code 
+--------------------
+ 
+(1 row)
+
+SELECT * FROM pdb_error('QE900');
+ code  |    message     | category | http_status 
+-------+----------------+----------+-------------
+ QE900 | Custom refusal | custom   |         418
+(1 row)
+
+DO $$
+BEGIN
+    PERFORM pdb_raise_error('QE900', 'by test');
+EXCEPTION WHEN raise_exception THEN
+    RAISE NOTICE 'raised %: %', SQLSTATE, quote_literal(SQLERRM);
+END $$;
+NOTICE:  raised P0001: 'QE900: Custom refusal - by test'
+DELETE FROM pdb_error_codes WHERE code = 'QE900';
+-- The catalog spans several categories, among them Parse and Constraint.
+SELECT count(DISTINCT category) >= 3 AS multiple_categories FROM pdb_error_codes();
+ multiple_categories 
+---------------------
+ t
+(1 row)
+
+SELECT count(*) >= 1 AS has_parse_errors FROM pdb_error_codes() WHERE category = 'Parse';
+ has_parse_errors 
+------------------
+ t
+(1 row)
+
+SELECT count(*) >= 1 AS has_constraint_errors FROM pdb_error_codes() WHERE category = 'Constraint';
+ has_constraint_errors 
+-----------------------
+ t
+(1 row)
+
+-- A specific error code exists.
+SELECT count(*) >= 1 AS has_syntax_error FROM pdb_error_codes() WHERE code = 'PDB.Parse.SyntaxError';
+ has_syntax_error 
+------------------
+ t
+(1 row)
+

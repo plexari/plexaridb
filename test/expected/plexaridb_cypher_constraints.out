@@ -1,0 +1,1523 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- Test Cypher constraint DDL commands: CREATE / DROP / SHOW CONSTRAINT.
+-- A constraint is one row of pdb_declared_constraints, kept by the name it was
+-- given (or constraint_<8 hex> of its definition); the table triggers
+-- enforce it (plexaridb_write_constraints covers every write form).
+-- Load the extension.
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+\getenv abs_srcdir PG_ABS_SRCDIR
+\set test_store_build_file :abs_srcdir '/include/test_store_build.sql'
+\i :test_store_build_file
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- The store built as pdb_graph_store_build() builds it, by this session.
+-- The janitor builds the store in every database on its own schedule, and
+-- a build that finds another in progress is skipped: it returns false and
+-- reports the skip in a notice, and the test loses its own build.  So this
+-- waits, up to a minute, until no janitor is connected to the database,
+-- then builds.  A false result is tried again when a janitor build came in
+-- meanwhile: one is connected, or the build count moved over a graph with
+-- nodes (a build over no node publishes an empty store, moves the count and
+-- still returns false).  Otherwise false means what it means alone.  It is
+-- in public, so a reconnect keeps it.  A regress file includes this file
+-- after CREATE EXTENSION, by the path pg_regress passes in PG_ABS_SRCDIR,
+-- and scripts/check-bare-store-builds.sh refuses a build call made
+-- without it.
+CREATE OR REPLACE FUNCTION public.test_store_build() RETURNS boolean LANGUAGE plpgsql AS $$
+DECLARE
+    builds_before bigint;
+    built boolean;
+BEGIN
+    FOR i IN 1..600 LOOP
+        CONTINUE WHEN EXISTS (SELECT 1 FROM pg_stat_activity
+                               WHERE backend_type = 'pdb_csr_janitor'
+                                 AND datname = current_database())
+                      AND pg_sleep(0.1) IS NOT NULL;
+        builds_before := (SELECT s.built FROM plexaridb.pdb_store_node_stamp s);
+        built := plexaridb.pdb_graph_store_build();  -- bare-build: the helper's own call
+        IF built
+           OR (NOT EXISTS (SELECT 1 FROM pg_stat_activity
+                            WHERE backend_type = 'pdb_csr_janitor'
+                              AND datname = current_database())
+               AND ((SELECT s.built FROM plexaridb.pdb_store_node_stamp s)
+                        IS NOT DISTINCT FROM builds_before
+                    OR NOT EXISTS (SELECT 1 FROM plexaridb.pdb_nodes))) THEN
+            RETURN built;
+        END IF;
+        PERFORM pg_sleep(0.1);
+    END LOOP;
+    RETURN plexaridb.pdb_graph_store_build();  -- bare-build: the helper's own call
+END $$;
+RESET client_min_messages;
+-- Scoped setup: remove only this file's constraints and labels.
+DELETE FROM pdb_declared_constraints WHERE label LIKE 'Cc%' OR label = 'CC_KNOWS';
+-- =============================================================
+-- CREATE CONSTRAINT — UNIQUE on node
+-- =============================================================
+SELECT pdb_cypher('CREATE CONSTRAINT FOR (p:CcPerson) REQUIRE p.email IS UNIQUE');
+                                                                                   pdb_cypher                                                                                   
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"kind": "UNIQUE", "type": null, "label": "CcPerson", "entity": "node", "status": "created", "graph_id": 1, "properties": ["email"], "constraint_name": "constraint_efb8eef4"}
+(1 row)
+
+-- =============================================================
+-- CREATE CONSTRAINT — NOT NULL on node, named
+-- =============================================================
+SELECT pdb_cypher('CREATE CONSTRAINT cc_employee_id FOR (e:CcEmployee) REQUIRE e.emp_id IS NOT NULL');
+                                                                                   pdb_cypher                                                                                   
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"kind": "NOT_NULL", "type": null, "label": "CcEmployee", "entity": "node", "status": "created", "graph_id": 1, "properties": ["emp_id"], "constraint_name": "cc_employee_id"}
+(1 row)
+
+-- The same name again is refused.
+SELECT pdb_cypher('CREATE CONSTRAINT cc_employee_id FOR (e:CcEmployee) REQUIRE e.dept IS NOT NULL');
+ERROR:  constraint "cc_employee_id" already exists
+CONTEXT:  Cypher query stack trace: at ProduceResults > CreateConstraint (depth 2)
+-- A second constraint on the same label adds a row; the first stays.
+SELECT pdb_cypher('CREATE CONSTRAINT cc_employee_age FOR (e:CcEmployee) REQUIRE e.age IS :: INTEGER');
+                                                                                  pdb_cypher                                                                                   
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"kind": "TYPE", "type": "INTEGER", "label": "CcEmployee", "entity": "node", "status": "created", "graph_id": 1, "properties": ["age"], "constraint_name": "cc_employee_age"}
+(1 row)
+
+-- =============================================================
+-- CREATE CONSTRAINT — NOT NULL on edge, unnamed: constraint_<8 hex>
+-- =============================================================
+SELECT pdb_cypher('CREATE CONSTRAINT FOR ()-[r:CC_KNOWS]-() REQUIRE r.since IS NOT NULL');
+                                                                                    pdb_cypher                                                                                    
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"kind": "NOT_NULL", "type": null, "label": "CC_KNOWS", "entity": "edge", "status": "created", "graph_id": 1, "properties": ["since"], "constraint_name": "constraint_0a0ba735"}
+(1 row)
+
+-- SHOW CONSTRAINTS lists each of this file's constraints.
+SELECT c->>'constraint_name' AS name, c->>'entity' AS entity, c->>'label' AS label,
+       c->>'kind' AS kind, c->'properties' AS props, c->>'type' AS type
+FROM (SELECT pdb_cypher('SHOW CONSTRAINTS')::jsonb AS j) s,
+     jsonb_array_elements(s.j->'constraints') c
+WHERE c->>'label' LIKE 'Cc%' OR c->>'label' = 'CC_KNOWS'
+ORDER BY 1;
+        name         | entity |   label    |   kind   |   props    |  type   
+---------------------+--------+------------+----------+------------+---------
+ cc_employee_age     | node   | CcEmployee | TYPE     | ["age"]    | INTEGER
+ cc_employee_id      | node   | CcEmployee | NOT_NULL | ["emp_id"] | 
+ constraint_0a0ba735 | edge   | CC_KNOWS   | NOT_NULL | ["since"]  | 
+ constraint_efb8eef4 | node   | CcPerson   | UNIQUE   | ["email"]  | 
+(4 rows)
+
+-- pdb_list_node_constraints and pdb_list_edge_constraints list the same
+-- declarations (an unnamed one's generated name is shown by its prefix).
+SELECT CASE WHEN constraint_name LIKE 'cc_%' THEN constraint_name
+            ELSE regexp_replace(constraint_name, '_[0-9a-f]+$', '_<hex>') END AS name,
+       label_scope, property_key, index_definition
+FROM pdb_list_node_constraints() WHERE label_scope LIKE 'Cc%' ORDER BY label_scope, property_key;
+       name       | label_scope | property_key |   index_definition   
+------------------+-------------+--------------+----------------------
+ cc_employee_age  | CcEmployee  | age          | (age) IS :: INTEGER
+ cc_employee_id   | CcEmployee  | emp_id       | (emp_id) IS NOT NULL
+ constraint_<hex> | CcPerson    | email        | (email) IS UNIQUE
+(3 rows)
+
+SELECT regexp_replace(constraint_name, '_[0-9a-f]+$', '_<hex>') AS name,
+       edge_type, directed, index_name, index_definition
+FROM pdb_list_edge_constraints() WHERE edge_type = 'CC_KNOWS';
+       name       | edge_type | directed | index_name |  index_definition   
+------------------+-----------+----------+------------+---------------------
+ constraint_<hex> | CC_KNOWS  |          |            | (since) IS NOT NULL
+(1 row)
+
+-- =============================================================
+-- DROP CONSTRAINT — by the name it was given
+-- =============================================================
+SELECT pdb_cypher('DROP CONSTRAINT cc_employee_id');
+                         pdb_cypher                         
+------------------------------------------------------------
+ {"status": "dropped", "constraint_name": "cc_employee_id"}
+(1 row)
+
+SELECT count(*) AS cc_employee_rows FROM pdb_declared_constraints WHERE label = 'CcEmployee';
+ cc_employee_rows 
+------------------
+                1
+(1 row)
+
+SELECT constraint_name FROM pdb_list_node_constraints()
+WHERE label_scope = 'CcEmployee' ORDER BY 1;
+ constraint_name 
+-----------------
+ cc_employee_age
+(1 row)
+
+-- pdb_drop_node_constraint and pdb_drop_edge_constraint drop a declared
+-- constraint by name as DROP CONSTRAINT does; each refuses the other
+-- entity's constraint, and a name the graph does not declare raises.
+SELECT pdb_cypher('CREATE CONSTRAINT cc_knows_weight FOR ()-[r:CC_KNOWS]-() REQUIRE r.weight IS NOT NULL');
+                                                                                  pdb_cypher                                                                                   
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"kind": "NOT_NULL", "type": null, "label": "CC_KNOWS", "entity": "edge", "status": "created", "graph_id": 1, "properties": ["weight"], "constraint_name": "cc_knows_weight"}
+(1 row)
+
+SELECT pdb_drop_node_constraint('cc_knows_weight');
+ERROR:  constraint "cc_knows_weight" is a relationship constraint
+HINT:  Drop it with pdb_drop_edge_constraint.
+CONTEXT:  PL/pgSQL function _pdb_drop_declared_constraint(text,text) line 10 at RAISE
+SQL function "pdb_drop_node_constraint" statement 1
+SELECT pdb_drop_edge_constraint('cc_employee_age');
+ERROR:  constraint "cc_employee_age" is a node constraint
+HINT:  Drop it with pdb_drop_node_constraint.
+CONTEXT:  PL/pgSQL function _pdb_drop_declared_constraint(text,text) line 10 at RAISE
+SQL function "pdb_drop_edge_constraint" statement 1
+SELECT pdb_drop_node_constraint('cc_employee_age') AS node_dropped;
+ node_dropped 
+--------------
+ t
+(1 row)
+
+SELECT pdb_drop_edge_constraint('cc_knows_weight') AS edge_dropped;
+ edge_dropped 
+--------------
+ t
+(1 row)
+
+SELECT count(*) AS left_listed FROM pdb_list_constraints()
+WHERE constraint_name IN ('cc_employee_age', 'cc_knows_weight');
+ left_listed 
+-------------
+           0
+(1 row)
+
+SELECT pdb_drop_node_constraint('cc_never_declared');
+ERROR:  constraint "cc_never_declared" does not exist
+CONTEXT:  Cypher query stack trace: at ProduceResults > DropConstraint (depth 2)
+SQL statement "SELECT pdb_cypher(format('DROP CONSTRAINT `%s`', replace(p_name, '`', '``')))"
+PL/pgSQL function _pdb_drop_declared_constraint(text,text) line 16 at PERFORM
+SQL function "pdb_drop_node_constraint" statement 1
+-- =============================================================
+-- DROP CONSTRAINT IF EXISTS on a missing name succeeds silently
+-- =============================================================
+SELECT pdb_cypher('DROP CONSTRAINT IF EXISTS nonexistent_constraint');
+                              pdb_cypher                              
+----------------------------------------------------------------------
+ {"status": "not_found", "constraint_name": "nonexistent_constraint"}
+(1 row)
+
+-- =============================================================
+-- DROP CONSTRAINT on a missing name raises an error
+-- =============================================================
+SELECT pdb_cypher('DROP CONSTRAINT nonexistent_constraint');
+ERROR:  constraint "nonexistent_constraint" does not exist
+CONTEXT:  Cypher query stack trace: at ProduceResults > DropConstraint (depth 2)
+-- =============================================================
+-- CREATE CONSTRAINT over data that already breaks it: refused, and
+-- nothing is recorded
+-- =============================================================
+INSERT INTO pdb_nodes (node_id, node_type, properties, node_labels)
+VALUES (89101, 'CcLegacy', '{"x": 1}', ARRAY['CcLegacy']);
+SELECT pdb_cypher('CREATE CONSTRAINT cc_legacy_y FOR (n:CcLegacy) REQUIRE n.y IS NOT NULL');
+ERROR:  node with label :CcLegacy must have the property 'y'
+DETAIL:  Constraint "cc_legacy_y" requires it (IS NOT NULL).
+CONTEXT:  SQL statement "SELECT count(pdb_graph_constraints_check_row('node', node_labels, properties, graph_id, in_default)) FROM pdb_nodes WHERE node_labels @> ARRAY['CcLegacy']::text[]"
+Cypher query stack trace: at ProduceResults > CreateConstraint (depth 2)
+SELECT count(*) AS cc_legacy_rows FROM pdb_declared_constraints WHERE label = 'CcLegacy';
+ cc_legacy_rows 
+----------------
+              0
+(1 row)
+
+DELETE FROM pdb_nodes WHERE node_type = 'CcLegacy';
+-- =============================================================
+-- Cleanup
+-- =============================================================
+DO $$
+DECLARE v_name TEXT;
+BEGIN
+    FOR v_name IN SELECT constraint_name FROM pdb_declared_constraints
+                   WHERE label LIKE 'Cc%' OR label = 'CC_KNOWS' LOOP
+        PERFORM pdb_cypher('DROP CONSTRAINT ' || v_name);
+    END LOOP;
+END $$;
+SELECT count(*) AS remaining FROM pdb_declared_constraints
+WHERE label LIKE 'Cc%' OR label = 'CC_KNOWS';
+ remaining 
+-----------
+         0
+(1 row)
+
+-- ==============================================================================
+-- Constraint violation checks
+-- ==============================================================================
+INSERT INTO pdb_nodes(node_id, node_type, properties, node_labels) VALUES
+    (89001, 'ViolTest', '{"name": "test"}', ARRAY['ViolTest']);
+SELECT count(*) AS unique_violations FROM pdb_check_unique_violations('name'::text, 'ViolTest'::text);
+ unique_violations 
+-------------------
+                 1
+(1 row)
+
+SELECT count(*) AS existence_violations FROM pdb_check_existence_violations('name'::text, 'ViolTest'::text);
+ existence_violations 
+----------------------
+                    1
+(1 row)
+
+SELECT count(*) AS violations FROM pdb_constraint_violations();
+ violations 
+------------
+          0
+(1 row)
+
+SELECT (pdb_violation_stats())->>'total' IS NOT NULL AS viol_stats_ok;
+ERROR:  operator does not exist: record ->> unknown
+LINE 1: SELECT (pdb_violation_stats())->>'total' IS NOT NULL AS viol...
+                                      ^
+HINT:  No operator matches the given name and argument types. You might need to add explicit type casts.
+SELECT pdb_clear_violations() AS clear_ok;
+ clear_ok 
+----------
+        0
+(1 row)
+
+DELETE FROM pdb_nodes WHERE node_type = 'ViolTest';
+-- ==============================================================================
+-- Immutable property constraints
+-- ==============================================================================
+SELECT pdb_enable_immutable_checks() AS enable_ok;
+ enable_ok 
+-----------
+ 
+(1 row)
+
+SELECT count(*) AS immutable_constraints FROM pdb_list_immutable_constraints();
+ immutable_constraints 
+-----------------------
+                     0
+(1 row)
+
+SELECT pdb_immutable_properties('Person'::text, ARRAY['name']) IS NOT NULL AS immutable_props_ok;
+ immutable_props_ok 
+--------------------
+ t
+(1 row)
+
+SELECT pdb_disable_immutable_checks() AS disable_ok;
+ disable_ok 
+------------
+ 
+(1 row)
+
+-- ==============================================================================
+-- Cypher CREATE CONSTRAINT FOR syntax (Neo4j compatible)
+-- ==============================================================================
+-- CREATE CONSTRAINT accepts the FOR keyword, here with a NOT NULL
+-- constraint (the UNIQUE form on a node is at the top of this file).
+SELECT * FROM pdb_cypher('CREATE CONSTRAINT FOR (n:CcConstraintTestNode) REQUIRE n.email IS NOT NULL');
+                                                                                          pdb_cypher                                                                                          
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"kind": "NOT_NULL", "type": null, "label": "CcConstraintTestNode", "entity": "node", "status": "created", "graph_id": 1, "properties": ["email"], "constraint_name": "constraint_68c6cbba"}
+(1 row)
+
+-- The constraint is listed.
+SELECT count(*) AS cc_listed
+FROM (SELECT pdb_cypher('SHOW CONSTRAINTS')::jsonb AS j) s,
+     jsonb_array_elements(s.j->'constraints') c
+WHERE c->>'label' = 'CcConstraintTestNode';
+ cc_listed 
+-----------
+         1
+(1 row)
+
+-- DROP the automatically named constraint.
+DO $$
+DECLARE v_name TEXT;
+BEGIN
+    SELECT constraint_name INTO v_name FROM pdb_declared_constraints
+    WHERE label = 'CcConstraintTestNode' LIMIT 1;
+    IF v_name IS NOT NULL THEN
+        PERFORM pdb_cypher('DROP CONSTRAINT ' || v_name);
+    END IF;
+END;
+$$;
+-- The constraint is gone.
+SELECT count(*) AS remaining FROM pdb_declared_constraints
+WHERE label = 'CcConstraintTestNode';
+ remaining 
+-----------
+         0
+(1 row)
+
+-- ==============================================================================
+-- A constraint governs the rows of the graph it was declared in.  One
+-- declared in a named graph holds for a node created there, and not for a
+-- node created in the default graph and added to the named graph later.
+-- One declared in the default graph holds for every default-graph row, and
+-- CREATE CONSTRAINT refuses one the existing rows break.  W251P and the
+-- graph w251g are this section's.
+-- ==============================================================================
+SET client_min_messages = warning;
+DELETE FROM pdb_nodes WHERE node_type = 'W251P';
+DELETE FROM pdb_declared_constraints WHERE label = 'W251P';
+DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM pdb_graphs WHERE graph_name = 'w251g') THEN
+        PERFORM pdb_drop_graph('w251g'::text, true);
+    END IF;
+END $$;
+SELECT pdb_create_graph('w251g') > 1 AS w251_graph_created;
+ w251_graph_created 
+--------------------
+ t
+(1 row)
+
+RESET client_min_messages;
+-- Errors are terse: a refusal's context names the graph's id, which
+-- depends on how many graphs exist.
+\set VERBOSITY terse
+-- Declared in the named graph: a node created there without the property
+-- is refused.
+SET plexaridb.current_graph = 'w251g';
+SELECT count(*) AS w251_named_declared FROM pdb_cypher('CREATE CONSTRAINT w251_named FOR (n:W251P) REQUIRE n.code IS NOT NULL');
+ w251_named_declared 
+---------------------
+                   1
+(1 row)
+
+SELECT * FROM pdb_cypher('CREATE (n:W251P {name: ''in_named''}) RETURN n.name');
+ERROR:  node with label :W251P must have the property 'code'
+RESET plexaridb.current_graph;
+-- A node created in the default graph is not the named graph's; added to
+-- the named graph later, it still answers to the graph it was created in.
+SELECT count(*) AS w251_default_created FROM pdb_cypher('CREATE (n:W251P {name: ''in_default''}) RETURN n.name');
+ w251_default_created 
+----------------------
+                    1
+(1 row)
+
+SELECT pdb_add_node_to_graph(node_id, 'w251g') IS NOT NULL AS w251_added
+  FROM pdb_nodes WHERE node_type = 'W251P' AND properties->>'name' = 'in_default';
+ w251_added 
+------------
+ t
+(1 row)
+
+SET plexaridb.current_graph = 'w251g';
+SELECT count(*) AS w251_added_node_written FROM pdb_cypher('MATCH (n:W251P {name: ''in_default''}) SET n.other = 1 RETURN n.name');
+ w251_added_node_written 
+-------------------------
+                       1
+(1 row)
+
+RESET plexaridb.current_graph;
+-- Declared in the default graph: the existing default-graph row lacks the
+-- property, so the declaration is refused; with the property it is taken,
+-- and then a new default-graph row without it is refused.
+SELECT * FROM pdb_cypher('CREATE CONSTRAINT w251_default FOR (n:W251P) REQUIRE n.code IS NOT NULL');
+ERROR:  node with label :W251P must have the property 'code'
+SELECT count(*) FROM pdb_cypher('MATCH (n:W251P {name: ''in_default''}) SET n.code = ''c1'' RETURN n.name');
+ count 
+-------
+     1
+(1 row)
+
+SELECT count(*) AS w251_default_declared FROM pdb_cypher('CREATE CONSTRAINT w251_default FOR (n:W251P) REQUIRE n.code IS NOT NULL');
+ w251_default_declared 
+-----------------------
+                     1
+(1 row)
+
+SELECT * FROM pdb_cypher('CREATE (n:W251P {name: ''second''}) RETURN n.name');
+ERROR:  node with label :W251P must have the property 'code'
+\set VERBOSITY default
+-- IF NOT EXISTS, named or not, answers as Neo4j 5.26 does: nothing happens
+-- when the name is in use, whatever it defines, or the definition is, whatever it
+-- is called.  Without it a repeat stays an error.
+SELECT pdb_cypher('CREATE CONSTRAINT w448_a IF NOT EXISTS FOR (n:W448C) REQUIRE n.a IS NOT NULL') ->> 'status' AS first;
+  first  
+---------
+ created
+(1 row)
+
+SELECT pdb_cypher('CREATE CONSTRAINT w448_a IF NOT EXISTS FOR (n:W448C) REQUIRE n.a IS NOT NULL') ->> 'status' AS repeat;
+ repeat 
+--------
+ exists
+(1 row)
+
+SELECT pdb_cypher('CREATE CONSTRAINT w448_a IF NOT EXISTS FOR (n:W448D) REQUIRE n.b IS NOT NULL') ->> 'status' AS name_in_use;
+ name_in_use 
+-------------
+ exists
+(1 row)
+
+SELECT pdb_cypher('CREATE CONSTRAINT w448_b IF NOT EXISTS FOR (n:W448C) REQUIRE n.a IS NOT NULL') ->> 'status' AS definition_in_use;
+ definition_in_use 
+-------------------
+ exists
+(1 row)
+
+SELECT pdb_cypher('CREATE CONSTRAINT IF NOT EXISTS FOR (n:W448C) REQUIRE n.c IS NOT NULL') ->> 'status' AS unnamed;
+ unnamed 
+---------
+ created
+(1 row)
+
+SELECT pdb_cypher('CREATE CONSTRAINT IF NOT EXISTS FOR (n:W448C) REQUIRE n.c IS NOT NULL') ->> 'status' AS unnamed_repeat;
+ unnamed_repeat 
+----------------
+ exists
+(1 row)
+
+SELECT constraint_name ~ '^(w448_a|constraint_[0-9a-f]{8})$' AS named, label, properties
+  FROM pdb_declared_constraints WHERE label IN ('W448C', 'W448D') ORDER BY properties;
+ named | label | properties 
+-------+-------+------------
+ t     | W448C | {a}
+ t     | W448C | {c}
+(2 rows)
+
+SELECT pdb_cypher('CREATE CONSTRAINT w448_a FOR (n:W448C) REQUIRE n.a IS NOT NULL');
+ERROR:  constraint "w448_a" already exists
+CONTEXT:  Cypher query stack trace: at ProduceResults > CreateConstraint (depth 2)
+SELECT pdb_cypher('CREATE CONSTRAINT w448_c IF NOT FOR (n:W448C) REQUIRE n.a IS NOT NULL');
+ERROR:  Cypher parse error: Expected NOT EXISTS after IF at line 1, column 33
+CREATE CONSTRAINT w448_c IF NOT FOR (n:W448C) REQUIRE n.a IS NOT NULL
+                                ^
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+DELETE FROM pdb_declared_constraints WHERE label IN ('W448C', 'W448D');
+-- =============================================================
+-- Node uniqueness: every writer keeps a constraint's keys
+--
+-- pdb_nodes carries no unique index, so a constraint's keys live in
+-- pdb_node_unique_keys.  Every line below is one writer, and w449_keys
+-- reads the table back, so a writer that skips it shows there.
+-- =============================================================
+\set VERBOSITY terse
+CREATE FUNCTION pg_temp.w449_keys() RETURNS TABLE (keys bigint, nodes bigint)
+LANGUAGE sql AS $$
+    SELECT (SELECT count(*) FROM pdb_node_unique_keys WHERE constraint_name = 'w449_u'),
+           (SELECT count(*) FROM pdb_nodes
+             WHERE node_labels @> ARRAY['W449U'] AND properties ? 'k')
+$$;
+-- Where a new constraint keeps its keys is chosen when it is made: in the
+-- store when plexaridb.constraint_keys_in_store is on and this database
+-- already has a published store base (the janitor may or may not have built
+-- one by now), else in pdb_node_unique_keys.  This section reads the table,
+-- so it makes the constraint with the setting off and checks where the
+-- keys went.
+SET plexaridb.constraint_keys_in_store = off;
+SELECT pdb_cypher('CREATE CONSTRAINT w449_u FOR (n:W449U) REQUIRE n.k IS UNIQUE') ->> 'status' AS created;
+ created 
+---------
+ created
+(1 row)
+
+RESET plexaridb.constraint_keys_in_store;
+SELECT keys_in_store FROM pdb_declared_constraints WHERE constraint_name = 'w449_u';
+ keys_in_store 
+---------------
+ f
+(1 row)
+
+SELECT pdb_cypher('CREATE CONSTRAINT w449_u IF NOT EXISTS FOR (n:W449U) REQUIRE n.k IS UNIQUE') ->> 'status' AS repeat;
+ repeat 
+--------
+ exists
+(1 row)
+
+-- Writes through Cypher.
+SELECT count(*) AS first FROM pdb_cypher('CREATE (:W449U {k: 1, name: ''a''})');
+ first 
+-------
+     1
+(1 row)
+
+SELECT pdb_cypher('CREATE (:W449U {k: 1})');
+ERROR:  a node with label :W449U already has this value of k
+-- Numbers compare by value, and a string is a different key.
+SELECT pdb_cypher('CREATE (:W449U {k: 1.0})');
+ERROR:  a node with label :W449U already has this value of k
+SELECT count(*) AS string_key FROM pdb_cypher('CREATE (:W449U {k: ''1''})');
+ string_key 
+------------
+          1
+(1 row)
+
+SELECT count(*) AS list_key FROM pdb_cypher('CREATE (:W449U {k: [1, 2]})');
+ list_key 
+----------
+        1
+(1 row)
+
+SELECT pdb_cypher('CREATE (:W449U {k: [1.0, 2]})');
+ERROR:  a node with label :W449U already has this value of k
+-- A node without the property has no key: any number of them may exist.
+SELECT count(*) AS no_key FROM pdb_cypher('CREATE (:W449U {other: 1}), (:W449U {other: 2})');
+ no_key 
+--------
+      1
+(1 row)
+
+SELECT * FROM pg_temp.w449_keys();
+ keys | nodes 
+------+-------
+    3 |     3
+(1 row)
+
+-- Two nodes with the same key in one statement.
+SELECT pdb_cypher('CREATE (:W449U {k: 2}), (:W449U {k: 2})');
+ERROR:  a node with label :W449U already has this value of k
+-- MERGE finds the node holding the key, and an unrelated SET keeps it.
+SELECT count(*) AS merged FROM pdb_cypher('MERGE (n:W449U {k: 1}) ON MATCH SET n.seen = true RETURN n');
+ merged 
+--------
+      1
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:W449U {k: 1}) RETURN n.seen') ->> 'n.seen' AS seen;
+ seen 
+------
+ true
+(1 row)
+
+SELECT count(*) AS second FROM pdb_cypher('CREATE (:W449U {k: 2})');
+ second 
+--------
+      1
+(1 row)
+
+-- SET, SET += and SET = onto a key another node holds.
+SELECT pdb_cypher('MATCH (n:W449U {k: 2}) SET n.k = 1');
+ERROR:  a node with label :W449U already has this value of k
+SELECT pdb_cypher('MATCH (n:W449U {k: 2}) SET n += {k: 1}');
+ERROR:  a node with label :W449U already has this value of k
+SELECT pdb_cypher('MATCH (n:W449U {k: 2}) SET n = {k: 1}');
+ERROR:  a node with label :W449U already has this value of k
+-- A label added to a node whose key another node already holds.
+SELECT count(*) AS other FROM pdb_cypher('CREATE (:W449Other {k: 1})');
+ other 
+-------
+     1
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:W449Other) SET n:W449U');
+ERROR:  a node with label :W449U already has this value of k
+-- Each way a key is freed.
+SELECT count(*) AS moved FROM pdb_cypher('MATCH (n:W449U {k: 2}) SET n.k = 3');
+ moved 
+-------
+     1
+(1 row)
+
+SELECT count(*) AS freed_by_set FROM pdb_cypher('CREATE (:W449U {k: 2})');
+ freed_by_set 
+--------------
+            1
+(1 row)
+
+SELECT count(*) AS removed FROM pdb_cypher('MATCH (n:W449U {k: 2}) REMOVE n.k');
+ removed 
+---------
+       1
+(1 row)
+
+SELECT count(*) AS freed_by_remove FROM pdb_cypher('CREATE (:W449U {k: 2})');
+ freed_by_remove 
+-----------------
+               1
+(1 row)
+
+SELECT count(*) AS unlabelled FROM pdb_cypher('MATCH (n:W449U {k: 2}) REMOVE n:W449U');
+ unlabelled 
+------------
+          1
+(1 row)
+
+SELECT count(*) AS freed_by_label FROM pdb_cypher('CREATE (:W449U {k: 2})');
+ freed_by_label 
+----------------
+              1
+(1 row)
+
+SELECT count(*) AS deleted FROM pdb_cypher('MATCH (n:W449U {k: 2}) DETACH DELETE n');
+ deleted 
+---------
+       1
+(1 row)
+
+SELECT count(*) AS freed_by_delete FROM pdb_cypher('CREATE (:W449U {k: 2})');
+ freed_by_delete 
+-----------------
+               1
+(1 row)
+
+SELECT * FROM pg_temp.w449_keys();
+ keys | nodes 
+------+-------
+    5 |     5
+(1 row)
+
+-- Writes through SQL.
+INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+VALUES (949001, 'W449U', ARRAY['W449U'], '{"k": 1}');
+ERROR:  a node with label :W449U already has this value of k
+INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+VALUES (949001, 'W449U', ARRAY['W449U'], '{"k": 10}');
+UPDATE pdb_nodes SET properties = '{"k": 1}' WHERE node_id = 949001;
+ERROR:  a node with label :W449U already has this value of k
+UPDATE pdb_nodes SET properties = '{"k": 11}' WHERE node_id = 949001;
+SELECT count(*) AS held_by_update FROM pdb_nodes WHERE node_id = 949001 AND properties ? 'k';
+ held_by_update 
+----------------
+              1
+(1 row)
+
+INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+VALUES (949002, 'W449U', ARRAY['W449U'], '{"k": 10}');
+DELETE FROM pdb_nodes WHERE node_id = 949002;
+INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+VALUES (949002, 'W449U', ARRAY['W449U'], '{"k": 10}');
+-- Two nodes trading a value in one statement.
+UPDATE pdb_nodes SET properties = jsonb_build_object('k', CASE node_id WHEN 949001 THEN 10 ELSE 11 END)
+ WHERE node_id IN (949001, 949002);
+SELECT node_id, properties ->> 'k' AS k FROM pdb_nodes WHERE node_id IN (949001, 949002) ORDER BY 1;
+ node_id | k  
+---------+----
+  949001 | 10
+  949002 | 11
+(2 rows)
+
+SELECT * FROM pg_temp.w449_keys();
+ keys | nodes 
+------+-------
+    7 |     7
+(1 row)
+
+-- The store primitives that stage a version of a node and write no table.
+SELECT pdb_node_props_write(949001, '{"k": 1}');
+ERROR:  a node with label :W449U already has this value of k
+SELECT pdb_node_props_write(949001, '{"k": 12}');
+ pdb_node_props_write 
+----------------------
+ 
+(1 row)
+
+SELECT pdb_node_props_read(949001) ->> 'k' AS staged;
+ staged 
+--------
+ 12
+(1 row)
+
+INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+VALUES (949003, 'W449U', ARRAY['W449U'], '{"k": 10}');
+SELECT pdb_node_props_delete(949003);
+ pdb_node_props_delete 
+-----------------------
+ 
+(1 row)
+
+INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+VALUES (949004, 'W449U', ARRAY['W449U'], '{"k": 10}');
+DELETE FROM pdb_nodes WHERE node_id IN (949003, 949004);
+-- A rollback frees its keys.
+BEGIN;
+SELECT count(*) AS in_txn FROM pdb_cypher('CREATE (:W449U {k: 20})');
+ in_txn 
+--------
+      1
+(1 row)
+
+ROLLBACK;
+SELECT count(*) AS free_after_rollback FROM pdb_cypher('CREATE (:W449U {k: 20})');
+ free_after_rollback 
+---------------------
+                   1
+(1 row)
+
+-- A load with triggers off writes no keys; validation rebuilds them from
+-- the nodes.
+SELECT * FROM pg_temp.w449_keys();
+ keys | nodes 
+------+-------
+    8 |     8
+(1 row)
+
+DELETE FROM pdb_node_unique_keys WHERE constraint_name = 'w449_u';
+SELECT pdb_graph_constraints_validate() >= 1 AS validated;
+ validated 
+-----------
+ t
+(1 row)
+
+SELECT * FROM pg_temp.w449_keys();
+ keys | nodes 
+------+-------
+    8 |     8
+(1 row)
+
+-- A composite key: a node missing a member has no key, and all must match.
+SELECT pdb_cypher('CREATE CONSTRAINT w449_c FOR (n:W449C) REQUIRE (n.a, n.b) IS UNIQUE') ->> 'status' AS composite;
+ composite 
+-----------
+ created
+(1 row)
+
+SELECT count(*) AS partial FROM pdb_cypher('CREATE (:W449C {a: 1}), (:W449C {a: 1})');
+ partial 
+---------
+       1
+(1 row)
+
+SELECT count(*) AS full_key FROM pdb_cypher('CREATE (:W449C {a: 1, b: 2}), (:W449C {a: 1, b: 3})');
+ full_key 
+----------
+        1
+(1 row)
+
+SELECT pdb_cypher('CREATE (:W449C {a: 1, b: 2})');
+ERROR:  a node with label :W449C already has this value of these properties
+-- A node key: unique, and every member required.
+SELECT pdb_cypher('CREATE CONSTRAINT w449_k FOR (n:W449K) REQUIRE (n.a, n.b) IS NODE KEY') ->> 'status' AS node_key;
+ node_key 
+----------
+ created
+(1 row)
+
+SELECT pdb_cypher('CREATE (:W449K {a: 1})');
+ERROR:  node with label :W449K must have the property 'b'
+SELECT count(*) AS whole FROM pdb_cypher('CREATE (:W449K {a: 1, b: 2})');
+ whole 
+-------
+     1
+(1 row)
+
+SELECT pdb_cypher('CREATE (:W449K {a: 1, b: 2})');
+ERROR:  a node with label :W449K already has this value of these properties
+SELECT pdb_cypher('MATCH (n:W449K) REMOVE n.b');
+ERROR:  node with label :W449K must have the property 'b'
+-- Over nodes that exist: the constraint is refused and leaves nothing.
+SELECT count(*) AS dups FROM pdb_cypher('CREATE (:W449D {k: 1}), (:W449D {k: 1})');
+ dups 
+------
+    1
+(1 row)
+
+SELECT pdb_cypher('CREATE CONSTRAINT w449_d FOR (n:W449D) REQUIRE n.k IS UNIQUE');
+ERROR:  a node with label :W449D already has this value of k
+SELECT count(*) AS left_behind FROM pdb_declared_constraints WHERE constraint_name = 'w449_d';
+ left_behind 
+-------------
+           0
+(1 row)
+
+-- Under REPEATABLE READ the snapshot predates the constraint's lock and
+-- could miss a concurrent writer, so the constraint is refused there.
+BEGIN ISOLATION LEVEL REPEATABLE READ;
+SELECT pdb_cypher('CREATE CONSTRAINT w449_rr FOR (n:W449R) REQUIRE n.k IS UNIQUE');
+ERROR:  a uniqueness constraint is created at READ COMMITTED
+ROLLBACK;
+-- A graph holds its own keys.
+SELECT pdb_create_graph('w449g') IS NOT NULL AS graph_created;
+ graph_created 
+---------------
+ t
+(1 row)
+
+SET plexaridb.current_graph = 'w449g';
+SELECT pdb_cypher('CREATE CONSTRAINT w449_g FOR (n:W449G) REQUIRE n.k IS UNIQUE') ->> 'status' AS in_graph;
+ in_graph 
+----------
+ created
+(1 row)
+
+SELECT count(*) AS first_in_graph FROM pdb_cypher('CREATE (:W449G {k: 1})');
+ first_in_graph 
+----------------
+              1
+(1 row)
+
+SELECT pdb_cypher('CREATE (:W449G {k: 1})');
+ERROR:  a node with label :W449G already has this value of k
+RESET plexaridb.current_graph;
+SELECT count(*) AS other_graph FROM pdb_cypher('CREATE (:W449G {k: 1}), (:W449G {k: 1})');
+ other_graph 
+-------------
+           1
+(1 row)
+
+-- A role writing a key another node holds meets the refusal and nothing
+-- else: no node id and no value, and the table of keys is not its to read.
+SET client_min_messages = warning;
+DROP ROLE IF EXISTS w449_tenant;
+RESET client_min_messages;
+CREATE ROLE w449_tenant;
+SELECT pdb_grant_tenant_access('w449_tenant') IS NOT NULL AS granted;
+ granted 
+---------
+ t
+(1 row)
+
+SET ROLE w449_tenant;
+SELECT pdb_cypher('CREATE (:W449U {k: 1})');
+ERROR:  a node with label :W449U already has this value of k
+SELECT count(*) FROM pdb_node_unique_keys;
+ERROR:  permission denied for table pdb_node_unique_keys
+SELECT _pdb_graph_constraints_build_keys(1, 'w449_u');
+ERROR:  permission denied for function _pdb_graph_constraints_build_keys
+RESET ROLE;
+\set VERBOSITY default
+-- SHOW names them as Neo4j does.
+SELECT c->>'name' AS name, c->>'type' AS type, c->>'createStatement' AS statement
+  FROM pdb_cypher('SHOW CONSTRAINTS YIELD *') p(c)
+ WHERE c->>'name' IN ('w449_u', 'w449_k')
+ ORDER BY 1;
+  name  |    type    |                                   statement                                   
+--------+------------+-------------------------------------------------------------------------------
+ w449_k | NODE_KEY   | CREATE CONSTRAINT `w449_k` FOR (n:`W449K`) REQUIRE (n.`a`, n.`b`) IS NODE KEY
+ w449_u | UNIQUENESS | CREATE CONSTRAINT `w449_u` FOR (n:`W449U`) REQUIRE n.`k` IS UNIQUE
+(2 rows)
+
+-- A constraint dropped takes its keys.
+SELECT pdb_cypher('DROP CONSTRAINT w449_u') ->> 'status' AS dropped;
+ dropped 
+---------
+ dropped
+(1 row)
+
+SELECT count(*) AS keys_left FROM pdb_node_unique_keys WHERE constraint_name = 'w449_u';
+ keys_left 
+-----------
+         0
+(1 row)
+
+SELECT count(*) AS free_after_drop FROM pdb_cypher('CREATE (:W449U {k: 1})');
+ free_after_drop 
+-----------------
+               1
+(1 row)
+
+DELETE FROM pdb_declared_constraints WHERE constraint_name LIKE 'w449%';
+SELECT count(*) AS keys_gone FROM pdb_node_unique_keys WHERE constraint_name LIKE 'w449%';
+ keys_gone 
+-----------
+         0
+(1 row)
+
+SET client_min_messages = warning;
+DROP OWNED BY w449_tenant;
+DROP ROLE w449_tenant;
+SELECT pdb_drop_graph('w449g'::text, true) IS NOT NULL AS w449_graph_dropped;
+ w449_graph_dropped 
+--------------------
+ t
+(1 row)
+
+RESET client_min_messages;
+-- =============================================================================
+-- A key lookup the store cannot answer is served from the constraint's keys
+-- =============================================================================
+-- Every node below is written after the last store build, so the store
+-- declines each lookup (returns no result, and the caller reads elsewhere).
+-- pg_temp.w459k runs a read with
+-- plexaridb.constraint_key_lookup on and off: `same` says the rows agree,
+-- `keys` that the constraint's keys answered (pdb_constraint_key_lookups).
+-- The store's node-keys section answers a key lookup before the keys' table
+-- does; it is switched off here, so these cells read the table.  The
+-- constraints keep their keys in the table
+-- (plexaridb.constraint_keys_in_store off when they are made): the keys'
+-- table, its permit and its triggers are what this section tests.
+SET plexaridb.store_key_section = off;
+SET plexaridb.constraint_keys_in_store = off;
+SET client_min_messages = warning;
+DROP ROLE IF EXISTS w459k_reader;
+DROP SCHEMA IF EXISTS w459k_evil CASCADE;
+RESET client_min_messages;
+CREATE FUNCTION pg_temp.w459k(q text) RETURNS TABLE (same boolean, keys boolean, nrows bigint)
+LANGUAGE plpgsql AS $f$
+DECLARE
+    c0      bigint;
+    c1      bigint;
+    r_on    jsonb;
+    r_off   jsonb;
+BEGIN
+    -- The store's pairs are asked before the keys, in the default graph of
+    -- any catalog; off, so that the keys are what this section reads.
+    PERFORM set_config('plexaridb.scan_key_pairs', 'off', true);
+    c0 := plexaridb.pdb_constraint_key_lookups();
+    SELECT coalesce(jsonb_agg(r ORDER BY r::text), '[]') INTO r_on FROM plexaridb.pdb_cypher(q) AS p(r);
+    c1 := plexaridb.pdb_constraint_key_lookups();
+    PERFORM set_config('plexaridb.constraint_key_lookup', 'off', true);
+    SELECT coalesce(jsonb_agg(r ORDER BY r::text), '[]') INTO r_off FROM plexaridb.pdb_cypher(q) AS p(r);
+    PERFORM set_config('plexaridb.constraint_key_lookup', 'on', true);
+    RETURN QUERY SELECT r_on = r_off, c1 > c0, jsonb_array_length(r_on)::bigint;
+END $f$;
+-- A build first: the versions the node primitives above staged on nodes
+-- written since the last build are not seen by their rows' readers until a
+-- build folds them in, and the keys are not known to be complete beside
+-- them.  The nodes
+-- and constraints below come after it, so the store has nothing of theirs.
+SELECT public.test_store_build() IS NOT NULL AS folded;
+ folded 
+--------
+ t
+(1 row)
+
+SELECT pdb_cypher('CREATE CONSTRAINT w459k_id FOR (n:W459K) REQUIRE n.id IS UNIQUE') ->> 'status' AS created;
+ created 
+---------
+ created
+(1 row)
+
+SELECT pdb_cypher('CREATE CONSTRAINT w459k_name FOR (n:W459S) REQUIRE n.name IS UNIQUE') ->> 'status' AS created_s;
+ created_s 
+-----------
+ created
+(1 row)
+
+-- The keys are built complete, with the recorded state of the five
+-- triggers that keep them.
+SELECT constraint_name, keys_complete,
+       keys_triggers ~ '^pdb_graph_constraints_nodes_del:\d+:\d+:O,pdb_graph_constraints_nodes_ins:\d+:\d+:O,pdb_graph_constraints_nodes_upd:\d+:\d+:O,pdb_node_unique_keys_truncate:\d+:\d+:O,pdb_node_unique_keys_unkept:\d+:\d+:R$' AS proof
+  FROM pdb_declared_constraints WHERE constraint_name LIKE 'w459k%' ORDER BY 1;
+ constraint_name | keys_complete | proof 
+-----------------+---------------+-------
+ w459k_id        | t             | t
+ w459k_name      | t             | t
+(2 rows)
+
+SELECT count(*) AS created FROM pdb_cypher('UNWIND range(1, 40) AS i CREATE (:W459K {id: i, v: i * 10})');
+ created 
+---------
+       1
+(1 row)
+
+SELECT count(*) AS created FROM pdb_cypher('CREATE (:W459K {id: 60.0, v: 600}), (:W459K {id: ''61'', v: 610})');
+ created 
+---------
+       1
+(1 row)
+
+SELECT count(*) AS created FROM pdb_cypher('UNWIND [''ann'', ''bo''] AS s CREATE (:W459S {name: s})');
+ created 
+---------
+       1
+(1 row)
+
+-- A label with no constraint, whose node is found without the keys.
+SELECT count(*) AS created FROM pdb_cypher('CREATE (:W459X {id: 1, v: 5})');
+ created 
+---------
+       1
+(1 row)
+
+-- Reads: a map, a WHERE, a float stored and an integer asked (one value), a
+-- string stored and an integer asked (another), a miss, rows of an UNWIND,
+-- two keys in one pattern, a string key, a MERGE that finds, a map with a
+-- second key, and a label with no constraint.
+SELECT v.cell, w.* FROM (VALUES
+    ('a01 map',              'MATCH (p:W459K {id: 7}) RETURN p.v AS v'),
+    ('a02 where',            'MATCH (p:W459K) WHERE p.id = 7 RETURN p.v AS v'),
+    ('a03 float stored',     'MATCH (p:W459K {id: 60}) RETURN p.v AS v'),
+    ('a04 string stored',    'MATCH (p:W459K {id: 61}) RETURN p.v AS v'),
+    ('a05 string asked',     'MATCH (p:W459K {id: ''61''}) RETURN p.v AS v'),
+    ('a06 miss',             'MATCH (p:W459K {id: 999}) RETURN p.v AS v'),
+    ('a07 unwind',           'UNWIND [1, 2, 3, 999] AS x MATCH (p:W459K {id: x}) RETURN p.v AS v'),
+    ('a08 two keys',         'MATCH (a:W459K {id: 1}), (b:W459K {id: 2}) RETURN a.v AS a, b.v AS b'),
+    ('a09 string key',       'MATCH (s:W459S {name: ''bo''}) RETURN s.name AS n'),
+    ('a10 merge found',      'MERGE (p:W459K {id: 3}) RETURN p.v AS v'),
+    ('a11 second key holds', 'MATCH (p:W459K {id: 4, v: 40}) RETURN p.v AS v'),
+    ('a12 second key not',   'MATCH (p:W459K {id: 4, v: 41}) RETURN p.v AS v'),
+    ('a13 no constraint',    'MATCH (p:W459X {id: 1}) RETURN p.v AS v')
+) v(cell, q), LATERAL pg_temp.w459k(v.q) w ORDER BY v.cell;
+         cell         | same | keys | nrows 
+----------------------+------+------+-------
+ a01 map              | t    | t    |     1
+ a02 where            | t    | t    |     1
+ a03 float stored     | t    | t    |     1
+ a04 string stored    | t    | t    |     0
+ a05 string asked     | t    | t    |     1
+ a06 miss             | t    | t    |     0
+ a07 unwind           | t    | t    |     3
+ a08 two keys         | t    | t    |     1
+ a09 string key       | t    | t    |     1
+ a10 merge found      | t    | t    |     1
+ a11 second key holds | t    | t    |     1
+ a12 second key not   | t    | t    |     0
+ a13 no constraint    | t    | f    |     1
+(13 rows)
+
+-- A MERGE that creates makes one node, found by the next (which creates
+-- none).
+SELECT coalesce(sum((r::jsonb->>'nodes_created')::int), 0) AS merged
+  FROM pdb_cypher('MERGE (p:W459K {id: 70}) ON CREATE SET p.v = 700') r;
+ merged 
+--------
+      1
+(1 row)
+
+SELECT coalesce(sum((r::jsonb->>'nodes_created')::int), 0) AS merged
+  FROM pdb_cypher('MERGE (p:W459K {id: 70}) ON CREATE SET p.v = 701') r;
+ merged 
+--------
+      0
+(1 row)
+
+SELECT count(*) AS merged_once FROM pdb_nodes
+ WHERE node_labels @> ARRAY['W459K'] AND properties->>'id' = '70';
+ merged_once 
+-------------
+           1
+(1 row)
+
+-- Writes the keys follow: a key changed, a node deleted, a label removed, a
+-- node taken out of the default graph.
+SELECT count(*) AS set_key FROM pdb_cypher('MATCH (p:W459K {id: 10}) SET p.id = 110');
+ set_key 
+---------
+       1
+(1 row)
+
+SELECT count(*) AS deleted FROM pdb_cypher('MATCH (p:W459K {id: 11}) DETACH DELETE p');
+ deleted 
+---------
+       1
+(1 row)
+
+SELECT count(*) AS unlabelled FROM pdb_cypher('MATCH (p:W459K {id: 12}) REMOVE p:W459K');
+ unlabelled 
+------------
+          1
+(1 row)
+
+SELECT pdb_remove_node_from_graph_id(node_id, 1) AS edges_left_default
+  FROM pdb_nodes WHERE node_labels @> ARRAY['W459K'] AND properties->>'id' = '13';
+ edges_left_default 
+--------------------
+                  0
+(1 row)
+
+SELECT v.cell, w.* FROM (VALUES
+    ('b01 old value',     'MATCH (p:W459K {id: 10}) RETURN p.v AS v'),
+    ('b02 new value',     'MATCH (p:W459K {id: 110}) RETURN p.v AS v'),
+    ('b03 deleted',       'MATCH (p:W459K {id: 11}) RETURN p.v AS v'),
+    ('b04 unlabelled',    'MATCH (p:W459K {id: 12}) RETURN p.v AS v'),
+    ('b05 left default',  'MATCH (p:W459K {id: 13}) RETURN p.v AS v'),
+    ('b06 merged',        'MATCH (p:W459K {id: 70}) RETURN p.v AS v')
+) v(cell, q), LATERAL pg_temp.w459k(v.q) w ORDER BY v.cell;
+       cell       | same | keys | nrows 
+------------------+------+------+-------
+ b01 old value    | t    | t    |     0
+ b02 new value    | t    | t    |     1
+ b03 deleted      | t    | t    |     0
+ b04 unlabelled   | t    | t    |     0
+ b05 left default | t    | t    |     0
+ b06 merged       | t    | t    |     1
+(6 rows)
+
+-- A savepoint rolled back takes its node's key with it.
+BEGIN;
+SAVEPOINT w459k_s1;
+SELECT count(*) AS created FROM pdb_cypher('CREATE (:W459K {id: 80, v: 800})');
+ created 
+---------
+       1
+(1 row)
+
+SELECT 'c01 in savepoint' AS cell, * FROM pg_temp.w459k('MATCH (p:W459K {id: 80}) RETURN p.v AS v');
+       cell       | same | keys | nrows 
+------------------+------+------+-------
+ c01 in savepoint | t    | t    |     1
+(1 row)
+
+ROLLBACK TO w459k_s1;
+SELECT 'c02 rolled back' AS cell, * FROM pg_temp.w459k('MATCH (p:W459K {id: 80}) RETURN p.v AS v');
+      cell       | same | keys | nrows 
+-----------------+------+------+-------
+ c02 rolled back | t    | t    |     0
+(1 row)
+
+COMMIT;
+-- The store's property primitive on a node written since the build writes
+-- the node's row as a SQL UPDATE does, so the rows, the keys and the label's
+-- scan all read the new value: the old one is gone, the new one found, and
+-- the keys stay whole through it and a build of them.  Rolled back.
+BEGIN;
+SELECT pdb_node_props_write(node_id, '{"id": 120, "v": 1200}') IS NULL AS staged
+  FROM pdb_nodes WHERE node_labels @> ARRAY['W459K'] AND properties->>'id' = '20';
+ staged 
+--------
+ f
+(1 row)
+
+SELECT constraint_name, keys_complete FROM pdb_declared_constraints
+ WHERE constraint_name LIKE 'w459k%' ORDER BY 1;
+ constraint_name | keys_complete 
+-----------------+---------------
+ w459k_id        | t
+ w459k_name      | t
+(2 rows)
+
+SELECT 'c03 staged old' AS cell, * FROM pg_temp.w459k('MATCH (p:W459K {id: 20}) RETURN p.v AS v');
+      cell      | same | keys | nrows 
+----------------+------+------+-------
+ c03 staged old | t    | t    |     0
+(1 row)
+
+SELECT 'c04 staged new' AS cell, * FROM pg_temp.w459k('MATCH (p:W459K {id: 120}) RETURN p.v AS v');
+      cell      | same | keys | nrows 
+----------------+------+------+-------
+ c04 staged new | t    | t    |     1
+(1 row)
+
+SELECT _pdb_graph_constraints_build_keys(1, 'w459k_id') AS keys_rebuilt;
+ keys_rebuilt 
+--------------
+           41
+(1 row)
+
+SELECT constraint_name, keys_complete FROM pdb_declared_constraints
+ WHERE constraint_name = 'w459k_id';
+ constraint_name | keys_complete 
+-----------------+---------------
+ w459k_id        | t
+(1 row)
+
+ROLLBACK;
+SELECT 'c05 after the rollback' AS cell, * FROM pg_temp.w459k('MATCH (p:W459K {id: 20}) RETURN p.v AS v');
+          cell          | same | keys | nrows 
+------------------------+------+------+-------
+ c05 after the rollback | t    | t    |     1
+(1 row)
+
+-- A bulk load with a key trigger off: the trigger's state no longer
+-- matches the one recorded, so the keys do not answer (the label's scan
+-- does, and finds the node) until a build records them complete
+-- again.
+BEGIN;
+ALTER TABLE pdb_nodes DISABLE TRIGGER pdb_graph_constraints_nodes_ins;
+INSERT INTO pdb_nodes (node_id, node_type, properties, node_labels)
+VALUES (92459001, 'W459K', '{"id": 90, "v": 900}', ARRAY['W459K']);
+ALTER TABLE pdb_nodes ENABLE TRIGGER pdb_graph_constraints_nodes_ins;
+SELECT 'd01 after a load' AS cell, * FROM pg_temp.w459k('MATCH (p:W459K {id: 90}) RETURN p.v AS v');
+       cell       | same | keys | nrows 
+------------------+------+------+-------
+ d01 after a load | t    | f    |     1
+(1 row)
+
+SELECT 'd02 an older key' AS cell, * FROM pg_temp.w459k('MATCH (p:W459K {id: 7}) RETURN p.v AS v');
+       cell       | same | keys | nrows 
+------------------+------+------+-------
+ d02 an older key | t    | f    |     1
+(1 row)
+
+SELECT _pdb_graph_constraints_build_keys(1, 'w459k_id') > 0 AS rebuilt;
+ rebuilt 
+---------
+ t
+(1 row)
+
+SELECT 'd03 after a build' AS cell, * FROM pg_temp.w459k('MATCH (p:W459K {id: 90}) RETURN p.v AS v');
+       cell        | same | keys | nrows 
+-------------------+------+------+-------
+ d03 after a build | t    | t    |     1
+(1 row)
+
+ROLLBACK;
+-- The keys answered in a transaction, then a trigger turned off in it: the
+-- answer the keys gave before is not reused after.
+BEGIN;
+SELECT 'd04 before the trigger' AS cell, * FROM pg_temp.w459k('MATCH (p:W459K {id: 7}) RETURN p.v AS v');
+          cell          | same | keys | nrows 
+------------------------+------+------+-------
+ d04 before the trigger | t    | t    |     1
+(1 row)
+
+ALTER TABLE pdb_nodes DISABLE TRIGGER pdb_graph_constraints_nodes_ins;
+SELECT 'd05 trigger off' AS cell, * FROM pg_temp.w459k('MATCH (p:W459K {id: 7}) RETURN p.v AS v');
+      cell       | same | keys | nrows 
+-----------------+------+------+-------
+ d05 trigger off | t    | f    |     1
+(1 row)
+
+ROLLBACK;
+-- A load's lookups in its own transaction read the keys by their index,
+-- whatever the statistics said when the session first looked one up (here
+-- a table of a few dozen keys, analyzed), and read the constraint's row
+-- not once for every row.
+BEGIN;
+ANALYZE pdb_node_unique_keys;
+SELECT count(*) AS w489k_first FROM pdb_cypher('MATCH (p:W459K {id: 7}) RETURN p.v AS v');
+ w489k_first 
+-------------
+           1
+(1 row)
+
+SELECT count(*) AS w489k_created FROM pdb_cypher('UNWIND range(1000, 3999) AS i CREATE (:W459K {id: i, v: i})');
+ w489k_created 
+---------------
+             1
+(1 row)
+
+SELECT coalesce(sum(seq_scan), 0) AS ks0, coalesce(sum(seq_tup_read), 0) AS kt0
+  FROM pg_stat_xact_user_tables WHERE relname = 'pdb_node_unique_keys' \gset
+SELECT coalesce(sum(seq_scan + coalesce(idx_scan, 0)), 0) AS dc0
+  FROM pg_stat_xact_user_tables WHERE relname = 'pdb_declared_constraints' \gset
+SELECT pdb_constraint_key_lookups() AS kl0 \gset
+SELECT count(*) AS w489k_found FROM pdb_cypher('UNWIND range(1000, 3999) AS i MATCH (p:W459K {id: i}) RETURN p.v AS v');
+ w489k_found 
+-------------
+        3000
+(1 row)
+
+SELECT pdb_constraint_key_lookups() - :kl0 AS w489k_key_lookups;
+ w489k_key_lookups 
+-------------------
+              3000
+(1 row)
+
+SELECT coalesce(sum(seq_scan), 0) - :ks0 AS w489k_key_table_scans,
+       coalesce(sum(seq_tup_read), 0) - :kt0 AS w489k_key_rows_scanned
+  FROM pg_stat_xact_user_tables WHERE relname = 'pdb_node_unique_keys';
+ w489k_key_table_scans | w489k_key_rows_scanned 
+-----------------------+------------------------
+                     0 |                      0
+(1 row)
+
+SELECT coalesce(sum(seq_scan + coalesce(idx_scan, 0)), 0) - :dc0 <= 2 AS w489k_catalog_read_once
+  FROM pg_stat_xact_user_tables WHERE relname = 'pdb_declared_constraints';
+ w489k_catalog_read_once 
+-------------------------
+ t
+(1 row)
+
+ROLLBACK;
+-- A write by a replica session, which none of the key triggers sees: the
+-- marker records the keys as incomplete.
+BEGIN;
+SET LOCAL session_replication_role = replica;
+INSERT INTO pdb_nodes (node_id, node_type, properties, node_labels)
+VALUES (92459002, 'W459K', '{"id": 91, "v": 910}', ARRAY['W459K']);
+SET LOCAL session_replication_role = origin;
+SELECT constraint_name, keys_complete FROM pdb_declared_constraints
+ WHERE constraint_name LIKE 'w459k%' ORDER BY 1;
+ constraint_name | keys_complete 
+-----------------+---------------
+ w459k_id        | f
+ w459k_name      | f
+(2 rows)
+
+SELECT 'e01 after a replica write' AS cell, * FROM pg_temp.w459k('MATCH (p:W459K {id: 91}) RETURN p.v AS v');
+           cell            | same | keys | nrows 
+---------------------------+------+------+-------
+ e01 after a replica write | t    | f    |     1
+(1 row)
+
+ROLLBACK;
+-- The marker enabled for ordinary sessions (as ENABLE TRIGGER ALL leaves it):
+-- no proof, until a build enables it for replica sessions again.
+BEGIN;
+ALTER TABLE pdb_nodes ENABLE TRIGGER pdb_node_unique_keys_unkept;
+SELECT tgenabled AS marker FROM pg_trigger WHERE tgname = 'pdb_node_unique_keys_unkept';
+ marker 
+--------
+ O
+(1 row)
+
+SELECT 'f01 marker reset' AS cell, * FROM pg_temp.w459k('MATCH (p:W459K {id: 7}) RETURN p.v AS v');
+       cell       | same | keys | nrows 
+------------------+------+------+-------
+ f01 marker reset | t    | f    |     1
+(1 row)
+
+SELECT _pdb_graph_constraints_build_keys(1, 'w459k_id') > 0 AS rebuilt;
+ rebuilt 
+---------
+ t
+(1 row)
+
+SELECT tgenabled AS marker FROM pg_trigger WHERE tgname = 'pdb_node_unique_keys_unkept';
+ marker 
+--------
+ R
+(1 row)
+
+SELECT 'f02 after a build' AS cell, * FROM pg_temp.w459k('MATCH (p:W459K {id: 7}) RETURN p.v AS v');
+       cell        | same | keys | nrows 
+-------------------+------+------+-------
+ f02 after a build | t    | t    |     1
+(1 row)
+
+ROLLBACK;
+-- A role that cannot read the keys gets the same rows through them (the
+-- lookup reads as the keys' owner); under row security they do not answer.
+CREATE ROLE w459k_reader;
+SELECT pdb_grant_tenant_access('w459k_reader') IS NOT NULL AS granted;
+ granted 
+---------
+ t
+(1 row)
+
+GRANT EXECUTE ON FUNCTION pg_temp.w459k(text) TO w459k_reader;
+SET ROLE w459k_reader;
+SELECT has_table_privilege('pdb_node_unique_keys', 'SELECT') AS reads_keys;
+ reads_keys 
+------------
+ f
+(1 row)
+
+SELECT 'g01 no grant' AS cell, * FROM pg_temp.w459k('MATCH (p:W459K {id: 7}) RETURN p.v AS v');
+     cell     | same | keys | nrows 
+--------------+------+------+-------
+ g01 no grant | t    | t    |     1
+(1 row)
+
+RESET ROLE;
+ALTER TABLE pdb_nodes ENABLE ROW LEVEL SECURITY;
+CREATE POLICY w459k_all ON pdb_nodes TO w459k_reader USING (true) WITH CHECK (true);
+SET ROLE w459k_reader;
+SELECT 'g02 row security' AS cell, * FROM pg_temp.w459k('MATCH (p:W459K {id: 7}) RETURN p.v AS v');
+       cell       | same | keys | nrows 
+------------------+------+------+-------
+ g02 row security | t    | f    |     1
+(1 row)
+
+RESET ROLE;
+DROP POLICY w459k_all ON pdb_nodes;
+ALTER TABLE pdb_nodes DISABLE ROW LEVEL SECURITY;
+-- An = operator on integers and on text, planted in a schema ahead of
+-- pg_catalog, never runs.
+CREATE SCHEMA w459k_evil;
+CREATE FUNCTION w459k_evil.eq(integer, integer) RETURNS boolean LANGUAGE plpgsql AS
+    $$BEGIN RAISE EXCEPTION 'planted integer = ran'; END$$;
+CREATE FUNCTION w459k_evil.eq(text, text) RETURNS boolean LANGUAGE plpgsql AS
+    $$BEGIN RAISE EXCEPTION 'planted text = ran'; END$$;
+CREATE OPERATOR w459k_evil.= (LEFTARG = integer, RIGHTARG = integer, FUNCTION = w459k_evil.eq);
+CREATE OPERATOR w459k_evil.= (LEFTARG = text, RIGHTARG = text, FUNCTION = w459k_evil.eq);
+SET search_path = w459k_evil, plexaridb, pg_catalog, public;
+SELECT 'h01 planted operators' AS cell, * FROM pg_temp.w459k('MATCH (p:W459K {id: 8}) RETURN p.v AS v');
+         cell          | same | keys | nrows 
+-----------------------+------+------+-------
+ h01 planted operators | t    | t    |     1
+(1 row)
+
+RESET search_path;
+DROP SCHEMA w459k_evil CASCADE;
+NOTICE:  drop cascades to 4 other objects
+DETAIL:  drop cascades to function w459k_evil.eq(integer,integer)
+drop cascades to function w459k_evil.eq(text,text)
+drop cascades to operator w459k_evil.=(integer,integer)
+drop cascades to operator w459k_evil.=(text,text)
+-- Clean up the W459K, W459S and W459X nodes and the constraints.
+DROP OWNED BY w459k_reader;
+DROP ROLE w459k_reader;
+SELECT count(*) FROM pdb_cypher('DROP CONSTRAINT w459k_id');
+ count 
+-------
+     1
+(1 row)
+
+SELECT count(*) FROM pdb_cypher('DROP CONSTRAINT w459k_name');
+ count 
+-------
+     1
+(1 row)
+
+DELETE FROM pdb_nodes WHERE node_type IN ('W459K', 'W459S', 'W459X');
+RESET plexaridb.store_key_section;
+RESET plexaridb.constraint_keys_in_store;
+-- =============================================================
+-- A key's hash is sha256() of its canonical text: strings of every
+-- length across the digest's one- and two-block padding, a multibyte
+-- string, integers and a decimal written with trailing zeros.  The table
+-- holds them (plexaridb.constraint_keys_in_store off when the constraint is
+-- made); the store's node-keys section keeps the same digest
+-- (pdb_graph_constraints_node_key_digest).
+-- =============================================================
+SET plexaridb.constraint_keys_in_store = off;
+SELECT pdb_cypher('CREATE CONSTRAINT w546_h FOR (n:W546H) REQUIRE n.k IS UNIQUE') ->> 'status' AS created;
+ created 
+---------
+ created
+(1 row)
+
+RESET plexaridb.constraint_keys_in_store;
+SELECT count(*) AS created_nodes FROM pdb_cypher(
+  'UNWIND $ks AS k CREATE (:W546H {k: k})',
+  jsonb_build_object('ks',
+    (SELECT jsonb_agg(substr(repeat('abcdefghijklmnopqrstuvwxyz', 6), 1, i)) FROM generate_series(0, 140) i)
+    || jsonb_build_array('näïve ключ 鍵', 0, -7, 9007199254740993, 1.50)));
+ created_nodes 
+---------------
+             1
+(1 row)
+
+SELECT count(*) AS keys,
+       count(*) FILTER (WHERE u.key_hash <> sha256(convert_to(c.canon, 'UTF8'))) AS differ
+  FROM pdb_node_unique_keys u
+  JOIN pdb_nodes n ON n.node_id = u.node_id
+  CROSS JOIN LATERAL (SELECT CASE jsonb_typeof(n.properties -> 'k')
+           WHEN 'string' THEN 's' || octet_length(n.properties ->> 'k') || ':' || (n.properties ->> 'k')
+           ELSE 'n' || trim_scale((n.properties ->> 'k')::numeric) || ';' END || '|' AS canon) c
+ WHERE u.constraint_name = 'w546_h';
+ keys | differ 
+------+--------
+  146 |      0
+(1 row)
+
+SELECT count(*) FROM pdb_cypher('DROP CONSTRAINT w546_h');
+ count 
+-------
+     1
+(1 row)
+
+DELETE FROM pdb_nodes WHERE node_type = 'W546H';
+-- The two helpers behind the constraint listings and drops.  The text a
+-- listing shows for each kind of requirement, as Cypher writes it after
+-- REQUIRE:
+SELECT k, _pdb_declared_constraint_text(k, ARRAY['a', 'b'], 'INTEGER') AS requirement
+  FROM unnest(ARRAY['NOT_NULL', 'TYPE', 'UNIQUE', 'NODE_KEY']) AS k;
+    k     |     requirement      
+----------+----------------------
+ NOT_NULL | (a, b) IS NOT NULL
+ TYPE     | (a, b) IS :: INTEGER
+ UNIQUE   | (a, b) IS UNIQUE
+ NODE_KEY | (a, b) IS NODE KEY
+(4 rows)
+
+-- A drop by a name the graph does not declare raises, as DROP CONSTRAINT does.
+SELECT _pdb_drop_declared_constraint('w585_no_such_constraint', 'node');
+ERROR:  constraint "w585_no_such_constraint" does not exist
+CONTEXT:  Cypher query stack trace: at ProduceResults > DropConstraint (depth 2)
+SQL statement "SELECT pdb_cypher(format('DROP CONSTRAINT `%s`', replace(p_name, '`', '``')))"
+PL/pgSQL function _pdb_drop_declared_constraint(text,text) line 16 at PERFORM
+-- Clean up this file's rows.
+SET client_min_messages = warning;
+SELECT count(*) FROM pdb_cypher('DROP CONSTRAINT w251_default');
+ count 
+-------
+     1
+(1 row)
+
+SET plexaridb.current_graph = 'w251g';
+SELECT count(*) FROM pdb_cypher('DROP CONSTRAINT w251_named');
+ count 
+-------
+     1
+(1 row)
+
+RESET plexaridb.current_graph;
+DELETE FROM pdb_declared_constraints WHERE label = 'W251P';
+DELETE FROM pdb_nodes WHERE node_type = 'W251P';
+SELECT pdb_drop_graph('w251g'::text, true) IS NOT NULL AS w251_graph_dropped;
+ w251_graph_dropped 
+--------------------
+ t
+(1 row)
+
+RESET client_min_messages;

@@ -1,0 +1,105 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_read_count s2_read_count
+pdb_create_node
+---------------
+               
+(1 row)
+
+step s1_read_count: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (n:MvccIso) RETURN count(n) AS total'
+    );
+
+pdb_cypher  
+------------
+{"total": 3}
+(1 row)
+
+step s2_read_count: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (n:MvccIso) RETURN count(n) AS total'
+    );
+
+pdb_cypher  
+------------
+{"total": 3}
+(1 row)
+
+
+starting permutation: s1_add_node s1_read_count s2_read_count
+pdb_create_node
+---------------
+               
+(1 row)
+
+step s1_add_node: 
+    SELECT * FROM pdb_cypher('CREATE (n:MvccIso) SET n.name = "added_by_s1"');
+
+pdb_cypher
+----------
+(0 rows)
+
+step s1_read_count: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (n:MvccIso) RETURN count(n) AS total'
+    );
+
+pdb_cypher  
+------------
+{"total": 4}
+(1 row)
+
+step s2_read_count: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (n:MvccIso) RETURN count(n) AS total'
+    );
+
+pdb_cypher  
+------------
+{"total": 4}
+(1 row)
+
+
+starting permutation: s1_add_node s2_read_count s1_add_edge s2_read_edges
+pdb_create_node
+---------------
+               
+(1 row)
+
+step s1_add_node: 
+    SELECT * FROM pdb_cypher('CREATE (n:MvccIso) SET n.name = "added_by_s1"');
+
+pdb_cypher
+----------
+(0 rows)
+
+step s2_read_count: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (n:MvccIso) RETURN count(n) AS total'
+    );
+
+pdb_cypher  
+------------
+{"total": 4}
+(1 row)
+
+step s1_add_edge: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (a:MvccIso), (b:MvccIso) WHERE a.name = "seed1" AND b.name = "seed2" CREATE (a)-[:MVCC_LINK]->(b)'
+    );
+
+pdb_cypher
+----------
+(0 rows)
+
+step s2_read_edges: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (a:MvccIso)-[r:MVCC_LINK]->(b:MvccIso) RETURN count(r) AS edge_count'
+    );
+
+pdb_cypher       
+-----------------
+{"edge_count": 1}
+(1 row)
+

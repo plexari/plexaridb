@@ -1,0 +1,218 @@
+Parsed test spec with 3 sessions
+
+starting permutation: s2_begin s2_insert s3_insert s1_poll s1_commit s2_commit s1_poll s1_commit s1_status
+pdb_cdc_consumer_start
+----------------------
+                      
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_insert: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+    VALUES (4001, 'IsoCdc', ARRAY['IsoCdc'], jsonb_build_object('name', 'early'));
+
+step s3_insert: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+    SELECT 4100 + i, 'IsoCdc', ARRAY['IsoCdc'], jsonb_build_object('name', 'cdc_' || i)
+      FROM generate_series(1, 5) i;
+
+step s1_poll: 
+    SELECT op, entity_id FROM pdb_cdc_poll('iso_test', 'nodes', 100)
+     WHERE entity_type = 'IsoCdc';
+
+op     |entity_id
+-------+---------
+created|     4101
+created|     4102
+created|     4103
+created|     4104
+created|     4105
+(5 rows)
+
+step s1_commit: 
+    SELECT pdb_cdc_commit('iso_test', 'nodes',
+                          (SELECT pending_seq FROM pdb_cdc_offsets
+                            WHERE consumer_group = 'iso_test' AND topic = 'nodes'));
+
+pdb_cdc_commit
+--------------
+              
+(1 row)
+
+step s2_commit: COMMIT;
+step s1_poll: 
+    SELECT op, entity_id FROM pdb_cdc_poll('iso_test', 'nodes', 100)
+     WHERE entity_type = 'IsoCdc';
+
+op     |entity_id
+-------+---------
+created|     4001
+(1 row)
+
+step s1_commit: 
+    SELECT pdb_cdc_commit('iso_test', 'nodes',
+                          (SELECT pending_seq FROM pdb_cdc_offsets
+                            WHERE consumer_group = 'iso_test' AND topic = 'nodes'));
+
+pdb_cdc_commit
+--------------
+              
+(1 row)
+
+step s1_status: 
+    SELECT topic, lag FROM pdb_cdc_status('iso_test');
+
+topic|lag
+-----+---
+nodes|  0
+(1 row)
+
+
+starting permutation: s3_insert s1_poll2 s1_poll2 s1_commit s1_poll2 s1_commit s1_poll2 s1_commit s1_poll s1_status
+pdb_cdc_consumer_start
+----------------------
+                      
+(1 row)
+
+step s3_insert: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+    SELECT 4100 + i, 'IsoCdc', ARRAY['IsoCdc'], jsonb_build_object('name', 'cdc_' || i)
+      FROM generate_series(1, 5) i;
+
+step s1_poll2: 
+    SELECT op, entity_id FROM pdb_cdc_poll('iso_test', 'nodes', 2)
+     WHERE entity_type = 'IsoCdc';
+
+op     |entity_id
+-------+---------
+created|     4101
+created|     4102
+(2 rows)
+
+step s1_poll2: 
+    SELECT op, entity_id FROM pdb_cdc_poll('iso_test', 'nodes', 2)
+     WHERE entity_type = 'IsoCdc';
+
+op     |entity_id
+-------+---------
+created|     4101
+created|     4102
+(2 rows)
+
+step s1_commit: 
+    SELECT pdb_cdc_commit('iso_test', 'nodes',
+                          (SELECT pending_seq FROM pdb_cdc_offsets
+                            WHERE consumer_group = 'iso_test' AND topic = 'nodes'));
+
+pdb_cdc_commit
+--------------
+              
+(1 row)
+
+step s1_poll2: 
+    SELECT op, entity_id FROM pdb_cdc_poll('iso_test', 'nodes', 2)
+     WHERE entity_type = 'IsoCdc';
+
+op     |entity_id
+-------+---------
+created|     4103
+created|     4104
+(2 rows)
+
+step s1_commit: 
+    SELECT pdb_cdc_commit('iso_test', 'nodes',
+                          (SELECT pending_seq FROM pdb_cdc_offsets
+                            WHERE consumer_group = 'iso_test' AND topic = 'nodes'));
+
+pdb_cdc_commit
+--------------
+              
+(1 row)
+
+step s1_poll2: 
+    SELECT op, entity_id FROM pdb_cdc_poll('iso_test', 'nodes', 2)
+     WHERE entity_type = 'IsoCdc';
+
+op     |entity_id
+-------+---------
+created|     4105
+(1 row)
+
+step s1_commit: 
+    SELECT pdb_cdc_commit('iso_test', 'nodes',
+                          (SELECT pending_seq FROM pdb_cdc_offsets
+                            WHERE consumer_group = 'iso_test' AND topic = 'nodes'));
+
+pdb_cdc_commit
+--------------
+              
+(1 row)
+
+step s1_poll: 
+    SELECT op, entity_id FROM pdb_cdc_poll('iso_test', 'nodes', 100)
+     WHERE entity_type = 'IsoCdc';
+
+op|entity_id
+--+---------
+(0 rows)
+
+step s1_status: 
+    SELECT topic, lag FROM pdb_cdc_status('iso_test');
+
+topic|lag
+-----+---
+nodes|  0
+(1 row)
+
+
+starting permutation: s3_insert s3_update s1_poll s1_commit s1_status
+pdb_cdc_consumer_start
+----------------------
+                      
+(1 row)
+
+step s3_insert: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+    SELECT 4100 + i, 'IsoCdc', ARRAY['IsoCdc'], jsonb_build_object('name', 'cdc_' || i)
+      FROM generate_series(1, 5) i;
+
+step s3_update: 
+    UPDATE pdb_nodes SET properties = jsonb_set(properties, ARRAY['updated'], 'true')
+     WHERE node_type = 'IsoCdc' AND node_id > 4100;
+
+step s1_poll: 
+    SELECT op, entity_id FROM pdb_cdc_poll('iso_test', 'nodes', 100)
+     WHERE entity_type = 'IsoCdc';
+
+op     |entity_id
+-------+---------
+created|     4101
+created|     4102
+created|     4103
+created|     4104
+created|     4105
+updated|     4101
+updated|     4102
+updated|     4103
+updated|     4104
+updated|     4105
+(10 rows)
+
+step s1_commit: 
+    SELECT pdb_cdc_commit('iso_test', 'nodes',
+                          (SELECT pending_seq FROM pdb_cdc_offsets
+                            WHERE consumer_group = 'iso_test' AND topic = 'nodes'));
+
+pdb_cdc_commit
+--------------
+              
+(1 row)
+
+step s1_status: 
+    SELECT topic, lag FROM pdb_cdc_status('iso_test');
+
+topic|lag
+-----+---
+nodes|  0
+(1 row)
+

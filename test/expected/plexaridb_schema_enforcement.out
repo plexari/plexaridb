@@ -1,0 +1,346 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- ============================================================================
+-- Regression test: Schema Enforcement / Ontology Constraints
+-- Tests: pdb_create_node_type(), pdb_create_edge_type(),
+--        pdb_drop_schema_constraint(), pdb_list_schema_constraints(),
+--        pdb_enforce_schema(), pdb_validate_graph_schema(),
+--        pdb_schema_report()
+-- ============================================================================
+-- ===== Setup: clean state =====
+DELETE FROM pdb_edges WHERE edge_id >= 800000;
+DELETE FROM pdb_nodes WHERE node_id >= 800000;
+DELETE FROM pdb_schema_constraints;
+DROP TRIGGER IF EXISTS trg_pdb_schema_validate_node ON pdb_nodes;
+NOTICE:  trigger "trg_pdb_schema_validate_node" for relation "pdb_nodes" does not exist, skipping
+DROP TRIGGER IF EXISTS trg_pdb_schema_validate_edge ON pdb_edges;
+NOTICE:  trigger "trg_pdb_schema_validate_edge" for relation "pdb_edges" does not exist, skipping
+-- ===== 1. Create Node Type Constraints =====
+-- 1a. Create Person node type with property schema
+SELECT (pdb_create_node_type('Person',
+    '{"required_properties": ["name"], "property_types": {"name": "string", "age": "number"}, "description": "A person entity"}'::jsonb
+))->>'status' AS create_person_status;
+ create_person_status 
+----------------------
+ created
+(1 row)
+
+-- 1b. Create Company node type
+SELECT (pdb_create_node_type('Company',
+    '{"required_properties": ["name", "industry"]}'::jsonb
+))->>'status' AS create_company_status;
+ create_company_status 
+-----------------------
+ created
+(1 row)
+
+-- ===== 2. Create Edge Type Constraints =====
+-- 2a. Create WORKS_AT with endpoint constraints
+SELECT (pdb_create_edge_type('WORKS_AT',
+    ARRAY['Person'], ARRAY['Company'],
+    '{"required_properties": ["since"]}'::jsonb
+))->>'status' AS create_works_at_status;
+ create_works_at_status 
+------------------------
+ created
+(1 row)
+
+-- 2b. Create KNOWS with Person-to-Person constraint
+SELECT (pdb_create_edge_type('KNOWS',
+    ARRAY['Person'], ARRAY['Person']
+))->>'status' AS create_knows_status;
+ create_knows_status 
+---------------------
+ created
+(1 row)
+
+-- ===== 3. List Schema Constraints =====
+-- 3a. Total constraint count
+SELECT (pdb_list_schema_constraints())->>'total_constraints' AS total_constraints;
+ total_constraints 
+-------------------
+ 4
+(1 row)
+
+-- 3b. Node type count
+SELECT (pdb_list_schema_constraints())->>'node_type_constraints' AS node_type_count;
+ node_type_count 
+-----------------
+ 2
+(1 row)
+
+-- 3c. Edge type count
+SELECT (pdb_list_schema_constraints())->>'edge_type_constraints' AS edge_type_count;
+ edge_type_count 
+-----------------
+ 2
+(1 row)
+
+-- 3d. Filter by node_type only
+SELECT (pdb_list_schema_constraints(1, 'node_type'))->>'total_constraints' AS node_only_count;
+ node_only_count 
+-----------------
+ 2
+(1 row)
+
+-- ===== 4. Enable Enforcement =====
+-- 4a. Enable schema enforcement
+SELECT (pdb_enforce_schema(1, TRUE))->>'status' AS enforce_status;
+NOTICE:  trigger "trg_pdb_schema_validate_node" for relation "pdb_nodes" does not exist, skipping
+NOTICE:  trigger "trg_pdb_schema_validate_edge" for relation "pdb_edges_topology" does not exist, skipping
+NOTICE:  trigger "trg_pdb_schema_validate_edge_payload" for relation "pdb_edge_payload" does not exist, skipping
+   enforce_status    
+---------------------
+ enforcement_enabled
+(1 row)
+
+-- ===== 5. Test Enforcement: Valid Inserts =====
+-- 5a. Valid Person node
+INSERT INTO pdb_nodes (node_id, node_type, properties, graph_id)
+VALUES (800001, 'Person', '{"name": "Alice", "age": 30}'::jsonb, 1);
+SELECT 'PASS' AS valid_person_insert;
+ valid_person_insert 
+---------------------
+ PASS
+(1 row)
+
+-- 5b. Valid Company node
+INSERT INTO pdb_nodes (node_id, node_type, properties, graph_id)
+VALUES (800002, 'Company', '{"name": "Acme Corp", "industry": "Technology"}'::jsonb, 1);
+SELECT 'PASS' AS valid_company_insert;
+ valid_company_insert 
+----------------------
+ PASS
+(1 row)
+
+-- 5c. Valid WORKS_AT edge
+INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type, properties, graph_id)
+VALUES (800001, 800001, 800002, 'WORKS_AT', '{"since": "2020"}'::jsonb, 1);
+SELECT 'PASS' AS valid_works_at_insert;
+ valid_works_at_insert 
+-----------------------
+ PASS
+(1 row)
+
+-- 5d. Valid KNOWS edge (Person-to-Person)
+INSERT INTO pdb_nodes (node_id, node_type, properties, graph_id)
+VALUES (800003, 'Person', '{"name": "Bob"}'::jsonb, 1);
+INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type, properties, graph_id)
+VALUES (800002, 800001, 800003, 'KNOWS', '{}'::jsonb, 1);
+SELECT 'PASS' AS valid_knows_insert;
+ valid_knows_insert 
+--------------------
+ PASS
+(1 row)
+
+-- ===== 6. Test Enforcement: Invalid Inserts (should fail) =====
+-- 6a. Unknown node type should be rejected
+DO $$
+BEGIN
+    INSERT INTO pdb_nodes (node_id, node_type, properties, graph_id)
+    VALUES (800099, 'Animal', '{"name": "Rex"}'::jsonb, 1);
+    RAISE NOTICE 'FAIL: should have rejected unknown node type';
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'PASS: rejected unknown node type: %', SQLERRM;
+END;
+$$;
+NOTICE:  PASS: rejected unknown node type: Schema violation: node_type "Animal" is not allowed in graph 1. Use pdb_list_schema_constraints(1) to see allowed types.
+-- 6b. Missing required property should be rejected
+DO $$
+BEGIN
+    INSERT INTO pdb_nodes (node_id, node_type, properties, graph_id)
+    VALUES (800099, 'Person', '{"age": 25}'::jsonb, 1);
+    RAISE NOTICE 'FAIL: should have rejected missing required property';
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'PASS: rejected missing property: %', SQLERRM;
+END;
+$$;
+NOTICE:  PASS: rejected missing property: Schema violation: node_type "Person" requires property "name"
+-- 6c. Wrong property type should be rejected
+DO $$
+BEGIN
+    INSERT INTO pdb_nodes (node_id, node_type, properties, graph_id)
+    VALUES (800099, 'Person', '{"name": "Test", "age": "twenty"}'::jsonb, 1);
+    RAISE NOTICE 'FAIL: should have rejected wrong property type';
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'PASS: rejected wrong property type: %', SQLERRM;
+END;
+$$;
+NOTICE:  PASS: rejected wrong property type: Schema violation: property "age" on node_type "Person" must be number, got string
+-- 6d. Wrong edge endpoint should be rejected
+DO $$
+BEGIN
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type, properties, graph_id)
+    VALUES (800099, 800002, 800001, 'WORKS_AT', '{"since": "2020"}'::jsonb, 1);
+    RAISE NOTICE 'FAIL: should have rejected wrong endpoint type';
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'PASS: rejected wrong endpoint: %', SQLERRM;
+END;
+$$;
+NOTICE:  PASS: rejected wrong endpoint: Schema violation: edge "WORKS_AT" cannot originate from node_type "Company". Allowed: ["Person"]
+-- 6e. Missing required edge property should be rejected
+DO $$
+BEGIN
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type, properties, graph_id)
+    VALUES (800099, 800001, 800002, 'WORKS_AT', '{}'::jsonb, 1);
+    RAISE NOTICE 'FAIL: should have rejected missing edge property';
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'PASS: rejected missing edge property: %', SQLERRM;
+END;
+$$;
+NOTICE:  PASS: rejected missing edge property: Schema violation: edge_type "WORKS_AT" requires property "since"
+-- 6f. Unknown edge type should be rejected
+DO $$
+BEGIN
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type, properties, graph_id)
+    VALUES (800099, 800001, 800002, 'MANAGES', '{}'::jsonb, 1);
+    RAISE NOTICE 'FAIL: should have rejected unknown edge type';
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'PASS: rejected unknown edge type: %', SQLERRM;
+END;
+$$;
+NOTICE:  PASS: rejected unknown edge type: Schema violation: edge_type "MANAGES" is not allowed in graph 1. Use pdb_list_schema_constraints(1) to see allowed types.
+-- ===== 7. Validate Graph Schema =====
+-- 7a. Validation passes for compliant data
+SELECT (pdb_validate_graph_schema(1))->>'valid' AS validation_result;
+ validation_result 
+-------------------
+ true
+(1 row)
+
+-- 7b. Zero violations
+SELECT (pdb_validate_graph_schema(1))->'summary'->>'violation_count' AS violation_count;
+ violation_count 
+-----------------
+ 0
+(1 row)
+
+-- ===== 8. Schema Report =====
+-- 8a. Report has expected top-level keys.  has_neo4j_comparison
+-- must be false: the report carries no 'neo4j_comparison' marketing
+-- block.  Vendor comparisons belong in docs/, not in JSONB query
+-- outputs.
+SELECT (pdb_schema_report(1) ? 'ontology') AS has_ontology,
+       (pdb_schema_report(1) ? 'undeclared_types') AS has_undeclared,
+       (pdb_schema_report(1) ? 'neo4j_comparison') AS has_neo4j_comparison;
+ has_ontology | has_undeclared | has_neo4j_comparison 
+--------------+----------------+----------------------
+ t            | t              | f
+(1 row)
+
+-- 8b. Ontology has 2 node types
+SELECT jsonb_array_length(pdb_schema_report(1)->'ontology'->'node_types') AS node_type_count;
+ node_type_count 
+-----------------
+               2
+(1 row)
+
+-- 8c. Ontology has 2 edge types
+SELECT jsonb_array_length(pdb_schema_report(1)->'ontology'->'edge_types') AS edge_type_count;
+ edge_type_count 
+-----------------
+               2
+(1 row)
+
+-- (endpoint_type_constraints is exercised end-to-end by tests further
+-- up in this file.)
+-- ===== 9. Drop Constraint =====
+-- 9a. Drop by name
+SELECT (pdb_drop_schema_constraint('edge_type_knows_g1'))->>'status' AS drop_by_name_status;
+ drop_by_name_status 
+---------------------
+ dropped
+(1 row)
+
+-- 9b. Verify count reduced
+SELECT (pdb_list_schema_constraints())->>'total_constraints' AS after_drop_count;
+ after_drop_count 
+------------------
+ 3
+(1 row)
+
+-- ===== 10. Disable Enforcement =====
+-- 10a. Disable enforcement
+SELECT (pdb_enforce_schema(1, FALSE))->>'status' AS disable_status;
+    disable_status    
+----------------------
+ enforcement_disabled
+(1 row)
+
+-- 10b. Unknown type should now succeed (enforcement off)
+INSERT INTO pdb_nodes (node_id, node_type, properties, graph_id)
+VALUES (800004, 'Animal', '{"name": "Rex"}'::jsonb, 1);
+SELECT 'PASS' AS unenforced_insert;
+ unenforced_insert 
+-------------------
+ PASS
+(1 row)
+
+-- ===== 11. Validate After Adding Non-compliant Data =====
+-- 11a. Validation should now show violations (Animal is undeclared)
+SELECT (pdb_validate_graph_schema(1))->>'valid' AS has_violations;
+ has_violations 
+----------------
+ false
+(1 row)
+
+-- edge type definition and enforcement
+SELECT pdb_create_edge_type('TEST_LINK_602', ARRAY['Person'], ARRAY['Company']) IS NOT NULL AS edge_type_created;
+ edge_type_created 
+-------------------
+ t
+(1 row)
+
+-- The listing holds the new edge type and counts every constraint of the graph
+SELECT (l->>'total_constraints')::int = (SELECT count(*) FROM pdb_schema_constraints WHERE graph_id = 1)
+       AS total_is_every_constraint,
+       EXISTS (SELECT 1 FROM jsonb_array_elements(l->'constraints') c
+               WHERE c->>'constraint_name' = 'edge_type_test_link_602_g1'
+                 AND c->'definition'->'from_types' = '["Person"]'::jsonb) AS new_edge_type_listed
+FROM pdb_list_schema_constraints() AS l;
+ total_is_every_constraint | new_edge_type_listed 
+---------------------------+----------------------
+ t                         | t
+(1 row)
+
+-- Uniqueness constraints cannot be built over the store-backed tables:
+-- both creators refuse, so the listings hold none.
+SELECT pdb_create_edge_constraint('one_link', 'TEST_LINK_602');
+ERROR:  relationship uniqueness constraints are not available on the store-backed topology
+DETAIL:  Constraint uq_edge_one_link on type TEST_LINK_602 would need a unique index over pdb_edges_topology.
+HINT:  Enforce the uniqueness in the application, or with MERGE.
+CONTEXT:  PL/pgSQL function pdb_create_edge_constraint(text,text,boolean) line 15 at RAISE
+SELECT pdb_create_node_constraint('unique_name', 'name', 'Person');
+ERROR:  a uniqueness constraint on a node property is not supported: pdb_nodes is served by the graph store
+HINT:  The store has no form for one; enforce the uniqueness where the nodes are written.
+CONTEXT:  PL/pgSQL function pdb_create_node_constraint(text,text,text) line 15 at RAISE
+SELECT count(*) AS edge_constraints FROM pdb_list_edge_constraints();
+ edge_constraints 
+------------------
+                0
+(1 row)
+
+SELECT count(*) AS node_constraints FROM pdb_list_node_constraints();
+ node_constraints 
+------------------
+                0
+(1 row)
+
+SELECT count(*) AS all_constraints FROM pdb_list_constraints();
+ all_constraints 
+-----------------
+               0
+(1 row)
+
+-- ===== Cleanup =====
+DELETE FROM pdb_edges WHERE edge_id >= 800000;
+DELETE FROM pdb_nodes WHERE node_id >= 800000;
+DELETE FROM pdb_schema_constraints;
+DROP TRIGGER IF EXISTS trg_pdb_schema_validate_node ON pdb_nodes;
+NOTICE:  trigger "trg_pdb_schema_validate_node" for relation "pdb_nodes" does not exist, skipping
+DROP TRIGGER IF EXISTS trg_pdb_schema_validate_edge ON pdb_edges;
+NOTICE:  trigger "trg_pdb_schema_validate_edge" for relation "pdb_edges" does not exist, skipping

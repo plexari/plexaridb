@@ -1,0 +1,41 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_first s2_add_and_rebuild s1_second s1_commit s1_after
+step s1_first: SELECT count(*) AS first_read,
+                         count(*) FILTER (WHERE (ctid::text::point)[0] >= 2147483648) AS delta_rows
+                    FROM pdb_edges_topology WHERE edge_id BETWEEN 924000 AND 924099;
+first_read|delta_rows
+----------+----------
+         4|         4
+(1 row)
+
+step s2_add_and_rebuild: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (924050, 'IsoTamComp', ARRAY['IsoTamComp']);
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    VALUES (924050, 924001, 924050, 'iso_tam_comp');
+    SELECT pdb_graph_store_build() AS rebuilt;
+
+rebuilt
+-------
+t      
+(1 row)
+
+step s1_second: SELECT count(*) AS second_read FROM pdb_edges_topology WHERE edge_id BETWEEN 924000 AND 924099;
+second_read
+-----------
+          4
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_after: SELECT count(*) AS after_commit FROM pdb_edges_topology WHERE edge_id BETWEEN 924000 AND 924099;
+after_commit
+------------
+           5
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+

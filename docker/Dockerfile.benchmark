@@ -1,0 +1,48 @@
+# Graph Database Benchmark Controller
+# ===================================
+# The orchestrator image of docker-compose.benchmark.yml: the Python
+# clients and tools that drive PlexariDB, Neo4j, Memgraph and TigerGraph.
+
+FROM python:3.11-slim-bookworm
+
+LABEL maintainer="PlexariDB Benchmark Suite"
+LABEL description="Professional multi-vendor graph database benchmark controller"
+
+# Install essential tools and PostgreSQL client
+RUN apt-get update && apt-get install -y \
+    wget \
+    curl \
+    postgresql-client \
+    && rm -rf /var/lib/apt/lists/*
+
+# Neo4j is reached through the Python neo4j driver rather than cypher-shell,
+# so the image needs no Java installation.
+
+# Install Python dependencies for benchmarking
+RUN pip install --no-cache-dir \
+    psycopg2-binary \
+    neo4j \
+    pymongo \
+    pandas \
+    numpy \
+    matplotlib \
+    seaborn \
+    jupyter
+
+# Create benchmark user
+RUN useradd -m -s /bin/bash benchmark && \
+    mkdir -p /app/benchmarks/results && \
+    chown -R benchmark:benchmark /app
+
+# Set working directory
+WORKDIR /app
+
+# Switch to benchmark user
+USER benchmark
+
+# Set environment variables
+ENV PYTHONPATH=/app
+ENV BENCHMARK_MODE=professional
+
+# Default command
+CMD ["tail", "-f", "/dev/null"]

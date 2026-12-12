@@ -1,0 +1,158 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_begin s1_set s1_commit s1_read
+built
+-----
+t    
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_set: SELECT public.iso_setver() > 0 AS as_versions;
+as_versions
+-----------
+t          
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_read: SELECT properties ->> 'name' AS name, properties ->> 'other' AS other FROM pdb_nodes WHERE node_type = 'IsoSetVer' ORDER BY (properties ->> 'k')::int;
+name|other
+----+-----
+s1-1|     
+s1-2|     
+s1-3|     
+(3 rows)
+
+
+starting permutation: s1_off s1_begin s1_set s1_commit s1_read
+built
+-----
+t    
+(1 row)
+
+step s1_off: SET plexaridb.set_row_version = off;
+step s1_begin: BEGIN;
+step s1_set: SELECT public.iso_setver() > 0 AS as_versions;
+as_versions
+-----------
+f          
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_read: SELECT properties ->> 'name' AS name, properties ->> 'other' AS other FROM pdb_nodes WHERE node_type = 'IsoSetVer' ORDER BY (properties ->> 'k')::int;
+name|other
+----+-----
+s1-1|     
+s1-2|     
+s1-3|     
+(3 rows)
+
+
+starting permutation: s2_begin s2_other s1_begin s1_set s2_commit s1_commit s1_read
+built
+-----
+t    
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_other: SELECT public.iso_setver_cypher('MATCH (n:IsoSetVer <k: 2>) SET n.other = 21');
+iso_setver_cypher
+-----------------
+                1
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_set: SELECT public.iso_setver() > 0 AS as_versions; <waiting ...>
+step s2_commit: COMMIT;
+step s1_set: <... completed>
+as_versions
+-----------
+f          
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_read: SELECT properties ->> 'name' AS name, properties ->> 'other' AS other FROM pdb_nodes WHERE node_type = 'IsoSetVer' ORDER BY (properties ->> 'k')::int;
+name|other
+----+-----
+s1-1|     
+s1-2|   21
+s1-3|     
+(3 rows)
+
+
+starting permutation: s1_off s2_begin s2_other s1_begin s1_set s2_commit s1_commit s1_read
+built
+-----
+t    
+(1 row)
+
+step s1_off: SET plexaridb.set_row_version = off;
+step s2_begin: BEGIN;
+step s2_other: SELECT public.iso_setver_cypher('MATCH (n:IsoSetVer <k: 2>) SET n.other = 21');
+iso_setver_cypher
+-----------------
+                1
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_set: SELECT public.iso_setver() > 0 AS as_versions; <waiting ...>
+step s2_commit: COMMIT;
+step s1_set: <... completed>
+as_versions
+-----------
+f          
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_read: SELECT properties ->> 'name' AS name, properties ->> 'other' AS other FROM pdb_nodes WHERE node_type = 'IsoSetVer' ORDER BY (properties ->> 'k')::int;
+name|other
+----+-----
+s1-1|     
+s1-2|   21
+s1-3|     
+(3 rows)
+
+
+starting permutation: s1_rr s2_other s1_set s1_commit
+built
+-----
+t    
+(1 row)
+
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT count(*) > 0 AS seen FROM pdb_nodes WHERE node_type = 'IsoSetVer';
+seen
+----
+t   
+(1 row)
+
+step s2_other: SELECT public.iso_setver_cypher('MATCH (n:IsoSetVer <k: 2>) SET n.other = 21');
+iso_setver_cypher
+-----------------
+                1
+(1 row)
+
+step s1_set: SELECT public.iso_setver() > 0 AS as_versions;
+ERROR:  could not serialize access due to concurrent update
+step s1_commit: COMMIT;
+
+starting permutation: s1_off s1_rr s2_other s1_set s1_commit
+built
+-----
+t    
+(1 row)
+
+step s1_off: SET plexaridb.set_row_version = off;
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT count(*) > 0 AS seen FROM pdb_nodes WHERE node_type = 'IsoSetVer';
+seen
+----
+t   
+(1 row)
+
+step s2_other: SELECT public.iso_setver_cypher('MATCH (n:IsoSetVer <k: 2>) SET n.other = 21');
+iso_setver_cypher
+-----------------
+                1
+(1 row)
+
+step s1_set: SELECT public.iso_setver() > 0 AS as_versions;
+ERROR:  could not serialize access due to concurrent update
+step s1_commit: COMMIT;

@@ -1,0 +1,15 @@
+# Store figures read without the build count, found when the rule came in:
+# scripts/check-store-generation-reads.sh.  This list only shrinks.  Read
+# a finding with the build count, or mark it with its reason, and lower its
+# count or remove its line in the same change; a new finding never lands
+# here.
+test/isolation/specs/delta_index_edge_tail.spec 4
+test/isolation/specs/node_epoch_build_race.spec 3
+test/isolation/specs/node_writers_rr_sr.spec 2
+test/isolation/specs/rls_store_edge_overlay.spec 1
+test/isolation/specs/store_fold_prepared.spec 1
+test/sql/plexaridb_count_pushdown.sql 13
+test/sql/plexaridb_csr_primitives.sql 1
+test/sql/plexaridb_cypher_expand_cache.sql 2
+test/sql/plexaridb_degree_two_hop.sql 1
+test/sql/plexaridb_node_props.sql 15

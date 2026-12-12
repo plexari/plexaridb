@@ -1,0 +1,8 @@
+# Regress assertions that cannot fail, found when the rule came in:
+# scripts/check-regress-vacuous.sh.  This list only shrinks.  Fix a
+# finding -- assert the exact value, write the label the MATCH reads, or
+# mark the line with its reason -- and lower its count or remove its line
+# in the same change; a new finding never lands here.
+#
+# always-true <file> <count>: comparisons such as count(*) >= 0
+# label-absent <file> <label>: a MATCH of a label the file never writes

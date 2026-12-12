@@ -1,0 +1,146 @@
+{
+  "benchmark": "LDBC Social Network Benchmark SF100",
+  "date": "2026-05-25",
+  "conditions": "PG16 dev container (16GB shared_buffers, 512MB work_mem, 32GB effective_cache_size); Neo4j 5.15-community (16GB heap + 16GB pagecache); both with hot warm-up; 1 iteration (single-iteration point estimate, see notes); fresh load each iteration; Neo4j queries capped at 300s.",
+  "dataset": "Synthetic SF100: 100K Persons, ~836K KNOWS, ~1.31M nodes, ~131M edges (forum-membership-heavy)",
+  "harness": "./bench/run_ldbc.sh sf100 1 with NEO4J_QUERY_TIMEOUT_S=300",
+  "totals": {
+    "plexaridb_sum_median_ms": 698.87,
+    "neo4j_sum_median_ms": 18239.97,
+    "plexaridb_geomean_ms": 30.71,
+    "neo4j_geomean_ms": 133.53,
+    "geomean_speedup_vs_neo4j": "4.35x",
+    "geomean_speedup_excl_triangle_outlier": "3.06x",
+    "wins": "10 of 10 for plexaridb"
+  },
+  "per_query": {
+    "interactive.ic11_friends_at_company": {
+      "plexaridb_runs_ms": [
+        32.53746032714844
+      ],
+      "plexaridb_median_ms": 32.53746032714844,
+      "neo4j_runs_ms": [
+        104.89726066589355
+      ],
+      "neo4j_median_ms": 104.89726066589355,
+      "speedup_vs_neo4j": 3.22,
+      "winner": "plexaridb"
+    },
+    "interactive.ic13_shortest_path": {
+      "plexaridb_runs_ms": [
+        4.182338714599609
+      ],
+      "plexaridb_median_ms": 4.182338714599609,
+      "neo4j_runs_ms": [
+        8.452177047729492
+      ],
+      "neo4j_median_ms": 8.452177047729492,
+      "speedup_vs_neo4j": 2.02,
+      "winner": "plexaridb"
+    },
+    "interactive.ic1_friends_by_name": {
+      "plexaridb_runs_ms": [
+        185.92095375061035
+      ],
+      "plexaridb_median_ms": 185.92095375061035,
+      "neo4j_runs_ms": [
+        307.7278137207031
+      ],
+      "neo4j_median_ms": 307.7278137207031,
+      "speedup_vs_neo4j": 1.66,
+      "winner": "plexaridb"
+    },
+    "interactive.ic2_recent_messages": {
+      "plexaridb_runs_ms": [
+        1.2905597686767578
+      ],
+      "plexaridb_median_ms": 1.2905597686767578,
+      "neo4j_runs_ms": [
+        8.241891860961914
+      ],
+      "neo4j_median_ms": 8.241891860961914,
+      "speedup_vs_neo4j": 6.39,
+      "winner": "plexaridb"
+    },
+    "interactive.ic3_friends_in_countries": {
+      "plexaridb_runs_ms": [
+        38.5584831237793
+      ],
+      "plexaridb_median_ms": 38.5584831237793,
+      "neo4j_runs_ms": [
+        130.2196979522705
+      ],
+      "neo4j_median_ms": 130.2196979522705,
+      "speedup_vs_neo4j": 3.38,
+      "winner": "plexaridb"
+    },
+    "interactive.ic5_forum_activity": {
+      "plexaridb_runs_ms": [
+        64.8651123046875
+      ],
+      "plexaridb_median_ms": 64.8651123046875,
+      "neo4j_runs_ms": [
+        485.51082611083984
+      ],
+      "neo4j_median_ms": 485.51082611083984,
+      "speedup_vs_neo4j": 7.48,
+      "winner": "plexaridb"
+    },
+    "interactive.ic6_tag_cooccurrence": {
+      "plexaridb_runs_ms": [
+        5.531072616577148
+      ],
+      "plexaridb_median_ms": 5.531072616577148,
+      "neo4j_runs_ms": [
+        6.518363952636719
+      ],
+      "neo4j_median_ms": 6.518363952636719,
+      "speedup_vs_neo4j": 1.18,
+      "winner": "plexaridb"
+    },
+    "performance.community_detection": {
+      "plexaridb_runs_ms": [
+        123.59070777893066
+      ],
+      "plexaridb_median_ms": 123.59070777893066,
+      "neo4j_runs_ms": [
+        215.90256690979004
+      ],
+      "neo4j_median_ms": 215.90256690979004,
+      "speedup_vs_neo4j": 1.75,
+      "winner": "plexaridb"
+    },
+    "performance.pagerank_social": {
+      "plexaridb_runs_ms": [
+        84.78260040283203
+      ],
+      "plexaridb_median_ms": 84.78260040283203,
+      "neo4j_runs_ms": [
+        548.5708713531494
+      ],
+      "neo4j_median_ms": 548.5708713531494,
+      "speedup_vs_neo4j": 6.47,
+      "winner": "plexaridb"
+    },
+    "performance.triangle_count": {
+      "plexaridb_runs_ms": [
+        157.61399269104004
+      ],
+      "plexaridb_median_ms": 157.61399269104004,
+      "neo4j_runs_ms": [
+        16423.92921447754
+      ],
+      "neo4j_median_ms": 16423.92921447754,
+      "speedup_vs_neo4j": 104.2,
+      "winner": "plexaridb"
+    }
+  },
+  "notes": [
+    "Single-iteration point estimate. SF1/SF10 numbers use 3-iteration medians; SF100 is 1 iteration because each iteration is ~45 minutes per vendor.",
+    "Synthetic seed selection uses a 1% offset (`person_start + n_persons // 100`) to clear the Pareto-generated celebrity hubs at the head of the Person ID range.",
+    "ic6 (tag co-occurrence) now PG-wins 1.2x: rewrote ic6_prepared to use a MATERIALIZED CTE fence on friend_posts + per-post HAS_TAG nested-loop probe instead of hash-building all ~80K HAS_TAG edges for the seed tag. PG 5.53ms vs Neo4j 6.52ms. See 5868aad8.",
+    "triangle_count Neo4j run measured 16424ms in this iteration vs 354-518ms across the three prior SF100 runs \u2014 a Neo4j-side outlier most likely caused by a JVM GC pause on first cold call (the bench runs Neo4j queries in declared order; triangle_count is the last entry). The headline geomean is reported both with this outlier (4.35x) and without (3.06x). Use the excl-outlier number for cross-run comparisons.",
+    "Accuracy: 10/10 match against Neo4j on both PG-SQL and PG-Bolt paths. ic13 uses a path-length comparator (not full row equality) because multiple shortest paths of identical length exist between the seed Person pair in dense friend subgraphs; both engines pick a valid shortest path via their own BFS traversal order. See _compare_shortest_path in bench/comparisons/validate_ldbc.py.",
+    "PG-Bolt path not measured here (this is PG-SQL vs Neo4j-Cypher, the methodology headline pair)."
+  ]
+}

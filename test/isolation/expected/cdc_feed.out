@@ -1,0 +1,265 @@
+Parsed test spec with 5 sessions
+
+starting permutation: f_start w1_begin w1_write w2_write f_read f_read w1_commit f_read f_read
+pdb_create_node
+---------------
+               
+(1 row)
+
+pdb_create_edge
+---------------
+               
+(1 row)
+
+step f_start: UPDATE feed_state SET s = pdb_cdc_feed_start();
+step w1_begin: BEGIN;
+step w1_write: SELECT pdb_create_node(4790001, 'IsoFeed', jsonb_build_object());
+pdb_create_node
+---------------
+               
+(1 row)
+
+step w2_write: SELECT pdb_create_node(4790002, 'IsoFeed', jsonb_build_object());
+pdb_create_node
+---------------
+               
+(1 row)
+
+step f_read: 
+    WITH r AS MATERIALIZED (SELECT * FROM pdb_cdc_feed_read((SELECT s FROM feed_state), 2)),
+         u AS (UPDATE feed_state SET s = (SELECT r.state FROM r WHERE r.seq_id IS NULL))
+    SELECT r.op, r.entity_type, CASE WHEN r.topic = 'nodes' THEN r.entity_id END AS node
+      FROM r WHERE r.seq_id IS NOT NULL ORDER BY r.seq_id;
+
+op     |entity_type|   node
+-------+-----------+-------
+created|IsoFeed    |4790002
+(1 row)
+
+step f_read: 
+    WITH r AS MATERIALIZED (SELECT * FROM pdb_cdc_feed_read((SELECT s FROM feed_state), 2)),
+         u AS (UPDATE feed_state SET s = (SELECT r.state FROM r WHERE r.seq_id IS NULL))
+    SELECT r.op, r.entity_type, CASE WHEN r.topic = 'nodes' THEN r.entity_id END AS node
+      FROM r WHERE r.seq_id IS NOT NULL ORDER BY r.seq_id;
+
+op|entity_type|node
+--+-----------+----
+(0 rows)
+
+step w1_commit: COMMIT;
+step f_read: 
+    WITH r AS MATERIALIZED (SELECT * FROM pdb_cdc_feed_read((SELECT s FROM feed_state), 2)),
+         u AS (UPDATE feed_state SET s = (SELECT r.state FROM r WHERE r.seq_id IS NULL))
+    SELECT r.op, r.entity_type, CASE WHEN r.topic = 'nodes' THEN r.entity_id END AS node
+      FROM r WHERE r.seq_id IS NOT NULL ORDER BY r.seq_id;
+
+op     |entity_type|   node
+-------+-----------+-------
+created|IsoFeed    |4790001
+(1 row)
+
+step f_read: 
+    WITH r AS MATERIALIZED (SELECT * FROM pdb_cdc_feed_read((SELECT s FROM feed_state), 2)),
+         u AS (UPDATE feed_state SET s = (SELECT r.state FROM r WHERE r.seq_id IS NULL))
+    SELECT r.op, r.entity_type, CASE WHEN r.topic = 'nodes' THEN r.entity_id END AS node
+      FROM r WHERE r.seq_id IS NOT NULL ORDER BY r.seq_id;
+
+op|entity_type|node
+--+-----------+----
+(0 rows)
+
+
+starting permutation: w1_begin w1_write f_start w2_write f_read w1_commit f_read
+pdb_create_node
+---------------
+               
+(1 row)
+
+pdb_create_edge
+---------------
+               
+(1 row)
+
+step w1_begin: BEGIN;
+step w1_write: SELECT pdb_create_node(4790001, 'IsoFeed', jsonb_build_object());
+pdb_create_node
+---------------
+               
+(1 row)
+
+step f_start: UPDATE feed_state SET s = pdb_cdc_feed_start();
+step w2_write: SELECT pdb_create_node(4790002, 'IsoFeed', jsonb_build_object());
+pdb_create_node
+---------------
+               
+(1 row)
+
+step f_read: 
+    WITH r AS MATERIALIZED (SELECT * FROM pdb_cdc_feed_read((SELECT s FROM feed_state), 2)),
+         u AS (UPDATE feed_state SET s = (SELECT r.state FROM r WHERE r.seq_id IS NULL))
+    SELECT r.op, r.entity_type, CASE WHEN r.topic = 'nodes' THEN r.entity_id END AS node
+      FROM r WHERE r.seq_id IS NOT NULL ORDER BY r.seq_id;
+
+op     |entity_type|   node
+-------+-----------+-------
+created|IsoFeed    |4790002
+(1 row)
+
+step w1_commit: COMMIT;
+step f_read: 
+    WITH r AS MATERIALIZED (SELECT * FROM pdb_cdc_feed_read((SELECT s FROM feed_state), 2)),
+         u AS (UPDATE feed_state SET s = (SELECT r.state FROM r WHERE r.seq_id IS NULL))
+    SELECT r.op, r.entity_type, CASE WHEN r.topic = 'nodes' THEN r.entity_id END AS node
+      FROM r WHERE r.seq_id IS NOT NULL ORDER BY r.seq_id;
+
+op     |entity_type|   node
+-------+-----------+-------
+created|IsoFeed    |4790001
+(1 row)
+
+
+starting permutation: f_start w3_begin w3_del f_read w3_commit f_read
+pdb_create_node
+---------------
+               
+(1 row)
+
+pdb_create_edge
+---------------
+               
+(1 row)
+
+step f_start: UPDATE feed_state SET s = pdb_cdc_feed_start();
+step w3_begin: BEGIN;
+step w3_del: SELECT * FROM pdb_cypher('MATCH (:IsoFeedA)-[r:ISOFEED]->(:IsoFeedA) DELETE r RETURN count(*) AS deleted');
+pdb_cypher    
+--------------
+{"deleted": 1}
+(1 row)
+
+step f_read: 
+    WITH r AS MATERIALIZED (SELECT * FROM pdb_cdc_feed_read((SELECT s FROM feed_state), 2)),
+         u AS (UPDATE feed_state SET s = (SELECT r.state FROM r WHERE r.seq_id IS NULL))
+    SELECT r.op, r.entity_type, CASE WHEN r.topic = 'nodes' THEN r.entity_id END AS node
+      FROM r WHERE r.seq_id IS NOT NULL ORDER BY r.seq_id;
+
+op|entity_type|node
+--+-----------+----
+(0 rows)
+
+step w3_commit: COMMIT;
+step f_read: 
+    WITH r AS MATERIALIZED (SELECT * FROM pdb_cdc_feed_read((SELECT s FROM feed_state), 2)),
+         u AS (UPDATE feed_state SET s = (SELECT r.state FROM r WHERE r.seq_id IS NULL))
+    SELECT r.op, r.entity_type, CASE WHEN r.topic = 'nodes' THEN r.entity_id END AS node
+      FROM r WHERE r.seq_id IS NOT NULL ORDER BY r.seq_id;
+
+op     |entity_type|node
+-------+-----------+----
+deleted|ISOFEED    |    
+(1 row)
+
+
+starting permutation: f_start w2_three f_read f_read f_read
+pdb_create_node
+---------------
+               
+(1 row)
+
+pdb_create_edge
+---------------
+               
+(1 row)
+
+step f_start: UPDATE feed_state SET s = pdb_cdc_feed_start();
+step w2_three: SELECT pdb_create_node(i, 'IsoFeed', jsonb_build_object()) FROM generate_series(4790011, 4790013) i;
+pdb_create_node
+---------------
+               
+               
+               
+(3 rows)
+
+step f_read: 
+    WITH r AS MATERIALIZED (SELECT * FROM pdb_cdc_feed_read((SELECT s FROM feed_state), 2)),
+         u AS (UPDATE feed_state SET s = (SELECT r.state FROM r WHERE r.seq_id IS NULL))
+    SELECT r.op, r.entity_type, CASE WHEN r.topic = 'nodes' THEN r.entity_id END AS node
+      FROM r WHERE r.seq_id IS NOT NULL ORDER BY r.seq_id;
+
+op     |entity_type|   node
+-------+-----------+-------
+created|IsoFeed    |4790011
+created|IsoFeed    |4790012
+(2 rows)
+
+step f_read: 
+    WITH r AS MATERIALIZED (SELECT * FROM pdb_cdc_feed_read((SELECT s FROM feed_state), 2)),
+         u AS (UPDATE feed_state SET s = (SELECT r.state FROM r WHERE r.seq_id IS NULL))
+    SELECT r.op, r.entity_type, CASE WHEN r.topic = 'nodes' THEN r.entity_id END AS node
+      FROM r WHERE r.seq_id IS NOT NULL ORDER BY r.seq_id;
+
+op     |entity_type|   node
+-------+-----------+-------
+created|IsoFeed    |4790013
+(1 row)
+
+step f_read: 
+    WITH r AS MATERIALIZED (SELECT * FROM pdb_cdc_feed_read((SELECT s FROM feed_state), 2)),
+         u AS (UPDATE feed_state SET s = (SELECT r.state FROM r WHERE r.seq_id IS NULL))
+    SELECT r.op, r.entity_type, CASE WHEN r.topic = 'nodes' THEN r.entity_id END AS node
+      FROM r WHERE r.seq_id IS NOT NULL ORDER BY r.seq_id;
+
+op|entity_type|node
+--+-----------+----
+(0 rows)
+
+
+starting permutation: f_start w4_begin w4_write w4_prepare w2_write f_read w4_commit f_read
+pdb_create_node
+---------------
+               
+(1 row)
+
+pdb_create_edge
+---------------
+               
+(1 row)
+
+step f_start: UPDATE feed_state SET s = pdb_cdc_feed_start();
+step w4_begin: BEGIN;
+step w4_write: SELECT pdb_create_node(4790004, 'IsoFeed', jsonb_build_object());
+pdb_create_node
+---------------
+               
+(1 row)
+
+step w4_prepare: PREPARE TRANSACTION 'iso_cdc_feed_w4';
+step w2_write: SELECT pdb_create_node(4790002, 'IsoFeed', jsonb_build_object());
+pdb_create_node
+---------------
+               
+(1 row)
+
+step f_read: 
+    WITH r AS MATERIALIZED (SELECT * FROM pdb_cdc_feed_read((SELECT s FROM feed_state), 2)),
+         u AS (UPDATE feed_state SET s = (SELECT r.state FROM r WHERE r.seq_id IS NULL))
+    SELECT r.op, r.entity_type, CASE WHEN r.topic = 'nodes' THEN r.entity_id END AS node
+      FROM r WHERE r.seq_id IS NOT NULL ORDER BY r.seq_id;
+
+op     |entity_type|   node
+-------+-----------+-------
+created|IsoFeed    |4790002
+(1 row)
+
+step w4_commit: COMMIT PREPARED 'iso_cdc_feed_w4';
+step f_read: 
+    WITH r AS MATERIALIZED (SELECT * FROM pdb_cdc_feed_read((SELECT s FROM feed_state), 2)),
+         u AS (UPDATE feed_state SET s = (SELECT r.state FROM r WHERE r.seq_id IS NULL))
+    SELECT r.op, r.entity_type, CASE WHEN r.topic = 'nodes' THEN r.entity_id END AS node
+      FROM r WHERE r.seq_id IS NOT NULL ORDER BY r.seq_id;
+
+op     |entity_type|   node
+-------+-----------+-------
+created|IsoFeed    |4790004
+(1 row)
+

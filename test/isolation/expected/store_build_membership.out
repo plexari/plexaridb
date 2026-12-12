@@ -1,0 +1,155 @@
+Parsed test spec with 2 sessions
+
+starting permutation: w_begin w_out b_build b_read w_commit b_read b_build b_read
+built
+-----
+t    
+(1 row)
+
+step w_begin: BEGIN;
+step w_out: UPDATE pdb_edges SET in_default = false
+                   WHERE from_node = 926802 AND to_node = 926803;
+step b_build: SELECT pdb_graph_store_build() IS NOT NULL AS built;
+built
+-----
+t    
+(1 row)
+
+step b_read: 
+    SET plexaridb.current_graph = 'default';
+    SELECT string_agg(from_node || '>' || to_node || ':' || in_default, ' '
+                      ORDER BY from_node) AS bits,
+           (SELECT array_agg(x ORDER BY x)
+              FROM unnest(pdb_bfs_traversal(926801, 3, 'outgoing')) x) AS out_from_801,
+           (SELECT array_agg(x ORDER BY x)
+              FROM unnest(pdb_bfs_traversal(926801, 1, 'incoming')) x) AS in_to_801,
+           (SELECT array_agg(x ORDER BY x)
+              FROM unnest(pdb_bfs_traversal(926803, 1, 'incoming')) x) AS in_to_803
+      FROM pdb_edges_topology
+     WHERE from_node BETWEEN 926800 AND 926899;
+
+bits                                                     |out_from_801          |in_to_801|in_to_803      
+---------------------------------------------------------+----------------------+---------+---------------
+926801>926802:true 926802>926803:true 926803>926801:false|{926801,926802,926803}|{926801} |{926802,926803}
+(1 row)
+
+step w_commit: COMMIT;
+step b_read: 
+    SET plexaridb.current_graph = 'default';
+    SELECT string_agg(from_node || '>' || to_node || ':' || in_default, ' '
+                      ORDER BY from_node) AS bits,
+           (SELECT array_agg(x ORDER BY x)
+              FROM unnest(pdb_bfs_traversal(926801, 3, 'outgoing')) x) AS out_from_801,
+           (SELECT array_agg(x ORDER BY x)
+              FROM unnest(pdb_bfs_traversal(926801, 1, 'incoming')) x) AS in_to_801,
+           (SELECT array_agg(x ORDER BY x)
+              FROM unnest(pdb_bfs_traversal(926803, 1, 'incoming')) x) AS in_to_803
+      FROM pdb_edges_topology
+     WHERE from_node BETWEEN 926800 AND 926899;
+
+bits                                                      |out_from_801   |in_to_801|in_to_803
+----------------------------------------------------------+---------------+---------+---------
+926801>926802:true 926802>926803:false 926803>926801:false|{926801,926802}|{926801} |{926803} 
+(1 row)
+
+step b_build: SELECT pdb_graph_store_build() IS NOT NULL AS built;
+built
+-----
+t    
+(1 row)
+
+step b_read: 
+    SET plexaridb.current_graph = 'default';
+    SELECT string_agg(from_node || '>' || to_node || ':' || in_default, ' '
+                      ORDER BY from_node) AS bits,
+           (SELECT array_agg(x ORDER BY x)
+              FROM unnest(pdb_bfs_traversal(926801, 3, 'outgoing')) x) AS out_from_801,
+           (SELECT array_agg(x ORDER BY x)
+              FROM unnest(pdb_bfs_traversal(926801, 1, 'incoming')) x) AS in_to_801,
+           (SELECT array_agg(x ORDER BY x)
+              FROM unnest(pdb_bfs_traversal(926803, 1, 'incoming')) x) AS in_to_803
+      FROM pdb_edges_topology
+     WHERE from_node BETWEEN 926800 AND 926899;
+
+bits                                                      |out_from_801   |in_to_801|in_to_803
+----------------------------------------------------------+---------------+---------+---------
+926801>926802:true 926802>926803:false 926803>926801:false|{926801,926802}|{926801} |{926803} 
+(1 row)
+
+
+starting permutation: w_begin w_back b_build b_read w_commit b_read b_build b_read
+built
+-----
+t    
+(1 row)
+
+step w_begin: BEGIN;
+step w_back: UPDATE pdb_edges SET in_default = true
+                   WHERE from_node = 926803 AND to_node = 926801;
+step b_build: SELECT pdb_graph_store_build() IS NOT NULL AS built;
+built
+-----
+t    
+(1 row)
+
+step b_read: 
+    SET plexaridb.current_graph = 'default';
+    SELECT string_agg(from_node || '>' || to_node || ':' || in_default, ' '
+                      ORDER BY from_node) AS bits,
+           (SELECT array_agg(x ORDER BY x)
+              FROM unnest(pdb_bfs_traversal(926801, 3, 'outgoing')) x) AS out_from_801,
+           (SELECT array_agg(x ORDER BY x)
+              FROM unnest(pdb_bfs_traversal(926801, 1, 'incoming')) x) AS in_to_801,
+           (SELECT array_agg(x ORDER BY x)
+              FROM unnest(pdb_bfs_traversal(926803, 1, 'incoming')) x) AS in_to_803
+      FROM pdb_edges_topology
+     WHERE from_node BETWEEN 926800 AND 926899;
+
+bits                                                     |out_from_801          |in_to_801|in_to_803      
+---------------------------------------------------------+----------------------+---------+---------------
+926801>926802:true 926802>926803:true 926803>926801:false|{926801,926802,926803}|{926801} |{926802,926803}
+(1 row)
+
+step w_commit: COMMIT;
+step b_read: 
+    SET plexaridb.current_graph = 'default';
+    SELECT string_agg(from_node || '>' || to_node || ':' || in_default, ' '
+                      ORDER BY from_node) AS bits,
+           (SELECT array_agg(x ORDER BY x)
+              FROM unnest(pdb_bfs_traversal(926801, 3, 'outgoing')) x) AS out_from_801,
+           (SELECT array_agg(x ORDER BY x)
+              FROM unnest(pdb_bfs_traversal(926801, 1, 'incoming')) x) AS in_to_801,
+           (SELECT array_agg(x ORDER BY x)
+              FROM unnest(pdb_bfs_traversal(926803, 1, 'incoming')) x) AS in_to_803
+      FROM pdb_edges_topology
+     WHERE from_node BETWEEN 926800 AND 926899;
+
+bits                                                    |out_from_801          |in_to_801      |in_to_803      
+--------------------------------------------------------+----------------------+---------------+---------------
+926801>926802:true 926802>926803:true 926803>926801:true|{926801,926802,926803}|{926801,926803}|{926802,926803}
+(1 row)
+
+step b_build: SELECT pdb_graph_store_build() IS NOT NULL AS built;
+built
+-----
+t    
+(1 row)
+
+step b_read: 
+    SET plexaridb.current_graph = 'default';
+    SELECT string_agg(from_node || '>' || to_node || ':' || in_default, ' '
+                      ORDER BY from_node) AS bits,
+           (SELECT array_agg(x ORDER BY x)
+              FROM unnest(pdb_bfs_traversal(926801, 3, 'outgoing')) x) AS out_from_801,
+           (SELECT array_agg(x ORDER BY x)
+              FROM unnest(pdb_bfs_traversal(926801, 1, 'incoming')) x) AS in_to_801,
+           (SELECT array_agg(x ORDER BY x)
+              FROM unnest(pdb_bfs_traversal(926803, 1, 'incoming')) x) AS in_to_803
+      FROM pdb_edges_topology
+     WHERE from_node BETWEEN 926800 AND 926899;
+
+bits                                                    |out_from_801          |in_to_801      |in_to_803      
+--------------------------------------------------------+----------------------+---------------+---------------
+926801>926802:true 926802>926803:true 926803>926801:true|{926801,926802,926803}|{926801,926803}|{926802,926803}
+(1 row)
+

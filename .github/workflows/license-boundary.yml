@@ -1,0 +1,39 @@
+# License boundary check.
+#
+# Runs `scripts/check-license-boundary.sh` on every push and pull
+# request.  The script fails CI if any file in the Apache 2.0
+# community code (src/, sql/, etc.) references the BSL 1.1 enterprise
+# code (enterprise/).
+#
+# See LICENSE-BOUNDARY.md for the policy this workflow enforces.
+#
+# This check is quick and side-effect-free, so it runs on every
+# event rather than being gated behind workflow_dispatch.  When branch
+# protection is enabled, require `License boundary` as a status check
+# on merges into main.
+
+name: License Boundary
+
+"on":
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: license-boundary-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: License boundary
+    # Public repository only: a private repository's runs die at Set up
+    # job on billing.
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run boundary check
+        run: bash scripts/check-license-boundary.sh

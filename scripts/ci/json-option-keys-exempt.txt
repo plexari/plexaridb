@@ -1,0 +1,19 @@
+# check-json-arg-shape.sh, the key rule: options maps not checked for their
+# keys in SQL, one per line: function, parameter, and why.  An entry no
+# longer needed must go.
+#
+# Checked in C, before a key is read:
+pdb_mem_project config keys checked in C (projection_store.c, projection_store_build)
+pdb_projection_create config keys checked in C (projection_store.c, projection_store_build)
+pdb_graphview_filter_node_count config keys checked in C (graphview_property_filter.c): "node" and "edge"
+pdb_graphview_filter_neighbor_count config keys checked in C (graphview_property_filter.c): "node" and "edge"
+# Handed whole to a function that checks its keys:
+pdb_ann_search_cypher options passed to pdb_ann_search, which checks its keys
+# Keys that are the caller's data, not options:
+pdb_apoc_rf_strategy props_cfg its keys are property names, each mapped to a merge strategy
+pdb_apoc_rf_merge_props props_cfg its keys are property names, each mapped to a merge strategy
+pdb_type_define p_schema a type's schema: its keys are the type's property names
+pdb_create_property_graph p_config stored as given and listed back by pdb_list_property_graphs; nothing reads a key of it
+# Refused whatever it holds:
+pdb_create_property_index p_settings every call is refused (the graph store serves both tables), before the settings are read
+pdb_create_property_index_async p_settings every call is refused (the graph store serves both tables), before the settings are read

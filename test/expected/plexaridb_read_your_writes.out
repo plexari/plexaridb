@@ -1,0 +1,146 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- ==============================================================================
+-- A writing transaction sees its own uncommitted edges on the CSR
+-- (compressed sparse row) fast path
+-- ==============================================================================
+-- Changes are published to the delta at PRE_COMMIT: they are staged in
+-- backend-local memory (gs_staged) and reach the shared slot only when the
+-- transaction commits, so no other session ever sees an edge that was
+-- rolled back.  The writer's own view must still include its staged,
+-- uncommitted changes; a read that ignored gs_staged would make
+--
+--     BEGIN; INSERT edge; SELECT pdb_graph_store_bfs(...)
+--
+-- return reach 2 where 3 is correct.  Cypher's fast paths would not be
+-- exposed to this: their checks fall back to SQL, and the heap always
+-- shows a transaction its own rows.
+--
+-- The guard is at two levels.  gs_delta_snapshot appends the backend's staged
+-- tail to every delta merge, and graph_store_delta_count() includes it -- so
+-- every "may the CSR alone serve this query" gate (Cypher's, BFS's
+-- delta_empty) answers correctly inside a writing transaction, without
+-- each check having to look at the staged changes itself.
+--
+-- Other backends' staged entries remain invisible by design: they are
+-- uncommitted, and showing them would expose edges that may roll back.
+-- The isolation specs delta_rollback_phantom.spec and
+-- tam_snapshot_stability.spec check that across sessions.
+-- ==============================================================================
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+\getenv abs_srcdir PG_ABS_SRCDIR
+\set test_store_build_file :abs_srcdir '/include/test_store_build.sql'
+\i :test_store_build_file
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- The store built as pdb_graph_store_build() builds it, by this session.
+-- The janitor builds the store in every database on its own schedule, and
+-- a build that finds another in progress is skipped: it returns false and
+-- reports the skip in a notice, and the test loses its own build.  So this
+-- waits, up to a minute, until no janitor is connected to the database,
+-- then builds.  A false result is tried again when a janitor build came in
+-- meanwhile: one is connected, or the build count moved over a graph with
+-- nodes (a build over no node publishes an empty store, moves the count and
+-- still returns false).  Otherwise false means what it means alone.  It is
+-- in public, so a reconnect keeps it.  A regress file includes this file
+-- after CREATE EXTENSION, by the path pg_regress passes in PG_ABS_SRCDIR,
+-- and scripts/check-bare-store-builds.sh refuses a build call made
+-- without it.
+CREATE OR REPLACE FUNCTION public.test_store_build() RETURNS boolean LANGUAGE plpgsql AS $$
+DECLARE
+    builds_before bigint;
+    built boolean;
+BEGIN
+    FOR i IN 1..600 LOOP
+        CONTINUE WHEN EXISTS (SELECT 1 FROM pg_stat_activity
+                               WHERE backend_type = 'pdb_csr_janitor'
+                                 AND datname = current_database())
+                      AND pg_sleep(0.1) IS NOT NULL;
+        builds_before := (SELECT s.built FROM plexaridb.pdb_store_node_stamp s);
+        built := plexaridb.pdb_graph_store_build();  -- bare-build: the helper's own call
+        IF built
+           OR (NOT EXISTS (SELECT 1 FROM pg_stat_activity
+                            WHERE backend_type = 'pdb_csr_janitor'
+                              AND datname = current_database())
+               AND ((SELECT s.built FROM plexaridb.pdb_store_node_stamp s)
+                        IS NOT DISTINCT FROM builds_before
+                    OR NOT EXISTS (SELECT 1 FROM plexaridb.pdb_nodes))) THEN
+            RETURN built;
+        END IF;
+        PERFORM pg_sleep(0.1);
+    END LOOP;
+    RETURN plexaridb.pdb_graph_store_build();  -- bare-build: the helper's own call
+END $$;
+SET client_min_messages = notice;
+-- V86 label and the 986xxx id block are this test's own.
+INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+SELECT 986000+g, 'V86Node', ARRAY['V86Node'], '{}'::jsonb
+FROM generate_series(1, 10) g;
+INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+VALUES (986001, 986001, 986002, 'V86Knows');
+SET client_min_messages = warning;
+SELECT public.test_store_build() AS built;
+ built 
+-------
+ t
+(1 row)
+
+SET client_min_messages = notice;
+-- Baseline: one committed neighbour, reach = self + 1.
+SELECT array_length(pdb_graph_store_bfs(986001, 1), 1) AS reach_baseline;
+ reach_baseline 
+----------------
+              2
+(1 row)
+
+-- ------------------------------------------------------------------------------
+-- Inside a writing transaction: the new edge is visible to the writer's own
+-- CSR reads BEFORE commit, so the reach is 3, not 2.
+-- ------------------------------------------------------------------------------
+BEGIN;
+INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+VALUES (986050, 'V86Node', ARRAY['V86Node'], '{}'::jsonb);
+INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+VALUES (986050, 986001, 986050, 'V86Knows');
+SELECT array_length(pdb_graph_store_bfs(986001, 1), 1) AS reach_own_write;
+ reach_own_write 
+-----------------
+               3
+(1 row)
+
+ROLLBACK;
+-- ------------------------------------------------------------------------------
+-- After ROLLBACK the staged entries are discarded with the transaction:
+-- reach returns to baseline within the same session.
+-- ------------------------------------------------------------------------------
+SELECT array_length(pdb_graph_store_bfs(986001, 1), 1) AS reach_after_rollback;
+ reach_after_rollback 
+----------------------
+                    2
+(1 row)
+
+-- Cleanup: scoped to this test's own label and id block.
+SET client_min_messages = warning;
+DELETE FROM pdb_edges WHERE edge_type = 'V86Knows';
+DELETE FROM pdb_nodes WHERE node_type = 'V86Node';
+DELETE FROM pdb_edge_type_counts WHERE edge_type LIKE 'V86%';
+SET client_min_messages = notice;
+-- Rebuild so the store holds no rows of this test.  The return value is
+-- not asserted: it is false on an otherwise-empty database and true when
+-- other rows are present, so asserting it would tie the answer to what
+-- else the database holds.
+SELECT public.test_store_build() IS NOT NULL AS csr_rebuild_attempted;
+ csr_rebuild_attempted 
+-----------------------
+ t
+(1 row)
+

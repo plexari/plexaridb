@@ -1,0 +1,36 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_begin s2_begin s2_rls s1_off s2_commit s1_commit s2_state
+step s1_begin: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS snapshot_taken;
+snapshot_taken
+--------------
+             1
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_rls: SELECT pdb_enable_rls() IS NOT NULL AS rls_on;
+rls_on
+------
+t     
+(1 row)
+
+step s1_off: SELECT pdb_disable_user_isolation() IS NOT NULL AS user_isolation_off; <waiting ...>
+step s2_commit: COMMIT;
+step s1_off: <... completed>
+user_isolation_off
+------------------
+t                 
+(1 row)
+
+step s1_commit: COMMIT;
+step s2_state: SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class
+                  WHERE oid IN ('plexaridb.pdb_nodes'::regclass, 'plexaridb.pdb_edges_topology'::regclass,
+                                'plexaridb.pdb_edge_payload'::regclass)
+                  ORDER BY relname;
+relname           |relrowsecurity|relforcerowsecurity
+------------------+--------------+-------------------
+pdb_edge_payload  |t             |t                  
+pdb_edges_topology|t             |t                  
+pdb_nodes         |t             |t                  
+(3 rows)
+

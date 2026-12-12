@@ -1,0 +1,42 @@
+Parsed test spec with 2 sessions
+
+starting permutation: d_create r_begin r_out d_drop r_commit d_check
+step d_create: SELECT pdb_create_graph('iso_depart') > 1 AS created;
+created
+-------
+t      
+(1 row)
+
+step r_begin: BEGIN;
+step r_out: SELECT pdb_remove_node_from_graph(926901, 'default') IS NOT NULL AS removed;
+removed
+-------
+t      
+(1 row)
+
+step d_drop: DELETE FROM pdb_graphs WHERE graph_name = 'iso_depart'; <waiting ...>
+step r_commit: COMMIT;
+step d_drop: <... completed>
+step d_check: SELECT (SELECT count(*) FROM pdb_default_graph_partial) AS marker,
+                         (SELECT count(*) FROM pdb_cypher('MATCH (n:IsoDepart) RETURN n', jsonb_build_object())) AS visible;
+marker|visible
+------+-------
+     1|      1
+(1 row)
+
+
+starting permutation: d_create d_drop d_check
+step d_create: SELECT pdb_create_graph('iso_depart') > 1 AS created;
+created
+-------
+t      
+(1 row)
+
+step d_drop: DELETE FROM pdb_graphs WHERE graph_name = 'iso_depart';
+step d_check: SELECT (SELECT count(*) FROM pdb_default_graph_partial) AS marker,
+                         (SELECT count(*) FROM pdb_cypher('MATCH (n:IsoDepart) RETURN n', jsonb_build_object())) AS visible;
+marker|visible
+------+-------
+     0|      2
+(1 row)
+

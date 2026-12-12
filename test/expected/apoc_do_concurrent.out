@@ -1,0 +1,227 @@
+Parsed test spec with 3 sessions
+
+starting permutation: s1_when_true s2_when_true
+step s1_when_true: 
+    SELECT count(*) AS cnt FROM apoc_do_when(
+        true,
+        'SELECT node_id, node_type FROM pdb_nodes WHERE node_type = ''apoc_test'' ORDER BY node_id LIMIT 5',
+        'SELECT 1 AS dummy WHERE false'
+    );
+
+cnt
+---
+  5
+(1 row)
+
+step s2_when_true: 
+    SELECT count(*) AS cnt FROM apoc_do_when(
+        true,
+        'SELECT edge_id, from_node, to_node FROM pdb_edges WHERE edge_type = ''apoc_link'' ORDER BY edge_id LIMIT 5',
+        'SELECT 1 AS dummy WHERE false'
+    );
+
+cnt
+---
+  5
+(1 row)
+
+
+starting permutation: s1_when_true s3_case
+step s1_when_true: 
+    SELECT count(*) AS cnt FROM apoc_do_when(
+        true,
+        'SELECT node_id, node_type FROM pdb_nodes WHERE node_type = ''apoc_test'' ORDER BY node_id LIMIT 5',
+        'SELECT 1 AS dummy WHERE false'
+    );
+
+cnt
+---
+  5
+(1 row)
+
+step s3_case: 
+    SELECT count(*) AS cnt FROM apoc_do_case(
+        '[["SELECT 1 WHERE false", "SELECT ''unreachable''"],
+          ["SELECT 1 WHERE true", "SELECT node_id, node_type FROM pdb_nodes WHERE node_type = ''apoc_test'' ORDER BY node_id LIMIT 4"]]'::jsonb,
+        'SELECT ''else_branch'''
+    );
+
+cnt
+---
+  4
+(1 row)
+
+
+starting permutation: s1_when_true s2_when_true s3_case
+step s1_when_true: 
+    SELECT count(*) AS cnt FROM apoc_do_when(
+        true,
+        'SELECT node_id, node_type FROM pdb_nodes WHERE node_type = ''apoc_test'' ORDER BY node_id LIMIT 5',
+        'SELECT 1 AS dummy WHERE false'
+    );
+
+cnt
+---
+  5
+(1 row)
+
+step s2_when_true: 
+    SELECT count(*) AS cnt FROM apoc_do_when(
+        true,
+        'SELECT edge_id, from_node, to_node FROM pdb_edges WHERE edge_type = ''apoc_link'' ORDER BY edge_id LIMIT 5',
+        'SELECT 1 AS dummy WHERE false'
+    );
+
+cnt
+---
+  5
+(1 row)
+
+step s3_case: 
+    SELECT count(*) AS cnt FROM apoc_do_case(
+        '[["SELECT 1 WHERE false", "SELECT ''unreachable''"],
+          ["SELECT 1 WHERE true", "SELECT node_id, node_type FROM pdb_nodes WHERE node_type = ''apoc_test'' ORDER BY node_id LIMIT 4"]]'::jsonb,
+        'SELECT ''else_branch'''
+    );
+
+cnt
+---
+  4
+(1 row)
+
+
+starting permutation: s1_when_false s2_when_true s3_case_else
+step s1_when_false: 
+    SELECT count(*) AS cnt FROM apoc_do_when(
+        false,
+        'SELECT 1 AS dummy WHERE false',
+        'SELECT node_id, node_type FROM pdb_nodes WHERE node_type = ''apoc_test'' ORDER BY node_id LIMIT 3'
+    );
+
+cnt
+---
+  3
+(1 row)
+
+step s2_when_true: 
+    SELECT count(*) AS cnt FROM apoc_do_when(
+        true,
+        'SELECT edge_id, from_node, to_node FROM pdb_edges WHERE edge_type = ''apoc_link'' ORDER BY edge_id LIMIT 5',
+        'SELECT 1 AS dummy WHERE false'
+    );
+
+cnt
+---
+  5
+(1 row)
+
+step s3_case_else: 
+    SELECT count(*) AS cnt FROM apoc_do_case(
+        '[["SELECT 1 WHERE false", "SELECT ''unreachable''"]]'::jsonb,
+        'SELECT node_id FROM pdb_nodes WHERE node_type = ''apoc_test'' ORDER BY node_id LIMIT 2'
+    );
+
+cnt
+---
+  2
+(1 row)
+
+
+starting permutation: s2_when_write s1_when_true s3_case
+step s2_when_write: 
+    SELECT count(*) AS cnt FROM apoc_do_when(
+        true,
+        'UPDATE pdb_nodes SET properties = properties || jsonb_build_object(''s2_touched'', true) WHERE node_id = 8800 RETURNING node_id, properties',
+        'SELECT 1 AS dummy WHERE false'
+    );
+
+cnt
+---
+  1
+(1 row)
+
+step s1_when_true: 
+    SELECT count(*) AS cnt FROM apoc_do_when(
+        true,
+        'SELECT node_id, node_type FROM pdb_nodes WHERE node_type = ''apoc_test'' ORDER BY node_id LIMIT 5',
+        'SELECT 1 AS dummy WHERE false'
+    );
+
+cnt
+---
+  5
+(1 row)
+
+step s3_case: 
+    SELECT count(*) AS cnt FROM apoc_do_case(
+        '[["SELECT 1 WHERE false", "SELECT ''unreachable''"],
+          ["SELECT 1 WHERE true", "SELECT node_id, node_type FROM pdb_nodes WHERE node_type = ''apoc_test'' ORDER BY node_id LIMIT 4"]]'::jsonb,
+        'SELECT ''else_branch'''
+    );
+
+cnt
+---
+  4
+(1 row)
+
+
+starting permutation: s1_when_true s1_when_false s2_when_true s3_case s3_case_else
+step s1_when_true: 
+    SELECT count(*) AS cnt FROM apoc_do_when(
+        true,
+        'SELECT node_id, node_type FROM pdb_nodes WHERE node_type = ''apoc_test'' ORDER BY node_id LIMIT 5',
+        'SELECT 1 AS dummy WHERE false'
+    );
+
+cnt
+---
+  5
+(1 row)
+
+step s1_when_false: 
+    SELECT count(*) AS cnt FROM apoc_do_when(
+        false,
+        'SELECT 1 AS dummy WHERE false',
+        'SELECT node_id, node_type FROM pdb_nodes WHERE node_type = ''apoc_test'' ORDER BY node_id LIMIT 3'
+    );
+
+cnt
+---
+  3
+(1 row)
+
+step s2_when_true: 
+    SELECT count(*) AS cnt FROM apoc_do_when(
+        true,
+        'SELECT edge_id, from_node, to_node FROM pdb_edges WHERE edge_type = ''apoc_link'' ORDER BY edge_id LIMIT 5',
+        'SELECT 1 AS dummy WHERE false'
+    );
+
+cnt
+---
+  5
+(1 row)
+
+step s3_case: 
+    SELECT count(*) AS cnt FROM apoc_do_case(
+        '[["SELECT 1 WHERE false", "SELECT ''unreachable''"],
+          ["SELECT 1 WHERE true", "SELECT node_id, node_type FROM pdb_nodes WHERE node_type = ''apoc_test'' ORDER BY node_id LIMIT 4"]]'::jsonb,
+        'SELECT ''else_branch'''
+    );
+
+cnt
+---
+  4
+(1 row)
+
+step s3_case_else: 
+    SELECT count(*) AS cnt FROM apoc_do_case(
+        '[["SELECT 1 WHERE false", "SELECT ''unreachable''"]]'::jsonb,
+        'SELECT node_id FROM pdb_nodes WHERE node_type = ''apoc_test'' ORDER BY node_id LIMIT 2'
+    );
+
+cnt
+---
+  2
+(1 row)
+

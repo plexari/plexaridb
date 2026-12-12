@@ -1,0 +1,125 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s2_peek s1_begin s1_take_next s2_create s1_commit s2_ids
+step s2_peek: INSERT INTO iso_upsert_next SELECT pdb_next_node_id();
+step s1_begin: BEGIN;
+step s1_take_next: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+    SELECT id + 1, 'IsoUpsert', ARRAY['IsoUpsert'], jsonb_build_object('by', 's1')
+    FROM iso_upsert_next;
+
+step s2_create: SELECT count(*) AS created FROM pdb_cypher('CREATE (n:IsoUpsert) RETURN n'); <waiting ...>
+step s1_commit: COMMIT;
+step s2_create: <... completed>
+created
+-------
+      1
+(1 row)
+
+step s2_ids: 
+    SELECT count(*) AS nodes, max(node_id) - min(node_id) AS id_gap
+    FROM pdb_nodes WHERE node_type LIKE 'IsoUpsert%';
+
+nodes|id_gap
+-----+------
+    2|     1
+(1 row)
+
+
+starting permutation: s2_peek s1_begin s1_take_next s2_merge s1_commit s2_ids
+step s2_peek: INSERT INTO iso_upsert_next SELECT pdb_next_node_id();
+step s1_begin: BEGIN;
+step s1_take_next: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+    SELECT id + 1, 'IsoUpsert', ARRAY['IsoUpsert'], jsonb_build_object('by', 's1')
+    FROM iso_upsert_next;
+
+step s2_merge: SELECT count(*) AS merged FROM pdb_cypher('MERGE (n:IsoUpsertMerge) RETURN n'); <waiting ...>
+step s1_commit: COMMIT;
+step s2_merge: <... completed>
+merged
+------
+     1
+(1 row)
+
+step s2_ids: 
+    SELECT count(*) AS nodes, max(node_id) - min(node_id) AS id_gap
+    FROM pdb_nodes WHERE node_type LIKE 'IsoUpsert%';
+
+nodes|id_gap
+-----+------
+    2|     1
+(1 row)
+
+
+starting permutation: s1_begin s1_insert s2_create_node s1_commit s2_node
+step s1_begin: BEGIN;
+step s1_insert: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+    VALUES (9168001, 'IsoUpsert', ARRAY['IsoUpsert'], jsonb_build_object('by', 's1'));
+
+step s2_create_node: SELECT pdb_create_node(9168001, 'IsoUpsert', jsonb_build_object('by', 's2')); <waiting ...>
+step s1_commit: COMMIT;
+step s2_create_node: <... completed>
+pdb_create_node
+---------------
+               
+(1 row)
+
+step s2_node: 
+    SELECT node_id, properties ->> 'by' AS written_by
+    FROM pdb_nodes WHERE node_type LIKE 'IsoUpsert%' ORDER BY node_id;
+
+node_id|written_by
+-------+----------
+9168001|s1        
+(1 row)
+
+
+starting permutation: s1_begin s1_insert s2_upsert s1_commit s2_node
+step s1_begin: BEGIN;
+step s1_insert: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+    VALUES (9168001, 'IsoUpsert', ARRAY['IsoUpsert'], jsonb_build_object('by', 's1'));
+
+step s2_upsert: SELECT pdb_upsert_node(9168001, 'IsoUpsert', jsonb_build_object('by', 's2')) AS inserted; <waiting ...>
+step s1_commit: COMMIT;
+step s2_upsert: <... completed>
+inserted
+--------
+f       
+(1 row)
+
+step s2_node: 
+    SELECT node_id, properties ->> 'by' AS written_by
+    FROM pdb_nodes WHERE node_type LIKE 'IsoUpsert%' ORDER BY node_id;
+
+node_id|written_by
+-------+----------
+9168001|s2        
+(1 row)
+
+
+starting permutation: s1_begin s1_insert s2_if_absent s1_commit s2_node
+step s1_begin: BEGIN;
+step s1_insert: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+    VALUES (9168001, 'IsoUpsert', ARRAY['IsoUpsert'], jsonb_build_object('by', 's1'));
+
+step s2_if_absent: SELECT pdb_create_node_if_not_exists(9168001, 'IsoUpsert', jsonb_build_object('by', 's2')) AS created; <waiting ...>
+step s1_commit: COMMIT;
+step s2_if_absent: <... completed>
+created
+-------
+f      
+(1 row)
+
+step s2_node: 
+    SELECT node_id, properties ->> 'by' AS written_by
+    FROM pdb_nodes WHERE node_type LIKE 'IsoUpsert%' ORDER BY node_id;
+
+node_id|written_by
+-------+----------
+9168001|s1        
+(1 row)
+

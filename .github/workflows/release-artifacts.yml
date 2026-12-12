@@ -1,0 +1,91 @@
+# Builds the pre-compiled release tarballs (PG 15–18 × amd64/arm64) via
+# build-release.sh and attaches them to the GitHub release.
+#
+# Deliberately NOT a CI gate: this runs only on version tags or manual
+# dispatch. `./docker-dev.sh check` remains the pre-PR gate.
+#
+# Built inside debian:11 (glibc 2.31) so the .so runs on any distro from
+# Ubuntu 20.04 / RHEL 9 onward. -march is pinned to x86-64-v3 / armv8-a by
+# build-release.sh — never the runner's own CPU.
+
+name: Release artifacts
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version of the tarballs (defaults to the tag, or plexaridb.control''s default_version; must equal the latter)'
+        required: false
+
+permissions:
+  contents: write   # attach tarballs to the release
+
+jobs:
+  build:
+    name: ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    container: debian:11
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-22.04 }
+          - { arch: arm64, runner: ubuntu-22.04-arm }
+    steps:
+      - name: Install toolchain + PostgreSQL dev packages (pgdg)
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates curl gnupg build-essential git \
+            libssl-dev libpq-dev
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+            | gpg --dearmor -o /usr/share/keyrings/pgdg.gpg
+          echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] http://apt.postgresql.org/pub/repos/apt bullseye-pgdg main" \
+            > /etc/apt/sources.list.d/pgdg.list
+          apt-get update
+          # Install every major version pgdg still publishes for bullseye;
+          # build-release.sh skips the ones that are absent.
+          for v in 15 16 17 18; do
+            apt-get install -y --no-install-recommends "postgresql-server-dev-$v" \
+              || echo "postgresql-server-dev-$v not available on bullseye — skipped"
+          done
+
+      - uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: ver
+        run: |
+          if [ -n "${{ inputs.version }}" ]; then
+            V="${{ inputs.version }}"
+          elif [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            V="${GITHUB_REF_NAME#v}"
+          else
+            V="$(sed -n "s/^default_version = '\(.*\)'/\1/p" plexaridb.control)"
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+
+      - name: Install the pinned Rust toolchain (the Bolt server)
+        run: |
+          sh scripts/install-rust.sh
+          echo "/usr/local/cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Build tarballs
+        # NO_BITCODE: bullseye's clang/llvm don't match pgdg's newer PG
+        # builds; skipping bitcode only costs JIT inlining.
+        run: NO_BITCODE=1 ./build-release.sh "${{ steps.ver.outputs.version }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plexaridb-${{ steps.ver.outputs.version }}-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
+
+      - name: Attach to release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/plexaridb-*.tar.gz
+            dist/SHA256SUMS-*

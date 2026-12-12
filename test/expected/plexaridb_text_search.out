@@ -1,0 +1,241 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- PlexariDB Text Search Tests
+-- Tests textSearch, textSearchScore, fuzzyMatch, fuzzyScore functions
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+RESET client_min_messages;
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+NOTICE:  extension "pg_trgm" already exists, skipping
+-- ============================================================================
+-- Setup: Create test graph with text content
+-- ============================================================================
+SELECT pdb_cypher('CREATE (d:TextDoc {title: "Introduction to Graph Databases", content: "Graph databases store data as nodes and edges, enabling powerful traversal queries."}) RETURN d.title');
+                   pdb_cypher                   
+------------------------------------------------
+ {"d.title": "Introduction to Graph Databases"}
+(1 row)
+
+SELECT pdb_cypher('CREATE (d:TextDoc {title: "SQL Performance Tuning", content: "Learn how to optimize SQL queries for better database performance."}) RETURN d.title');
+              pdb_cypher               
+---------------------------------------
+ {"d.title": "SQL Performance Tuning"}
+(1 row)
+
+SELECT pdb_cypher('CREATE (d:TextDoc {title: "Machine Learning Basics", content: "An introduction to neural networks, deep learning, and artificial intelligence."}) RETURN d.title');
+               pdb_cypher               
+----------------------------------------
+ {"d.title": "Machine Learning Basics"}
+(1 row)
+
+SELECT pdb_cypher('CREATE (d:TextDoc {title: "PostgreSQL Extensions", content: "PostgreSQL supports custom extensions for graph analytics and full-text search."}) RETURN d.title');
+              pdb_cypher              
+--------------------------------------
+ {"d.title": "PostgreSQL Extensions"}
+(1 row)
+
+-- ============================================================================
+-- Section 1: textSearch() - Full-text search boolean function
+-- ============================================================================
+-- 1a. Basic match
+SELECT pdb_cypher('RETURN textSearch("Graph databases store data as nodes", "graph database") AS result');
+    pdb_cypher    
+------------------
+ {"result": true}
+(1 row)
+
+-- 1b. No match
+SELECT pdb_cypher('RETURN textSearch("hello world", "database") AS result');
+    pdb_cypher     
+-------------------
+ {"result": false}
+(1 row)
+
+-- 1c. textSearch in WHERE clause
+SELECT * FROM pdb_cypher('MATCH (d:TextDoc) WHERE textSearch(d.content, "graph traversal") RETURN d.title');
+                   pdb_cypher                   
+------------------------------------------------
+ {"d.title": "Introduction to Graph Databases"}
+(1 row)
+
+-- 1d. textSearch with custom config
+SELECT pdb_cypher('RETURN textSearch("El motor de base de datos", "motor datos", "spanish") AS result');
+    pdb_cypher    
+------------------
+ {"result": true}
+(1 row)
+
+-- 1e. Null handling
+SELECT pdb_cypher('RETURN textSearch(null, "test") AS result');
+    pdb_cypher    
+------------------
+ {"result": null}
+(1 row)
+
+-- ============================================================================
+-- Section 2: textSearchScore() - Relevance scoring
+-- ============================================================================
+-- 2a. Score for matching content
+SELECT * FROM pdb_cypher('MATCH (d:TextDoc) RETURN d.title, textSearchScore(d.content, "database") AS score ORDER BY score DESC LIMIT 2');
+                             pdb_cypher                              
+---------------------------------------------------------------------
+ {"score": 0.06079271, "d.title": "Introduction to Graph Databases"}
+ {"score": 0.06079271, "d.title": "SQL Performance Tuning"}
+(2 rows)
+
+-- 2b. Score for non-matching content
+SELECT pdb_cypher('RETURN textSearchScore("hello world", "database") AS score');
+   pdb_cypher   
+----------------
+ {"score": 0.0}
+(1 row)
+
+-- ============================================================================
+-- Section 3: fuzzyMatch() - Trigram-based fuzzy matching
+-- ============================================================================
+-- 3a. Close match (default threshold 0.3)
+SELECT pdb_cypher('RETURN fuzzyMatch("Alice", "Alic") AS result');
+    pdb_cypher    
+------------------
+ {"result": true}
+(1 row)
+
+-- 3b. No match (too different)
+SELECT pdb_cypher('RETURN fuzzyMatch("Alice", "xyz") AS result');
+    pdb_cypher     
+-------------------
+ {"result": false}
+(1 row)
+
+-- 3c. Custom threshold
+SELECT pdb_cypher('RETURN fuzzyMatch("PostgreSQL", "Postges", 0.3) AS result');
+    pdb_cypher    
+------------------
+ {"result": true}
+(1 row)
+
+-- 3d. fuzzyMatch in WHERE clause
+SELECT * FROM pdb_cypher('MATCH (d:TextDoc) WHERE fuzzyMatch(d.title, "Introdution Graph", 0.2) RETURN d.title');
+                   pdb_cypher                   
+------------------------------------------------
+ {"d.title": "Introduction to Graph Databases"}
+(1 row)
+
+-- ============================================================================
+-- Section 4: fuzzyScore() - Trigram similarity score
+-- ============================================================================
+-- 4a. High similarity
+SELECT pdb_cypher('RETURN fuzzyScore("PostgreSQL", "PostgreSQ") AS score');
+   pdb_cypher    
+-----------------
+ {"score": 0.75}
+(1 row)
+
+-- 4b. Low similarity
+SELECT pdb_cypher('RETURN fuzzyScore("PostgreSQL", "MongoDB") AS score');
+   pdb_cypher   
+----------------
+ {"score": 0.0}
+(1 row)
+
+-- 4c. fuzzyScore in RETURN with ORDER BY
+SELECT * FROM pdb_cypher('MATCH (d:TextDoc) RETURN d.title, fuzzyScore(d.title, "Machine Learn") AS sim ORDER BY sim DESC LIMIT 2');
+                         pdb_cypher                         
+------------------------------------------------------------
+ {"sim": 0.52, "d.title": "Machine Learning Basics"}
+ {"sim": 0.0, "d.title": "Introduction to Graph Databases"}
+(2 rows)
+
+-- ============================================================================
+-- Section 5: Combined text search with graph patterns
+-- ============================================================================
+-- 5a. Create relationships between documents
+SELECT pdb_cypher('MATCH (a:TextDoc {title: "Introduction to Graph Databases"}), (b:TextDoc {title: "PostgreSQL Extensions"}) CREATE (a)-[:RELATED_TO]->(b) RETURN a.title');
+                   pdb_cypher                   
+------------------------------------------------
+ {"a.title": "Introduction to Graph Databases"}
+(1 row)
+
+SELECT pdb_cypher('MATCH (a:TextDoc {title: "SQL Performance Tuning"}), (b:TextDoc {title: "PostgreSQL Extensions"}) CREATE (a)-[:RELATED_TO]->(b) RETURN a.title');
+              pdb_cypher               
+---------------------------------------
+ {"a.title": "SQL Performance Tuning"}
+(1 row)
+
+-- 5b. Graph traversal + text search
+SELECT * FROM pdb_cypher('MATCH (a:TextDoc)-[:RELATED_TO]->(b:TextDoc) WHERE textSearch(b.content, "graph analytics") RETURN a.title AS source, b.title AS target');
+                                    pdb_cypher                                    
+----------------------------------------------------------------------------------
+ {"source": "Introduction to Graph Databases", "target": "PostgreSQL Extensions"}
+ {"source": "SQL Performance Tuning", "target": "PostgreSQL Extensions"}
+(2 rows)
+
+-- 5c. Graph traversal + fuzzy match
+SELECT * FROM pdb_cypher('MATCH (d:TextDoc) WHERE fuzzyMatch(d.title, "Machin Learnng Bascs", 0.3) RETURN d.title');
+               pdb_cypher               
+----------------------------------------
+ {"d.title": "Machine Learning Basics"}
+(1 row)
+
+-- textSearch with custom language config
+SELECT pdb_cypher('RETURN textSearch("El motor de base de datos", "motor datos", "spanish") AS result');
+    pdb_cypher    
+------------------
+ {"result": true}
+(1 row)
+
+-- null input returns null
+SELECT pdb_cypher('RETURN textSearch(null, "test") AS result');
+    pdb_cypher    
+------------------
+ {"result": null}
+(1 row)
+
+-- textSearchScore zero for non-matching
+SELECT pdb_cypher('RETURN textSearchScore("hello world", "database optimization") AS score');
+            pdb_cypher             
+-----------------------------------
+ {"score": 0.00000000000000000001}
+(1 row)
+
+-- fuzzyMatch with custom threshold
+SELECT pdb_cypher('RETURN fuzzyMatch("PostgreSQL", "Postges", 0.3) AS result');
+    pdb_cypher    
+------------------
+ {"result": true}
+(1 row)
+
+-- fuzzyMatch null handling
+SELECT pdb_cypher('RETURN fuzzyMatch(null, "test") AS result');
+    pdb_cypher    
+------------------
+ {"result": null}
+(1 row)
+
+-- fuzzyScore zero for dissimilar strings
+SELECT pdb_cypher('RETURN fuzzyScore("PostgreSQL", "MongoDB") AS score');
+   pdb_cypher   
+----------------
+ {"score": 0.0}
+(1 row)
+
+-- stemming match (optimize matches optimizing)
+SELECT * FROM pdb_cypher('MATCH (d:TextDoc) WHERE textSearch(d.content, "optimize") RETURN d.title AS title');
+             pdb_cypher              
+-------------------------------------
+ {"title": "SQL Performance Tuning"}
+(1 row)
+
+-- ============================================================================
+-- Cleanup
+-- ============================================================================
+SELECT pdb_cypher('MATCH (d:TextDoc) DETACH DELETE d RETURN count(d)');
+   pdb_cypher    
+-----------------
+ {"count(d)": 4}
+(1 row)
+

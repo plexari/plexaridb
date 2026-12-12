@@ -1,0 +1,274 @@
+Parsed test spec with 3 sessions
+
+starting permutation: s1_vle_short s2_vle_reverse s1_vle_long s2_vle_typed
+step s1_vle_short: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (a:IsoGql)-[*1..2]->(b:IsoGql) WHERE id(a) = 4001 RETURN b.name AS name'
+    );
+
+pdb_cypher       
+-----------------
+{"name": "gql_2"}
+{"name": "gql_3"}
+{"name": "gql_6"}
+{"name": "gql_7"}
+{"name": "gql_8"}
+(5 rows)
+
+step s2_vle_reverse: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (a:IsoGql)<-[*1..3]-(b:IsoGql) WHERE id(a) = 4005 RETURN b.name AS name'
+    );
+
+pdb_cypher       
+-----------------
+{"name": "gql_1"}
+{"name": "gql_2"}
+{"name": "gql_2"}
+{"name": "gql_3"}
+{"name": "gql_4"}
+{"name": "gql_6"}
+{"name": "gql_7"}
+{"name": "gql_8"}
+(8 rows)
+
+step s1_vle_long: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (a:IsoGql)-[*1..4]->(b:IsoGql) WHERE id(a) = 4001 RETURN b.name AS name'
+    );
+
+pdb_cypher       
+-----------------
+{"name": "gql_2"}
+{"name": "gql_3"}
+{"name": "gql_4"}
+{"name": "gql_4"}
+{"name": "gql_5"}
+{"name": "gql_5"}
+{"name": "gql_5"}
+{"name": "gql_6"}
+{"name": "gql_7"}
+{"name": "gql_8"}
+(10 rows)
+
+step s2_vle_typed: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (a:IsoGql)-[:GQL_ALT*1..3]->(b:IsoGql) WHERE id(a) = 4001 RETURN b.name AS name'
+    );
+
+pdb_cypher       
+-----------------
+{"name": "gql_5"}
+{"name": "gql_6"}
+{"name": "gql_7"}
+(3 rows)
+
+
+starting permutation: s1_vle_all_paths s2_vle_count
+step s1_vle_all_paths: 
+    SELECT * FROM pdb_cypher(
+        'MATCH p = (a:IsoGql)-[*1..4]->(b:IsoGql) WHERE id(a) = 4001 AND id(b) = 4005 RETURN length(p) AS hops'
+    );
+
+pdb_cypher 
+-----------
+{"hops": 3}
+{"hops": 4}
+{"hops": 4}
+(3 rows)
+
+step s2_vle_count: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (a:IsoGql)-[*1..4]->(b:IsoGql) RETURN count(DISTINCT b) AS reachable'
+    );
+
+pdb_cypher      
+----------------
+{"reachable": 7}
+(1 row)
+
+
+starting permutation: s3_begin s3_add_edge s1_vle_long s2_vle_count s3_commit s1_vle_long s2_vle_count s3_verify
+step s3_begin: BEGIN;
+step s3_add_edge: 
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    VALUES (40010, 4005, 4001, 'GQL_PATH');
+
+step s1_vle_long: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (a:IsoGql)-[*1..4]->(b:IsoGql) WHERE id(a) = 4001 RETURN b.name AS name'
+    );
+
+pdb_cypher       
+-----------------
+{"name": "gql_2"}
+{"name": "gql_3"}
+{"name": "gql_4"}
+{"name": "gql_4"}
+{"name": "gql_5"}
+{"name": "gql_5"}
+{"name": "gql_5"}
+{"name": "gql_6"}
+{"name": "gql_7"}
+{"name": "gql_8"}
+(10 rows)
+
+step s2_vle_count: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (a:IsoGql)-[*1..4]->(b:IsoGql) RETURN count(DISTINCT b) AS reachable'
+    );
+
+pdb_cypher      
+----------------
+{"reachable": 7}
+(1 row)
+
+step s3_commit: COMMIT;
+step s1_vle_long: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (a:IsoGql)-[*1..4]->(b:IsoGql) WHERE id(a) = 4001 RETURN b.name AS name'
+    );
+
+pdb_cypher       
+-----------------
+{"name": "gql_1"}
+{"name": "gql_2"}
+{"name": "gql_3"}
+{"name": "gql_4"}
+{"name": "gql_4"}
+{"name": "gql_5"}
+{"name": "gql_5"}
+{"name": "gql_5"}
+{"name": "gql_6"}
+{"name": "gql_7"}
+{"name": "gql_8"}
+(11 rows)
+
+step s2_vle_count: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (a:IsoGql)-[*1..4]->(b:IsoGql) RETURN count(DISTINCT b) AS reachable'
+    );
+
+pdb_cypher      
+----------------
+{"reachable": 8}
+(1 row)
+
+step s3_verify: 
+    SELECT count(*) AS total_edges
+    FROM pdb_edges WHERE edge_type IN ('GQL_PATH', 'GQL_ALT');
+
+total_edges
+-----------
+         10
+(1 row)
+
+
+starting permutation: s1_rr s1_vle_long s3_add_edge s1_vle_long s1_commit s1_vle_long
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step s1_vle_long: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (a:IsoGql)-[*1..4]->(b:IsoGql) WHERE id(a) = 4001 RETURN b.name AS name'
+    );
+
+pdb_cypher       
+-----------------
+{"name": "gql_2"}
+{"name": "gql_3"}
+{"name": "gql_4"}
+{"name": "gql_4"}
+{"name": "gql_5"}
+{"name": "gql_5"}
+{"name": "gql_5"}
+{"name": "gql_6"}
+{"name": "gql_7"}
+{"name": "gql_8"}
+(10 rows)
+
+step s3_add_edge: 
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    VALUES (40010, 4005, 4001, 'GQL_PATH');
+
+step s1_vle_long: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (a:IsoGql)-[*1..4]->(b:IsoGql) WHERE id(a) = 4001 RETURN b.name AS name'
+    );
+
+pdb_cypher       
+-----------------
+{"name": "gql_2"}
+{"name": "gql_3"}
+{"name": "gql_4"}
+{"name": "gql_4"}
+{"name": "gql_5"}
+{"name": "gql_5"}
+{"name": "gql_5"}
+{"name": "gql_6"}
+{"name": "gql_7"}
+{"name": "gql_8"}
+(10 rows)
+
+step s1_commit: COMMIT;
+step s1_vle_long: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (a:IsoGql)-[*1..4]->(b:IsoGql) WHERE id(a) = 4001 RETURN b.name AS name'
+    );
+
+pdb_cypher       
+-----------------
+{"name": "gql_1"}
+{"name": "gql_2"}
+{"name": "gql_3"}
+{"name": "gql_4"}
+{"name": "gql_4"}
+{"name": "gql_5"}
+{"name": "gql_5"}
+{"name": "gql_5"}
+{"name": "gql_6"}
+{"name": "gql_7"}
+{"name": "gql_8"}
+(11 rows)
+
+
+starting permutation: s2_vle_typed s1_vle_long s2_vle_count
+step s2_vle_typed: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (a:IsoGql)-[:GQL_ALT*1..3]->(b:IsoGql) WHERE id(a) = 4001 RETURN b.name AS name'
+    );
+
+pdb_cypher       
+-----------------
+{"name": "gql_5"}
+{"name": "gql_6"}
+{"name": "gql_7"}
+(3 rows)
+
+step s1_vle_long: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (a:IsoGql)-[*1..4]->(b:IsoGql) WHERE id(a) = 4001 RETURN b.name AS name'
+    );
+
+pdb_cypher       
+-----------------
+{"name": "gql_2"}
+{"name": "gql_3"}
+{"name": "gql_4"}
+{"name": "gql_4"}
+{"name": "gql_5"}
+{"name": "gql_5"}
+{"name": "gql_5"}
+{"name": "gql_6"}
+{"name": "gql_7"}
+{"name": "gql_8"}
+(10 rows)
+
+step s2_vle_count: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (a:IsoGql)-[*1..4]->(b:IsoGql) RETURN count(DISTINCT b) AS reachable'
+    );
+
+pdb_cypher      
+----------------
+{"reachable": 7}
+(1 row)
+

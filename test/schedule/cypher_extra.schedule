@@ -1,0 +1,92 @@
+# Extended Cypher tests (beyond main schedule)
+test: plexaridb_cypher_agg_sort_pushdown
+test: plexaridb_cypher_agg_types
+test: plexaridb_cypher_boolean_tautology
+test: plexaridb_cypher_call_shadow
+test: plexaridb_cypher_call_splice
+test: plexaridb_cypher_case_agg
+test: plexaridb_cypher_case_lazy
+test: plexaridb_cypher_delete_set
+test: plexaridb_cypher_dup_alias
+test: plexaridb_cypher_ergonomics
+test: plexaridb_cypher_exists_multi
+test: plexaridb_cypher_expand_cache
+test: plexaridb_cypher_plan_cache_composability
+test: plexaridb_cypher_template_stats
+test: plexaridb_cypher_lit_normalize
+test: plexaridb_cypher_lit_normalize_pushdown
+test: plexaridb_cypher_lit_normalize_clauses
+test: plexaridb_cypher_lit_normalize_comp
+test: plexaridb_cypher_lit_normalize_func
+test: plexaridb_cypher_bolt_lit_params
+test: plexaridb_cypher_invariant_fold
+test: plexaridb_cypher_lit_normalize_vector
+test: plexaridb_cypher_lit_normalize_euclidean
+test: plexaridb_cypher_lit_normalize_canon
+test: plexaridb_graph_reader
+test: plexaridb_graph_reader_dispatch
+test: plexaridb_graph_reader_overlay
+test: plexaridb_graph_reader_sim
+test: plexaridb_cypher_explain
+test: plexaridb_cypher_filter_pushdown
+test: plexaridb_cypher_limit_pushdown
+test: plexaridb_cypher_top_down_sort_limit
+test: plexaridb_cypher_lint
+test: plexaridb_cypher_list_agg
+test: plexaridb_cypher_list_ops
+test: plexaridb_cypher_merge_remove
+test: plexaridb_rls_store
+test: plexaridb_rls_store_walks
+test: plexaridb_rls_node_only
+test: plexaridb_rls_record
+test: plexaridb_graph_dump
+test: plexaridb_rls_store_algorithms
+test: plexaridb_cypher_neq_pushdown
+test: plexaridb_cypher_nested_comp
+test: plexaridb_cypher_nested_set
+test: plexaridb_cypher_or_pushdown
+test: plexaridb_cypher_query_consistency
+test: plexaridb_cypher_replace_props
+test: plexaridb_nested_reserved_keys
+test: plexaridb_cypher_set_ops
+test: plexaridb_cypher_size_pattern
+test: plexaridb_cypher_skip_expr
+test: plexaridb_cypher_sort_types
+test: plexaridb_cypher_udf
+test: plexaridb_cypher_unwind_call
+test: plexaridb_cypher_var_scope
+test: plexaridb_cypher_varexpand_opt
+test: plexaridb_cypher_where_clause
+test: plexaridb_cypher_optional_multileg
+test: plexaridb_cypher_varlen_bound_rel
+test: plexaridb_cypher_varlen_trail_sibling
+test: plexaridb_cypher_named_path_trail
+
+# Previously unscheduled: present in test/sql/ but reached by no
+# schedule that run_regress.sh 'all' reads, so they ran only when
+# invoked by name.  Verified passing individually and as a batch.
+test: plexaridb_cypher_agg_stats
+test: plexaridb_cypher_call_intx
+test: plexaridb_cypher_database
+test: plexaridb_cypher_mutation_stats
+test: plexaridb_cypher_hybrid_one_tree
+test: plexaridb_cypher_multigraph_mutate
+test: plexaridb_cypher_regression
+test: plexaridb_cypher_show
+test: plexaridb_cypher_temporal
+test: plexaridb_cypher_temporal_arith
+test: plexaridb_path_traversal
+test: plexaridb_union_correctness
+
+# These pass in the full suite as they do standalone: none depends on the
+# sequence resets between runs or on the order the suite runs tests in.
+test: plexaridb_cypher_foreach
+test: plexaridb_cypher_multigraph_scope
+test: plexaridb_cypher_reduce
+test: plexaridb_cypher_procedures
+
+test: plexaridb_cypher_sim_filter
+
+# (plexaridb_union_correctness, scheduled above, also covers
+# read-your-own-writes: a MATCH sees what a CREATE, SET, DELETE or
+# writing CALL earlier in the same statement wrote.)

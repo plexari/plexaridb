@@ -1,0 +1,108 @@
+# ============================================================================
+# PlexariDB Sanitizer Build
+#
+# Builds the extension with AddressSanitizer (ASan) and
+# UndefinedBehaviorSanitizer (UBSan) for detecting memory errors,
+# buffer overflows, use-after-free, and undefined behavior.
+#
+# ARCH NOTE: requires x86_64.  On aarch64 the ASan runtime hangs during
+# postmaster startup under LD_PRELOAD (shadow-memory layout incompatibility).
+# scripts/ci/sanitizer.sh skips on aarch64 hosts; CI runs this on x86_64.
+#
+# Usage:
+#   docker build -f docker/Dockerfile.sanitizer -t plexaridb-sanitizer .
+#   docker build --build-arg PG_VERSION=17 -f docker/Dockerfile.sanitizer -t plexaridb-sanitizer-pg17 .
+#   docker run --rm plexaridb-sanitizer        # runs the smoke test
+# ============================================================================
+
+ARG PG_VERSION=16
+FROM postgres:${PG_VERSION}-bookworm
+
+ARG PG_VERSION=16
+# SANITIZER selects which runtime(s) to instrument with.  Defaults to both,
+# but aarch64 hosts should pass --build-arg SANITIZER=undefined to skip ASan
+# (ASan's shadow memory layout deadlocks PG under LD_PRELOAD on aarch64).
+ARG SANITIZER=address,undefined
+
+# Refuse any other SANITIZER before building anything: one naming neither
+# runtime (a typo such as "adress") would build an uninstrumented library
+# and run the smoke test against it as though it were instrumented.
+RUN case "${SANITIZER}" in \
+        address|undefined|address,undefined|undefined,address) ;; \
+        *) echo "FAIL: SANITIZER=${SANITIZER}: name address, undefined, or both (address,undefined)" >&2; \
+           exit 1 ;; \
+    esac
+
+# Build dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    postgresql-server-dev-${PG_VERSION} \
+    clang \
+    llvm \
+    libgomp1 \
+    libomp-dev \
+    libomp5 \
+    libpq-dev \
+    libssl-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy source
+WORKDIR /plexaridb
+COPY src/ src/
+COPY sql/ sql/
+COPY test/ test/
+COPY tools/ tools/
+COPY Makefile plexaridb.control ./
+
+# The install script at the repo root, where the Makefile's DATA names it.
+RUN bash tools/build_extension_sql.sh && \
+    cp sql/extension/versions/plexaridb--0.1.0.sql plexaridb--0.1.0.sql
+
+# Build with sanitizers.
+# ASan: detects memory errors (buffer overflow, use-after-free, double-free)
+# UBSan: detects undefined behavior (null deref, integer overflow, shift errors)
+#
+# Use the documented PGXS `COPT` variable — it's appended to both CFLAGS
+# AND LDFLAGS by Makefile.global *after* all the Makefile's own overrides,
+# so it's the right place for sanitizer flags.  gcc dynamic-links libasan
+# by default when -fsanitize=address is in LDFLAGS, so the smoke test
+# LD_PRELOADs the same runtime into the postmaster.
+ENV ASAN_OPTIONS="detect_leaks=0:halt_on_error=0:log_path=/tmp/asan:abort_on_error=0:print_stacktrace=1"
+ENV UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=0:log_path=/tmp/ubsan"
+ENV PLEXARIDB_SANITIZER=${SANITIZER}
+
+RUN PG_CONFIG=/usr/lib/postgresql/${PG_VERSION}/bin/pg_config make clean && \
+    PG_CONFIG=/usr/lib/postgresql/${PG_VERSION}/bin/pg_config make \
+        COPT="-fsanitize=${SANITIZER} -fno-omit-frame-pointer" && \
+    PG_CONFIG=/usr/lib/postgresql/${PG_VERSION}/bin/pg_config make install \
+        COPT="-fsanitize=${SANITIZER} -fno-omit-frame-pointer"
+
+# Verify sanitizer symbols got linked: each runtime SANITIZER names must
+# have left its symbols in the library.  (SANITIZER names at least one of
+# them: the check at the top refuses any other value.)
+RUN PLEXARIDB_SO=/usr/lib/postgresql/${PG_VERSION}/lib/plexaridb.so && \
+    ASAN_COUNT=$(nm -D "$PLEXARIDB_SO" 2>/dev/null | grep -c '__asan_' || echo 0) && \
+    UBSAN_COUNT=$(nm -D "$PLEXARIDB_SO" 2>/dev/null | grep -c '__ubsan_' || echo 0) && \
+    echo "SANITIZER=$SANITIZER  ASan-symbols=$ASAN_COUNT  UBSan-symbols=$UBSAN_COUNT" && \
+    case "$SANITIZER" in \
+        *address*) [ "$ASAN_COUNT" -gt 0 ]  || (echo "FAIL: requested ASan, got 0 __asan_ symbols" && exit 1) ;; \
+    esac && \
+    case "$SANITIZER" in \
+        *undefined*) [ "$UBSAN_COUNT" -gt 0 ] || (echo "FAIL: requested UBSan, got 0 __ubsan_ symbols" && exit 1) ;; \
+    esac
+
+# The Bolt server is not built in this image: the sanitizers instrument the
+# extension's C code, and the Bolt server (Rust, in bolt/) has its own
+# tests (make bolt-test).
+
+# Copy the smoke-test entrypoint.  initdb does NOT run at build time:
+# Docker BuildKit hangs on long-running postmaster-spawning processes
+# under LD_PRELOAD'd libasan.
+# Instead, the entrypoint runs initdb + load + smoke test at `docker run`.
+COPY tools/sanitizer_smoke.sh /usr/local/bin/sanitizer_smoke.sh
+
+ENV PGDATA=/var/lib/postgresql/data
+ENV PG_VERSION=${PG_VERSION}
+
+USER postgres
+CMD ["bash", "/usr/local/bin/sanitizer_smoke.sh"]

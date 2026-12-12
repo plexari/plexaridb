@@ -1,0 +1,153 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- Test: pdb_estimate_node_count() and pdb_estimate_edge_count()
+-- Fast estimated counts using pg_class.reltuples
+-- Setup: load extension
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+RESET client_min_messages;
+-- Clean up any test data from previous runs
+SELECT pdb_cypher('MATCH (n:EstCount316) DETACH DELETE n');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+-- Create some test data
+SELECT pdb_cypher('CREATE (n:EstCount316 {name: "A"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('CREATE (n:EstCount316 {name: "B"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('CREATE (n:EstCount316 {name: "C"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (a:EstCount316 {name: "A"}), (b:EstCount316 {name: "B"}) CREATE (a)-[:LINK316 {w: 1}]->(b)');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 1, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (a:EstCount316 {name: "B"}), (b:EstCount316 {name: "C"}) CREATE (a)-[:LINK316 {w: 2}]->(b)');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 1, "relationships_deleted": 0}
+(1 row)
+
+-- Force ANALYZE to update pg_class.reltuples
+ANALYZE pdb_nodes;
+ANALYZE pdb_edges_topology; ANALYZE pdb_edge_payload;
+-- Test 1: pdb_estimate_node_count() counts the three nodes
+SELECT pdb_estimate_node_count() AS node_estimate;
+ node_estimate 
+---------------
+             3
+(1 row)
+
+-- Test 2: pdb_estimate_edge_count() counts the two edges
+SELECT pdb_estimate_edge_count() AS edge_estimate;
+ edge_estimate 
+---------------
+             2
+(1 row)
+
+-- Test 3: pdb_estimate_node_count with label filter returns exact count
+SELECT pdb_estimate_node_count('EstCount316') AS labeled_count;
+ labeled_count 
+---------------
+             3
+(1 row)
+
+-- Test 4: pdb_estimate_edge_count with type filter returns exact count
+SELECT pdb_estimate_edge_count('LINK316') AS typed_count;
+ typed_count 
+-------------
+           2
+(1 row)
+
+-- Test 5: Non-existent label returns 0
+SELECT pdb_estimate_node_count('NonExistentLabel316') AS no_such_label;
+ no_such_label 
+---------------
+             0
+(1 row)
+
+-- Test 6: Non-existent edge type returns 0
+SELECT pdb_estimate_edge_count('NO_SUCH_TYPE_316') AS no_such_type;
+ no_such_type 
+--------------
+            0
+(1 row)
+
+-- Test 7: an explicit NULL label or type filters nothing: the same count as
+-- the call without an argument, which reaches the same single definition.
+SELECT pdb_estimate_node_count(NULL) = pdb_estimate_node_count() AS null_label_counts_all,
+       pdb_estimate_edge_count(NULL) = pdb_estimate_edge_count() AS null_type_counts_all;
+ null_label_counts_all | null_type_counts_all 
+-----------------------+----------------------
+ t                     | t
+(1 row)
+
+-- Test 7b: each name has one definition, so a call without an argument is
+-- never ambiguous between overloads.
+SELECT p.proname, count(*) AS definitions
+  FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+ WHERE n.nspname = 'plexaridb'
+   AND p.proname IN ('pdb_estimate_node_count', 'pdb_estimate_edge_count')
+ GROUP BY p.proname ORDER BY p.proname;
+         proname         | definitions 
+-------------------------+-------------
+ pdb_estimate_edge_count |           1
+ pdb_estimate_node_count |           1
+(2 rows)
+
+-- Test 8: Both functions return BIGINT (can handle large counts)
+SELECT pg_typeof(pdb_estimate_node_count()) AS node_type,
+       pg_typeof(pdb_estimate_edge_count()) AS edge_type;
+ node_type | edge_type 
+-----------+-----------
+ bigint    | bigint
+(1 row)
+
+-- ==============================================================================
+-- Distinct count functions
+-- ==============================================================================
+SELECT pdb_count_distinct_nodes() AS distinct_nodes;
+ distinct_nodes 
+----------------
+              3
+(1 row)
+
+SELECT pdb_count_distinct_edges() AS distinct_edges;
+ distinct_edges 
+----------------
+              2
+(1 row)
+
+SELECT pdb_count_distinct_property('pdb_nodes'::text, 'name'::text) AS distinct_names;
+ distinct_names 
+----------------
+              3
+(1 row)
+
+-- Cleanup
+SELECT pdb_cypher('MATCH (n:EstCount316) DETACH DELETE n');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 3, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 2}
+(1 row)
+

@@ -1,0 +1,17 @@
+# oss-fuzz project configuration for PlexariDB.
+# See: https://google.github.io/oss-fuzz/getting-started/new-project-guide/
+#
+# This file would live at projects/plexaridb/project.yaml in the oss-fuzz repo.
+homepage: "https://github.com/plexari/plexaridb"
+language: c
+primary_contact: "security@plexari.com"
+sanitizers:
+  - address
+  - undefined
+  - memory
+architectures:
+  - x86_64
+fuzzing_engines:
+  - libfuzzer
+  - afl
+  - honggfuzz

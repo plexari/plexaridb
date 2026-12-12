@@ -1,0 +1,663 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- Load the extension.
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+NOTICE:  extension "plexaridb" already exists, skipping
+-- ==============================================================================
+-- Simple queries that crashed other Cypher engines run here without a
+-- crash
+-- ==============================================================================
+-- The cases come from Memgraph issue 3080, AgensGraph issue 611 and
+-- NebulaGraph issue 6138:
+-- 1. Empty and null lists in nested list comprehensions
+-- 2. IS NULL and IS NOT NULL on literals that cannot be null
+-- 3. OPTIONAL MATCH as the first clause, with no matches
+-- 4. DELETE without DETACH on a node with edges
+-- 5. The same variable used for a node and a relationship (an analyzer
+--    error)
+-- 6. Degenerate combined queries, and 7. cases other engines reported
+-- ==============================================================================
+SET client_min_messages TO warning;
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+RESET client_min_messages;
+-- ==============================================================================
+-- Section 1: empty and null lists in list comprehensions
+-- ==============================================================================
+-- 1a. An empty list in a list comprehension.
+SELECT pdb_cypher('
+  WITH [] AS emptyList
+  RETURN [x IN emptyList | x + 1] AS result
+');
+   pdb_cypher   
+----------------
+ {"result": []}
+(1 row)
+
+-- 1b. A null list in a list comprehension returns an empty list, without
+-- a crash.
+SELECT pdb_cypher('
+  WITH null AS items
+  RETURN [x IN items | x + 1] AS result
+');
+   pdb_cypher   
+----------------
+ {"result": []}
+(1 row)
+
+-- 1c. A nested list comprehension with an empty outer list.
+SELECT pdb_cypher('
+  WITH [] AS items
+  RETURN [x IN items | [y IN [1,2,3] | x + y]] AS nested
+');
+   pdb_cypher   
+----------------
+ {"nested": []}
+(1 row)
+
+-- 1d. A list comprehension that filters out nulls.
+SELECT pdb_cypher('
+  WITH [1, null, 3] AS items
+  RETURN [x IN items WHERE x IS NOT NULL | x * 2] AS result
+');
+     pdb_cypher     
+--------------------
+ {"result": [2, 6]}
+(1 row)
+
+-- 1e. A triple-nested list comprehension.
+SELECT pdb_cypher('
+  WITH [1, 2] AS a
+  RETURN [x IN a | [y IN a | [z IN a | x + y + z]]] AS deep
+');
+                   pdb_cypher                   
+------------------------------------------------
+ {"deep": [[[3, 4], [4, 5]], [[4, 5], [5, 6]]]}
+(1 row)
+
+-- 1f. UNWIND of an empty list, with a list comprehension.
+SELECT pdb_cypher('
+  UNWIND [] AS x
+  RETURN [y IN [x] | y + 1] AS result
+');
+ pdb_cypher 
+------------
+(0 rows)
+
+-- 1g. UNWIND null.
+SELECT pdb_cypher('UNWIND null AS x RETURN x');
+ pdb_cypher 
+------------
+(0 rows)
+
+-- ==============================================================================
+-- Section 2: IS NULL and IS NOT NULL on literals that cannot be null
+-- ==============================================================================
+-- 2a. An integer IS NULL.
+SELECT pdb_cypher('
+  RETURN 1 IS NULL AS a, null IS NULL AS b, null IS NOT NULL AS c
+');
+             pdb_cypher              
+-------------------------------------
+ {"a": false, "b": true, "c": false}
+(1 row)
+
+-- 2b. Literals of other types.
+SELECT pdb_cypher('
+  RETURN
+    1 IS NULL AS intNull,
+    "str" IS NULL AS strNull,
+    true IS NULL AS boolNull,
+    [1,2] IS NULL AS listNull,
+    1 IS NOT NULL AS intNotNull
+');
+                                           pdb_cypher                                           
+------------------------------------------------------------------------------------------------
+ {"intNull": false, "strNull": false, "boolNull": false, "listNull": false, "intNotNull": true}
+(1 row)
+
+-- 2c. WHERE with a literal IS NULL returns no rows, not an error.
+SELECT pdb_cypher('
+  WITH 1 AS x
+  WHERE x IS NULL
+  RETURN x
+');
+ pdb_cypher 
+------------
+(0 rows)
+
+-- 2d. Null arithmetic in WHERE.
+SELECT pdb_cypher('
+  WITH null AS x
+  WHERE x + 1 > 0
+  RETURN x
+');
+ pdb_cypher 
+------------
+(0 rows)
+
+-- ==============================================================================
+-- Section 3: OPTIONAL MATCH as the first clause
+-- ==============================================================================
+-- 3a. OPTIONAL MATCH on a missing label returns 1 row holding null.
+SELECT pdb_cypher('
+  OPTIONAL MATCH (n:ZZZNonExistent) // -- label-absent: an OPTIONAL MATCH that finds nothing
+  RETURN n AS nd
+');
+  pdb_cypher  
+--------------
+ {"nd": null}
+(1 row)
+
+-- 3b. OPTIONAL MATCH with a property read on the null.
+SELECT pdb_cypher('
+  OPTIONAL MATCH (n:ZZZNonExistent) // -- label-absent: an OPTIONAL MATCH that finds nothing
+  RETURN n.name AS name
+');
+   pdb_cypher   
+----------------
+ {"name": null}
+(1 row)
+
+-- Data for 3c.
+SET client_min_messages TO warning;
+SELECT pdb_create_node(100, 'Person', '{"name": "Alice"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(101, 'Person', '{"name": "Bob"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(100, 101, 'KNOWS', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+RESET client_min_messages;
+-- 3c. OPTIONAL MATCH over existing data returns the matched rows.
+SELECT pdb_cypher('
+  OPTIONAL MATCH (n:Person)
+  RETURN n.name ORDER BY n.name
+');
+     pdb_cypher      
+---------------------
+ {"n.name": "Alice"}
+ {"n.name": "Bob"}
+(2 rows)
+
+-- 3d. A regular MATCH followed by OPTIONAL MATCH.
+SELECT pdb_cypher('
+  MATCH (a:Person {name: "Alice"})
+  OPTIONAL MATCH (a)-[:NOPE]->(b)
+  RETURN a.name AS aname, b AS bnd
+');
+           pdb_cypher            
+---------------------------------
+ {"bnd": null, "aname": "Alice"}
+(1 row)
+
+-- ==============================================================================
+-- Section 4: DELETE without DETACH on a node with edges
+-- ==============================================================================
+-- 4a. DELETE without DETACH on a connected node raises an error.
+SELECT pdb_cypher('
+  MATCH (a:Person {name: "Alice"})
+  DELETE a
+  RETURN a.name
+');
+ERROR:  ConstraintVerificationFailed: DeleteConnectedNode — cannot delete node 100 because it still has relationships; use DETACH DELETE
+DETAIL:  PDB_ERROR: PDB.Constraint.ForeignKeyViolation
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project > Delete (depth 3)
+-- 4b. DETACH DELETE removes the node and its edges.
+SELECT pdb_cypher('
+  MATCH (a:Person {name: "Alice"})
+  DETACH DELETE a
+  RETURN a.name
+');
+ERROR:  EntityNotFound: DeletedEntityAccess — node was deleted in this query; cannot access property 'name'
+DETAIL:  PDB_ERROR: PDB.EntityNotFound.DeletedEntityAccess
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+-- 4c. DELETE on an isolated node succeeds.
+SET client_min_messages TO warning;
+SELECT pdb_create_node(200, 'Alone', '{"name": "lonely"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+RESET client_min_messages;
+SELECT pdb_cypher('
+  MATCH (n:Alone)
+  DELETE n
+  RETURN n.name
+');
+ERROR:  EntityNotFound: DeletedEntityAccess — node was deleted in this query; cannot access property 'name'
+DETAIL:  PDB_ERROR: PDB.EntityNotFound.DeletedEntityAccess
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+-- 4d. DELETE of an edge, not a node.
+SET client_min_messages TO warning;
+SELECT pdb_create_node(300, 'X', '{"v": 1}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(301, 'X', '{"v": 2}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(300, 301, 'R', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+RESET client_min_messages;
+SELECT pdb_cypher('
+  MATCH (a:X)-[r:R]->(b:X)
+  DELETE r
+  RETURN a.v, b.v
+');
+      pdb_cypher      
+----------------------
+ {"a.v": 1, "b.v": 2}
+(1 row)
+
+-- ==============================================================================
+-- Section 5: the same variable for a node and a relationship
+-- ==============================================================================
+-- 5a. A node variable reused as a relationship is an analyzer error.
+SELECT pdb_cypher('
+  MATCH (n:Person)-[n:KNOWS]->(m)
+  RETURN n
+');
+ERROR:  Cypher plan error: SyntaxError: VariableTypeConflict — variable 'n' already defined as node, cannot reuse as relationship at line 2, column 19
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+-- 5b. A relationship variable reused as a node is an analyzer error.
+SELECT pdb_cypher('
+  MATCH (a)-[r:KNOWS]->(r:Person)
+  RETURN r
+');
+ERROR:  Cypher plan error: SyntaxError: VariableTypeConflict — variable 'r' already defined as relationship, cannot reuse as node at line 2, column 24
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+-- ==============================================================================
+-- Section 6: degenerate combined queries run without a crash
+-- ==============================================================================
+-- 6a. CREATE and DELETE of a self-loop in the same query.
+SET client_min_messages TO warning;
+DELETE FROM pdb_edges WHERE edge_type = 'SELF';
+DELETE FROM pdb_nodes WHERE node_type = 'SelfRef';
+RESET client_min_messages;
+SELECT pdb_cypher('
+  CREATE (a:SelfRef {v: 1})
+  CREATE (a)-[:SELF]->(a)
+  DETACH DELETE a
+  RETURN 1 AS done
+');
+ pdb_cypher  
+-------------
+ {"done": 1}
+(1 row)
+
+-- 6b. A property read on a null variable.
+SELECT pdb_cypher('
+  WITH null AS n
+  RETURN n.name AS name
+');
+   pdb_cypher   
+----------------
+ {"name": null}
+(1 row)
+
+-- 6c. A large list comprehension (1000 elements).
+SELECT length(pdb_cypher('
+  WITH range(1, 1000) AS big
+  RETURN [x IN big | x * x] AS squares
+')::text) > 100 AS large_result;
+ large_result 
+--------------
+ t
+(1 row)
+
+-- ==============================================================================
+-- Section 7: shapes other engines reported as crashes or wrong answers
+-- ==============================================================================
+-- A self-loop pattern (e)-[r]->(e) matches (AgensGraph issue 500).
+SELECT pdb_cypher('MATCH (e)-[r]->(e) WHERE e.name = ''C'' RETURN e.name');
+ pdb_cypher 
+------------
+(0 rows)
+
+-- An anonymous pattern inside EXISTS (NebulaGraph issue 6135).
+SELECT pdb_cypher('MATCH (a) WHERE EXISTS { (a)--() } RETURN a');
+                         pdb_cypher                          
+-------------------------------------------------------------
+ {"a": {"_id": 100, "name": "Alice", "_labels": ["Person"]}}
+ {"a": {"_id": 101, "name": "Bob", "_labels": ["Person"]}}
+(2 rows)
+
+-- STARTS WITH and ENDS WITH an empty string (NebulaGraph issue 6115):
+-- every string starts and ends with it, a missing text is null, so two of
+-- the three words count.
+SELECT pdb_cypher('CREATE (:Word {text: "go"}), (:Word {text: ""}), (:Word)');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 3, "nodes_created": 3, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (w:Word) WHERE w.text STARTS WITH '''' RETURN count(w)');
+   pdb_cypher    
+-----------------
+ {"count(w)": 2}
+(1 row)
+
+SELECT pdb_cypher('MATCH (w:Word) WHERE w.text ENDS WITH '''' RETURN count(w)');
+   pdb_cypher    
+-----------------
+ {"count(w)": 2}
+(1 row)
+
+-- A parameter where a property key belongs is a parse error, and a deeply
+-- nested condition runs: each gives a whole error or a whole answer.
+SELECT pdb_cypher('MATCH (n) WHERE n.$longprop = 1 RETURN n');
+ERROR:  Cypher parse error: Expected IDENT but found PARAM at line 1, column 19
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+SELECT pdb_cypher('MATCH (n) WHERE ((((n.x = 1 AND n.y = 2) OR n.z = 3) AND n.w = 4) OR n.v = 5) RETURN n');
+ pdb_cypher 
+------------
+(0 rows)
+
+-- CASE WHEN over the null an OPTIONAL MATCH returns (Memgraph issue 2117).
+SELECT pdb_cypher('OPTIONAL MATCH (n:NonExistent) RETURN CASE WHEN n IS NULL THEN "none" ELSE n.name END');  -- label-absent: an OPTIONAL MATCH that finds nothing
+    pdb_cypher    
+------------------
+ {"CASE": "none"}
+(1 row)
+
+SELECT pdb_cypher('RETURN CASE WHEN null THEN "yes" ELSE "no" END');
+   pdb_cypher   
+----------------
+ {"CASE": "no"}
+(1 row)
+
+-- The smallest 64-bit integer compares equal to itself.
+SELECT pdb_cypher('RETURN -9223372036854775808 = -9223372036854775808 AS eq');
+  pdb_cypher  
+--------------
+ {"eq": true}
+(1 row)
+
+-- The smallest 64-bit integer, and subtracting 1 from it, which overflows.
+SELECT pdb_cypher('RETURN -9223372036854775808 AS minval');
+            pdb_cypher            
+----------------------------------
+ {"minval": -9223372036854775808}
+(1 row)
+
+SELECT pdb_cypher('RETURN -9223372036854775808 - 1 AS underflow');
+ERROR:  integer overflow
+DETAIL:  PDB_ERROR: PDB.Arithmetic.IntegerOverflow
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+-- Integer arithmetic is exact past 2^53 (a double names a neighbouring
+-- integer there), in a literal, through a variable and from a stored
+-- property; each overflow raises; a float operand keeps float arithmetic.
+SELECT pdb_cypher('RETURN 9007199254740993 + 2 AS a, 9007199254740993 % 10 AS b, -9007199254740993 AS c');
+                       pdb_cypher                        
+---------------------------------------------------------
+ {"a": 9007199254740995, "b": 3, "c": -9007199254740993}
+(1 row)
+
+SELECT pdb_cypher('UNWIND [9007199254740993] AS x RETURN x + 2 AS a, x - 2 AS b, x * 1 AS c, x / 3 AS d, x % 10 AS e, -x AS f, abs(-x) AS g');
+                                                                     pdb_cypher                                                                      
+-----------------------------------------------------------------------------------------------------------------------------------------------------
+ {"a": 9007199254740995, "b": 9007199254740991, "c": 9007199254740993, "d": 3002399751580331, "e": 3, "f": -9007199254740993, "g": 9007199254740993}
+(1 row)
+
+SELECT pdb_cypher('UNWIND [9007199254740993, 2] AS x RETURN sum(x) AS s');
+       pdb_cypher        
+-------------------------
+ {"s": 9007199254740995}
+(1 row)
+
+SELECT pdb_cypher('RETURN sum([9007199254740993, 2]) AS s');
+       pdb_cypher        
+-------------------------
+ {"s": 9007199254740995}
+(1 row)
+
+SELECT pdb_cypher('CREATE (n:W562Big {v: 9007199254740993}) RETURN n.v + 2 AS a');
+       pdb_cypher        
+-------------------------
+ {"a": 9007199254740995}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:W562Big) RETURN n.v - 2 AS a, n.v % 10 AS b');
+           pdb_cypher            
+---------------------------------
+ {"a": 9007199254740991, "b": 3}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:W562Big) DETACH DELETE n');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 1, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('RETURN 7 / 2 AS a, -7 / 2 AS b, 7 % 3 AS c, -7 % 3 AS d, 7 % -3 AS e');
+                 pdb_cypher                 
+--------------------------------------------
+ {"a": 3, "b": -3, "c": 1, "d": -1, "e": 1}
+(1 row)
+
+SELECT pdb_cypher('WITH -9223372036854775808 AS x RETURN x % -1 AS a');
+ pdb_cypher 
+------------
+ {"a": 0}
+(1 row)
+
+SELECT pdb_cypher('RETURN 1.0 + 2 AS a, 7.0 / 2 AS b, 2 ^ 3 AS c, sum([1.0, 2.0]) AS d');
+                pdb_cypher                
+------------------------------------------
+ {"a": 3.0, "b": 3.5, "c": 8.0, "d": 3.0}
+(1 row)
+
+SELECT pdb_cypher('WITH 9223372036854775807 AS x RETURN x + 1.0 > 0 AS a');
+ pdb_cypher  
+-------------
+ {"a": true}
+(1 row)
+
+SELECT pdb_cypher('RETURN 9223372036854775807 + 1 AS a');
+ERROR:  integer overflow
+DETAIL:  PDB_ERROR: PDB.Arithmetic.IntegerOverflow
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+SELECT pdb_cypher('WITH 9223372036854775807 AS x RETURN x + 1 AS a');
+ERROR:  integer overflow
+DETAIL:  PDB_ERROR: PDB.Arithmetic.IntegerOverflow
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+SELECT pdb_cypher('WITH -9223372036854775808 AS x RETURN x - 1 AS a');
+ERROR:  integer overflow
+DETAIL:  PDB_ERROR: PDB.Arithmetic.IntegerOverflow
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+SELECT pdb_cypher('RETURN 4611686018427387904 * 2 AS a');
+ERROR:  integer overflow
+DETAIL:  PDB_ERROR: PDB.Arithmetic.IntegerOverflow
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+SELECT pdb_cypher('WITH -9223372036854775808 AS x RETURN -x AS a');
+ERROR:  integer overflow
+DETAIL:  PDB_ERROR: PDB.Arithmetic.IntegerOverflow
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+SELECT pdb_cypher('WITH -9223372036854775808 AS x RETURN abs(x) AS a');
+ERROR:  integer overflow
+DETAIL:  PDB_ERROR: PDB.Arithmetic.IntegerOverflow
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+SELECT pdb_cypher('WITH -9223372036854775808 AS x RETURN x / -1 AS a');
+ERROR:  integer overflow
+DETAIL:  PDB_ERROR: PDB.Arithmetic.IntegerOverflow
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+SELECT pdb_cypher('RETURN --9223372036854775808 AS a');
+ERROR:  integer overflow
+DETAIL:  PDB_ERROR: PDB.Arithmetic.IntegerOverflow
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+SELECT pdb_cypher('UNWIND [9223372036854775807, 1] AS x RETURN sum(x) AS s');
+ERROR:  integer overflow
+DETAIL:  PDB_ERROR: PDB.Arithmetic.IntegerOverflow
+CONTEXT:  Cypher query stack trace: at ProduceResults > Aggregate (depth 2)
+SELECT pdb_cypher('RETURN sum([9223372036854775807, 1]) AS s');
+ERROR:  integer overflow
+DETAIL:  PDB_ERROR: PDB.Arithmetic.IntegerOverflow
+CONTEXT:  Cypher query stack trace: at ProduceResults > Aggregate (depth 2)
+SELECT pdb_cypher('WITH 1 AS x RETURN x / 0 AS a');
+ERROR:  / by zero
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+-- A string's integer is read exactly; another number truncates toward
+-- zero; a string that names no number is null.  A number outside 64 bits
+-- converts as Neo4j's does: the nearest bound, NaN 0 (toInteger,
+-- toIntegerOrNull and toIntegerList alike).  A string naming a number
+-- outside 64 bits has no integer: toInteger and the cast raise the
+-- overflow, toIntegerOrNull answers null.
+SELECT pdb_cypher('RETURN toInteger(''9007199254740993'') AS a, toInteger('' 42 '') AS b, toInteger(''3.9'') AS c, toInteger(''x'') AS d, toInteger(-3.9) AS e, toInteger(9.2e18) AS f');
+                                       pdb_cypher                                       
+----------------------------------------------------------------------------------------
+ {"a": 9007199254740993, "b": 42, "c": 3, "d": null, "e": -3, "f": 9200000000000000000}
+(1 row)
+
+SELECT pdb_cypher('RETURN toIntegerOrNull(''99999999999999999999'') AS a, toIntegerOrNull(1e19) AS b, toIntegerOrNull(''1e30'') AS c, toIntegerOrNull(0.0/0.0) AS d');
+                        pdb_cypher                        
+----------------------------------------------------------
+ {"a": null, "b": 9223372036854775807, "c": null, "d": 0}
+(1 row)
+
+SELECT pdb_cypher('RETURN toInteger(1e19) AS a, toInteger(-1e19) AS b, toInteger(9.3e18) AS c, toInteger(0.0/0.0) AS d');
+                                       pdb_cypher                                        
+-----------------------------------------------------------------------------------------
+ {"a": 9223372036854775807, "b": -9223372036854775808, "c": 9223372036854775807, "d": 0}
+(1 row)
+
+SELECT pdb_cypher('WITH 1e19 AS x, -1e19 AS y RETURN toInteger(x) AS a, toInteger(y) AS b');
+                      pdb_cypher                       
+-------------------------------------------------------
+ {"a": 9223372036854775807, "b": -9223372036854775808}
+(1 row)
+
+SELECT pdb_cypher('RETURN toIntegerList([1e19, 0.0/0.0, ''1e19'', 2.7, -1e19]) AS a');
+                           pdb_cypher                           
+----------------------------------------------------------------
+ {"a": [9223372036854775807, 0, null, 2, -9223372036854775808]}
+(1 row)
+
+SELECT pdb_cypher('RETURN toInteger(''NaN'') AS a, toInteger(''1.5'') AS b, toIntegerOrNull(''1e19'') AS c');
+           pdb_cypher           
+--------------------------------
+ {"a": null, "b": 1, "c": null}
+(1 row)
+
+SELECT pdb_cypher('RETURN toInteger(''-1e19'') AS a');
+ERROR:  integer overflow
+DETAIL:  PDB_ERROR: PDB.Arithmetic.IntegerOverflow
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+SELECT pdb_cypher('RETURN toInteger(''1e30'') AS a');
+ERROR:  integer overflow
+DETAIL:  PDB_ERROR: PDB.Arithmetic.IntegerOverflow
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+SELECT pdb_cypher('RETURN toInteger(''99999999999999999999'') AS a');
+ERROR:  integer overflow
+DETAIL:  PDB_ERROR: PDB.Arithmetic.IntegerOverflow
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+SELECT pdb_cypher('RETURN 1e19::int AS a');
+ERROR:  integer overflow
+DETAIL:  PDB_ERROR: PDB.Arithmetic.IntegerOverflow
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+-- collect() over a list containing nulls skips the nulls.
+SELECT pdb_cypher('UNWIND [1, null, 3] AS x RETURN collect(x) AS c');
+  pdb_cypher   
+---------------
+ {"c": [1, 3]}
+(1 row)
+
+-- A comparison with null is null, so neither CASE nor WHERE takes it as
+-- true.
+SELECT pdb_cypher('RETURN CASE WHEN null < 1 THEN "yes" ELSE "no" END AS result');
+    pdb_cypher    
+------------------
+ {"result": "no"}
+(1 row)
+
+SELECT pdb_cypher('UNWIND [1,2,3] AS x WITH x WHERE null < 1 RETURN count(x)');
+   pdb_cypher    
+-----------------
+ {"count(x)": 0}
+(1 row)
+
+-- id(n) IN an empty list, and id(n) = null, match nothing without an error.
+SELECT pdb_cypher('CREATE (:ID807 {name: "a"}), (:EID829 {name: "b"}), (:A801 {val: 1})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 3, "nodes_created": 3, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 3, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:ID807) WHERE id(n) IN [] RETURN count(n)');
+   pdb_cypher    
+-----------------
+ {"count(n)": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:ID807) WHERE id(n) = null RETURN count(n)');
+   pdb_cypher    
+-----------------
+ {"count(n)": 0}
+(1 row)
+
+-- The same empty id list under collect().
+SELECT pdb_cypher('MATCH (n:EID829) WHERE id(n) IN [] RETURN collect(n.name) AS names');
+  pdb_cypher   
+---------------
+ {"names": []}
+(1 row)
+
+-- IN with an empty list matches nothing.
+SELECT pdb_cypher('MATCH (n:A801) WHERE n.val IN [] RETURN count(n)');
+   pdb_cypher    
+-----------------
+ {"count(n)": 0}
+(1 row)
+
+-- DELETE of a label with no nodes, returning a computed count.
+SELECT pdb_cypher('MATCH (n:CompTest) DELETE n RETURN count(*) AS deleted');  -- label-absent: a label with no nodes
+   pdb_cypher   
+----------------
+ {"deleted": 0}
+(1 row)
+
+-- DETACH DELETE of a label with no nodes returns a count of 0.
+SELECT pdb_cypher('MATCH (n:AG16B) DETACH DELETE n RETURN count(n) AS deleted');  -- label-absent: a label with no nodes
+   pdb_cypher   
+----------------
+ {"deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n) WHERE n:Word OR n:ID807 OR n:EID829 OR n:A801 DETACH DELETE n');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 6, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+-- ==============================================================================
+-- Cleanup
+-- ==============================================================================
+SET client_min_messages TO warning;
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+RESET client_min_messages;

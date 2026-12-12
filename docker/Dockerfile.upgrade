@@ -1,0 +1,31 @@
+# PlexariDB upgrade-test image: PostgreSQL 15, 16, 17 and 18 side by side,
+# PlexariDB built and installed for each, for scripts/ci/upgrade-matrix.sh
+# (pg_upgrade across major versions, test/tap/t/046_pg_upgrade_store.pl).
+# The packages come from the PostgreSQL apt repository the postgres image
+# already configures, as the docker/Dockerfile.pgN images take theirs.
+FROM postgres:18
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential make gcc clang libc6-dev libomp-dev libomp5 libgomp1 \
+    libipc-run-perl \
+    postgresql-15 postgresql-16 postgresql-17 \
+    postgresql-server-dev-15 postgresql-server-dev-16 postgresql-server-dev-17 postgresql-server-dev-18 \
+    postgresql-15-pgvector postgresql-16-pgvector postgresql-17-pgvector postgresql-18-pgvector \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+COPY . .
+
+# One build per version, each from a clean copy of the tree: make clean
+# first, since the build context carries the dev tree's objects (the
+# .dockerignore's *.o matches the root alone).
+RUN for v in 15 16 17 18; do \
+        rm -rf /build && cp -a /src /build && cd /build && \
+        make PG_CONFIG=/usr/lib/postgresql/$v/bin/pg_config clean >/dev/null 2>&1 && \
+        make PG_CONFIG=/usr/lib/postgresql/$v/bin/pg_config CFLAGS="-Wno-error=unused-function" >/tmp/build-$v.log 2>&1 && \
+        make PG_CONFIG=/usr/lib/postgresql/$v/bin/pg_config install >>/tmp/build-$v.log 2>&1 \
+        || { tail -30 /tmp/build-$v.log; exit 1; }; \
+    done && rm -rf /build
+
+WORKDIR /src
+ENV PGUSER=postgres

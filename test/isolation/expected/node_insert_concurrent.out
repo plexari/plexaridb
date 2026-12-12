@@ -1,0 +1,193 @@
+Parsed test spec with 3 sessions
+
+starting permutation: s1_begin s1_bulk s2_begin s2_bulk s1_commit s2_commit s3_count
+step s1_begin: BEGIN;
+step s1_bulk: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    SELECT pdb_next_node_id(), 'W460I', ARRAY['W460I'] FROM generate_series(1, 3000);
+
+step s2_begin: BEGIN;
+step s2_bulk: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    SELECT pdb_next_node_id(), 'W460I', ARRAY['W460I'] FROM generate_series(1, 3000);
+
+step s1_commit: COMMIT;
+step s2_commit: COMMIT;
+step s3_count: 
+    SELECT count(*) AS nodes, count(DISTINCT node_id) AS ids
+      FROM pdb_nodes WHERE node_type = 'W460I';
+
+nodes| ids
+-----+----
+ 6001|6001
+(1 row)
+
+
+starting permutation: s1_begin s1_bulk_explicit s2_begin s2_bulk_explicit s2_commit s1_commit s3_count
+step s1_begin: BEGIN;
+step s1_bulk_explicit: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    SELECT 9461000 + 2 * i, 'W460I', ARRAY['W460I'] FROM generate_series(1, 3000) i;
+
+step s2_begin: BEGIN;
+step s2_bulk_explicit: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    SELECT 9461001 + 2 * i, 'W460I', ARRAY['W460I'] FROM generate_series(1, 3000) i;
+
+step s2_commit: COMMIT;
+step s1_commit: COMMIT;
+step s3_count: 
+    SELECT count(*) AS nodes, count(DISTINCT node_id) AS ids
+      FROM pdb_nodes WHERE node_type = 'W460I';
+
+nodes| ids
+-----+----
+ 6001|6001
+(1 row)
+
+
+starting permutation: s1_begin s1_one s2_begin s2_one s1_commit s2_commit s3_one
+step s1_begin: BEGIN;
+step s1_one: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9460500, 'W460I', ARRAY['W460I']);
+
+step s2_begin: BEGIN;
+step s2_one: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9460500, 'W460I', ARRAY['W460I']);
+ <waiting ...>
+step s1_commit: COMMIT;
+step s2_one: <... completed>
+ERROR:  duplicate key value violates unique constraint "pdb_nodes_pkey"
+step s2_commit: COMMIT;
+step s3_one: 
+    SELECT count(*) AS copies FROM pdb_nodes WHERE node_id = 9460500;
+
+copies
+------
+     1
+(1 row)
+
+
+starting permutation: s1_begin s1_one s2_begin s2_one s1_rollback s2_commit s3_one
+step s1_begin: BEGIN;
+step s1_one: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9460500, 'W460I', ARRAY['W460I']);
+
+step s2_begin: BEGIN;
+step s2_one: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9460500, 'W460I', ARRAY['W460I']);
+ <waiting ...>
+step s1_rollback: ROLLBACK;
+step s2_one: <... completed>
+step s2_commit: COMMIT;
+step s3_one: 
+    SELECT count(*) AS copies FROM pdb_nodes WHERE node_id = 9460500;
+
+copies
+------
+     1
+(1 row)
+
+
+starting permutation: s1_begin s1_bulk_explicit s2_begin s2_late s1_commit s2_commit s3_late
+step s1_begin: BEGIN;
+step s1_bulk_explicit: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    SELECT 9461000 + 2 * i, 'W460I', ARRAY['W460I'] FROM generate_series(1, 3000) i;
+
+step s2_begin: BEGIN;
+step s2_late: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9467000, 'W460I', ARRAY['W460I']);
+
+step s1_commit: COMMIT;
+step s2_commit: COMMIT;
+ERROR:  duplicate key value violates unique constraint "pdb_nodes_pkey"
+step s3_late: 
+    SELECT count(*) AS copies FROM pdb_nodes WHERE node_id = 9467000;
+
+copies
+------
+     1
+(1 row)
+
+
+starting permutation: s1_begin s1_one s2_begin s2_bulk_explicit s2_one s1_commit s2_commit s3_one
+step s1_begin: BEGIN;
+step s1_one: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9460500, 'W460I', ARRAY['W460I']);
+
+step s2_begin: BEGIN;
+step s2_bulk_explicit: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    SELECT 9461001 + 2 * i, 'W460I', ARRAY['W460I'] FROM generate_series(1, 3000) i;
+
+step s2_one: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9460500, 'W460I', ARRAY['W460I']);
+ <waiting ...>
+step s1_commit: COMMIT;
+step s2_one: <... completed>
+ERROR:  duplicate key value violates unique constraint "pdb_nodes_pkey"
+step s2_commit: COMMIT;
+step s3_one: 
+    SELECT count(*) AS copies FROM pdb_nodes WHERE node_id = 9460500;
+
+copies
+------
+     1
+(1 row)
+
+
+starting permutation: s1_begin s1_one s2_begin s2_bulk_explicit s2_one s1_rollback s2_commit s3_one
+step s1_begin: BEGIN;
+step s1_one: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9460500, 'W460I', ARRAY['W460I']);
+
+step s2_begin: BEGIN;
+step s2_bulk_explicit: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    SELECT 9461001 + 2 * i, 'W460I', ARRAY['W460I'] FROM generate_series(1, 3000) i;
+
+step s2_one: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9460500, 'W460I', ARRAY['W460I']);
+ <waiting ...>
+step s1_rollback: ROLLBACK;
+step s2_one: <... completed>
+step s2_commit: COMMIT;
+step s3_one: 
+    SELECT count(*) AS copies FROM pdb_nodes WHERE node_id = 9460500;
+
+copies
+------
+     1
+(1 row)
+
+
+starting permutation: s1_begin s1_delete s2_begin s2_reinsert s1_commit s2_commit s3_count
+step s1_begin: BEGIN;
+step s1_delete: DELETE FROM pdb_nodes WHERE node_id = 9460900;
+step s2_begin: BEGIN;
+step s2_reinsert: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9460900, 'W460I', ARRAY['W460I']);
+ <waiting ...>
+step s1_commit: COMMIT;
+step s2_reinsert: <... completed>
+step s2_commit: COMMIT;
+step s3_count: 
+    SELECT count(*) AS nodes, count(DISTINCT node_id) AS ids
+      FROM pdb_nodes WHERE node_type = 'W460I';
+
+nodes|ids
+-----+---
+    1|  1
+(1 row)
+

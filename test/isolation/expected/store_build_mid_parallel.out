@@ -1,0 +1,1083 @@
+Parsed test spec with 3 sessions
+
+starting permutation: q_par lk_hold q_union b_build lk_free q_unlock
+step q_par: 
+    RESET ALL;
+    DEALLOCATE ALL;
+    -- The session's temporary schema, which an edge insert creates the
+    -- first time: created later, it would change the search path a
+    -- prepared plan was made under, and replan it.
+    CREATE TEMP TABLE IF NOT EXISTS bmp437_session (x int);
+    SET parallel_setup_cost = 0;
+    SET parallel_tuple_cost = 0;
+    SET min_parallel_table_scan_size = 0;
+    SET max_parallel_workers_per_gather = 2;
+
+step lk_hold: SELECT pg_advisory_lock(4370);
+pg_advisory_lock
+----------------
+                
+(1 row)
+
+step q_union: 
+    SELECT bmp437_plan('SELECT count(*) FROM pdb_edges_undirected WHERE edge_type = ''BMP437''') AS plan;
+    SELECT bmp437_check('SELECT count(*) FROM pdb_edges_undirected WHERE edge_type = ''BMP437''
+        AND (SELECT count(*) FROM (SELECT pg_advisory_lock_shared(4370)) a) = 1', 4000) AS undirected;
+ <waiting ...>
+step b_build: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9437001, 'BMP437', ARRAY['BMP437']), (9437002, 'BMP437', ARRAY['BMP437']);
+    INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (9437001, 9437002, 'BMP437');
+    SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+
+rebuilt
+-------
+t      
+(1 row)
+
+step lk_free: SELECT pg_advisory_unlock(4370);
+pg_advisory_unlock
+------------------
+t                 
+(1 row)
+
+step q_union: <... completed>
+plan           
+---------------
+parallel append
+(1 row)
+
+undirected         
+-------------------
+the snapshot's 4000
+(1 row)
+
+step q_unlock: SELECT pg_advisory_unlock_all();
+pg_advisory_unlock_all
+----------------------
+                      
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: q_par q_nonaware lk_hold q_union b_build lk_free q_unlock
+step q_par: 
+    RESET ALL;
+    DEALLOCATE ALL;
+    -- The session's temporary schema, which an edge insert creates the
+    -- first time: created later, it would change the search path a
+    -- prepared plan was made under, and replan it.
+    CREATE TEMP TABLE IF NOT EXISTS bmp437_session (x int);
+    SET parallel_setup_cost = 0;
+    SET parallel_tuple_cost = 0;
+    SET min_parallel_table_scan_size = 0;
+    SET max_parallel_workers_per_gather = 2;
+
+q: NOTICE:  relation "bmp437_session" already exists, skipping
+step q_nonaware: SET min_parallel_table_scan_size = '1GB';
+step lk_hold: SELECT pg_advisory_lock(4370);
+pg_advisory_lock
+----------------
+                
+(1 row)
+
+step q_union: 
+    SELECT bmp437_plan('SELECT count(*) FROM pdb_edges_undirected WHERE edge_type = ''BMP437''') AS plan;
+    SELECT bmp437_check('SELECT count(*) FROM pdb_edges_undirected WHERE edge_type = ''BMP437''
+        AND (SELECT count(*) FROM (SELECT pg_advisory_lock_shared(4370)) a) = 1', 4000) AS undirected;
+ <waiting ...>
+step b_build: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9437001, 'BMP437', ARRAY['BMP437']), (9437002, 'BMP437', ARRAY['BMP437']);
+    INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (9437001, 9437002, 'BMP437');
+    SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+
+rebuilt
+-------
+t      
+(1 row)
+
+step lk_free: SELECT pg_advisory_unlock(4370);
+pg_advisory_unlock
+------------------
+t                 
+(1 row)
+
+step q_union: <... completed>
+plan           
+---------------
+parallel append
+(1 row)
+
+undirected         
+-------------------
+the snapshot's 4000
+(1 row)
+
+step q_unlock: SELECT pg_advisory_unlock_all();
+pg_advisory_unlock_all
+----------------------
+                      
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: q_par lk_hold q_nodes b_build lk_free q_unlock
+step q_par: 
+    RESET ALL;
+    DEALLOCATE ALL;
+    -- The session's temporary schema, which an edge insert creates the
+    -- first time: created later, it would change the search path a
+    -- prepared plan was made under, and replan it.
+    CREATE TEMP TABLE IF NOT EXISTS bmp437_session (x int);
+    SET parallel_setup_cost = 0;
+    SET parallel_tuple_cost = 0;
+    SET min_parallel_table_scan_size = 0;
+    SET max_parallel_workers_per_gather = 2;
+
+q: NOTICE:  relation "bmp437_session" already exists, skipping
+step lk_hold: SELECT pg_advisory_lock(4370);
+pg_advisory_lock
+----------------
+                
+(1 row)
+
+step q_nodes: 
+    SELECT bmp437_check('SELECT count(*) FROM pdb_nodes WHERE node_type = ''BMP437''
+        AND (SELECT count(*) FROM (SELECT pg_advisory_lock_shared(4370)) a) = 1', 2000) AS nodes;
+ <waiting ...>
+step b_build: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9437001, 'BMP437', ARRAY['BMP437']), (9437002, 'BMP437', ARRAY['BMP437']);
+    INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (9437001, 9437002, 'BMP437');
+    SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+
+rebuilt
+-------
+t      
+(1 row)
+
+step lk_free: SELECT pg_advisory_unlock(4370);
+pg_advisory_unlock
+------------------
+t                 
+(1 row)
+
+step q_nodes: <... completed>
+nodes              
+-------------------
+the snapshot's 2000
+(1 row)
+
+step q_unlock: SELECT pg_advisory_unlock_all();
+pg_advisory_unlock_all
+----------------------
+                      
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: q_par q_nested lk_hold q_fetch b_build lk_free q_unlock
+step q_par: 
+    RESET ALL;
+    DEALLOCATE ALL;
+    -- The session's temporary schema, which an edge insert creates the
+    -- first time: created later, it would change the search path a
+    -- prepared plan was made under, and replan it.
+    CREATE TEMP TABLE IF NOT EXISTS bmp437_session (x int);
+    SET parallel_setup_cost = 0;
+    SET parallel_tuple_cost = 0;
+    SET min_parallel_table_scan_size = 0;
+    SET max_parallel_workers_per_gather = 2;
+
+q: NOTICE:  relation "bmp437_session" already exists, skipping
+step q_nested: SET enable_hashjoin = off; SET enable_mergejoin = off;
+step lk_hold: SELECT pg_advisory_lock(4370);
+pg_advisory_lock
+----------------
+                
+(1 row)
+
+step q_fetch: 
+    SELECT bmp437_plan('SELECT count(n.node_type) FROM bmp437_ids w JOIN pdb_nodes n ON n.node_id = w.id') AS plan;
+    SELECT bmp437_check('SELECT count(n.node_type) FROM bmp437_ids w JOIN pdb_nodes n ON n.node_id = w.id
+        WHERE (SELECT count(*) FROM (SELECT pg_advisory_lock_shared(4370)) a) = 1', 2000) AS fetched;
+ <waiting ...>
+step b_build: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9437001, 'BMP437', ARRAY['BMP437']), (9437002, 'BMP437', ARRAY['BMP437']);
+    INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (9437001, 9437002, 'BMP437');
+    SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+
+rebuilt
+-------
+t      
+(1 row)
+
+step lk_free: SELECT pg_advisory_unlock(4370);
+pg_advisory_unlock
+------------------
+t                 
+(1 row)
+
+step q_fetch: <... completed>
+plan    
+--------
+parallel
+(1 row)
+
+fetched            
+-------------------
+the snapshot's 2000
+(1 row)
+
+step q_unlock: SELECT pg_advisory_unlock_all();
+pg_advisory_unlock_all
+----------------------
+                      
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: q_par lk_hold q_skew b_build lk_free q_unlock
+step q_par: 
+    RESET ALL;
+    DEALLOCATE ALL;
+    -- The session's temporary schema, which an edge insert creates the
+    -- first time: created later, it would change the search path a
+    -- prepared plan was made under, and replan it.
+    CREATE TEMP TABLE IF NOT EXISTS bmp437_session (x int);
+    SET parallel_setup_cost = 0;
+    SET parallel_tuple_cost = 0;
+    SET min_parallel_table_scan_size = 0;
+    SET max_parallel_workers_per_gather = 2;
+
+q: NOTICE:  relation "bmp437_session" already exists, skipping
+step lk_hold: SELECT pg_advisory_lock(4370);
+pg_advisory_lock
+----------------
+                
+(1 row)
+
+step q_skew: 
+    SELECT bmp437_plan('SELECT count(*) FROM (
+        SELECT node_id FROM pdb_nodes WHERE node_type = ''BMP437'' AND bmp437_priced(node_type)
+        UNION ALL
+        SELECT node_id FROM pdb_nodes WHERE node_type = ''BMP437'' AND md5(repeat(node_type, 20000)) IS NOT NULL) u') AS plan;
+    SELECT bmp437_check('SELECT count(*) FROM (
+        SELECT node_id FROM pdb_nodes WHERE node_type = ''BMP437'' AND bmp437_priced(node_type)
+        UNION ALL
+        SELECT node_id FROM pdb_nodes WHERE node_type = ''BMP437'' AND md5(repeat(node_type, 20000)) IS NOT NULL) u
+        WHERE (SELECT count(*) FROM (SELECT pg_advisory_lock_shared(4370)) a) = 1', 4000) AS skewed;
+ <waiting ...>
+step b_build: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9437001, 'BMP437', ARRAY['BMP437']), (9437002, 'BMP437', ARRAY['BMP437']);
+    INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (9437001, 9437002, 'BMP437');
+    SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+
+rebuilt
+-------
+t      
+(1 row)
+
+step lk_free: SELECT pg_advisory_unlock(4370);
+pg_advisory_unlock
+------------------
+t                 
+(1 row)
+
+step q_skew: <... completed>
+plan           
+---------------
+parallel append
+(1 row)
+
+skewed             
+-------------------
+the snapshot's 4000
+(1 row)
+
+step q_unlock: SELECT pg_advisory_unlock_all();
+pg_advisory_unlock_all
+----------------------
+                      
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: q_par q_nonaware q_noleader lk_hold q_union b_build lk_free q_unlock
+step q_par: 
+    RESET ALL;
+    DEALLOCATE ALL;
+    -- The session's temporary schema, which an edge insert creates the
+    -- first time: created later, it would change the search path a
+    -- prepared plan was made under, and replan it.
+    CREATE TEMP TABLE IF NOT EXISTS bmp437_session (x int);
+    SET parallel_setup_cost = 0;
+    SET parallel_tuple_cost = 0;
+    SET min_parallel_table_scan_size = 0;
+    SET max_parallel_workers_per_gather = 2;
+
+q: NOTICE:  relation "bmp437_session" already exists, skipping
+step q_nonaware: SET min_parallel_table_scan_size = '1GB';
+step q_noleader: SET parallel_leader_participation = off;
+step lk_hold: SELECT pg_advisory_lock(4370);
+pg_advisory_lock
+----------------
+                
+(1 row)
+
+step q_union: 
+    SELECT bmp437_plan('SELECT count(*) FROM pdb_edges_undirected WHERE edge_type = ''BMP437''') AS plan;
+    SELECT bmp437_check('SELECT count(*) FROM pdb_edges_undirected WHERE edge_type = ''BMP437''
+        AND (SELECT count(*) FROM (SELECT pg_advisory_lock_shared(4370)) a) = 1', 4000) AS undirected;
+ <waiting ...>
+step b_build: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9437001, 'BMP437', ARRAY['BMP437']), (9437002, 'BMP437', ARRAY['BMP437']);
+    INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (9437001, 9437002, 'BMP437');
+    SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+
+rebuilt
+-------
+t      
+(1 row)
+
+step lk_free: SELECT pg_advisory_unlock(4370);
+pg_advisory_unlock
+------------------
+t                 
+(1 row)
+
+step q_union: <... completed>
+plan           
+---------------
+parallel append
+(1 row)
+
+undirected         
+-------------------
+the snapshot's 4000
+(1 row)
+
+step q_unlock: SELECT pg_advisory_unlock_all();
+pg_advisory_unlock_all
+----------------------
+                      
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: q_par q_nested q_noleader lk_hold q_fetch b_build lk_free q_unlock
+step q_par: 
+    RESET ALL;
+    DEALLOCATE ALL;
+    -- The session's temporary schema, which an edge insert creates the
+    -- first time: created later, it would change the search path a
+    -- prepared plan was made under, and replan it.
+    CREATE TEMP TABLE IF NOT EXISTS bmp437_session (x int);
+    SET parallel_setup_cost = 0;
+    SET parallel_tuple_cost = 0;
+    SET min_parallel_table_scan_size = 0;
+    SET max_parallel_workers_per_gather = 2;
+
+q: NOTICE:  relation "bmp437_session" already exists, skipping
+step q_nested: SET enable_hashjoin = off; SET enable_mergejoin = off;
+step q_noleader: SET parallel_leader_participation = off;
+step lk_hold: SELECT pg_advisory_lock(4370);
+pg_advisory_lock
+----------------
+                
+(1 row)
+
+step q_fetch: 
+    SELECT bmp437_plan('SELECT count(n.node_type) FROM bmp437_ids w JOIN pdb_nodes n ON n.node_id = w.id') AS plan;
+    SELECT bmp437_check('SELECT count(n.node_type) FROM bmp437_ids w JOIN pdb_nodes n ON n.node_id = w.id
+        WHERE (SELECT count(*) FROM (SELECT pg_advisory_lock_shared(4370)) a) = 1', 2000) AS fetched;
+ <waiting ...>
+step b_build: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9437001, 'BMP437', ARRAY['BMP437']), (9437002, 'BMP437', ARRAY['BMP437']);
+    INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (9437001, 9437002, 'BMP437');
+    SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+
+rebuilt
+-------
+t      
+(1 row)
+
+step lk_free: SELECT pg_advisory_unlock(4370);
+pg_advisory_unlock
+------------------
+t                 
+(1 row)
+
+step q_fetch: <... completed>
+plan    
+--------
+parallel
+(1 row)
+
+fetched            
+-------------------
+the snapshot's 2000
+(1 row)
+
+step q_unlock: SELECT pg_advisory_unlock_all();
+pg_advisory_unlock_all
+----------------------
+                      
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: q_par q_begin q_read b_build q_skew_now q_commit
+step q_par: 
+    RESET ALL;
+    DEALLOCATE ALL;
+    -- The session's temporary schema, which an edge insert creates the
+    -- first time: created later, it would change the search path a
+    -- prepared plan was made under, and replan it.
+    CREATE TEMP TABLE IF NOT EXISTS bmp437_session (x int);
+    SET parallel_setup_cost = 0;
+    SET parallel_tuple_cost = 0;
+    SET min_parallel_table_scan_size = 0;
+    SET max_parallel_workers_per_gather = 2;
+
+q: NOTICE:  relation "bmp437_session" already exists, skipping
+step q_begin: BEGIN ISOLATION LEVEL READ COMMITTED;
+step q_read: SELECT count(*) AS first_read FROM pdb_nodes WHERE node_type = 'BMP437';
+first_read
+----------
+      2000
+(1 row)
+
+step b_build: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9437001, 'BMP437', ARRAY['BMP437']), (9437002, 'BMP437', ARRAY['BMP437']);
+    INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (9437001, 9437002, 'BMP437');
+    SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+
+rebuilt
+-------
+t      
+(1 row)
+
+step q_skew_now: 
+    SELECT bmp437_check('SELECT count(*) FROM (
+        SELECT node_id FROM pdb_nodes WHERE node_type = ''BMP437'' AND bmp437_priced(node_type)
+        UNION ALL
+        SELECT node_id FROM pdb_nodes WHERE node_type = ''BMP437'' AND md5(repeat(node_type, 20000)) IS NOT NULL) u', 4004) AS skewed;
+
+skewed             
+-------------------
+the snapshot's 4004
+(1 row)
+
+step q_commit: COMMIT;
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: q_par b_add q_begin q_read b_build q_skew_all q_union_all q_commit
+step q_par: 
+    RESET ALL;
+    DEALLOCATE ALL;
+    -- The session's temporary schema, which an edge insert creates the
+    -- first time: created later, it would change the search path a
+    -- prepared plan was made under, and replan it.
+    CREATE TEMP TABLE IF NOT EXISTS bmp437_session (x int);
+    SET parallel_setup_cost = 0;
+    SET parallel_tuple_cost = 0;
+    SET min_parallel_table_scan_size = 0;
+    SET max_parallel_workers_per_gather = 2;
+
+q: NOTICE:  relation "bmp437_session" already exists, skipping
+step b_add: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9437003, 'BMP437', ARRAY['BMP437']), (9437004, 'BMP437', ARRAY['BMP437']);
+    INSERT INTO bmp437_ids VALUES (9437003), (9437004);
+    INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (9437010, 9437030, 'BMP437');
+
+step q_begin: BEGIN ISOLATION LEVEL READ COMMITTED;
+step q_read: SELECT count(*) AS first_read FROM pdb_nodes WHERE node_type = 'BMP437';
+first_read
+----------
+      2002
+(1 row)
+
+step b_build: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9437001, 'BMP437', ARRAY['BMP437']), (9437002, 'BMP437', ARRAY['BMP437']);
+    INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (9437001, 9437002, 'BMP437');
+    SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+
+rebuilt
+-------
+t      
+(1 row)
+
+step q_skew_all: 
+    SELECT bmp437_check('SELECT count(*) FROM (
+        SELECT node_id FROM pdb_nodes WHERE node_type = ''BMP437'' AND bmp437_priced(node_type)
+        UNION ALL
+        SELECT node_id FROM pdb_nodes WHERE node_type = ''BMP437'' AND md5(repeat(node_type, 20000)) IS NOT NULL) u', 4008) AS skewed;
+
+skewed             
+-------------------
+the snapshot's 4008
+(1 row)
+
+step q_union_all: 
+    SELECT bmp437_check('SELECT count(*) FROM pdb_edges_undirected WHERE edge_type = ''BMP437''', 4004) AS undirected;
+
+undirected         
+-------------------
+the snapshot's 4004
+(1 row)
+
+step q_commit: COMMIT;
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: q_par q_noleader b_add q_begin q_read b_build q_skew_all q_union_all q_commit
+step q_par: 
+    RESET ALL;
+    DEALLOCATE ALL;
+    -- The session's temporary schema, which an edge insert creates the
+    -- first time: created later, it would change the search path a
+    -- prepared plan was made under, and replan it.
+    CREATE TEMP TABLE IF NOT EXISTS bmp437_session (x int);
+    SET parallel_setup_cost = 0;
+    SET parallel_tuple_cost = 0;
+    SET min_parallel_table_scan_size = 0;
+    SET max_parallel_workers_per_gather = 2;
+
+q: NOTICE:  relation "bmp437_session" already exists, skipping
+step q_noleader: SET parallel_leader_participation = off;
+step b_add: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9437003, 'BMP437', ARRAY['BMP437']), (9437004, 'BMP437', ARRAY['BMP437']);
+    INSERT INTO bmp437_ids VALUES (9437003), (9437004);
+    INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (9437010, 9437030, 'BMP437');
+
+step q_begin: BEGIN ISOLATION LEVEL READ COMMITTED;
+step q_read: SELECT count(*) AS first_read FROM pdb_nodes WHERE node_type = 'BMP437';
+first_read
+----------
+      2002
+(1 row)
+
+step b_build: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9437001, 'BMP437', ARRAY['BMP437']), (9437002, 'BMP437', ARRAY['BMP437']);
+    INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (9437001, 9437002, 'BMP437');
+    SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+
+rebuilt
+-------
+t      
+(1 row)
+
+step q_skew_all: 
+    SELECT bmp437_check('SELECT count(*) FROM (
+        SELECT node_id FROM pdb_nodes WHERE node_type = ''BMP437'' AND bmp437_priced(node_type)
+        UNION ALL
+        SELECT node_id FROM pdb_nodes WHERE node_type = ''BMP437'' AND md5(repeat(node_type, 20000)) IS NOT NULL) u', 4008) AS skewed;
+
+skewed             
+-------------------
+the snapshot's 4008
+(1 row)
+
+step q_union_all: 
+    SELECT bmp437_check('SELECT count(*) FROM pdb_edges_undirected WHERE edge_type = ''BMP437''', 4004) AS undirected;
+
+undirected         
+-------------------
+the snapshot's 4004
+(1 row)
+
+step q_commit: COMMIT;
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: q_par b_add q_skew_add q_union_add
+step q_par: 
+    RESET ALL;
+    DEALLOCATE ALL;
+    -- The session's temporary schema, which an edge insert creates the
+    -- first time: created later, it would change the search path a
+    -- prepared plan was made under, and replan it.
+    CREATE TEMP TABLE IF NOT EXISTS bmp437_session (x int);
+    SET parallel_setup_cost = 0;
+    SET parallel_tuple_cost = 0;
+    SET min_parallel_table_scan_size = 0;
+    SET max_parallel_workers_per_gather = 2;
+
+q: NOTICE:  relation "bmp437_session" already exists, skipping
+step b_add: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9437003, 'BMP437', ARRAY['BMP437']), (9437004, 'BMP437', ARRAY['BMP437']);
+    INSERT INTO bmp437_ids VALUES (9437003), (9437004);
+    INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (9437010, 9437030, 'BMP437');
+
+step q_skew_add: 
+    SELECT bmp437_exact('SELECT count(*) FROM (
+        SELECT node_id FROM pdb_nodes WHERE node_type = ''BMP437'' AND bmp437_priced(node_type)
+        UNION ALL
+        SELECT node_id FROM pdb_nodes WHERE node_type = ''BMP437'' AND md5(repeat(node_type, 20000)) IS NOT NULL) u', 4004) AS skewed;
+
+skewed             
+-------------------
+the snapshot's 4004
+(1 row)
+
+step q_union_add: 
+    SELECT bmp437_exact('SELECT count(*) FROM pdb_edges_undirected WHERE edge_type = ''BMP437''', 4002) AS undirected;
+
+undirected         
+-------------------
+the snapshot's 4002
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: q_par q_noleader b_add q_skew_add q_union_add
+step q_par: 
+    RESET ALL;
+    DEALLOCATE ALL;
+    -- The session's temporary schema, which an edge insert creates the
+    -- first time: created later, it would change the search path a
+    -- prepared plan was made under, and replan it.
+    CREATE TEMP TABLE IF NOT EXISTS bmp437_session (x int);
+    SET parallel_setup_cost = 0;
+    SET parallel_tuple_cost = 0;
+    SET min_parallel_table_scan_size = 0;
+    SET max_parallel_workers_per_gather = 2;
+
+q: NOTICE:  relation "bmp437_session" already exists, skipping
+step q_noleader: SET parallel_leader_participation = off;
+step b_add: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9437003, 'BMP437', ARRAY['BMP437']), (9437004, 'BMP437', ARRAY['BMP437']);
+    INSERT INTO bmp437_ids VALUES (9437003), (9437004);
+    INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (9437010, 9437030, 'BMP437');
+
+step q_skew_add: 
+    SELECT bmp437_exact('SELECT count(*) FROM (
+        SELECT node_id FROM pdb_nodes WHERE node_type = ''BMP437'' AND bmp437_priced(node_type)
+        UNION ALL
+        SELECT node_id FROM pdb_nodes WHERE node_type = ''BMP437'' AND md5(repeat(node_type, 20000)) IS NOT NULL) u', 4004) AS skewed;
+
+skewed             
+-------------------
+the snapshot's 4004
+(1 row)
+
+step q_union_add: 
+    SELECT bmp437_exact('SELECT count(*) FROM pdb_edges_undirected WHERE edge_type = ''BMP437''', 4002) AS undirected;
+
+undirected         
+-------------------
+the snapshot's 4002
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: q_par q_nested b_add q_fetch_add
+step q_par: 
+    RESET ALL;
+    DEALLOCATE ALL;
+    -- The session's temporary schema, which an edge insert creates the
+    -- first time: created later, it would change the search path a
+    -- prepared plan was made under, and replan it.
+    CREATE TEMP TABLE IF NOT EXISTS bmp437_session (x int);
+    SET parallel_setup_cost = 0;
+    SET parallel_tuple_cost = 0;
+    SET min_parallel_table_scan_size = 0;
+    SET max_parallel_workers_per_gather = 2;
+
+q: NOTICE:  relation "bmp437_session" already exists, skipping
+step q_nested: SET enable_hashjoin = off; SET enable_mergejoin = off;
+step b_add: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9437003, 'BMP437', ARRAY['BMP437']), (9437004, 'BMP437', ARRAY['BMP437']);
+    INSERT INTO bmp437_ids VALUES (9437003), (9437004);
+    INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (9437010, 9437030, 'BMP437');
+
+step q_fetch_add: 
+    SELECT bmp437_plan('SELECT count(n.node_type) FROM bmp437_ids w JOIN pdb_nodes n ON n.node_id = w.id') AS plan;
+    SELECT bmp437_exact('SELECT count(n.node_type) FROM bmp437_ids w JOIN pdb_nodes n ON n.node_id = w.id', 2002) AS fetched;
+
+plan    
+--------
+parallel
+(1 row)
+
+fetched            
+-------------------
+the snapshot's 2002
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: q_par q_prep q_begin q_add_own q_exec q_plan_after q_commit
+step q_par: 
+    RESET ALL;
+    DEALLOCATE ALL;
+    -- The session's temporary schema, which an edge insert creates the
+    -- first time: created later, it would change the search path a
+    -- prepared plan was made under, and replan it.
+    CREATE TEMP TABLE IF NOT EXISTS bmp437_session (x int);
+    SET parallel_setup_cost = 0;
+    SET parallel_tuple_cost = 0;
+    SET min_parallel_table_scan_size = 0;
+    SET max_parallel_workers_per_gather = 2;
+
+q: NOTICE:  relation "bmp437_session" already exists, skipping
+step q_prep: 
+    PREPARE skewq AS SELECT count(*) FROM (
+        SELECT node_id FROM pdb_nodes WHERE node_type = 'BMP437' AND bmp437_priced(node_type)
+        UNION ALL
+        SELECT node_id FROM pdb_nodes WHERE node_type = 'BMP437' AND md5(repeat(node_type, 20000)) IS NOT NULL) u;
+    PREPARE unionq AS SELECT count(*) FROM pdb_edges_undirected WHERE edge_type = 'BMP437';
+    PREPARE fetchq AS SELECT count(n.node_type) FROM bmp437_ids w JOIN pdb_nodes n ON n.node_id = w.id;
+    EXECUTE skewq;
+    EXECUTE unionq;
+    EXECUTE fetchq;
+
+count
+-----
+ 4000
+(1 row)
+
+count
+-----
+ 4000
+(1 row)
+
+count
+-----
+ 2000
+(1 row)
+
+step q_begin: BEGIN ISOLATION LEVEL READ COMMITTED;
+step q_add_own: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9437003, 'BMP437', ARRAY['BMP437']), (9437004, 'BMP437', ARRAY['BMP437']);
+    INSERT INTO bmp437_ids VALUES (9437003), (9437004);
+    INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (9437010, 9437030, 'BMP437');
+
+step q_exec: 
+    SELECT bmp437_plan('EXECUTE skewq') AS skew_plan;
+    EXECUTE skewq;
+    SELECT bmp437_plan('EXECUTE unionq') AS union_plan;
+    EXECUTE unionq;
+
+skew_plan      
+---------------
+parallel append
+(1 row)
+
+count
+-----
+ 4004
+(1 row)
+
+union_plan     
+---------------
+parallel append
+(1 row)
+
+count
+-----
+ 4002
+(1 row)
+
+step q_plan_after: 
+    SELECT bmp437_plan('SELECT count(*) FROM (
+        SELECT node_id FROM pdb_nodes WHERE node_type = ''BMP437'' AND bmp437_priced(node_type)
+        UNION ALL
+        SELECT node_id FROM pdb_nodes WHERE node_type = ''BMP437'' AND md5(repeat(node_type, 20000)) IS NOT NULL) u') AS fresh_plan;
+
+fresh_plan
+----------
+serial    
+(1 row)
+
+step q_commit: COMMIT;
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: q_par q_noleader q_prep q_begin q_add_own q_exec q_commit
+step q_par: 
+    RESET ALL;
+    DEALLOCATE ALL;
+    -- The session's temporary schema, which an edge insert creates the
+    -- first time: created later, it would change the search path a
+    -- prepared plan was made under, and replan it.
+    CREATE TEMP TABLE IF NOT EXISTS bmp437_session (x int);
+    SET parallel_setup_cost = 0;
+    SET parallel_tuple_cost = 0;
+    SET min_parallel_table_scan_size = 0;
+    SET max_parallel_workers_per_gather = 2;
+
+q: NOTICE:  relation "bmp437_session" already exists, skipping
+step q_noleader: SET parallel_leader_participation = off;
+step q_prep: 
+    PREPARE skewq AS SELECT count(*) FROM (
+        SELECT node_id FROM pdb_nodes WHERE node_type = 'BMP437' AND bmp437_priced(node_type)
+        UNION ALL
+        SELECT node_id FROM pdb_nodes WHERE node_type = 'BMP437' AND md5(repeat(node_type, 20000)) IS NOT NULL) u;
+    PREPARE unionq AS SELECT count(*) FROM pdb_edges_undirected WHERE edge_type = 'BMP437';
+    PREPARE fetchq AS SELECT count(n.node_type) FROM bmp437_ids w JOIN pdb_nodes n ON n.node_id = w.id;
+    EXECUTE skewq;
+    EXECUTE unionq;
+    EXECUTE fetchq;
+
+count
+-----
+ 4000
+(1 row)
+
+count
+-----
+ 4000
+(1 row)
+
+count
+-----
+ 2000
+(1 row)
+
+step q_begin: BEGIN ISOLATION LEVEL READ COMMITTED;
+step q_add_own: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9437003, 'BMP437', ARRAY['BMP437']), (9437004, 'BMP437', ARRAY['BMP437']);
+    INSERT INTO bmp437_ids VALUES (9437003), (9437004);
+    INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (9437010, 9437030, 'BMP437');
+
+step q_exec: 
+    SELECT bmp437_plan('EXECUTE skewq') AS skew_plan;
+    EXECUTE skewq;
+    SELECT bmp437_plan('EXECUTE unionq') AS union_plan;
+    EXECUTE unionq;
+
+skew_plan      
+---------------
+parallel append
+(1 row)
+
+count
+-----
+ 4004
+(1 row)
+
+union_plan     
+---------------
+parallel append
+(1 row)
+
+count
+-----
+ 4002
+(1 row)
+
+step q_commit: COMMIT;
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: q_par q_nested q_prep q_begin q_add_own q_exec_fetch q_commit
+step q_par: 
+    RESET ALL;
+    DEALLOCATE ALL;
+    -- The session's temporary schema, which an edge insert creates the
+    -- first time: created later, it would change the search path a
+    -- prepared plan was made under, and replan it.
+    CREATE TEMP TABLE IF NOT EXISTS bmp437_session (x int);
+    SET parallel_setup_cost = 0;
+    SET parallel_tuple_cost = 0;
+    SET min_parallel_table_scan_size = 0;
+    SET max_parallel_workers_per_gather = 2;
+
+q: NOTICE:  relation "bmp437_session" already exists, skipping
+step q_nested: SET enable_hashjoin = off; SET enable_mergejoin = off;
+step q_prep: 
+    PREPARE skewq AS SELECT count(*) FROM (
+        SELECT node_id FROM pdb_nodes WHERE node_type = 'BMP437' AND bmp437_priced(node_type)
+        UNION ALL
+        SELECT node_id FROM pdb_nodes WHERE node_type = 'BMP437' AND md5(repeat(node_type, 20000)) IS NOT NULL) u;
+    PREPARE unionq AS SELECT count(*) FROM pdb_edges_undirected WHERE edge_type = 'BMP437';
+    PREPARE fetchq AS SELECT count(n.node_type) FROM bmp437_ids w JOIN pdb_nodes n ON n.node_id = w.id;
+    EXECUTE skewq;
+    EXECUTE unionq;
+    EXECUTE fetchq;
+
+count
+-----
+ 4000
+(1 row)
+
+count
+-----
+ 4000
+(1 row)
+
+count
+-----
+ 2000
+(1 row)
+
+step q_begin: BEGIN ISOLATION LEVEL READ COMMITTED;
+step q_add_own: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9437003, 'BMP437', ARRAY['BMP437']), (9437004, 'BMP437', ARRAY['BMP437']);
+    INSERT INTO bmp437_ids VALUES (9437003), (9437004);
+    INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (9437010, 9437030, 'BMP437');
+
+step q_exec_fetch: 
+    SELECT bmp437_plan('EXECUTE fetchq') AS fetch_plan;
+    EXECUTE fetchq;
+
+fetch_plan
+----------
+parallel  
+(1 row)
+
+count
+-----
+ 2002
+(1 row)
+
+step q_commit: COMMIT;
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: q_par q_nested q_noleader q_prep q_begin q_add_own q_exec_fetch q_commit
+step q_par: 
+    RESET ALL;
+    DEALLOCATE ALL;
+    -- The session's temporary schema, which an edge insert creates the
+    -- first time: created later, it would change the search path a
+    -- prepared plan was made under, and replan it.
+    CREATE TEMP TABLE IF NOT EXISTS bmp437_session (x int);
+    SET parallel_setup_cost = 0;
+    SET parallel_tuple_cost = 0;
+    SET min_parallel_table_scan_size = 0;
+    SET max_parallel_workers_per_gather = 2;
+
+q: NOTICE:  relation "bmp437_session" already exists, skipping
+step q_nested: SET enable_hashjoin = off; SET enable_mergejoin = off;
+step q_noleader: SET parallel_leader_participation = off;
+step q_prep: 
+    PREPARE skewq AS SELECT count(*) FROM (
+        SELECT node_id FROM pdb_nodes WHERE node_type = 'BMP437' AND bmp437_priced(node_type)
+        UNION ALL
+        SELECT node_id FROM pdb_nodes WHERE node_type = 'BMP437' AND md5(repeat(node_type, 20000)) IS NOT NULL) u;
+    PREPARE unionq AS SELECT count(*) FROM pdb_edges_undirected WHERE edge_type = 'BMP437';
+    PREPARE fetchq AS SELECT count(n.node_type) FROM bmp437_ids w JOIN pdb_nodes n ON n.node_id = w.id;
+    EXECUTE skewq;
+    EXECUTE unionq;
+    EXECUTE fetchq;
+
+count
+-----
+ 4000
+(1 row)
+
+count
+-----
+ 4000
+(1 row)
+
+count
+-----
+ 2000
+(1 row)
+
+step q_begin: BEGIN ISOLATION LEVEL READ COMMITTED;
+step q_add_own: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9437003, 'BMP437', ARRAY['BMP437']), (9437004, 'BMP437', ARRAY['BMP437']);
+    INSERT INTO bmp437_ids VALUES (9437003), (9437004);
+    INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (9437010, 9437030, 'BMP437');
+
+step q_exec_fetch: 
+    SELECT bmp437_plan('EXECUTE fetchq') AS fetch_plan;
+    EXECUTE fetchq;
+
+fetch_plan
+----------
+parallel  
+(1 row)
+
+count
+-----
+ 2002
+(1 row)
+
+step q_commit: COMMIT;
+rebuilt
+-------
+t      
+(1 row)
+

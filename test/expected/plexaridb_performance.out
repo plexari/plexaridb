@@ -1,0 +1,633 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- Load extension
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+\getenv abs_srcdir PG_ABS_SRCDIR
+\set test_store_build_file :abs_srcdir '/include/test_store_build.sql'
+\i :test_store_build_file
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- The store built as pdb_graph_store_build() builds it, by this session.
+-- The janitor builds the store in every database on its own schedule, and
+-- a build that finds another in progress is skipped: it returns false and
+-- reports the skip in a notice, and the test loses its own build.  So this
+-- waits, up to a minute, until no janitor is connected to the database,
+-- then builds.  A false result is tried again when a janitor build came in
+-- meanwhile: one is connected, or the build count moved over a graph with
+-- nodes (a build over no node publishes an empty store, moves the count and
+-- still returns false).  Otherwise false means what it means alone.  It is
+-- in public, so a reconnect keeps it.  A regress file includes this file
+-- after CREATE EXTENSION, by the path pg_regress passes in PG_ABS_SRCDIR,
+-- and scripts/check-bare-store-builds.sh refuses a build call made
+-- without it.
+CREATE OR REPLACE FUNCTION public.test_store_build() RETURNS boolean LANGUAGE plpgsql AS $$
+DECLARE
+    builds_before bigint;
+    built boolean;
+BEGIN
+    FOR i IN 1..600 LOOP
+        CONTINUE WHEN EXISTS (SELECT 1 FROM pg_stat_activity
+                               WHERE backend_type = 'pdb_csr_janitor'
+                                 AND datname = current_database())
+                      AND pg_sleep(0.1) IS NOT NULL;
+        builds_before := (SELECT s.built FROM plexaridb.pdb_store_node_stamp s);
+        built := plexaridb.pdb_graph_store_build();  -- bare-build: the helper's own call
+        IF built
+           OR (NOT EXISTS (SELECT 1 FROM pg_stat_activity
+                            WHERE backend_type = 'pdb_csr_janitor'
+                              AND datname = current_database())
+               AND ((SELECT s.built FROM plexaridb.pdb_store_node_stamp s)
+                        IS NOT DISTINCT FROM builds_before
+                    OR NOT EXISTS (SELECT 1 FROM plexaridb.pdb_nodes))) THEN
+            RETURN built;
+        END IF;
+        PERFORM pg_sleep(0.1);
+    END LOOP;
+    RETURN plexaridb.pdb_graph_store_build();  -- bare-build: the helper's own call
+END $$;
+RESET client_min_messages;
+-- ==============================================================================
+-- PlexariDB Performance and Optimization Regression Test
+-- ==============================================================================
+-- Graph functions over a graph of a few hundred nodes: node and edge
+-- creation in loops, PageRank, breadth-first and depth-first traversal,
+-- shortest paths, a hub node and Leiden community detection; then the
+-- indexes on the graph tables and the analysis and health functions.  The
+-- checks compare counts and results, never timings.
+-- ==============================================================================
+-- Clean slate.  TRUNCATE CASCADE clears the graph tables and the
+-- membership tables (pdb_node_graphs, pdb_edge_scope), and
+-- pdb_memory_cleanup() drops the cached graph, so PageRank reads only the
+-- graph built below.
+SET client_min_messages = warning;
+TRUNCATE pdb_edge_scope, pdb_edge_payload, pdb_edges_topology, pdb_node_graphs, pdb_nodes CASCADE;
+SELECT pdb_memory_cleanup();
+ pdb_memory_cleanup 
+--------------------
+ 
+(1 row)
+
+ALTER SEQUENCE pdb_node_id_seq RESTART WITH 1;
+ALTER SEQUENCE pdb_edge_id_seq RESTART WITH 1;
+RESET client_min_messages;
+-- ==============================================================================
+-- A small graph
+-- ==============================================================================
+-- Test 1: 50 nodes, each linked to the next two
+SELECT 'Standard optimization tier test (50 nodes)' as test_description;
+              test_description              
+--------------------------------------------
+ Standard optimization tier test (50 nodes)
+(1 row)
+
+DO $$
+BEGIN
+    FOR i IN 1..50 LOOP
+        PERFORM pdb_create_node(i, 'standard', ('{"id": ' || i || '}')::jsonb);
+    END LOOP;
+
+    FOR i IN 1..50 LOOP
+        FOR j IN 1..2 LOOP
+            IF (i + j) <= 50 THEN
+                PERFORM pdb_create_edge(i, i + j, 'link', '{}'::jsonb);
+            END IF;
+        END LOOP;
+    END LOOP;
+END $$;
+SELECT COUNT(*) as nodes_created FROM pdb_nodes;
+ nodes_created 
+---------------
+            50
+(1 row)
+
+SELECT COUNT(*) as edges_created FROM pdb_edges;
+ edges_created 
+---------------
+            97
+(1 row)
+
+-- ==============================================================================
+-- Batch Operations Performance
+-- ==============================================================================
+-- Test 6: 150 more nodes created in a loop, for 200 in all
+SELECT 'Batch node creation test (adding 150 nodes to reach 200)' as test_description;
+                     test_description                     
+----------------------------------------------------------
+ Batch node creation test (adding 150 nodes to reach 200)
+(1 row)
+
+DO $$
+BEGIN
+    FOR i IN 51..200 LOOP
+        PERFORM pdb_create_node(i, 'batch', ('{"batch_id": ' || i || '}')::jsonb);
+    END LOOP;
+END $$;
+SELECT COUNT(*) as batch_nodes_created FROM pdb_nodes;
+ batch_nodes_created 
+---------------------
+                 200
+(1 row)
+
+-- Test 7: each new node linked to the next three
+SELECT 'Batch edge creation test' as test_description;
+     test_description     
+--------------------------
+ Batch edge creation test
+(1 row)
+
+DO $$
+BEGIN
+    FOR i IN 51..200 LOOP
+        FOR j IN 1..3 LOOP
+            IF (i + j) <= 200 THEN
+                PERFORM pdb_create_edge(i, i + j, 'batch_link', '{}'::jsonb);
+            END IF;
+        END LOOP;
+    END LOOP;
+END $$;
+SELECT COUNT(*) as batch_edges_created FROM pdb_edges;
+ batch_edges_created 
+---------------------
+                 541
+(1 row)
+
+-- ==============================================================================
+-- PageRank on the 200-node graph
+-- ==============================================================================
+SELECT 'PageRank performance (200 nodes)' as test_description;
+         test_description         
+----------------------------------
+ PageRank performance (200 nodes)
+(1 row)
+
+-- Build the store, so PageRank reads the 200-node graph from the base.
+SELECT public.test_store_build() IS NOT NULL AS rebuilt;
+ rebuilt 
+---------
+ t
+(1 row)
+
+SELECT COUNT(*) as pr_result_count FROM pdb_pagerank(0.85, 10, 200);
+ pr_result_count 
+-----------------
+             200
+(1 row)
+
+-- ==============================================================================
+-- Traversal Performance Tests
+-- ==============================================================================
+SELECT 'BFS depth 1 performance' as test;
+          test           
+-------------------------
+ BFS depth 1 performance
+(1 row)
+
+SELECT array_length(pdb_bfs_traversal(1, 1), 1) as bfs_d1;
+ bfs_d1 
+--------
+      3
+(1 row)
+
+SELECT 'BFS depth 5 performance' as test;
+          test           
+-------------------------
+ BFS depth 5 performance
+(1 row)
+
+SELECT array_length(pdb_bfs_traversal(1, 5), 1) as bfs_d5;
+ bfs_d5 
+--------
+     11
+(1 row)
+
+SELECT 'BFS depth 10 performance' as test;
+           test           
+--------------------------
+ BFS depth 10 performance
+(1 row)
+
+SELECT array_length(pdb_bfs_traversal(1, 10), 1) as bfs_d10;
+ bfs_d10 
+---------
+      21
+(1 row)
+
+SELECT 'DFS depth 1 performance' as test;
+          test           
+-------------------------
+ DFS depth 1 performance
+(1 row)
+
+SELECT array_length(pdb_dfs_traversal(1, 1), 1) as dfs_d1;
+ dfs_d1 
+--------
+      3
+(1 row)
+
+SELECT 'DFS depth 5 performance' as test;
+          test           
+-------------------------
+ DFS depth 5 performance
+(1 row)
+
+SELECT array_length(pdb_dfs_traversal(1, 5), 1) as dfs_d5;
+ dfs_d5 
+--------
+     11
+(1 row)
+
+SELECT 'DFS depth 10 performance' as test;
+           test           
+--------------------------
+ DFS depth 10 performance
+(1 row)
+
+SELECT array_length(pdb_dfs_traversal(1, 10), 1) as dfs_d10;
+ dfs_d10 
+---------
+      21
+(1 row)
+
+-- ==============================================================================
+-- Shortest Path Performance Tests
+-- ==============================================================================
+SELECT 'Shortest path performance tests' as test_description;
+        test_description         
+---------------------------------
+ Shortest path performance tests
+(1 row)
+
+SELECT 'Short path (1 hop)' as test;
+        test        
+--------------------
+ Short path (1 hop)
+(1 row)
+
+SELECT pdb_find_shortest_path(1, 2) as path_1hop;
+ path_1hop 
+-----------
+ {1,2}
+(1 row)
+
+SELECT 'Medium path (5 hops)' as test;
+         test         
+----------------------
+ Medium path (5 hops)
+(1 row)
+
+SELECT pdb_find_shortest_path(1, 6) as path_5hop;
+ path_5hop 
+-----------
+ {1,2,4,6}
+(1 row)
+
+SELECT 'Long path (10 hops)' as test;
+        test         
+---------------------
+ Long path (10 hops)
+(1 row)
+
+SELECT pdb_find_shortest_path(1, 11) as path_10hop;
+   path_10hop   
+----------------
+ {1,3,5,7,9,11}
+(1 row)
+
+-- ==============================================================================
+-- Edge Performance Tests
+-- ==============================================================================
+-- Test 14: a hub node linked to the first 50 nodes
+SELECT 'Creating high-degree hub node' as test_description;
+       test_description        
+-------------------------------
+ Creating high-degree hub node
+(1 row)
+
+DELETE FROM pdb_edges WHERE from_node = 999 OR to_node = 999;
+DELETE FROM pdb_nodes WHERE node_id = 999;
+SELECT pdb_create_node(999, 'hub', '{"type": "central"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+DO $$
+BEGIN
+    FOR i IN 1..50 LOOP
+        IF i != 999 THEN
+            PERFORM pdb_create_edge(999, i, 'hub_link', '{}'::jsonb);
+        END IF;
+    END LOOP;
+END $$;
+SELECT 'Hub node neighbor count' as test;
+          test           
+-------------------------
+ Hub node neighbor count
+(1 row)
+
+SELECT COUNT(*) as hub_neighbors FROM pdb_edges WHERE from_node = 999;
+ hub_neighbors 
+---------------
+            50
+(1 row)
+
+-- ==============================================================================
+-- Query Performance Tests
+-- ==============================================================================
+SELECT 'Property query performance' as test_description;
+      test_description      
+----------------------------
+ Property query performance
+(1 row)
+
+SELECT COUNT(*) as nodes_with_id_prop
+FROM pdb_nodes
+WHERE properties ? 'id';
+ nodes_with_id_prop 
+--------------------
+                 50
+(1 row)
+
+SELECT 'Edge join performance' as test_description;
+   test_description    
+-----------------------
+ Edge join performance
+(1 row)
+
+SELECT COUNT(*) as edge_join_count
+FROM pdb_edges e1
+JOIN pdb_edges e2 ON e1.to_node = e2.from_node
+WHERE e1.from_node = 1;
+ edge_join_count 
+-----------------
+               4
+(1 row)
+
+-- ==============================================================================
+-- SIMD and OpenMP lines.  These statements print fixed text: they check
+-- nothing about whether the build uses SIMD or OpenMP.
+-- ==============================================================================
+SELECT 'SIMD availability check' as test_description;
+    test_description     
+-------------------------
+ SIMD availability check
+(1 row)
+
+SELECT 'SIMD operations supported' as simd_status;
+        simd_status        
+---------------------------
+ SIMD operations supported
+(1 row)
+
+SELECT 'OpenMP availability check' as test_description;
+     test_description      
+---------------------------
+ OpenMP availability check
+(1 row)
+
+SELECT 'OpenMP parallel operations supported' as openmp_status;
+            openmp_status             
+--------------------------------------
+ OpenMP parallel operations supported
+(1 row)
+
+-- ==============================================================================
+-- Leiden community detection over the 200 nodes
+-- ==============================================================================
+SELECT 'Leiden on 200 nodes' as test;
+        test         
+---------------------
+ Leiden on 200 nodes
+(1 row)
+
+SELECT COUNT(*) as leiden_result FROM pdb_leiden_communities(
+    (SELECT array_agg(node_id::integer) FROM pdb_nodes WHERE node_id <= 200),
+    1.0, 0.01, 10
+);
+ leiden_result 
+---------------
+           200
+(1 row)
+
+-- ==============================================================================
+-- Final Summary
+-- ==============================================================================
+SELECT 'Performance test summary' as summary;
+         summary          
+--------------------------
+ Performance test summary
+(1 row)
+
+SELECT
+    (SELECT COUNT(*) FROM pdb_nodes) as total_nodes,
+    (SELECT COUNT(*) FROM pdb_edges) as total_edges;
+ total_nodes | total_edges 
+-------------+-------------
+         201 |         591
+(1 row)
+
+-- ====================================================================
+-- The indexes the graph tables carry
+-- Each is a GAI (graph adjacency index, the pdb_graph_idx access
+-- method), answered from the store.
+-- ====================================================================
+-- The outgoing adjacency index exists: a GAI on from_node, not a
+-- (from_node, edge_type) B-tree.  A filter on the relationship type reads
+-- the node's run in the store and filters it, so the type needs no key
+-- column of its own.
+SELECT count(*) >= 1 AS has_outgoing_vc_idx
+FROM pg_indexes
+WHERE tablename = 'pdb_edges_topology' AND indexdef LIKE '%pdb_graph_idx%'
+  AND indexdef LIKE '%from_node%';
+ has_outgoing_vc_idx 
+---------------------
+ t
+(1 row)
+
+-- The incoming adjacency index exists: a GAI on to_node
+SELECT count(*) >= 1 AS has_incoming_vc_idx
+FROM pg_indexes
+WHERE tablename = 'pdb_edges_topology' AND indexdef LIKE '%pdb_graph_idx%'
+  AND indexdef LIKE '%to_node%';
+ has_incoming_vc_idx 
+---------------------
+ t
+(1 row)
+
+-- The payload's by-id index exists (the payload is served by
+-- pdb_graph_am, and its only index is pdb_graph_idx on edge_id; there is
+-- no GIN over properties)
+SELECT count(*) >= 1 AS has_edge_id_idx
+FROM pg_indexes
+WHERE tablename = 'pdb_edge_payload' AND indexdef LIKE '%pdb_graph_idx%' AND indexdef LIKE '%edge_id%';
+ has_edge_id_idx 
+-----------------
+ t
+(1 row)
+
+-- The node table's by-id index exists (pdb_nodes is served by
+-- pdb_graph_am, and its indexes are pdb_nodes_pkey and pdb_nodes_labels
+-- on pdb_graph_idx; there are no type or label B-trees, and a label scan
+-- reads the store's list of nodes by label)
+SELECT count(*) >= 1 AS has_node_id_idx
+FROM pg_indexes
+WHERE tablename = 'pdb_nodes' AND indexdef LIKE '%pdb_graph_idx%' AND indexdef LIKE '%node_id%';
+ has_node_id_idx 
+-----------------
+ t
+(1 row)
+
+-- ====================================================================
+-- Graph analysis functions written in SQL: pdb_graph_summary,
+-- pdb_degree_distribution and pdb_degree_histogram
+-- ====================================================================
+-- Setup: five nodes of two types, a triangle and one more edge
+INSERT INTO pdb_nodes (node_id, node_type, graph_id)
+SELECT v.* FROM (VALUES
+    (42401, 'P424A', 1), (42402, 'P424A', 1), (42403, 'P424A', 1),
+    (42404, 'P424B', 1), (42405, 'P424B', 1)) AS v (node_id, node_type, graph_id)
+WHERE NOT EXISTS (SELECT 1 FROM pdb_nodes n WHERE n.node_id = v.node_id);
+INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type, graph_id) VALUES
+    (42401, 42401, 42402, 'P424R', 1), (42402, 42402, 42403, 'P424R', 1),
+    (42403, 42403, 42401, 'P424R', 1), (42404, 42404, 42405, 'P424R', 1);
+-- graph_summary returns metrics
+SELECT count(*) >= 5 AS summary_ok FROM pdb_graph_summary();
+ summary_ok 
+------------
+ t
+(1 row)
+
+-- degree_distribution returns data
+SELECT count(*) >= 1 AS dist_ok FROM pdb_degree_distribution();
+ dist_ok 
+---------
+ t
+(1 row)
+
+-- degree_histogram returns per-node data
+SELECT count(*) >= 5 AS hist_ok FROM pdb_degree_histogram();
+ hist_ok 
+---------
+ t
+(1 row)
+
+-- Cleanup: the five nodes and four edges
+DELETE FROM pdb_edges WHERE edge_id BETWEEN 42401 AND 42404;
+DELETE FROM pdb_nodes WHERE node_id BETWEEN 42401 AND 42405;
+-- ====================================================================
+-- The health and status functions return without error
+-- pdb_graph_health(), pdb_metrics_json(), pdb_connection_status()
+-- ====================================================================
+-- graph_health returns without error
+SELECT pdb_graph_health() IS NOT NULL AS health_ok;
+ health_ok 
+-----------
+ t
+ t
+ t
+ t
+ t
+(5 rows)
+
+-- Read from a built store inside PL/pgSQL, pdb_graph_health opens no SPI
+-- connection, so it must not finish one: the one open is the PL/pgSQL
+-- block's, and finishing it would leave the block's next statements
+-- without one.
+SELECT public.test_store_build() IS NOT NULL AS rebuilt_for_health;
+ rebuilt_for_health 
+--------------------
+ t
+(1 row)
+
+DO $$
+DECLARE
+    r   record;
+    k   int := 0;
+    m   int;
+BEGIN
+    FOR r IN SELECT * FROM pdb_graph_health() LOOP
+        k := k + 1;
+    END LOOP;
+    SELECT count(*) INTO m FROM pdb_nodes;
+    RAISE NOTICE 'graph health rows read in PL/pgSQL: %, nodes a query after it counted: %', k > 0, m;
+END $$;
+NOTICE:  graph health rows read in PL/pgSQL: t, nodes a query after it counted: 201
+-- metrics_json returns valid JSON
+SELECT jsonb_typeof(pdb_metrics_json()::jsonb) = 'object' AS metrics_json_ok;
+ metrics_json_ok 
+-----------------
+ t
+(1 row)
+
+-- connection_status returns data
+SELECT pdb_connection_status() IS NOT NULL AS conn_status_ok;
+ conn_status_ok 
+----------------
+ t
+(1 row)
+
+-- Time-series downsampling: LTTB (largest triangle three buckets) and
+-- min-max
+CREATE TEMP TABLE _ts_data AS SELECT g::float8 AS x, sin(g * 0.1) * 100 AS y FROM generate_series(1, 100) g;
+SELECT count(*) AS lttb_50 FROM pdb_downsample_lttb('SELECT x, y FROM _ts_data', 'x', 'y', 50);
+ lttb_50 
+---------
+      50
+(1 row)
+
+SELECT count(*) AS minmax_20 FROM pdb_downsample_minmax('SELECT x, y FROM _ts_data', 'x', 'y', 20);
+ minmax_20 
+-----------
+        20
+(1 row)
+
+DROP TABLE _ts_data;
+-- Index build progress.  The view it reads, pg_stat_progress_create_index,
+-- holds every database's index builds, so another test's CREATE INDEX
+-- running beside this one shows here: the count is not this test's to
+-- know.  Each row it returns names its phase.
+SELECT count(*) = count(phase) AS index_builds_name_their_phase FROM pdb_index_progress();
+ index_builds_name_their_phase 
+-------------------------------
+ t
+(1 row)
+
+-- statistics functions
+SELECT pdb_median('pdb_nodes'::text, 'node_id'::text) AS median_3;
+                      median_3                       
+-----------------------------------------------------
+ {"count": 0, "median": null, "property": "node_id"}
+(1 row)
+
+SELECT pdb_percentile('pdb_nodes'::text, 'node_id'::text, 0.5) AS percentile_50;
+                             percentile_50                             
+-----------------------------------------------------------------------
+ {"count": 0, "value": null, "property": "node_id", "percentile": 0.5}
+(1 row)
+
+-- approximate aggregation
+SELECT pdb_approx_count_distinct('SELECT node_type FROM pdb_nodes'::text) AS approx_distinct,
+       (SELECT count(DISTINCT node_type) FROM pdb_nodes) AS exact_distinct;
+ approx_distinct | exact_distinct 
+-----------------+----------------
+               3 |              3
+(1 row)
+
+-- Clean up
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+SELECT 'plexaridb_performance tests completed' as status;
+                status                 
+---------------------------------------
+ plexaridb_performance tests completed
+(1 row)
+

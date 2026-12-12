@@ -1,0 +1,1456 @@
+# The surface of the last release: what a user's code or
+# configuration names (tools/public_surface.py).  Written by
+# scripts/release.sh; never edited by hand.
+version 0.1.0
+abi 3
+function apoc__compact_json(j jsonb)
+function apoc__crm_apply_props(p_base jsonb, p_updates jsonb)
+function apoc__crm_check_props(p_props jsonb)
+function apoc__crm_ids(p_ent jsonb, p_kind text)
+function apoc__crm_insert_edge(p_from bigint, p_to bigint, p_type text, p_props jsonb)
+function apoc__crm_insert_node(p_labels text[], p_props jsonb)
+function apoc__crm_labels(p_labels jsonb, p_strict boolean)
+function apoc__crm_node_yield(p_id bigint)
+function apoc__crm_one_id(p_ent jsonb, p_kind text)
+function apoc__crm_parse_entity(p_t text)
+function apoc__crm_refuse_engine_keys(p_m jsonb)
+function apoc__crm_rel_yield(p_id bigint)
+function apoc__crm_relabel_nodes(p_ids bigint[], p_labels text[], p_mode text)
+function apoc__crm_removal_map(p_keys jsonb)
+function apoc__crm_setprop_nodes(p_ent jsonb, p_key text, p_value jsonb)
+function apoc__crm_setprop_rels(p_ent jsonb, p_key text, p_value jsonb)
+function apoc__crm_strip_nulls_top(p_m jsonb)
+function apoc__crm_text_value(p_v text)
+function apoc__crm_update_nodes(p_ids bigint[], p_updates jsonb)
+function apoc__crm_update_rels(p_ids bigint[], p_updates jsonb)
+function apoc__crm_zip_props(p_keys jsonb, p_vals jsonb)
+function apoc__graph_copy_edge(p_id bigint, p_from bigint, p_to bigint, p_props jsonb)
+function apoc__graph_delete_edge(p_id bigint)
+function apoc__graph_delete_node(p_id bigint)
+function apoc__map_removekeys_rec(m jsonb, ks jsonb)
+function apoc__maps_cmp(a jsonb, b jsonb, fields jsonb)
+function apoc__mg_bfs(start_id bigint, filter text, max_dist bigint)
+function apoc__mg_cybase(v jsonb)
+function apoc__mg_eb(v jsonb)
+function apoc__mg_ef(v jsonb)
+function apoc__mg_ei(v jsonb)
+function apoc__mg_el(v jsonb)
+function apoc__mg_em(v jsonb)
+function apoc__mg_en(v jsonb)
+function apoc__mg_er(v jsonb)
+function apoc__mg_es(v jsonb)
+function apoc__mg_javatype(v jsonb)
+function apoc__mg_node_ids(spec jsonb)
+function apoc__mg_node_json(nid bigint)
+function apoc__mg_relfilter(filter text)
+function apoc__mg_relfilter_all(filter text)
+function apoc__mg_search(lpm jsonb, op text, val jsonb)
+function apoc__mg_search_match(pv jsonb, op text, val jsonb)
+function apoc__sortmaps_engine(lst jsonb, fields jsonb)
+function apoc__updatetree_visit(node jsonb, k text, dat jsonb)
+function apoc__val_cmp(a jsonb, b jsonb)
+function apoc_algo_allsimplepaths(start_node bigint, end_node bigint, rel_types text, max_nodes integer)
+function apoc_algo_astar(start_node bigint, end_node bigint, rel_type text, weight_prop text, lat_prop text, lon_prop text)
+function apoc_algo_cover(nodes bigint[])
+function apoc_algo_dijkstra(start_node bigint, end_node bigint, rel_type text, weight_prop text)
+function apoc_algo_dijkstrawithdefaultweight(start_node bigint, end_node bigint, rel_type text, default_weight double precision)
+function apoc_algo_shortestpath(start_node bigint, end_node bigint, rel_type text)
+function apoc_any_properties(obj jsonb, keys jsonb)
+function apoc_any_property(obj jsonb, key text)
+function apoc_atomic_add(in_container jsonb, propertyname text, number numeric, retryattempts bigint)
+function apoc_atomic_concat(in_container jsonb, propertyname text, string text, retryattempts bigint)
+function apoc_atomic_insert(in_container jsonb, propertyname text, "position" bigint, val boolean, retryattempts bigint)
+function apoc_atomic_insert(in_container jsonb, propertyname text, "position" bigint, val jsonb, retryattempts bigint)
+function apoc_atomic_insert(in_container jsonb, propertyname text, "position" bigint, val numeric, retryattempts bigint)
+function apoc_atomic_insert(in_container jsonb, propertyname text, "position" bigint, val text, retryattempts bigint)
+function apoc_atomic_remove(in_container jsonb, propertyname text, "position" bigint, retryattempts bigint)
+function apoc_atomic_subtract(in_container jsonb, propertyname text, number numeric, retryattempts bigint)
+function apoc_atomic_update(in_container jsonb, propertyname text, operation text, retryattempts bigint)
+function apoc_bitwise_op(a bigint, operator text, b bigint)
+function apoc_case(conditionals jsonb, elsequery text, params jsonb)
+function apoc_coll_avg(coll jsonb)
+function apoc_coll_combinations(coll jsonb, minselect bigint, maxselect bigint)
+function apoc_coll_contains(coll jsonb, item jsonb)
+function apoc_coll_containsall(coll jsonb, items jsonb)
+function apoc_coll_containsallsorted(coll1 jsonb, coll2 jsonb)
+function apoc_coll_containsduplicates(coll jsonb)
+function apoc_coll_containssorted(coll jsonb, item jsonb)
+function apoc_coll_different(coll jsonb)
+function apoc_coll_disjunction(a jsonb, b jsonb)
+function apoc_coll_dropduplicateneighbors(lst jsonb)
+function apoc_coll_duplicates(coll jsonb)
+function apoc_coll_duplicateswithcount(coll jsonb)
+function apoc_coll_elements(coll jsonb, "limit" bigint, "offset" bigint)
+function apoc_coll_fill(items text, cnt bigint)
+function apoc_coll_flatten(arr jsonb, depth integer)
+function apoc_coll_frequencies(coll jsonb)
+function apoc_coll_frequenciesasmap(coll jsonb)
+function apoc_coll_indexof(coll jsonb, item jsonb)
+function apoc_coll_insertall(coll jsonb, idx bigint, vals jsonb)
+function apoc_coll_intersection(a jsonb, b jsonb)
+function apoc_coll_isequalcollection(coll jsonb, vals jsonb)
+function apoc_coll_max(coll jsonb)
+function apoc_coll_min(coll jsonb)
+function apoc_coll_occurrences(coll jsonb, item jsonb)
+function apoc_coll_pairs(coll jsonb)
+function apoc_coll_pairsmin(lst jsonb)
+function apoc_coll_pairwithoffset(coll jsonb, ofst integer)
+function apoc_coll_partition(coll jsonb, batch_size integer)
+function apoc_coll_randomitem(coll jsonb)
+function apoc_coll_randomitems(coll jsonb, itemcount bigint, allowrepick boolean)
+function apoc_coll_removeall(coll jsonb, to_remove jsonb)
+function apoc_coll_reverse(coll jsonb)
+function apoc_coll_runningtotal(lst jsonb)
+function apoc_coll_set(coll jsonb, idx bigint, val boolean)
+function apoc_coll_set(coll jsonb, idx bigint, val jsonb)
+function apoc_coll_set(coll jsonb, idx bigint, val numeric)
+function apoc_coll_set(coll jsonb, idx bigint, val text)
+function apoc_coll_shuffle(coll jsonb)
+function apoc_coll_sort(coll jsonb)
+function apoc_coll_sortmaps(lst jsonb, prop text)
+function apoc_coll_sortmulti(coll jsonb, orderfields jsonb, lmt bigint, skp bigint)
+function apoc_coll_sorttext(coll jsonb)
+function apoc_coll_split(coll jsonb, sep jsonb)
+function apoc_coll_stdev(coll jsonb)
+function apoc_coll_subtract(a jsonb, b jsonb)
+function apoc_coll_sum(coll jsonb)
+function apoc_coll_sumlongs(coll jsonb)
+function apoc_coll_toset(coll jsonb)
+function apoc_coll_union(a jsonb, b jsonb)
+function apoc_coll_unionall(list1 jsonb, list2 jsonb)
+function apoc_coll_zip(a jsonb, b jsonb)
+function apoc_coll_ziptorows(list1 jsonb, list2 jsonb)
+function apoc_convert_fromjsonlist(json_str text)
+function apoc_convert_fromjsonmap(json_str text)
+function apoc_convert_getjsonproperty(node jsonb, k text, pth text, pathoptions jsonb)
+function apoc_convert_getjsonpropertymap(node jsonb, k text, pth text, pathoptions jsonb)
+function apoc_convert_tojson(val jsonb)
+function apoc_convert_tolist(val jsonb)
+function apoc_convert_tolist(val text)
+function apoc_convert_tomap(val jsonb)
+function apoc_convert_tomap(val text)
+function apoc_convert_toset(val jsonb)
+function apoc_convert_toset(val text)
+function apoc_convert_tosortedjsonmap(val jsonb, ignorecase boolean)
+function apoc_convert_totree(paths jsonb, add_relationships boolean, children_key text)
+function apoc_create_addlabels(nodes bigint, labels jsonb)
+function apoc_create_addlabels(nodes text, labels jsonb)
+function apoc_create_node(labels jsonb, props jsonb)
+function apoc_create_nodes(labels jsonb, props jsonb)
+function apoc_create_relationship(fromnode jsonb, reltype text, props jsonb, tonode jsonb)
+function apoc_create_removelabels(nodes bigint, labels jsonb)
+function apoc_create_removelabels(nodes text, labels jsonb)
+function apoc_create_removeproperties(nodes bigint, keys jsonb)
+function apoc_create_removeproperties(nodes text, keys jsonb)
+function apoc_create_removerelproperties(rels bigint, keys jsonb)
+function apoc_create_removerelproperties(rels text, keys jsonb)
+function apoc_create_setlabels(nodes bigint, labels jsonb)
+function apoc_create_setlabels(nodes text, labels jsonb)
+function apoc_create_setproperties(nodes bigint, keys jsonb, "values" jsonb)
+function apoc_create_setproperties(nodes text, keys jsonb, "values" jsonb)
+function apoc_create_setproperty(nodes bigint, key text, value boolean)
+function apoc_create_setproperty(nodes bigint, key text, value numeric)
+function apoc_create_setproperty(nodes bigint, key text, value text)
+function apoc_create_setproperty(nodes text, key text, value boolean)
+function apoc_create_setproperty(nodes text, key text, value numeric)
+function apoc_create_setproperty(nodes text, key text, value text)
+function apoc_create_setrelproperties(rels bigint, keys jsonb, "values" jsonb)
+function apoc_create_setrelproperties(rels text, keys jsonb, "values" jsonb)
+function apoc_create_setrelproperty(rels bigint, key text, value boolean)
+function apoc_create_setrelproperty(rels bigint, key text, value numeric)
+function apoc_create_setrelproperty(rels bigint, key text, value text)
+function apoc_create_setrelproperty(rels text, key text, value boolean)
+function apoc_create_setrelproperty(rels text, key text, value numeric)
+function apoc_create_setrelproperty(rels text, key text, value text)
+function apoc_create_uuid()
+function apoc_create_uuidbase64()
+function apoc_create_uuidbase64tohex(base64_uuid text)
+function apoc_create_uuidhextobase64(uuid_str text)
+function apoc_create_uuids(cnt bigint)
+function apoc_cypher_doit(statement text, params jsonb)
+function apoc_cypher_run(statement text, params jsonb)
+function apoc_cypher_runfirstcolumnmany(statement text, params jsonb)
+function apoc_cypher_runfirstcolumnsingle(statement text, params jsonb)
+function apoc_cypher_runmany(statement text, params jsonb, config jsonb)
+function apoc_cypher_runmanyreadonly(statement text, params jsonb, config jsonb)
+function apoc_cypher_runschema(statement text, params jsonb)
+function apoc_cypher_runwrite(statement text, params jsonb)
+function apoc_data_url(url text)
+function apoc_date_add(time_val bigint, unit text, add_value bigint, add_unit text)
+function apoc_date_convert(time_val bigint, unit text, to_unit text)
+function apoc_date_convertformat(temporal text, current_format text, convert_to text)
+function apoc_date_currenttimestamp()
+function apoc_date_field(time_val bigint, unit text, timezone text)
+function apoc_date_fields(date_str text, pattern text)
+function apoc_date_format(epoch bigint, unit text, fmt text)
+function apoc_date_fromiso8601(time_str text)
+function apoc_date_parse(date_str text, unit text, fmt text)
+function apoc_date_systemtimezone()
+function apoc_date_toiso8601(time_val bigint, unit text)
+function apoc_date_toyears(value bigint, format text)
+function apoc_date_toyears(value text, format text)
+function apoc_do_case(conditionals jsonb, else_query text, params jsonb)
+function apoc_do_when(condition boolean, if_query text, else_query text, params jsonb)
+function apoc_hashing_fingerprint(value jsonb, excluded_property_keys jsonb)
+function apoc_help(proc text)
+function apoc_json_path(json_str text, path text)
+function apoc_label_exists(nid bigint, label text)
+function apoc_map_clean(map jsonb, keys_to_remove jsonb, vals_to_remove jsonb)
+function apoc_map_flatten(m jsonb, delimiter text)
+function apoc_map_fromlists(keys jsonb, vals jsonb)
+function apoc_map_fromnodes(lbl text, key text)
+function apoc_map_frompairs(pairs jsonb)
+function apoc_map_fromvalues(vals jsonb)
+function apoc_map_get(m jsonb, k text, dflt boolean, fail boolean)
+function apoc_map_get(m jsonb, k text, dflt jsonb, fail boolean)
+function apoc_map_get(m jsonb, k text, dflt numeric, fail boolean)
+function apoc_map_get(m jsonb, k text, dflt text)
+function apoc_map_get(m jsonb, k text, dflt text, fail boolean)
+function apoc_map_groupby(coll jsonb, key text)
+function apoc_map_groupbymulti(coll jsonb, key text)
+function apoc_map_keys(map jsonb)
+function apoc_map_merge(map1 jsonb, map2 jsonb)
+function apoc_map_mergelist(maps jsonb)
+function apoc_map_mget(m jsonb, ks jsonb, vals jsonb, fail boolean)
+function apoc_map_removekey(m jsonb, k text, config jsonb)
+function apoc_map_removekeys(map jsonb, keys jsonb)
+function apoc_map_setentry(m jsonb, k text, val jsonb)
+function apoc_map_setentry(m jsonb, k text, val text)
+function apoc_map_setkey(map jsonb, key text, val jsonb)
+function apoc_map_setlists(m jsonb, ks jsonb, vals jsonb)
+function apoc_map_setpairs(m jsonb, pairs jsonb)
+function apoc_map_setvalues(m jsonb, pairs jsonb)
+function apoc_map_sortedproperties(map jsonb)
+function apoc_map_submap(m jsonb, ks jsonb, vals jsonb, fail boolean)
+function apoc_map_unflatten(m jsonb, delimiter text)
+function apoc_map_updatetree(tree jsonb, k text, dat jsonb)
+function apoc_map_values(map jsonb)
+function apoc_math_cosh(val double precision)
+function apoc_math_coth(val double precision)
+function apoc_math_csch(val double precision)
+function apoc_math_maxbyte()
+function apoc_math_maxdouble()
+function apoc_math_maxint()
+function apoc_math_maxlong()
+function apoc_math_minbyte()
+function apoc_math_mindouble()
+function apoc_math_minint()
+function apoc_math_minlong()
+function apoc_math_regr(label text, property_y text, property_x text)
+function apoc_math_round(val double precision, precision_val integer)
+function apoc_math_sech(val double precision)
+function apoc_math_sigmoid(val double precision)
+function apoc_math_sigmoidprime(val double precision)
+function apoc_math_sinh(val double precision)
+function apoc_math_tanh(val double precision)
+function apoc_merge_node(labels jsonb, identprops jsonb, oncreateprops jsonb, onmatchprops jsonb)
+function apoc_merge_node_eager(labels jsonb, identprops jsonb, oncreateprops jsonb, onmatchprops jsonb)
+function apoc_merge_relationship(startnode jsonb, reltype text, identprops jsonb, oncreateprops jsonb, endnode jsonb, onmatchprops jsonb)
+function apoc_merge_relationship_eager(startnode jsonb, reltype text, identprops jsonb, oncreateprops jsonb, endnode jsonb, onmatchprops jsonb)
+function apoc_meta_cypher_istype(val jsonb, typ text)
+function apoc_meta_cypher_istype(val text, typ text)
+function apoc_meta_cypher_type(val jsonb)
+function apoc_meta_cypher_type(val text)
+function apoc_meta_cypher_types(props jsonb)
+function apoc_meta_data(config jsonb)
+function apoc_meta_nodes_count(node_labels_in jsonb, config jsonb)
+function apoc_meta_nodetypeproperties(config jsonb)
+function apoc_meta_reltypeproperties(config jsonb)
+function apoc_meta_schema(config jsonb)
+function apoc_meta_stats()
+function apoc_meta_type(val jsonb)
+function apoc_neighbors_athop(node_spec jsonb, "relTypes" text, distance bigint)
+function apoc_neighbors_athop_count(node_spec jsonb, "relTypes" text, distance bigint)
+function apoc_neighbors_byhop(node_spec jsonb, "relTypes" text, distance bigint)
+function apoc_neighbors_byhop_count(node_spec jsonb, "relTypes" text, distance bigint)
+function apoc_neighbors_tohop(node_spec jsonb, "relTypes" text, distance bigint)
+function apoc_neighbors_tohop_count(node_spec jsonb, "relTypes" text, distance bigint)
+function apoc_node_degree(nid bigint)
+function apoc_node_degree_in(nid bigint)
+function apoc_node_degree_out(nid bigint)
+function apoc_node_degreein(nid bigint)
+function apoc_node_degreeout(nid bigint)
+function apoc_node_id(nid bigint)
+function apoc_node_labels(nid bigint)
+function apoc_node_relationship_exists(node_spec jsonb, "relTypes" text)
+function apoc_node_relationship_types(node_spec jsonb, "relTypes" text)
+function apoc_node_relationships_exist(node_spec jsonb, "relTypes" text)
+function apoc_nodes_connected(start_spec jsonb, end_spec jsonb, types text)
+function apoc_nodes_delete(nodes_spec jsonb, "batchSize" bigint)
+function apoc_nodes_get(nodes_spec jsonb)
+function apoc_nodes_isdense(node_spec jsonb)
+function apoc_nodes_link(nodes_spec jsonb, rel_type text, config jsonb)
+function apoc_nodes_relationship_types(nodes_spec jsonb, types text)
+function apoc_nodes_relationships_exist(nodes_spec jsonb, types text)
+function apoc_number_arabictoroman(num numeric)
+function apoc_number_exact_add(stringa text, stringb text)
+function apoc_number_exact_div(stringa text, stringb text, prec bigint, roundingmode text)
+function apoc_number_exact_mul(stringa text, stringb text, prec bigint, roundingmode text)
+function apoc_number_exact_sub(stringa text, stringb text)
+function apoc_number_exact_toexact(num bigint)
+function apoc_number_exact_tofloat(string text, prec bigint, roundingmode text)
+function apoc_number_exact_tointeger(string text, prec bigint, roundingmode text)
+function apoc_number_format(num double precision)
+function apoc_number_format(num double precision, fmt text)
+function apoc_number_parse(text_val text, fmt text)
+function apoc_number_parsefloat(text_val text)
+function apoc_number_parseint(text_val text)
+function apoc_number_romantoarabic(roman text)
+function apoc_path_expand(start_node bigint, rel_filter text, label_filter text, min_depth integer, max_depth integer)
+function apoc_path_expandconfig(start_node bigint, config jsonb)
+function apoc_path_subgraphnodes(start_node bigint, config jsonb)
+function apoc_periodic_commit(statement text, config jsonb)
+function apoc_periodic_iterate(outer_query text, action_query text, config jsonb)
+function apoc_refactor_categorize(p_sourcekey text, p_reltype text, p_outgoing boolean, p_label text, p_targetkey text, p_copiedkeys jsonb, p_batchsize bigint)
+function apoc_refactor_clonenodes(p_nodes jsonb, p_with_rels boolean, p_skip_props jsonb)
+function apoc_refactor_collapsenode(p_nodes jsonb, p_reltype text)
+function apoc_refactor_deleteandreconnect(p_path jsonb, p_nodes jsonb, p_config jsonb)
+function apoc_refactor_extractnode(p_rels jsonb, p_labels jsonb, p_outtype text, p_intype text)
+function apoc_refactor_from(p_rel jsonb, p_newnode jsonb)
+function apoc_refactor_invert(p_rel jsonb)
+function apoc_refactor_mergenodes(p_nodes jsonb, p_config jsonb)
+function apoc_refactor_mergerelationships(p_rels jsonb, p_config jsonb)
+function apoc_refactor_normalizeasboolean(p_entity jsonb, p_propertykey text, p_truevalues jsonb, p_falsevalues jsonb)
+function apoc_refactor_rename_label(p_oldlabel text, p_newlabel text, p_nodes jsonb)
+function apoc_refactor_rename_nodeproperty(p_oldname text, p_newname text, p_nodes jsonb, p_config jsonb)
+function apoc_refactor_rename_type(p_oldtype text, p_newtype text, p_rels jsonb, p_config jsonb)
+function apoc_refactor_rename_typeproperty(p_oldname text, p_newname text, p_rels jsonb, p_config jsonb)
+function apoc_refactor_settype(p_rel jsonb, p_newtype text)
+function apoc_refactor_to(p_rel jsonb, p_endnode jsonb)
+function apoc_rel_endnode(eid bigint)
+function apoc_rel_id(eid bigint)
+function apoc_rel_startnode(eid bigint)
+function apoc_rel_type(eid bigint)
+function apoc_scoring_existence(score bigint, exists_flag boolean)
+function apoc_scoring_pareto(minimumthreshold bigint, eightypercentvalue bigint, maximumvalue bigint, score bigint)
+function apoc_search_node("labelPropertyMap" jsonb, operator text, search_value text)
+function apoc_search_nodeall("labelPropertyMap" jsonb, operator text, search_value text)
+function apoc_search_nodeallreduced("labelPropertyMap" jsonb, operator text, search_value boolean)
+function apoc_search_nodeallreduced("labelPropertyMap" jsonb, operator text, search_value jsonb)
+function apoc_search_nodeallreduced("labelPropertyMap" jsonb, operator text, search_value numeric)
+function apoc_search_nodeallreduced("labelPropertyMap" jsonb, operator text, search_value text)
+function apoc_search_nodereduced("labelPropertyMap" jsonb, operator text, search_value text)
+function apoc_stats_degrees(reltypes text)
+function apoc_temporal_format(temporal jsonb, format text)
+function apoc_temporal_formatduration(input jsonb, format text)
+function apoc_temporal_tozonedtemporal(time_str text, format text, timezone text)
+function apoc_text_base64decode(t text)
+function apoc_text_base64encode(t text)
+function apoc_text_base64urldecode(t text)
+function apoc_text_base64urlencode(t text)
+function apoc_text_bytecount(t text, charset text)
+function apoc_text_bytes(text_val text)
+function apoc_text_camelcase(text_val text)
+function apoc_text_capitalize(text_val text)
+function apoc_text_capitalizeall(t text)
+function apoc_text_charat(text_val text, idx integer)
+function apoc_text_clean(text_val text)
+function apoc_text_code(codepoint bigint)
+function apoc_text_comparecleaned(a text, b text)
+function apoc_text_decapitalize(t text)
+function apoc_text_decapitalizeall(t text)
+function apoc_text_doublemetaphone(value text)
+function apoc_text_format(template text, params jsonb)
+function apoc_text_fuzzymatch(a text, b text)
+function apoc_text_hammingdistance(a text, b text)
+function apoc_text_hexcharat(t text, idx bigint)
+function apoc_text_hexvalue(value bigint)
+function apoc_text_indexesof(t text, lookup text, from_idx bigint, to_idx bigint)
+function apoc_text_indexof(text_val text, search text)
+function apoc_text_isempty(text_val text)
+function apoc_text_jarowinklerdistance(a text, b text)
+function apoc_text_join(coll jsonb, delimiter text)
+function apoc_text_levenshteindistance(a text, b text)
+function apoc_text_levenshteinsimilarity(a text, b text)
+function apoc_text_lpad(text_val text, length integer, pad_char text)
+function apoc_text_phonetic(t text)
+function apoc_text_phoneticdelta(text1 text, text2 text)
+function apoc_text_random(length integer, valid_chars text)
+function apoc_text_regexgroups(text_val text, regex text)
+function apoc_text_regreplace(t text, regex text, replacement text)
+function apoc_text_replace(original text, search text, replacement text)
+function apoc_text_rpad(text_val text, length integer, pad_char text)
+function apoc_text_slug(text_val text, delimiter text)
+function apoc_text_snakecase(text_val text)
+function apoc_text_sorensendicesimilarity(a text, b text, language_tag text)
+function apoc_text_split(text_val text, delimiter text)
+function apoc_text_swapcase(t text)
+function apoc_text_tocypher(value jsonb, config jsonb)
+function apoc_text_touppercase(t text)
+function apoc_text_uppercamelcase(text_val text)
+function apoc_text_urldecode(t text)
+function apoc_text_urlencode(t text)
+function apoc_util_md5(vals jsonb)
+function apoc_util_sha1(vals jsonb)
+function apoc_util_sha256(vals jsonb)
+function apoc_util_sha384(vals jsonb)
+function apoc_util_sha512(vals jsonb)
+function apoc_util_sleep(duration_ms double precision)
+function apoc_util_validate(predicate boolean, message text, params jsonb)
+function apoc_util_validatepredicate(predicate boolean, message text, params jsonb)
+function apoc_version()
+function pdb_acl_accessible_nodes(source_id bigint, max_depth integer)
+function pdb_acl_check(entity_id bigint, entity_type text)
+function pdb_acl_traversal_info()
+function pdb_acl_validate_path(path_json jsonb)
+function pdb_adamic_adar(node1_id bigint, node2_id bigint, direction text)
+function pdb_adamic_adar_pairs(node_ids bigint[], direction text, min_score real)
+function pdb_adaptive_change_log_prune(p_keep_days integer)
+function pdb_adaptive_graph_add_join_table(p_graph_name text, p_source text, p_from_columns text[], p_from_target text, p_to_columns text[], p_to_target text, p_edge_type text, p_other_columns_stay boolean)
+function pdb_adaptive_graph_add_relation(p_graph_name text, p_source text, p_fk_columns text[], p_target text, p_edge_type text)
+function pdb_adaptive_graph_add_relation(p_graph_name text, p_source_table text, p_fk_column text, p_target_table text, p_edge_type text)
+function pdb_adaptive_graph_add_relation_c(p_graph_name text, p_source text, p_fk_columns text[], p_target text, p_edge_type text)
+function pdb_adaptive_graph_auto_register(p_graph_name text, p_schemas text[])
+function pdb_adaptive_graph_auto_register_c(p_graph_name text, p_schemas text[])
+function pdb_adaptive_graph_auto_register_c(p_graph_name text, p_schemas text[], p_bulk_load boolean)
+function pdb_adaptive_graph_auto_register_incremental(p_graph_name text, p_schemas text[])
+function pdb_adaptive_graph_create(p_graph_name text, p_source text, p_id_columns text[], p_label_expr text, p_properties_columns text[])
+function pdb_adaptive_graph_create(p_graph_name text, p_source_table text, p_id_column text, p_label_expr text, p_properties_columns text[])
+function pdb_adaptive_graph_create_c(p_graph_name text, p_source text, p_id_columns text[])
+function pdb_adaptive_graph_create_topology(p_graph_name text, p_source text, p_id_columns text[], p_label text, p_properties_columns text[])
+function pdb_adaptive_graph_drop(p_graph_name text)
+function pdb_adaptive_graph_drop_materialization(p_graph_name text)
+function pdb_adaptive_graph_install_triggers(p_graph_name text)
+function pdb_adaptive_graph_list()
+function pdb_adaptive_graph_materialize(p_graph_name text)
+function pdb_adaptive_graph_refresh(p_graph_name text)
+function pdb_adaptive_graph_refresh_incremental(p_graph_name text)
+function pdb_adaptive_graph_sync_edges(p_graph_name text, p_source_table text, p_fk_column text, p_target_table text, p_edge_type text)
+function pdb_adaptive_graph_sync_edges(p_graph_name text, p_src_schema text, p_src_table text, p_fk_columns text[], p_tgt_schema text, p_tgt_table text, p_edge_type text)
+function pdb_adaptive_graph_sync_nodes(p_graph_name text, p_source_schema text, p_source_table text)
+function pdb_adaptive_graph_sync_nodes(p_graph_name text, p_source_table text)
+function pdb_adaptive_graph_uninstall_triggers(p_graph_name text)
+function pdb_adaptive_mappings_changed()
+function pdb_adaptive_refresh_pending()
+function pdb_add_node_to_graph(p_node_id bigint, p_graph_name text)
+function pdb_add_node_to_graph_id(p_node_id bigint, p_graph_id integer)
+function pdb_adjusted_rand_index(labels_a integer[], labels_b integer[])
+function pdb_algebraic_connectivity()
+function pdb_allsp_spi_dag_hits()
+function pdb_anchored_hop_hits()
+function pdb_anchored_skip_hits()
+function pdb_ann_configure(p_ef_search integer, p_probes integer)
+function pdb_ann_search(query_vector real[], k integer, metric text, options jsonb)
+function pdb_ann_search_cypher(query_vector jsonb, k integer, metric text, options jsonb)
+function pdb_ann_search_masked(query_vector real[], k integer, active_dims integer[], metric text)
+function pdb_ann_status()
+function pdb_annotate(p_entity_type text, p_entity_name text, p_description text, p_property_name text)
+function pdb_apoc_bigrams(t text)
+function pdb_apoc_fingerprint_feed(v jsonb, excl jsonb)
+function pdb_apoc_hash_input(vals jsonb)
+function pdb_apoc_jaro_winkler_sim(a text, b text)
+function pdb_apoc_java_string(v jsonb)
+function pdb_apoc_levenshtein(a text, b text)
+function pdb_apoc_rf_ids(ent jsonb)
+function pdb_apoc_rf_merge_props(target jsonb, incoming jsonb, props_cfg jsonb, default_strategy text)
+function pdb_apoc_rf_node(nid bigint)
+function pdb_apoc_rf_rel(eid bigint)
+function pdb_apoc_rf_stats(total_ops bigint)
+function pdb_apoc_rf_strategy(key text, props_cfg jsonb, default_strategy text)
+function pdb_apoc_soundex(word text)
+function pdb_apoc_tocypher(v jsonb)
+function pdb_approx_betweenness(num_samples integer, seed integer)
+function pdb_approx_closeness(num_samples integer, seed integer)
+function pdb_article_rank(damping double precision, max_iterations integer, tolerance double precision)
+function pdb_article_rank_stream(min_rank double precision, damping double precision)
+function pdb_assert_no_reserved_keys(p_props jsonb)
+function pdb_astar_distance(source_id bigint, target_id bigint)
+function pdb_astar_path(source_id bigint, target_id bigint)
+function pdb_auto_embed_setup(p_algorithm text, p_dimensions integer)
+function pdb_auto_embed_teardown()
+function pdb_avg_degree()
+function pdb_avg_local_efficiency()
+function pdb_avg_path_length()
+function pdb_band_copies()
+function pdb_batch_create_edges(from_nodes bigint[], to_nodes bigint[], labels text[], properties jsonb[])
+function pdb_batch_create_nodes(node_ids bigint[], labels jsonb, properties jsonb[])
+function pdb_batch_create_nodes(node_ids bigint[], labels text[], properties jsonb[])
+function pdb_bellman_ford(source_id bigint)
+function pdb_betti_numbers(num_thresholds integer)
+function pdb_betweenness_centrality(top_k integer, sampling_size integer)
+function pdb_bfs_filtered(start_node bigint, max_depth integer, vertex_collections jsonb, direction text, edge_types text[])
+function pdb_bfs_traversal(start_node bigint, max_depth integer, direction text)
+function pdb_bfs_traversal_original(start_node bigint, max_depth integer)
+function pdb_biconnected_components()
+function pdb_bipartite_matching()
+function pdb_bipartite_matching_size()
+function pdb_bipartite_sets(node_ids bigint[])
+function pdb_block_cut_tree()
+function pdb_bolt_connection_string(domain text, config jsonb)
+function pdb_bolt_custom_domain_config(domain text, config jsonb)
+function pdb_bolt_tls_check(domain text, port integer)
+function pdb_bolt_tls_setup_guide(domain text, config jsonb)
+function pdb_bolt_tls_status()
+function pdb_bond_percolation(steps integer, num_simulations integer)
+function pdb_bottleneck_edges(top_k integer)
+function pdb_bound_dst_anchor_hits()
+function pdb_boundary_nodes()
+function pdb_bridge_nodes()
+function pdb_burt_constraint(node_id bigint)
+function pdb_can_reach(source_id bigint, target_id bigint)
+function pdb_centrality_ranking()
+function pdb_centralization_report()
+function pdb_chain_frontier_fused_hits()
+function pdb_chain_fusion_hits()
+function pdb_chained_native_hits()
+function pdb_characteristic_polynomial()
+function pdb_check_operation_allowed(operation text)
+function pdb_chromatic_index()
+function pdb_chromatic_number(node_ids bigint[])
+function pdb_cleanup_temp_graphs()
+function pdb_clique_membership(k integer)
+function pdb_clique_percolation(k integer)
+function pdb_closeness_centrality(top_k integer)
+function pdb_closure_split_hits()
+function pdb_clustering_coefficient(undirected boolean, top_k integer)
+function pdb_coarsening_quality()
+function pdb_common_neighbors(node1_id bigint, node2_id bigint, direction text)
+function pdb_common_neighbors_pairs(node_ids bigint[], direction text, min_common integer)
+function pdb_community_metrics(community_ids bigint[])
+function pdb_commute_time(source_node bigint)
+function pdb_complement_edge_count()
+function pdb_component_count()
+function pdb_component_sizes()
+function pdb_compression_stats()
+function pdb_compute_node_structural(p_node_id bigint, p_graph_id integer)
+function pdb_condensation_edges()
+function pdb_conductance(community_ids bigint[])
+function pdb_connected_components()
+function pdb_connectivity_summary(OUT num_components integer, OUT largest_component integer, OUT smallest_component integer, OUT avg_component_size double precision, OUT is_connected boolean)
+function pdb_constraint_key_lookups()
+function pdb_core_numbers(node_ids bigint[], direction text)
+function pdb_core_periphery(OUT node_id bigint, OUT is_core integer, OUT coreness double precision)
+function pdb_core_periphery_quality(OUT metric text, OUT value double precision)
+function pdb_cosine_similarity(vector1 real[], vector2 real[])
+function pdb_cosine_similarity_matrix(threshold double precision)
+function pdb_cosine_similarity_neighbors(node1_id bigint, node2_id bigint, node_ids bigint[], direction text)
+function pdb_count_dst_in_emitter()
+function pdb_count_squares()
+function pdb_count_store_compact()
+function pdb_count_store_hits()
+function pdb_count_store_rebuild()
+function pdb_create_edge(from_node bigint, to_node bigint, label text, properties jsonb)
+function pdb_create_edge_in_graph(p_from_node bigint, p_to_node bigint, p_edge_type text, p_properties jsonb, p_graph_name text)
+function pdb_create_edge_type(type_name text, from_types text[], to_types text[], schema_def jsonb, target_graph_id integer)
+function pdb_create_graph(graph_name text)
+function pdb_create_label_index(label_name text)
+function pdb_create_materialized_view(view_name text, cypher_query text)
+function pdb_create_node(node_id bigint, label text, properties jsonb)
+function pdb_create_node_in_graph(p_node_id bigint, p_label text, p_properties jsonb, p_graph_name text)
+function pdb_create_node_type(type_name text, schema_def jsonb, target_graph_id integer)
+function pdb_create_property_graph(p_name text, p_vertex_labels text[], p_edge_labels text[], p_description text, p_config jsonb)
+function pdb_create_property_index(p_name text, p_property text, p_table text, p_settings jsonb)
+function pdb_create_property_index(target text, property_name text)
+function pdb_create_property_index_async(p_name text, p_property text, p_table text, p_settings jsonb)
+function pdb_create_temp_graph(p_name text)
+function pdb_create_union_view(view_name text, cypher_queries text[])
+function pdb_create_vector_index(p_index_name text, p_labels text[], p_property_filters jsonb, p_dims integer, p_metric text, p_index_type text)
+function pdb_csr_degree(src_ids bigint[], edge_type text, dir integer)
+function pdb_csr_degree_support(internal)
+function pdb_csr_expand(src_ids bigint[], edge_type text, dir integer, dst_type text)
+function pdb_csr_expand_support(internal)
+function pdb_csr_label_elisions()
+function pdb_csr_scan_entries()
+function pdb_csr_topk(src_ids bigint[], edge_type text, dir integer, prop_key text, k integer, descending boolean, key_bound bigint)
+function pdb_csr_topk_hits()
+function pdb_csr_topk_id_reads()
+function pdb_csr_topk_key_reads()
+function pdb_csr_topk_support(internal)
+function pdb_csr_topo_hits()
+function pdb_cypher(query text, params jsonb)
+function pdb_cypher_bolt(query text, params jsonb)
+function pdb_cypher_cache_clear()
+function pdb_cypher_cache_stats()
+function pdb_cypher_explain(query text)
+function pdb_cypher_labels(query text)
+function pdb_cypher_lex(query text)
+function pdb_cypher_literal(v jsonb)
+function pdb_cypher_name(name text)
+function pdb_cypher_order_cmp(jsonb, jsonb)
+function pdb_cypher_order_eq(jsonb, jsonb)
+function pdb_cypher_order_ge(jsonb, jsonb)
+function pdb_cypher_order_gt(jsonb, jsonb)
+function pdb_cypher_order_le(jsonb, jsonb)
+function pdb_cypher_order_lt(jsonb, jsonb)
+function pdb_cypher_parse(query text)
+function pdb_cypher_parse_check(query text)
+function pdb_cypher_profile(query text, params jsonb)
+function pdb_cypher_sort_distinct_cuts()
+function pdb_cypher_sort_distinct_extends()
+function pdb_cypher_sort_jsonb_compares()
+function pdb_cypher_template_stats(OUT query_text text, OUT fp_text text, OUT last_used_clock bigint, OUT schema_gen bigint, OUT mem_bytes bigint, OUT api_version integer, OUT hit_count bigint)
+function pdb_dag_levels()
+function pdb_dangling_edge_check()
+function pdb_decay_centrality(delta double precision)
+function pdb_default_graph_departed()
+function pdb_degree_assortativity()
+function pdb_degree_cdf()
+function pdb_degree_centrality(direction text, top_k integer)
+function pdb_degree_centralization()
+function pdb_degree_correlation()
+function pdb_degree_distribution()
+function pdb_degree_entropy()
+function pdb_degree_histogram()
+function pdb_degree_moments(OUT mean double precision, OUT variance double precision, OUT skewness double precision, OUT kurtosis double precision, OUT max_degree integer, OUT min_degree integer)
+function pdb_degree_sequence()
+function pdb_degree_two_hop_hits()
+function pdb_degree_write(projection_name text, property_name text, mode text)
+function pdb_delete_edge_in_graph(p_edge_id bigint, p_graph_name text)
+function pdb_delete_node_in_graph(p_node_id bigint, p_graph_name text)
+function pdb_delta_index_builds()
+function pdb_delta_index_extends()
+function pdb_delta_index_reuses()
+function pdb_delta_read_stats(OUT node_merges bigint, OUT blob_window_reads bigint, OUT blob_window_served bigint, OUT index_clones bigint, OUT position_merges bigint)
+function pdb_demote_property(p_label text, p_key text)
+function pdb_dfs_filtered(start_node bigint, max_depth integer, vertex_collections jsonb, direction text, edge_types text[])
+function pdb_dfs_traversal(start_node bigint, max_depth integer)
+function pdb_dice_coefficient(u bigint, v bigint)
+function pdb_dice_similarity(threshold double precision)
+function pdb_diffusion_distance(source_node bigint)
+function pdb_dijkstra(source_id bigint, node_ids bigint[], direction text)
+function pdb_dijkstra_bidirectional(source_id bigint, target_id bigint, direction text)
+function pdb_dijkstra_jsonb_weight(source_id bigint, weight_path text, node_ids bigint[], direction text)
+function pdb_dijkstra_path(source_id bigint, target_id bigint, direction text)
+function pdb_dijkstra_turn_cost(source_id bigint, target_id bigint, turn_cost_fn text, direction text)
+function pdb_disable_rls()
+function pdb_disable_user_isolation()
+function pdb_distance_distribution(max_nodes integer)
+function pdb_dominating_set()
+function pdb_dominating_set_size()
+function pdb_drop_graph(graph_name text)
+function pdb_drop_graph(graph_name text, cascade boolean)
+function pdb_drop_label_index(label_name text)
+function pdb_drop_materialized_view(view_name text)
+function pdb_drop_property_graph(p_name text)
+function pdb_drop_property_index(p_name text)
+function pdb_drop_property_index(target text, property_name text)
+function pdb_drop_schema_constraint(name_or_label text, ctype text, target_graph_id integer)
+function pdb_drop_subgraph(name text)
+function pdb_drop_temp_graph(p_name text)
+function pdb_drop_vector_index(p_index_name text)
+function pdb_dst_bitmap_paths()
+function pdb_dyad_census(OUT mutual integer, OUT asymmetric_dyads integer, OUT null_dyads bigint)
+function pdb_eccentricity(node_id bigint)
+function pdb_edge_betweenness()
+function pdb_edge_clustering()
+function pdb_edge_coloring()
+function pdb_edge_committed(edge_id bigint)
+function pdb_edge_connectivity()
+function pdb_edge_creator_admits(edge_id bigint)
+function pdb_edge_creator_guard()
+function pdb_edge_creator_owns(edge_id bigint)
+function pdb_edge_embeddedness()
+function pdb_edge_endpoint_check()
+function pdb_edge_endpoint_types(edge_type text, dst boolean)
+function pdb_edge_graphs_of(p_edge_id bigint)
+function pdb_edge_in_graph_id(p_edge_id bigint, p_graph_id integer)
+function pdb_edge_jaccard(set_a bigint[], set_b bigint[])
+function pdb_edge_jsonb_check(edge_id bigint)
+function pdb_edge_props_delete(edge_id bigint)
+function pdb_edge_props_read(edge_id bigint)
+function pdb_edge_props_weight(edge_id bigint)
+function pdb_edge_props_write(edge_id bigint, props jsonb, weight real)
+function pdb_edge_quant_decided_rows()
+function pdb_edge_score(top_k integer)
+function pdb_edge_tenant_delete_guard()
+function pdb_edge_tenant_guard()
+function pdb_edge_type_backfill()
+function pdb_edge_type_id(p_edge_type text)
+function pdb_ego_graph(center_id bigint, radius integer)
+function pdb_eigenvector_centrality(node_ids bigint[], max_iterations integer, tolerance real)
+function pdb_embedding_distortion()
+function pdb_embedding_edge_trigger()
+function pdb_embedding_node_trigger()
+function pdb_embedding_status()
+function pdb_enable_rls(enforce_labels boolean, enforce_edge_types boolean, enforce_tenant boolean, enforce_operations boolean, default_deny boolean, enforce_role_backstop boolean, tenant_role_prefix text, revoke_aux boolean)
+function pdb_enable_user_isolation(add_trigger boolean)
+function pdb_enforce_schema(target_graph_id integer, enabled boolean)
+function pdb_engine_key(key text)
+function pdb_ensure_analyzed(threshold_seconds integer)
+function pdb_entity_user_props(obj jsonb)
+function pdb_estimate(algorithm_name text)
+function pdb_estimate_all()
+function pdb_etouched_extends()
+function pdb_etouched_rebuilds()
+function pdb_eulerian_path(node_ids bigint[])
+function pdb_expand_cache_clear()
+function pdb_expand_cache_stats()
+function pdb_export_cypher(options jsonb)
+function pdb_export_json(options jsonb)
+function pdb_face_count()
+function pdb_feedback_arc_set()
+function pdb_feedback_vertex_set()
+function pdb_fiedler_vector(max_iterations integer)
+function pdb_filtered_knn(k integer, min_similarity double precision)
+function pdb_find_articulation_points(node_ids bigint[], direction text)
+function pdb_find_bridges(node_ids bigint[], direction text)
+function pdb_find_cliques(node_ids bigint[], max_cliques integer)
+function pdb_find_shortest_path(start_node bigint, target_node bigint)
+function pdb_find_shortest_path(start_node bigint, target_node bigint, edge_type text)
+function pdb_flow_decomposition(source_id bigint, sink_id bigint)
+function pdb_floyd_warshall(node_ids bigint[], use_weights boolean, direction text)
+function pdb_fof_anti_count_hits()
+function pdb_fof_meet_hits()
+function pdb_forman_ricci()
+function pdb_fragmentation_curve()
+function pdb_friends_within(person_id bigint, max_depth integer, edge_type text)
+function pdb_friends_within_support(internal)
+function pdb_fulltext_create_index(target text, index_name text, property_names text[])
+function pdb_fulltext_drop_index(index_name text)
+function pdb_fulltext_list_indexes()
+function pdb_fulltext_search_edges(p_query text, p_property text, p_config text, p_limit integer)
+function pdb_fulltext_search_edges(property_names text[], query_text text, search_config text)
+function pdb_fulltext_search_nodes(p_query text, p_property text, p_config text, p_limit integer)
+function pdb_fulltext_search_nodes(property_names text[], query_text text, search_config text)
+function pdb_functional_count_hits()
+function pdb_gai_hub_hits()
+function pdb_gai_stats(OUT hits bigint, OUT misses bigint)
+function pdb_gai_stats_hits()
+function pdb_gai_stats_misses()
+function pdb_gai_stats_reset()
+function pdb_gds_fastrp(graph_name text, config jsonb)
+function pdb_gds_graph_drop(graph_name text)
+function pdb_gds_graph_exists(graph_name text)
+function pdb_gds_graph_list()
+function pdb_gds_graph_project(graph_name text, node_projection jsonb, relationship_projection jsonb, config jsonb)
+function pdb_gds_link_prediction(graph_name text, config jsonb)
+function pdb_gds_list_algorithms()
+function pdb_gds_node_classification(graph_name text, config jsonb)
+function pdb_gds_run(graph_name text, algorithm text, mode text, config jsonb)
+function pdb_generate_complete_graph(n integer)
+function pdb_generate_cycle_graph(n integer)
+function pdb_generate_path_graph(n integer)
+function pdb_generate_random_graph(n integer, p double precision, seed integer)
+function pdb_generate_star_graph(n integer)
+function pdb_get_annotations(p_entity_type text, p_entity_name text)
+function pdb_global_clustering_coefficient(undirected boolean)
+function pdb_global_efficiency()
+function pdb_grant_tenant_access(role_name text)
+function pdb_graph_am_handler(internal)
+function pdb_graph_bulk_load(edges_query text, nodes_query text, graph_name text, mode text, rebuild_csr boolean, unsafe_no_indexes boolean)
+function pdb_graph_catalog_changed()
+function pdb_graph_catalog_guard()
+function pdb_graph_coloring(node_ids bigint[])
+function pdb_graph_complement()
+function pdb_graph_constraints_check_row(entity text, labels text[], props jsonb, graph_id integer, in_default boolean)
+function pdb_graph_constraints_validate(p_graph_id integer)
+function pdb_graph_density()
+function pdb_graph_diameter()
+function pdb_graph_eccentricity(node_ids bigint[], use_weights boolean, direction text)
+function pdb_graph_edit_distance(set_a bigint[], set_b bigint[])
+function pdb_graph_entropy(OUT degree_entropy double precision, OUT von_neumann_entropy double precision, OUT edge_entropy double precision)
+function pdb_graph_features()
+function pdb_graph_fingerprint()
+function pdb_graph_girth()
+function pdb_graph_hash()
+function pdb_graph_health()
+function pdb_graph_idx_handler(internal)
+function pdb_graph_info(OUT metric text, OUT value double precision)
+function pdb_graph_members(p_graph_name text)
+function pdb_graph_partition()
+function pdb_graph_partition_cut()
+function pdb_graph_power(k integer)
+function pdb_graph_project(projection_name text, config jsonb)
+function pdb_graph_project_drop(projection_name text)
+function pdb_graph_project_estimate(config jsonb)
+function pdb_graph_project_list()
+function pdb_graph_radius()
+function pdb_graph_reader_stats(OUT gai_hits bigint, OUT gai_misses bigint, OUT reader_csr_hits bigint, OUT reader_overlay_hits bigint)
+function pdb_graph_reader_test_csr(src bigint, edge_type text, OUT neighbor bigint, OUT edge_type_out text)
+function pdb_graph_reader_test_heap(src bigint, edge_type text, OUT neighbor bigint, OUT edge_type_out text)
+function pdb_graph_reader_test_null()
+function pdb_graph_reader_test_overlay(src bigint, edge_type text, OUT neighbor bigint, OUT edge_type_out text, OUT edge_id bigint)
+function pdb_graph_store_bfs(start_node bigint, max_depth integer)
+function pdb_graph_store_build()
+function pdb_graph_store_build_phases()
+function pdb_graph_store_delta_add(from_node bigint, to_node bigint, edge_type text, edge_id bigint, edge_type_id smallint, graph_id integer, in_default boolean)
+function pdb_graph_store_delta_remove(from_node bigint, to_node bigint, edge_type text, edge_id bigint, edge_type_id smallint, graph_id integer, in_default boolean)
+function pdb_graph_store_edge_delta_del()
+function pdb_graph_store_edge_delta_ins()
+function pdb_graph_store_edge_delta_upd()
+function pdb_graph_store_health(OUT loaded boolean, OUT stale boolean, OUT current_graph_id integer, OUT node_count bigint, OUT edge_count bigint, OUT delta_pending integer, OUT delta_capacity integer, OUT delta_full_pct integer, OUT dropped_count bigint, OUT last_build_time timestamp with time zone, OUT csr_file_size_mb double precision)
+function pdb_graph_store_info()
+function pdb_graph_store_minor_fold()
+function pdb_graph_store_neighbor_tids(node_id bigint)
+function pdb_graph_store_note_edge_update()
+function pdb_graph_store_pagerank(damping double precision, max_iterations integer, top_k integer)
+function pdb_graph_store_pool_info()
+function pdb_graph_store_rebuild()
+function pdb_graph_store_run(node_id bigint)
+function pdb_graph_store_segment_peek(node bigint)
+function pdb_graph_store_segment_plant(from_node bigint, to_node bigint, edge_type_id smallint, edge_id bigint, op integer)
+function pdb_graph_store_segment_selftest(n integer)
+function pdb_graph_store_stage_capacity_selftest(start bigint, target bigint)
+function pdb_graph_store_tids_fresh()
+function pdb_graph_store_truncate()
+function pdb_graph_store_typed_runs()
+function pdb_graph_summary()
+function pdb_graph_table(graph_name text, match_clause text, columns_clause text)
+function pdb_graphlet_degree_vector()
+function pdb_graphlet_frequency()
+function pdb_graphview_filter_neighbor_count(config jsonb, node_id bigint)
+function pdb_graphview_filter_node_count(config jsonb)
+function pdb_graphview_projection_neighbor_count(projection_name text, node_id bigint)
+function pdb_graphview_projection_node_count(projection_name text)
+function pdb_growth_analysis(num_buckets integer)
+function pdb_harmonic_centrality(node_ids bigint[], direction text, normalized boolean)
+function pdb_has_cycle(direction text)
+function pdb_has_negative_cycle()
+function pdb_has_pgvector()
+function pdb_has_postgis()
+function pdb_heat_diffusion(source_node bigint, time_steps integer)
+function pdb_heavy_edge_coarsen(target_ratio double precision)
+function pdb_hierarchy_levels()
+function pdb_hierarchy_metrics()
+function pdb_hits(max_iterations integer, tolerance double precision)
+function pdb_hop_plot(max_nodes integer)
+function pdb_hot_id_probe_hits()
+function pdb_hub_promoted_similarity(threshold double precision)
+function pdb_hyperedge_detect(min_size integer)
+function pdb_hypergraph_degree(min_size integer)
+function pdb_import_json(data jsonb)
+function pdb_independent_cascade(seeds bigint[], probability double precision, num_simulations integer)
+function pdb_independent_set()
+function pdb_independent_set_size()
+function pdb_index_maintenance_config(p_name text, p_fastupdate boolean, p_gin_pending_list_limit integer)
+function pdb_induced_subgraph(node_ids bigint[])
+function pdb_influence_maximization(k integer, probability double precision, simulations integer)
+function pdb_inter_community_edges()
+function pdb_is_bipartite(node_ids bigint[])
+function pdb_is_chordal()
+function pdb_is_dag(node_ids bigint[])
+function pdb_is_eulerian(node_ids bigint[])
+function pdb_is_self_complementary()
+function pdb_is_tree()
+function pdb_jaccard_similarity(node1_id bigint, node2_id bigint, direction text)
+function pdb_jaccard_similarity_pairs(node_ids bigint[], direction text, min_similarity real)
+function pdb_journal_dir_scans()
+function pdb_jsonb_direct_verified()
+function pdb_k_core(k integer, node_ids bigint[], direction text)
+function pdb_k_shortest_distances(source_id bigint, target_id bigint, k integer)
+function pdb_k_shortest_paths(source_id bigint, target_id bigint, k integer)
+function pdb_katz_centrality(alpha double precision, beta double precision, max_iterations integer, tolerance double precision)
+function pdb_key_probe_batch_rows()
+function pdb_knn_graph(k integer)
+function pdb_label_counts_staged()
+function pdb_label_nodes(label text)
+function pdb_label_propagation_communities(node_ids bigint[], max_iterations integer, seed integer)
+function pdb_laplacian_spectrum()
+function pdb_leiden_clear()
+function pdb_leiden_communities(node_ids bigint[], gamma real, theta real, max_iterations integer)
+function pdb_leiden_communities(projection_name text, gamma real, theta real, max_iterations integer)
+function pdb_leiden_init(gamma real, theta real, max_iterations integer)
+function pdb_leiden_query(target_node_id bigint)
+function pdb_leiden_update(affected_nodes bigint[], gamma real, theta real, max_iterations integer)
+function pdb_leiden_write(projection_name text, property_name text, gamma real, theta real, max_iterations integer)
+function pdb_line_graph()
+function pdb_linear_threshold(seeds bigint[], num_simulations integer)
+function pdb_link_prediction(top_k integer)
+function pdb_link_prediction_pair(node_a_id bigint, node_b_id bigint)
+function pdb_list_algorithms()
+function pdb_list_graphs()
+function pdb_list_materialized_views()
+function pdb_list_property_graphs()
+function pdb_list_schema_constraints(target_graph_id integer, filter_type text)
+function pdb_list_temp_graphs()
+function pdb_list_vector_indexes()
+function pdb_load_centrality()
+function pdb_local_efficiency(OUT node_id bigint, OUT local_efficiency double precision)
+function pdb_longest_path_dag(source_node bigint)
+function pdb_louvain_communities(node_ids bigint[], resolution real, max_iterations integer)
+function pdb_matching_stats()
+function pdb_max_edge_types()
+function pdb_max_flow(source_id bigint, sink_id bigint)
+function pdb_max_matching()
+function pdb_maximum_clique_size(node_ids bigint[])
+function pdb_mem_project(projection_name text, config jsonb)
+function pdb_mem_project_degree(projection_name text, mode text)
+function pdb_mem_project_dijkstra(projection_name text, source_id bigint, target_id bigint, direction text)
+function pdb_mem_project_drop(projection_name text)
+function pdb_mem_project_list()
+function pdb_mem_project_pagerank(projection_name text, damping_factor double precision, max_iterations integer, tolerance double precision)
+function pdb_mem_project_stats(projection_name text)
+function pdb_mem_project_triangle_count(projection_name text)
+function pdb_mem_project_wcc(projection_name text)
+function pdb_membership_migrate()
+function pdb_membership_tenant_guard()
+function pdb_membership_user_guard()
+function pdb_memory_budget_mb()
+function pdb_memory_cleanup()
+function pdb_merge_lock_node(labels text[], props jsonb, creating boolean)
+function pdb_merge_lock_relationship(start_id bigint, end_id bigint, rel_type text, props jsonb, creating boolean)
+function pdb_min_cost_flow(source_id bigint, sink_id bigint, OUT total_flow integer, OUT total_cost double precision)
+function pdb_min_cut(source_id bigint, sink_id bigint)
+function pdb_min_vertex_separator()
+function pdb_minimum_spanning_tree(node_ids bigint[], direction text)
+function pdb_modular_decomposition()
+function pdb_modularity(node_ids bigint[], community_ids integer[])
+function pdb_modularity_components()
+function pdb_motif_census(motif_size integer)
+function pdb_motif_counts(OUT motif text, OUT count bigint)
+function pdb_motif_participation()
+function pdb_mst_total_weight(node_ids bigint[], direction text)
+function pdb_multi_source_import(data jsonb)
+function pdb_native_chain_hits()
+function pdb_native_eclass_hits()
+function pdb_native_fetch_nodes()
+function pdb_native_fetch_queries()
+function pdb_native_frontier_hits()
+function pdb_native_topk_hits()
+function pdb_native_verdict_edges()
+function pdb_neighbor_mixing()
+function pdb_neighborhood_diversity()
+function pdb_neighborhood_preservation()
+function pdb_neighborhood_similarity(OUT node_u bigint, OUT node_v bigint, OUT overlap double precision, OUT dice double precision, OUT hub_promoted double precision, OUT hub_depressed double precision)
+function pdb_neighborhood_size(center_id bigint, radius integer)
+function pdb_neighbors(node_id bigint, direction text)
+function pdb_neo4j_compat_report()
+function pdb_neo4j_import(data jsonb, options jsonb)
+function pdb_network_profile()
+function pdb_network_robustness(threshold double precision)
+function pdb_next_edge_id()
+function pdb_nmi(labels_a integer[], labels_b integer[])
+function pdb_node2vec_cooccurrence(p double precision, q double precision, window_size integer)
+function pdb_node2vec_walks(p double precision, q double precision, walk_length integer, num_walks integer, seed integer)
+function pdb_node_creator_guard()
+function pdb_node_eccentricity()
+function pdb_node_embedding(walks_per_node integer, walk_length integer)
+function pdb_node_fulltext_rebuild()
+function pdb_node_graphs_of(p_node_id bigint)
+function pdb_node_has_label(node_id bigint, label text)
+function pdb_node_in_graph_id(p_node_id bigint, p_graph_id integer)
+function pdb_node_is_in_graph(p_node_id bigint, p_graph_name text)
+function pdb_node_jsonb_check(node_id bigint)
+function pdb_node_key(node_id bigint, key text)
+function pdb_node_key_scan(node_id bigint, key text, token plexaridb.pdb_scan_token)
+function pdb_node_key_scan_text(node_id bigint, key text, token plexaridb.pdb_scan_token)
+function pdb_node_key_text(node_id bigint, key text)
+function pdb_node_props_delete(node_id bigint)
+function pdb_node_props_read(node_id bigint)
+function pdb_node_props_write(node_id bigint, props jsonb)
+function pdb_node_reciprocity(OUT node_id bigint, OUT out_edges integer, OUT reciprocated_edges integer, OUT reciprocity double precision)
+function pdb_node_ref_action()
+function pdb_node_ref_check()
+function pdb_node_set_geometry(_node_id bigint, _wkt text)
+function pdb_node_set_location(_node_id bigint, _lat double precision, _lon double precision)
+function pdb_node_strength()
+function pdb_node_tenant_guard()
+function pdb_node_touched_extends()
+function pdb_node_touched_index_extends()
+function pdb_node_touched_index_rebuilds()
+function pdb_node_touched_rebuilds()
+function pdb_node_triangle_count(undirected boolean, top_k integer)
+function pdb_node_vulnerability(OUT node_id bigint, OUT vulnerability double precision)
+function pdb_normalized_cut(community_ids bigint[])
+function pdb_ollivier_ricci()
+function pdb_orbit_partition()
+function pdb_overlap_analysis(min_community_size integer)
+function pdb_overlap_coefficient(u bigint, v bigint)
+function pdb_overlap_communities(min_community_size integer, expansion_threshold double precision)
+function pdb_pagerank(damping_factor double precision, max_iterations integer, top_k integer)
+function pdb_pagerank_clear()
+function pdb_pagerank_init(damping double precision, max_iters integer)
+function pdb_pagerank_query(target_node_id bigint)
+function pdb_pagerank_stream(damping_factor double precision, max_iterations integer)
+function pdb_pagerank_update(affected_nodes bigint[], damping double precision, max_iters integer)
+function pdb_pagerank_write(projection_name text, property_name text, damping_factor double precision, max_iterations integer, tolerance double precision)
+function pdb_partial_collapse_hits()
+function pdb_path_count(source_node bigint, max_length integer)
+function pdb_pattern_comp_native_hits()
+function pdb_payload_creator_guard()
+function pdb_pearson_similarity(vector1 real[], vector2 real[])
+function pdb_percolation_threshold(OUT bond_threshold double precision, OUT site_threshold double precision, OUT mean_degree double precision, OUT theoretical_bond_threshold double precision)
+function pdb_perfect_elimination_ordering()
+function pdb_periphery_analysis()
+function pdb_persistence_diagram()
+function pdb_personalized_pagerank(source_id bigint, damping double precision, max_iterations integer, tolerance double precision, top_k integer)
+function pdb_pgq_to_cypher(match_clause text, columns_clause text)
+function pdb_pgvector_schema()
+function pdb_planarity_test()
+function pdb_postgis_setup(srid integer)
+function pdb_power_law_fit(OUT gamma double precision, OUT xmin integer, OUT ks_statistic double precision, OUT is_power_law boolean)
+function pdb_preferential_attachment(node1_id bigint, node2_id bigint, direction text)
+function pdb_preferential_attachment_pairs(node_ids bigint[], direction text, min_score bigint)
+function pdb_prewarm()
+function pdb_project_subgraph(name text, algorithm text, component_id bigint)
+function pdb_project_subgraph_from_nodes(name text, node_ids bigint[])
+function pdb_projection_create(projection_name text, config jsonb)
+function pdb_projection_drop(projection_name text)
+function pdb_projection_edge_count_persistent(projection_name text)
+function pdb_projection_list()
+function pdb_projection_node_count_persistent(projection_name text)
+function pdb_projection_reclaim_orphaned_slots()
+function pdb_projection_runs_sorted(projection_name text)
+function pdb_promote_property(p_label text, p_key text, p_type text)
+function pdb_promoted_properties_info()
+function pdb_props_drop_nulls(props jsonb)
+function pdb_purge_edge(p_edge_id bigint)
+function pdb_purge_node(p_node_id bigint)
+function pdb_query_view(view_name text)
+function pdb_random_edge_sparsify(keep_probability double precision, seed integer)
+function pdb_random_node_sample(sample_size integer, seed integer)
+function pdb_random_walk(start_id bigint, walk_length integer)
+function pdb_random_walk_batch(start_id bigint, num_walks integer, walk_length integer)
+function pdb_random_walk_restart(source_id bigint, num_steps integer, restart_prob double precision, top_k integer)
+function pdb_reciprocity()
+function pdb_redact_query(query text)
+function pdb_refresh_embeddings(p_algorithm text)
+function pdb_refresh_materialized_view(view_name text)
+function pdb_refresh_union_view(view_name text)
+function pdb_reindex_async(p_name text)
+function pdb_remove_annotation(p_entity_type text, p_entity_name text, p_property_name text)
+function pdb_remove_node_from_graph(p_node_id bigint, p_graph_name text)
+function pdb_remove_node_from_graph_id(p_node_id bigint, p_graph_id integer)
+function pdb_reserved_key_check()
+function pdb_reserved_key_rename(IN p_from text, IN p_to text, INOUT nodes_changed bigint, INOUT edges_changed bigint)
+function pdb_resource_allocation(node1_id bigint, node2_id bigint, direction text)
+function pdb_resource_allocation_pairs(node_ids bigint[], direction text, min_score real)
+function pdb_reverse_collapse_hits()
+function pdb_rich_club_coefficient(k integer)
+function pdb_rich_club_spectrum(OUT degree_threshold integer, OUT num_nodes integer, OUT num_edges integer, OUT coefficient double precision)
+function pdb_rls_policies_remain(rel regclass)
+function pdb_role_assignment(num_roles integer)
+function pdb_role_features()
+function pdb_role_similarity(threshold double precision)
+function pdb_safe_cast_bigint(v text)
+function pdb_scan_probe_hits()
+function pdb_scan_probes()
+function pdb_scan_token_in(cstring)
+function pdb_scan_token_out(plexaridb.pdb_scan_token)
+function pdb_scc_members()
+function pdb_schema_edge_properties(sample_size integer)
+function pdb_schema_edge_types()
+function pdb_schema_info()
+function pdb_schema_labels()
+function pdb_schema_node_properties(sample_size integer)
+function pdb_schema_report(target_graph_id integer)
+function pdb_scope_backfill()
+function pdb_scope_check()
+function pdb_scope_gc()
+function pdb_scope_gc_edge(p_edge_id bigint)
+function pdb_scope_gc_node(p_node_id bigint)
+function pdb_scope_names(name text, value text)
+function pdb_scope_operations(name text, value text)
+function pdb_scope_truncate_guard()
+function pdb_semantic_add_example(p_description text, p_query_text text, p_category text, p_query_lang text)
+function pdb_semantic_auto_annotate()
+function pdb_semantic_context(p_include_examples boolean, p_include_algorithms boolean, p_sample_size integer)
+function pdb_semantic_expand(query_vector real[], start_node bigint, max_depth integer, similarity_threshold double precision, top_k integer)
+function pdb_semantic_get_examples(p_category text, p_query_lang text)
+function pdb_semantic_relationships(p_sample_size integer)
+function pdb_semantic_remove_example(p_example_id integer)
+function pdb_semantic_search(p_query text)
+function pdb_shortest_csr_hits()
+function pdb_shortest_path_auto(source_id bigint, target_id bigint, direction text)
+function pdb_simrank(decay double precision, max_iterations integer, threshold double precision)
+function pdb_simrank_pair(node_a_id bigint, node_b_id bigint, decay double precision, max_iterations integer)
+function pdb_sir_model(seeds bigint[], infection_rate double precision, recovery_rate double precision, max_steps integer)
+function pdb_sir_simulation(source_node bigint, infection_rate double precision, recovery_rate double precision, seed integer)
+function pdb_site_percolation(steps integer, num_simulations integer)
+function pdb_skip_scan_analyze()
+function pdb_skip_scan_optimize(options jsonb)
+function pdb_small_world_metrics()
+function pdb_snapshot_graph_builds()
+function pdb_snowball_sample(sample_size integer)
+function pdb_sp_landmarks_build(k integer)
+function pdb_sp_landmarks_query(source_id bigint, target_id bigint)
+function pdb_sp_landmarks_stats()
+function pdb_spanning_tree_count()
+function pdb_sparsification_quality(keep_probability double precision)
+function pdb_spatial_index_create(index_type text)
+function pdb_spatial_index_drop()
+function pdb_spatial_index_info()
+function pdb_spatial_nearest(_lat double precision, _lon double precision, _k integer)
+function pdb_spatial_nearest(_point jsonb, _k integer)
+function pdb_spatial_search(_lat double precision, _lon double precision, _radius_meters double precision, _max_results integer)
+function pdb_spectral_gap()
+function pdb_spectral_partition(k integer)
+function pdb_sql_identifier_list(p_names text[])
+function pdb_sql_keyword(p_value text, p_allowed text[])
+function pdb_sql_keyword_list(p_value text, p_allowed text[], p_delimiter text, p_joiner text)
+function pdb_statement_graph_id()
+function pdb_steiner_tree(terminal_ids bigint[])
+function pdb_steiner_tree_cost(terminal_ids bigint[])
+function pdb_store_edge_type_counts()
+function pdb_store_fresh_for_tallies()
+function pdb_store_hot_eprop_report()
+function pdb_store_hot_prop_report()
+function pdb_store_label_counts()
+function pdb_store_max_edge_id()
+function pdb_store_max_node_id()
+function pdb_store_node_index_online(node_type text, key text)
+function pdb_store_node_lookup(node_type text, key text, lo bigint, hi bigint)
+function pdb_store_node_lookup(node_type text, key text, value text)
+function pdb_store_publish_stats(OUT publishes bigint, OUT blob_records bigint, OUT blob_fsyncs bigint, OUT journal_fsyncs bigint, OUT group_joined bigint, OUT group_led bigint)
+function pdb_store_register_hot_edge_property(p_key text, p_edge_type text)
+function pdb_store_register_hot_property(p_key text, p_node_type text)
+function pdb_store_register_node_column(p_node_type text, p_key text, p_kind text)
+function pdb_store_register_node_index(p_node_type text, p_key text, p_kind text)
+function pdb_store_triple_counts()
+function pdb_strongly_connected_components(node_ids bigint[])
+function pdb_structural_embedding()
+function pdb_structural_equivalence()
+function pdb_structural_features()
+function pdb_structural_holes(OUT node_id bigint, OUT constraint_val double precision, OUT effective_size double precision, OUT efficiency double precision)
+function pdb_subgraph_stats(name text)
+function pdb_subq_csr_probe_hits()
+function pdb_suggest_property_indexes()
+function pdb_symmetry_measure(OUT num_orbits integer, OUT max_orbit_size integer, OUT symmetry_ratio double precision, OUT regularity double precision)
+function pdb_tam_node_props_reads()
+function pdb_tam_node_scans()
+function pdb_tam_topology_scans()
+function pdb_targeted_attack(max_removals integer)
+function pdb_temporal_degree(num_buckets integer)
+function pdb_tenant_refuse_statement()
+function pdb_tenant_refuse_tool(tool text)
+function pdb_top_nodes(k integer)
+function pdb_topdown_index_sorts()
+function pdb_topological_sort(node_ids bigint[])
+function pdb_topology_key_lookups()
+function pdb_trail_tid_fetches()
+function pdb_transitive_closure()
+function pdb_traversal_cursor(start_node bigint, batch_size integer, direction text, max_depth integer, cursor_state jsonb)
+function pdb_tree_decomposition()
+function pdb_tree_properties()
+function pdb_triad_closure_score(top_k integer)
+function pdb_triangle_count(undirected boolean)
+function pdb_triangle_count_typed(edge_type text, undirected boolean)
+function pdb_triangle_count_write(projection_name text, property_name text)
+function pdb_tsp_cost()
+function pdb_tsp_tour(start_id bigint)
+function pdb_update_node(p_node_id bigint, p_node_type text, p_properties jsonb)
+function pdb_validate_graph_schema(target_graph_id integer)
+function pdb_value_map_decodes()
+function pdb_value_probe_evals()
+function pdb_varexpand_level_hits()
+function pdb_varexpand_trail_floor(src bigint, min_hops integer, max_hops integer, direction text, edge_types text[])
+function pdb_vector_index_create(dims integer, metric text, index_type text)
+function pdb_vector_index_drop()
+function pdb_vector_index_info()
+function pdb_vector_search(query_vector real[], k integer, metric text)
+function pdb_vector_search_cypher(query_vector jsonb, k integer, metric text)
+function pdb_vector_search_scoped(query_vector real[], k integer, p_labels text[], p_property_filters jsonb, p_metric text)
+function pdb_vector_setup(dims integer)
+function pdb_vector_similarity(v1 real[], v2 real[], metric text)
+function pdb_vector_similarity_cypher(v1 jsonb, v2 jsonb, metric text)
+function pdb_vector_similarity_masked(v1 real[], v2 real[], active_dims integer[], metric text)
+function pdb_vector_sync_trigger()
+function pdb_version()
+function pdb_vertex_connectivity()
+function pdb_vertex_cover()
+function pdb_vertex_cover_size()
+function pdb_view_auto_refresh(p_view_name text, p_options jsonb)
+function pdb_view_prune_change_log(p_older_than interval)
+function pdb_view_refresh_concurrent(p_view_name text, p_options jsonb)
+function pdb_view_status(p_view_name text)
+function pdb_view_track_edges_changes()
+function pdb_view_track_nodes_changes()
+function pdb_vrp_cost(depot_id bigint, num_vehicles integer, vehicle_capacity double precision)
+function pdb_vrp_routes(depot_id bigint, num_vehicles integer, vehicle_capacity double precision)
+function pdb_wal_apply_health_check()
+function pdb_wal_apply_recent_events(p_limit integer)
+function pdb_wal_apply_status()
+function pdb_walk_kernel(max_length integer)
+function pdb_wavelet_coefficients(scale double precision)
+function pdb_wavelet_energy(num_scales integer)
+function pdb_wcc_add_edge(from_node bigint, to_node bigint)
+function pdb_wcc_add_node(node_id bigint)
+function pdb_wcc_init()
+function pdb_wcc_lookup(node_id bigint)
+function pdb_wcc_state()
+function pdb_wcc_write(projection_name text, property_name text)
+function pdb_weighted_clustering()
+function pdb_weisfeiler_leman(iterations integer, OUT node_id bigint, OUT wl_label bigint)
+function pdb_widest_path(source_id bigint, target_id bigint)
+function pdb_widest_path_width(source_id bigint, target_id bigint)
+function pdb_wl_features(iterations integer)
+function plexaridb_auth.pdb_pool_login_refusal(p_auth_configured boolean, p_nonloopback_open boolean)
+function plexaridb_auth.pdb_role_refusal(p_role text)
+relation apoc__graph_edges
+relation apoc__graph_nodes
+relation if
+relation pdb_adaptive_change_log
+relation pdb_adaptive_graph_mappings
+relation pdb_adaptive_node_map
+relation pdb_adaptive_refresh_state
+relation pdb_algorithm_limits
+relation pdb_audit_log
+relation pdb_audit_log_default
+relation pdb_cache_entries
+relation pdb_cdc_log
+relation pdb_cdc_offsets
+relation pdb_change_notifications
+relation pdb_constraint_violations
+relation pdb_cypher_udfs
+relation pdb_declared_constraints
+relation pdb_default_graph_partial
+relation pdb_disconnect_queries
+relation pdb_edge_payload
+relation pdb_edge_scope
+relation pdb_edge_type_count_deltas
+relation pdb_edge_type_counts
+relation pdb_edge_types
+relation pdb_edges
+relation pdb_edges_topology
+relation pdb_edges_undirected
+relation pdb_embedding_config
+relation pdb_error_codes
+relation pdb_explain_log
+relation pdb_external_edge_ids
+relation pdb_external_ids
+relation pdb_federated_sources
+relation pdb_graph_hooks
+relation pdb_graph_projections
+relation pdb_graph_snapshots
+relation pdb_graph_type_assignments
+relation pdb_graph_types
+relation pdb_graph_variables
+relation pdb_graph_views
+relation pdb_graphs
+relation pdb_id_config
+relation pdb_id_generators
+relation pdb_immutable_properties
+relation pdb_immutable_props
+relation pdb_index_hints
+relation pdb_index_priorities
+relation pdb_label_count_base
+relation pdb_label_count_deltas
+relation pdb_label_count_estimates
+relation pdb_label_counts
+relation pdb_label_hierarchy
+relation pdb_leiden_state
+relation pdb_materialized_views
+relation pdb_node_embeddings
+relation pdb_node_fulltext
+relation pdb_node_fulltext_indexes
+relation pdb_node_graphs
+relation pdb_node_unique_keys
+relation pdb_nodes
+relation pdb_nodes_staging
+relation pdb_ontologies
+relation pdb_operation_progress
+relation pdb_pagerank_state
+relation pdb_pagerank_weighted_state
+relation pdb_promoted_properties
+relation pdb_property_graphs
+relation pdb_property_indexes
+relation pdb_query_context
+relation pdb_query_log
+relation pdb_query_profile
+relation pdb_rate_limits
+relation pdb_rate_log
+relation pdb_reverse_edges
+relation pdb_schema_constraints
+relation pdb_semantic_annotations
+relation pdb_semantic_examples
+relation pdb_sensitive_properties
+relation pdb_sessions
+relation pdb_snapshot_edges
+relation pdb_snapshot_nodes
+relation pdb_store_hot_edge_properties
+relation pdb_store_hot_properties
+relation pdb_store_node_columns
+relation pdb_store_node_epoch
+relation pdb_store_node_indexes
+relation pdb_store_node_stamp
+relation pdb_store_node_writers
+relation pdb_store_prop_epoch
+relation pdb_temp_graphs
+relation pdb_triple_count_base
+relation pdb_triple_count_deltas
+relation pdb_triple_counts
+relation pdb_ttl_policies
+relation pdb_type_definitions
+relation pdb_undirected_edge_types
+relation pdb_user_functions
+relation pdb_user_procedures
+relation pdb_vector_indexes
+relation pdb_vector_partitions
+relation pdb_vector_schemas
+relation pdb_view_change_log
+relation pdb_virtual_edges
+type pdb_scan_token
+setting plexaridb.acl_edge_predicate
+setting plexaridb.acl_node_predicate
+setting plexaridb.acl_traversal_mode
+setting plexaridb.adaptive_auto_refresh
+setting plexaridb.adaptive_sync_in_progress
+setting plexaridb.aggregate_pushdown
+setting plexaridb.aggregate_tree_pushdown
+setting plexaridb.allowed_edge_types
+setting plexaridb.allowed_labels
+setting plexaridb.allowed_operations
+setting plexaridb.anchored_expand_sql
+setting plexaridb.auto_analyze_threshold
+setting plexaridb.batch_key_probes
+setting plexaridb.batch_threshold
+setting plexaridb.bulk_edge_insert
+setting plexaridb.cdc_notify
+setting plexaridb.constraint_key_lookup
+setting plexaridb.count_distinct_dst_in_emitter
+setting plexaridb.count_frontier_record_filter
+setting plexaridb.count_match_pushdown
+setting plexaridb.count_scan_sql
+setting plexaridb.count_store_paths
+setting plexaridb.create_batch_max_kb
+setting plexaridb.create_edge_batch
+setting plexaridb.create_node_batch
+setting plexaridb.csr_build_carry_runs
+setting plexaridb.csr_fold_threshold
+setting plexaridb.csr_group_publish
+setting plexaridb.csr_group_publish_delay
+setting plexaridb.csr_janitor_build_indexes
+setting plexaridb.csr_janitor_database
+setting plexaridb.csr_janitor_enabled
+setting plexaridb.csr_janitor_interval_ms
+setting plexaridb.csr_journal_flush_at_commit
+setting plexaridb.csr_journal_flush_ms
+setting plexaridb.csr_journal_keep_mb
+setting plexaridb.csr_journal_segment_mb
+setting plexaridb.csr_neighbor_ids
+setting plexaridb.csr_ntype_runs
+setting plexaridb.csr_pin_journal_max_mb
+setting plexaridb.csr_rebuild_min_entries
+setting plexaridb.csr_redo_flush_ms
+setting plexaridb.csr_redo_flush_records
+setting plexaridb.csr_typed_runs
+setting plexaridb.csr_wal_enabled
+setting plexaridb.current_graph
+setting plexaridb.current_user_id
+setting plexaridb.cypher_dfs_spi_max_calls
+setting plexaridb.cypher_lit_normalize
+setting plexaridb.cypher_max_datum_size_mb
+setting plexaridb.cypher_max_expansion_depth
+setting plexaridb.cypher_max_frontier_size
+setting plexaridb.cypher_max_list_size
+setting plexaridb.cypher_max_result_rows
+setting plexaridb.cypher_max_visited_nodes
+setting plexaridb.cypher_plan_cache_max_mem_kb
+setting plexaridb.cypher_plan_cache_size
+setting plexaridb.cypher_query_timeout_ms
+setting plexaridb.cypher_supernode_degree_cap
+setting plexaridb.debug_parallel_handoff
+setting plexaridb.debug_row_hash_bits
+setting plexaridb.debug_store_pause
+setting plexaridb.debug_threshold
+setting plexaridb.delta_capacity
+setting plexaridb.delta_index_tail
+setting plexaridb.delta_max_dbs
+setting plexaridb.density_threshold
+setting plexaridb.dst_grouped_pushdown
+setting plexaridb.edge_jsonb_direct
+setting plexaridb.edge_type_quota
+setting plexaridb.enable_session_tracing
+setting plexaridb.enabled
+setting plexaridb.exec_native_chain
+setting plexaridb.expand_csr_topology
+setting plexaridb.expand_force_path
+setting plexaridb.expand_gai
+setting plexaridb.expand_plan_cache_size
+setting plexaridb.expand_top_down_sort_limit
+setting plexaridb.expand_use_graph_reader
+setting plexaridb.gai_dst_label
+setting plexaridb.gai_hub_aggregate
+setting plexaridb.in_list_memo
+setting plexaridb.jsonb_direct_verify
+setting plexaridb.leiden_parallel_workers
+setting plexaridb.license_pubkey_pem
+setting plexaridb.log_expand_sql
+setting plexaridb.log_node_columns
+setting plexaridb.log_redact_parameters
+setting plexaridb.malloc_mmap_threshold_mb
+setting plexaridb.malloc_top_pad_mb
+setting plexaridb.malloc_trim_threshold_mb
+setting plexaridb.max_cpu_cores
+setting plexaridb.max_memory_mb
+setting plexaridb.max_node_id_limit
+setting plexaridb.max_nodes
+setting plexaridb.max_vector_dimensions
+setting plexaridb.memory_multiplier
+setting plexaridb.memory_safety_factor
+setting plexaridb.merge_key_pairs
+setting plexaridb.merge_match_native
+setting plexaridb.merge_set_on_create
+setting plexaridb.native_chain_key_prune
+setting plexaridb.native_chain_latest_prune
+setting plexaridb.native_edge_verdicts
+setting plexaridb.node_changed_keys
+setting plexaridb.node_jsonb_direct
+setting plexaridb.node_key_rewrite
+setting plexaridb.opt_cartesian_reorder
+setting plexaridb.opt_closure_split
+setting plexaridb.opt_count_store_estimates
+setting plexaridb.opt_cross_project_pruning
+setting plexaridb.opt_dead_variable_elim
+setting plexaridb.opt_lazy_or_filter
+setting plexaridb.opt_literal_structural_lookups
+setting plexaridb.opt_multihop_collapse
+setting plexaridb.opt_multihop_cost_hints
+setting plexaridb.opt_or_index_utilization
+setting plexaridb.opt_partial_collapse
+setting plexaridb.opt_path_inversion
+setting plexaridb.opt_predicate_simplification
+setting plexaridb.opt_reverse_collapse
+setting plexaridb.opt_sort_predicate_preservation
+setting plexaridb.opt_sortlimit_distinct
+setting plexaridb.optimizer_column_pruning
+setting plexaridb.optimizer_distinct_pushdown
+setting plexaridb.optimizer_filter_through_project
+setting plexaridb.optimizer_index_aware
+setting plexaridb.optimizer_index_filter_pushdown
+setting plexaridb.optimizer_late_materialization
+setting plexaridb.optimizer_limit_pushdown
+setting plexaridb.optimizer_predicate_pushdown
+setting plexaridb.optimizer_selectivity_aware
+setting plexaridb.optimizer_skip_dst_props
+setting plexaridb.optimizer_sort_pushdown
+setting plexaridb.optimizer_vector_search
+setting plexaridb.parallel_leader_base
+setting plexaridb.parallel_ship_max_kb
+setting plexaridb.performance_profile
+setting plexaridb.plan_correlated_anchor
+setting plexaridb.plan_correlated_expressions
+setting plexaridb.plan_semi_expand
+setting plexaridb.projection_dir
+setting plexaridb.projection_max_file_mb
+setting plexaridb.projection_max_per_db
+setting plexaridb.projection_slots_per_role
+setting plexaridb.push_edge_quantifier
+setting plexaridb.respect_container_limits
+setting plexaridb.row_jsonb_direct
+setting plexaridb.scan_bound_where
+setting plexaridb.scan_expand_fusion
+setting plexaridb.scan_hot_id_probe
+setting plexaridb.scan_probe
+setting plexaridb.scan_probe_max_label_rows
+setting plexaridb.scan_probe_min_hit_pct
+setting plexaridb.scan_topk_index
+setting plexaridb.scan_topology_key
+setting plexaridb.segmented_store
+setting plexaridb.shortest_csr
+setting plexaridb.simd_acceleration
+setting plexaridb.skip_count_store
+setting plexaridb.slow_query_threshold_ms
+setting plexaridb.snapshot_graph
+setting plexaridb.sort_distinct_cut
+setting plexaridb.sort_limit_pushdown
+setting plexaridb.store_directory
+setting plexaridb.store_row_filter
+setting plexaridb.subq_degree_probe
+setting plexaridb.subq_meet_probe
+setting plexaridb.subq_pair_probe
+setting plexaridb.tenant_id
+setting plexaridb.topn_degree_pushdown
+setting plexaridb.trail_fetch_by_tid
+setting plexaridb.use_bulk_copy
+setting plexaridb.use_deferred_index
+setting plexaridb.varexpand_csr_friends
+setting plexaridb.varexpand_store_neighbors
+setting plexaridb.verify_slot_merge
+setting plexaridb.wal_apply_auto_rebuild_csr
+setting plexaridb.wal_apply_auto_refresh
+setting plexaridb.wal_apply_database
+setting plexaridb.wal_apply_enabled
+setting plexaridb.wal_apply_idle_interval_ms
+setting plexaridb.wal_apply_interval_ms
+setting plexaridb.wal_apply_slot_name

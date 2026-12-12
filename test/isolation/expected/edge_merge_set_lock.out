@@ -1,0 +1,67 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_begin s1_merge s2_set s1_commit s2_count
+step s1_begin: BEGIN;
+step s1_merge: 
+    -- Braces are spelled chr(123)/chr(125): the spec lexer ends a block at a
+    -- literal brace.
+    SELECT pdb_cypher('MATCH (a:Iso157 ' || chr(123) || 'k: "a"' || chr(125)
+                   || '), (b:Iso157 ' || chr(123) || 'k: "b"' || chr(125)
+                   || ') MERGE (a)-[r:ISO157_REL ' || chr(123) || 'v: 1' || chr(125)
+                   || ']->(b) RETURN r.v AS v');
+
+pdb_cypher
+----------
+{"v": 1}  
+(1 row)
+
+step s2_set: UPDATE pdb_edges SET properties = jsonb_build_object('v', 2) WHERE edge_id = 91570001; <waiting ...>
+step s1_commit: COMMIT;
+step s2_set: <... completed>
+step s2_count: 
+    SELECT count(*) AS edges FROM pdb_edges WHERE edge_type = 'ISO157_REL';
+    SELECT properties FROM pdb_edges WHERE edge_id = 91570001;
+
+edges
+-----
+    1
+(1 row)
+
+properties
+----------
+{"v": 2}  
+(1 row)
+
+
+starting permutation: s2_begin s2_set s1_merge s2_commit s2_count
+step s2_begin: BEGIN;
+step s2_set: UPDATE pdb_edges SET properties = jsonb_build_object('v', 2) WHERE edge_id = 91570001;
+step s1_merge: 
+    -- Braces are spelled chr(123)/chr(125): the spec lexer ends a block at a
+    -- literal brace.
+    SELECT pdb_cypher('MATCH (a:Iso157 ' || chr(123) || 'k: "a"' || chr(125)
+                   || '), (b:Iso157 ' || chr(123) || 'k: "b"' || chr(125)
+                   || ') MERGE (a)-[r:ISO157_REL ' || chr(123) || 'v: 1' || chr(125)
+                   || ']->(b) RETURN r.v AS v');
+ <waiting ...>
+step s2_commit: COMMIT;
+step s1_merge: <... completed>
+pdb_cypher
+----------
+{"v": 1}  
+(1 row)
+
+step s2_count: 
+    SELECT count(*) AS edges FROM pdb_edges WHERE edge_type = 'ISO157_REL';
+    SELECT properties FROM pdb_edges WHERE edge_id = 91570001;
+
+edges
+-----
+    2
+(1 row)
+
+properties
+----------
+{"v": 2}  
+(1 row)
+

@@ -1,0 +1,302 @@
+Parsed test spec with 3 sessions
+
+starting permutation: s1_begin s1_read s2_build s1_force s1_par s1_commit s1_begin s1_force s1_par s1_serial s1_commit
+step s1_begin: BEGIN ISOLATION LEVEL READ COMMITTED;
+step s1_read: SELECT count(*) AS first_read FROM pdb_nodes WHERE node_type = 'IsoParBase';
+first_read
+----------
+     20000
+(1 row)
+
+step s2_build: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (926005, 'IsoParBase', ARRAY['IsoParBase']);
+    SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+
+rebuilt
+-------
+t      
+(1 row)
+
+step s1_force: 
+    SET LOCAL parallel_setup_cost = 0;
+    SET LOCAL parallel_tuple_cost = 0;
+    SET LOCAL min_parallel_table_scan_size = 0;
+    SET LOCAL max_parallel_workers_per_gather = 2;
+
+step s1_par: 
+    SELECT iso_par_plan_parallel(
+        'SELECT count(*) FROM pdb_nodes WHERE node_type = ''IsoParBase'' AND node_id % 7 = 1')
+        AS parallel_plan;
+    SELECT count(*) AS parallel_count FROM pdb_nodes
+    WHERE node_type = 'IsoParBase' AND node_id % 7 = 1;
+
+parallel_plan
+-------------
+t            
+(1 row)
+
+parallel_count
+--------------
+          2858
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_begin: BEGIN ISOLATION LEVEL READ COMMITTED;
+step s1_force: 
+    SET LOCAL parallel_setup_cost = 0;
+    SET LOCAL parallel_tuple_cost = 0;
+    SET LOCAL min_parallel_table_scan_size = 0;
+    SET LOCAL max_parallel_workers_per_gather = 2;
+
+step s1_par: 
+    SELECT iso_par_plan_parallel(
+        'SELECT count(*) FROM pdb_nodes WHERE node_type = ''IsoParBase'' AND node_id % 7 = 1')
+        AS parallel_plan;
+    SELECT count(*) AS parallel_count FROM pdb_nodes
+    WHERE node_type = 'IsoParBase' AND node_id % 7 = 1;
+
+parallel_plan
+-------------
+t            
+(1 row)
+
+parallel_count
+--------------
+          2858
+(1 row)
+
+step s1_serial: 
+    SET LOCAL max_parallel_workers_per_gather = 0;
+    SELECT count(*) AS serial_count FROM pdb_nodes
+    WHERE node_type = 'IsoParBase' AND node_id % 7 = 1;
+
+serial_count
+------------
+        2858
+(1 row)
+
+step s1_commit: COMMIT;
+
+starting permutation: s3_begin s3_read s2_build s3_par s3_commit s3_begin s3_par s3_serial s3_commit
+step s3_begin: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step s3_read: SELECT count(*) AS first_read FROM pdb_nodes WHERE node_type = 'IsoParBase';
+first_read
+----------
+     20000
+(1 row)
+
+step s2_build: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (926005, 'IsoParBase', ARRAY['IsoParBase']);
+    SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+
+rebuilt
+-------
+t      
+(1 row)
+
+step s3_par: 
+    SET LOCAL parallel_setup_cost = 0;
+    SET LOCAL parallel_tuple_cost = 0;
+    SET LOCAL min_parallel_table_scan_size = 0;
+    SET LOCAL max_parallel_workers_per_gather = 2;
+    SELECT count(*) AS parallel_count FROM pdb_nodes
+    WHERE node_type = 'IsoParBase' AND node_id % 7 = 1;
+
+parallel_count
+--------------
+          2858
+(1 row)
+
+step s3_commit: COMMIT;
+step s3_begin: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step s3_par: 
+    SET LOCAL parallel_setup_cost = 0;
+    SET LOCAL parallel_tuple_cost = 0;
+    SET LOCAL min_parallel_table_scan_size = 0;
+    SET LOCAL max_parallel_workers_per_gather = 2;
+    SELECT count(*) AS parallel_count FROM pdb_nodes
+    WHERE node_type = 'IsoParBase' AND node_id % 7 = 1;
+
+parallel_count
+--------------
+          2858
+(1 row)
+
+step s3_serial: 
+    SET LOCAL max_parallel_workers_per_gather = 0;
+    SELECT count(*) AS serial_count FROM pdb_nodes
+    WHERE node_type = 'IsoParBase' AND node_id % 7 = 1;
+
+serial_count
+------------
+        2858
+(1 row)
+
+step s3_commit: COMMIT;
+
+starting permutation: s1_begin s1_read s2_build s1_force s1_noleader s1_commit
+step s1_begin: BEGIN ISOLATION LEVEL READ COMMITTED;
+step s1_read: SELECT count(*) AS first_read FROM pdb_nodes WHERE node_type = 'IsoParBase';
+first_read
+----------
+     20000
+(1 row)
+
+step s2_build: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (926005, 'IsoParBase', ARRAY['IsoParBase']);
+    SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+
+rebuilt
+-------
+t      
+(1 row)
+
+step s1_force: 
+    SET LOCAL parallel_setup_cost = 0;
+    SET LOCAL parallel_tuple_cost = 0;
+    SET LOCAL min_parallel_table_scan_size = 0;
+    SET LOCAL max_parallel_workers_per_gather = 2;
+
+step s1_noleader: 
+    SET LOCAL parallel_leader_participation = off;
+    SET LOCAL max_parallel_workers_per_gather = 4;
+    SELECT iso_par_plan_parallel(
+        'SELECT count(*) FROM pdb_nodes WHERE node_type = ''IsoParBase'' AND node_id % 7 = 1')
+        AS parallel_plan;
+    SELECT count(*) AS no_leader_count FROM pdb_nodes
+    WHERE node_type = 'IsoParBase' AND node_id % 7 = 1;
+
+parallel_plan
+-------------
+t            
+(1 row)
+
+no_leader_count
+---------------
+           2858
+(1 row)
+
+step s1_commit: COMMIT;
+
+starting permutation: s1_begin s1_read s2_build s1_ctid s1_commit
+step s1_begin: BEGIN ISOLATION LEVEL READ COMMITTED;
+step s1_read: SELECT count(*) AS first_read FROM pdb_nodes WHERE node_type = 'IsoParBase';
+first_read
+----------
+     20000
+(1 row)
+
+step s2_build: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (926005, 'IsoParBase', ARRAY['IsoParBase']);
+    SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+
+rebuilt
+-------
+t      
+(1 row)
+
+step s1_ctid: 
+    SET LOCAL debug_parallel_query = on;
+    SELECT ctid IS NOT NULL AS worker_ctid FROM pdb_nodes WHERE node_id = 926500;
+
+worker_ctid
+-----------
+t          
+(1 row)
+
+step s1_commit: COMMIT;
+
+starting permutation: s2_build s1_begin s1_force s1_par s1_serial s1_commit
+step s2_build: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (926005, 'IsoParBase', ARRAY['IsoParBase']);
+    SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+
+rebuilt
+-------
+t      
+(1 row)
+
+step s1_begin: BEGIN ISOLATION LEVEL READ COMMITTED;
+step s1_force: 
+    SET LOCAL parallel_setup_cost = 0;
+    SET LOCAL parallel_tuple_cost = 0;
+    SET LOCAL min_parallel_table_scan_size = 0;
+    SET LOCAL max_parallel_workers_per_gather = 2;
+
+step s1_par: 
+    SELECT iso_par_plan_parallel(
+        'SELECT count(*) FROM pdb_nodes WHERE node_type = ''IsoParBase'' AND node_id % 7 = 1')
+        AS parallel_plan;
+    SELECT count(*) AS parallel_count FROM pdb_nodes
+    WHERE node_type = 'IsoParBase' AND node_id % 7 = 1;
+
+parallel_plan
+-------------
+t            
+(1 row)
+
+parallel_count
+--------------
+          2858
+(1 row)
+
+step s1_serial: 
+    SET LOCAL max_parallel_workers_per_gather = 0;
+    SELECT count(*) AS serial_count FROM pdb_nodes
+    WHERE node_type = 'IsoParBase' AND node_id % 7 = 1;
+
+serial_count
+------------
+        2858
+(1 row)
+
+step s1_commit: COMMIT;
+
+starting permutation: s1_begin s1_noworkers s1_read s2_build s1_force s1_par s1_commit
+step s1_begin: BEGIN ISOLATION LEVEL READ COMMITTED;
+step s1_noworkers: SET LOCAL max_parallel_workers_per_gather = 0;
+step s1_read: SELECT count(*) AS first_read FROM pdb_nodes WHERE node_type = 'IsoParBase';
+first_read
+----------
+     20000
+(1 row)
+
+step s2_build: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (926005, 'IsoParBase', ARRAY['IsoParBase']);
+    SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+
+rebuilt
+-------
+t      
+(1 row)
+
+step s1_force: 
+    SET LOCAL parallel_setup_cost = 0;
+    SET LOCAL parallel_tuple_cost = 0;
+    SET LOCAL min_parallel_table_scan_size = 0;
+    SET LOCAL max_parallel_workers_per_gather = 2;
+
+step s1_par: 
+    SELECT iso_par_plan_parallel(
+        'SELECT count(*) FROM pdb_nodes WHERE node_type = ''IsoParBase'' AND node_id % 7 = 1')
+        AS parallel_plan;
+    SELECT count(*) AS parallel_count FROM pdb_nodes
+    WHERE node_type = 'IsoParBase' AND node_id % 7 = 1;
+
+parallel_plan
+-------------
+t            
+(1 row)
+
+ERROR:  could not serialize access: a parallel worker mapped a different graph store base than its leader
+step s1_commit: COMMIT;
+
+starting permutation: s1_set
+step s1_set: SET plexaridb.parallel_leader_base = '1';
+ERROR:  permission denied to set parameter "plexaridb.parallel_leader_base"

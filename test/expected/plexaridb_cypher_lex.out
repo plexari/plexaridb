@@ -1,0 +1,1159 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- The Cypher lexer: pdb_cypher_lex() returns the tokens of an openCypher
+-- query string, with each token's type, text, line and column.
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+RESET client_min_messages;
+-- ==============================================================================
+-- Basic Keyword Recognition
+-- ==============================================================================
+SELECT 'Basic MATCH RETURN' as test_description;
+  test_description  
+--------------------
+ Basic MATCH RETURN
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('MATCH (n) RETURN n');
+ token_type | token_value 
+------------+-------------
+ MATCH      | MATCH
+ LPAREN     | (
+ IDENT      | n
+ RPAREN     | )
+ RETURN     | RETURN
+ IDENT      | n
+ EOF        | 
+(7 rows)
+
+SELECT 'Case insensitive keywords' as test_description;
+     test_description      
+---------------------------
+ Case insensitive keywords
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('match (n) return n');
+ token_type | token_value 
+------------+-------------
+ MATCH      | match
+ LPAREN     | (
+ IDENT      | n
+ RPAREN     | )
+ RETURN     | return
+ IDENT      | n
+ EOF        | 
+(7 rows)
+
+SELECT 'Mixed case keywords' as test_description;
+  test_description   
+---------------------
+ Mixed case keywords
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('Match (n) Return n');
+ token_type | token_value 
+------------+-------------
+ MATCH      | Match
+ LPAREN     | (
+ IDENT      | n
+ RPAREN     | )
+ RETURN     | Return
+ IDENT      | n
+ EOF        | 
+(7 rows)
+
+-- ==============================================================================
+-- All Clause Keywords
+-- ==============================================================================
+SELECT 'All clause keywords' as test_description;
+  test_description   
+---------------------
+ All clause keywords
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex(
+    'MATCH WHERE RETURN WITH CREATE MERGE DELETE DETACH SET REMOVE UNWIND UNION OPTIONAL ORDER BY'
+);
+ token_type | token_value 
+------------+-------------
+ MATCH      | MATCH
+ WHERE      | WHERE
+ RETURN     | RETURN
+ WITH       | WITH
+ CREATE     | CREATE
+ MERGE      | MERGE
+ DELETE     | DELETE
+ DETACH     | DETACH
+ SET        | SET
+ REMOVE     | REMOVE
+ UNWIND     | UNWIND
+ UNION      | UNION
+ OPTIONAL   | OPTIONAL
+ ORDER      | ORDER
+ BY         | BY
+ EOF        | 
+(16 rows)
+
+-- ==============================================================================
+-- Boolean and Predicate Keywords
+-- ==============================================================================
+SELECT 'Boolean keywords' as test_description;
+ test_description 
+------------------
+ Boolean keywords
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('AND OR NOT XOR IN IS');
+ token_type | token_value 
+------------+-------------
+ AND        | AND
+ OR         | OR
+ NOT        | NOT
+ XOR        | XOR
+ IN         | IN
+ IS         | IS
+ EOF        | 
+(7 rows)
+
+SELECT 'String predicate keywords' as test_description;
+     test_description      
+---------------------------
+ String predicate keywords
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('STARTS ENDS CONTAINS');
+ token_type | token_value 
+------------+-------------
+ STARTS     | STARTS
+ ENDS       | ENDS
+ CONTAINS   | CONTAINS
+ EOF        | 
+(4 rows)
+
+-- ==============================================================================
+-- Modifier Keywords
+-- ==============================================================================
+SELECT 'Modifier keywords' as test_description;
+ test_description  
+-------------------
+ Modifier keywords
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('DISTINCT AS ASC DESC SKIP LIMIT ALL ON');
+ token_type | token_value 
+------------+-------------
+ DISTINCT   | DISTINCT
+ AS         | AS
+ ASC        | ASC
+ DESC       | DESC
+ SKIP       | SKIP
+ LIMIT      | LIMIT
+ ALL        | ALL
+ ON         | ON
+ EOF        | 
+(9 rows)
+
+-- ==============================================================================
+-- CASE Keywords
+-- ==============================================================================
+SELECT 'CASE keywords' as test_description;
+ test_description 
+------------------
+ CASE keywords
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('CASE WHEN THEN ELSE END');
+ token_type | token_value 
+------------+-------------
+ CASE       | CASE
+ WHEN       | WHEN
+ THEN       | THEN
+ ELSE       | ELSE
+ END        | END
+ EOF        | 
+(6 rows)
+
+-- ==============================================================================
+-- Literals
+-- ==============================================================================
+SELECT 'Integer literal' as test_description;
+ test_description 
+------------------
+ Integer literal
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('42');
+ token_type | token_value 
+------------+-------------
+ INTEGER    | 42
+ EOF        | 
+(2 rows)
+
+SELECT 'Float literal' as test_description;
+ test_description 
+------------------
+ Float literal
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('3.14');
+ token_type | token_value 
+------------+-------------
+ FLOAT      | 3.14
+ EOF        | 
+(2 rows)
+
+SELECT 'Scientific notation' as test_description;
+  test_description   
+---------------------
+ Scientific notation
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('1e10');
+ token_type | token_value 
+------------+-------------
+ FLOAT      | 1e10
+ EOF        | 
+(2 rows)
+
+SELECT 'Hex literal' as test_description;
+ test_description 
+------------------
+ Hex literal
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('0xFF');
+ token_type | token_value 
+------------+-------------
+ INTEGER    | 0xFF
+ EOF        | 
+(2 rows)
+
+SELECT 'Boolean literals' as test_description;
+ test_description 
+------------------
+ Boolean literals
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('true false');
+ token_type | token_value 
+------------+-------------
+ TRUE       | true
+ FALSE      | false
+ EOF        | 
+(3 rows)
+
+SELECT 'Null literal' as test_description;
+ test_description 
+------------------
+ Null literal
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('null');
+ token_type | token_value 
+------------+-------------
+ NULL       | null
+ EOF        | 
+(2 rows)
+
+-- ==============================================================================
+-- String Literals
+-- ==============================================================================
+SELECT 'Single-quoted string' as test_description;
+   test_description   
+----------------------
+ Single-quoted string
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex($$'hello world'$$);
+ token_type |  token_value  
+------------+---------------
+ STRING     | 'hello world'
+ EOF        | 
+(2 rows)
+
+SELECT 'Double-quoted string' as test_description;
+   test_description   
+----------------------
+ Double-quoted string
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('"hello world"');
+ token_type |  token_value  
+------------+---------------
+ STRING     | "hello world"
+ EOF        | 
+(2 rows)
+
+SELECT 'String with escape' as test_description;
+  test_description  
+--------------------
+ String with escape
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex($$'it\'s fine'$$);
+ token_type | token_value  
+------------+--------------
+ STRING     | 'it\'s fine'
+ EOF        | 
+(2 rows)
+
+SELECT 'Empty string' as test_description;
+ test_description 
+------------------
+ Empty string
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex($$''$$);
+ token_type | token_value 
+------------+-------------
+ STRING     | ''
+ EOF        | 
+(2 rows)
+
+-- ==============================================================================
+-- Identifiers
+-- ==============================================================================
+SELECT 'Simple identifier' as test_description;
+ test_description  
+-------------------
+ Simple identifier
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('myVar');
+ token_type | token_value 
+------------+-------------
+ IDENT      | myVar
+ EOF        | 
+(2 rows)
+
+SELECT 'Identifier with underscore' as test_description;
+      test_description      
+----------------------------
+ Identifier with underscore
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('my_var_123');
+ token_type | token_value 
+------------+-------------
+ IDENT      | my_var_123
+ EOF        | 
+(2 rows)
+
+SELECT 'Backtick identifier' as test_description;
+  test_description   
+---------------------
+ Backtick identifier
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('`my special var`');
+ token_type |   token_value    
+------------+------------------
+ IDENT      | `my special var`
+ EOF        | 
+(2 rows)
+
+-- ==============================================================================
+-- Parameters
+-- ==============================================================================
+SELECT 'Parameter' as test_description;
+ test_description 
+------------------
+ Parameter
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('$name');
+ token_type | token_value 
+------------+-------------
+ PARAM      | $name
+ EOF        | 
+(2 rows)
+
+SELECT 'Parameter in context' as test_description;
+   test_description   
+----------------------
+ Parameter in context
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('WHERE n.name = $name');
+ token_type | token_value 
+------------+-------------
+ WHERE      | WHERE
+ IDENT      | n
+ DOT        | .
+ IDENT      | name
+ EQ         | =
+ PARAM      | $name
+ EOF        | 
+(7 rows)
+
+-- ==============================================================================
+-- Comparison Operators
+-- ==============================================================================
+SELECT 'Comparison operators' as test_description;
+   test_description   
+----------------------
+ Comparison operators
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('= <> < > <= >=');
+ token_type | token_value 
+------------+-------------
+ EQ         | =
+ NEQ        | <>
+ LT         | <
+ GT         | >
+ LTE        | <=
+ GTE        | >=
+ EOF        | 
+(7 rows)
+
+SELECT 'Regex match operator' as test_description;
+   test_description   
+----------------------
+ Regex match operator
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('=~');
+ token_type  | token_value 
+-------------+-------------
+ REGEX_MATCH | =~
+ EOF         | 
+(2 rows)
+
+-- ==============================================================================
+-- Arithmetic Operators
+-- ==============================================================================
+SELECT 'Arithmetic operators' as test_description;
+   test_description   
+----------------------
+ Arithmetic operators
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('+ - * / % ^');
+ token_type | token_value 
+------------+-------------
+ PLUS       | +
+ DASH       | -
+ STAR       | *
+ SLASH      | /
+ PERCENT    | %
+ CARET      | ^
+ EOF        | 
+(7 rows)
+
+-- ==============================================================================
+-- Punctuation
+-- ==============================================================================
+SELECT 'Punctuation' as test_description;
+ test_description 
+------------------
+ Punctuation
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('. , : ; |');
+ token_type | token_value 
+------------+-------------
+ DOT        | .
+ COMMA      | ,
+ COLON      | :
+ SEMICOLON  | ;
+ PIPE       | |
+ EOF        | 
+(6 rows)
+
+SELECT 'Range dots' as test_description;
+ test_description 
+------------------
+ Range dots
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('..');
+ token_type | token_value 
+------------+-------------
+ DOTDOT     | ..
+ EOF        | 
+(2 rows)
+
+-- ==============================================================================
+-- Delimiters
+-- ==============================================================================
+SELECT 'Delimiters' as test_description;
+ test_description 
+------------------
+ Delimiters
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('( ) [ ] { }');
+ token_type | token_value 
+------------+-------------
+ LPAREN     | (
+ RPAREN     | )
+ LBRACKET   | [
+ RBRACKET   | ]
+ LBRACE     | {
+ RBRACE     | }
+ EOF        | 
+(7 rows)
+
+-- ==============================================================================
+-- Relationship Arrows
+-- ==============================================================================
+SELECT 'Right arrow' as test_description;
+ test_description 
+------------------
+ Right arrow
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('->');
+ token_type  | token_value 
+-------------+-------------
+ ARROW_RIGHT | ->
+ EOF         | 
+(2 rows)
+
+SELECT 'Left arrow' as test_description;
+ test_description 
+------------------
+ Left arrow
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('<-');
+ token_type | token_value 
+------------+-------------
+ ARROW_LEFT | <-
+ EOF        | 
+(2 rows)
+
+SELECT 'Dash (undirected)' as test_description;
+ test_description  
+-------------------
+ Dash (undirected)
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('-');
+ token_type | token_value 
+------------+-------------
+ DASH       | -
+ EOF        | 
+(2 rows)
+
+-- ==============================================================================
+-- Full Query Tokenization
+-- ==============================================================================
+SELECT 'Simple MATCH query' as test_description;
+  test_description  
+--------------------
+ Simple MATCH query
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('MATCH (n:Person) RETURN n.name');
+ token_type | token_value 
+------------+-------------
+ MATCH      | MATCH
+ LPAREN     | (
+ IDENT      | n
+ COLON      | :
+ IDENT      | Person
+ RPAREN     | )
+ RETURN     | RETURN
+ IDENT      | n
+ DOT        | .
+ IDENT      | name
+ EOF        | 
+(11 rows)
+
+SELECT 'Relationship pattern' as test_description;
+   test_description   
+----------------------
+ Relationship pattern
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('MATCH (a)-[r:KNOWS]->(b) RETURN a, b');
+ token_type  | token_value 
+-------------+-------------
+ MATCH       | MATCH
+ LPAREN      | (
+ IDENT       | a
+ RPAREN      | )
+ DASH        | -
+ LBRACKET    | [
+ IDENT       | r
+ COLON       | :
+ IDENT       | KNOWS
+ RBRACKET    | ]
+ ARROW_RIGHT | ->
+ LPAREN      | (
+ IDENT       | b
+ RPAREN      | )
+ RETURN      | RETURN
+ IDENT       | a
+ COMMA       | ,
+ IDENT       | b
+ EOF         | 
+(19 rows)
+
+SELECT 'Variable-length path' as test_description;
+   test_description   
+----------------------
+ Variable-length path
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('MATCH (a)-[*1..3]->(b)');
+ token_type  | token_value 
+-------------+-------------
+ MATCH       | MATCH
+ LPAREN      | (
+ IDENT       | a
+ RPAREN      | )
+ DASH        | -
+ LBRACKET    | [
+ STAR        | *
+ INTEGER     | 1
+ DOTDOT      | ..
+ INTEGER     | 3
+ RBRACKET    | ]
+ ARROW_RIGHT | ->
+ LPAREN      | (
+ IDENT       | b
+ RPAREN      | )
+ EOF         | 
+(16 rows)
+
+SELECT 'WHERE with comparison' as test_description;
+   test_description    
+-----------------------
+ WHERE with comparison
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('WHERE n.age > 30 AND n.name = ''Alice''');
+ token_type | token_value 
+------------+-------------
+ WHERE      | WHERE
+ IDENT      | n
+ DOT        | .
+ IDENT      | age
+ GT         | >
+ INTEGER    | 30
+ AND        | AND
+ IDENT      | n
+ DOT        | .
+ IDENT      | name
+ EQ         | =
+ STRING     | 'Alice'
+ EOF        | 
+(13 rows)
+
+SELECT 'CREATE with properties' as test_description;
+    test_description    
+------------------------
+ CREATE with properties
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('CREATE (n:Person {name: ''Alice'', age: 30})');
+ token_type | token_value 
+------------+-------------
+ CREATE     | CREATE
+ LPAREN     | (
+ IDENT      | n
+ COLON      | :
+ IDENT      | Person
+ LBRACE     | {
+ IDENT      | name
+ COLON      | :
+ STRING     | 'Alice'
+ COMMA      | ,
+ IDENT      | age
+ COLON      | :
+ INTEGER    | 30
+ RBRACE     | }
+ RPAREN     | )
+ EOF        | 
+(16 rows)
+
+SELECT 'CASE expression' as test_description;
+ test_description 
+------------------
+ CASE expression
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex(
+    'CASE WHEN n.age > 30 THEN ''senior'' ELSE ''junior'' END'
+);
+ token_type | token_value 
+------------+-------------
+ CASE       | CASE
+ WHEN       | WHEN
+ IDENT      | n
+ DOT        | .
+ IDENT      | age
+ GT         | >
+ INTEGER    | 30
+ THEN       | THEN
+ STRING     | 'senior'
+ ELSE       | ELSE
+ STRING     | 'junior'
+ END        | END
+ EOF        | 
+(13 rows)
+
+SELECT 'Function call' as test_description;
+ test_description 
+------------------
+ Function call
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('count(DISTINCT n)');
+ token_type | token_value 
+------------+-------------
+ IDENT      | count
+ LPAREN     | (
+ DISTINCT   | DISTINCT
+ IDENT      | n
+ RPAREN     | )
+ EOF        | 
+(6 rows)
+
+SELECT 'Left arrow relationship' as test_description;
+    test_description     
+-------------------------
+ Left arrow relationship
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('MATCH (a)<-[r:KNOWS]-(b)');
+ token_type | token_value 
+------------+-------------
+ MATCH      | MATCH
+ LPAREN     | (
+ IDENT      | a
+ RPAREN     | )
+ ARROW_LEFT | <-
+ LBRACKET   | [
+ IDENT      | r
+ COLON      | :
+ IDENT      | KNOWS
+ RBRACKET   | ]
+ DASH       | -
+ LPAREN     | (
+ IDENT      | b
+ RPAREN     | )
+ EOF        | 
+(15 rows)
+
+SELECT 'ORDER BY with LIMIT' as test_description;
+  test_description   
+---------------------
+ ORDER BY with LIMIT
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('ORDER BY n.age DESC LIMIT 10 SKIP 5');
+ token_type | token_value 
+------------+-------------
+ ORDER      | ORDER
+ BY         | BY
+ IDENT      | n
+ DOT        | .
+ IDENT      | age
+ DESC       | DESC
+ LIMIT      | LIMIT
+ INTEGER    | 10
+ SKIP       | SKIP
+ INTEGER    | 5
+ EOF        | 
+(11 rows)
+
+SELECT 'MERGE with ON CREATE' as test_description;
+   test_description   
+----------------------
+ MERGE with ON CREATE
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('MERGE (n:Person) ON CREATE SET n.created = true');
+ token_type | token_value 
+------------+-------------
+ MERGE      | MERGE
+ LPAREN     | (
+ IDENT      | n
+ COLON      | :
+ IDENT      | Person
+ RPAREN     | )
+ ON         | ON
+ CREATE     | CREATE
+ SET        | SET
+ IDENT      | n
+ DOT        | .
+ IDENT      | created
+ EQ         | =
+ TRUE       | true
+ EOF        | 
+(15 rows)
+
+SELECT 'UNWIND' as test_description;
+ test_description 
+------------------
+ UNWIND
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('UNWIND [1, 2, 3] AS x RETURN x');
+ token_type | token_value 
+------------+-------------
+ UNWIND     | UNWIND
+ LBRACKET   | [
+ INTEGER    | 1
+ COMMA      | ,
+ INTEGER    | 2
+ COMMA      | ,
+ INTEGER    | 3
+ RBRACKET   | ]
+ AS         | AS
+ IDENT      | x
+ RETURN     | RETURN
+ IDENT      | x
+ EOF        | 
+(13 rows)
+
+-- ==============================================================================
+-- Line and Column Tracking
+-- ==============================================================================
+SELECT 'Line/column positions' as test_description;
+   test_description    
+-----------------------
+ Line/column positions
+(1 row)
+
+SELECT token_type, token_value, line, col FROM pdb_cypher_lex('MATCH (n)
+RETURN n');
+ token_type | token_value | line | col 
+------------+-------------+------+-----
+ MATCH      | MATCH       |    1 |   1
+ LPAREN     | (           |    1 |   7
+ IDENT      | n           |    1 |   8
+ RPAREN     | )           |    1 |   9
+ RETURN     | RETURN      |    2 |   1
+ IDENT      | n           |    2 |   8
+ EOF        |             |    2 |   9
+(7 rows)
+
+-- ==============================================================================
+-- Comments
+-- ==============================================================================
+SELECT 'Line comment' as test_description;
+ test_description 
+------------------
+ Line comment
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('MATCH // this is a comment
+(n) RETURN n');
+ token_type | token_value 
+------------+-------------
+ MATCH      | MATCH
+ LPAREN     | (
+ IDENT      | n
+ RPAREN     | )
+ RETURN     | RETURN
+ IDENT      | n
+ EOF        | 
+(7 rows)
+
+SELECT 'Block comment' as test_description;
+ test_description 
+------------------
+ Block comment
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('MATCH /* comment */ (n) RETURN n');
+ token_type | token_value 
+------------+-------------
+ MATCH      | MATCH
+ LPAREN     | (
+ IDENT      | n
+ RPAREN     | )
+ RETURN     | RETURN
+ IDENT      | n
+ EOF        | 
+(7 rows)
+
+-- ==============================================================================
+-- Error Cases
+-- ==============================================================================
+SELECT 'Unterminated string' as test_description;
+  test_description   
+---------------------
+ Unterminated string
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex($$'unterminated$$);
+ token_type |         token_value         
+------------+-----------------------------
+ ERROR      | Unterminated string literal
+(1 row)
+
+SELECT 'Invalid parameter (no name)' as test_description;
+      test_description       
+-----------------------------
+ Invalid parameter (no name)
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('$ ');
+ token_type |            token_value            
+------------+-----------------------------------
+ ERROR      | Expected parameter name after '$'
+(1 row)
+
+-- ==============================================================================
+-- Edge Cases
+-- ==============================================================================
+SELECT 'Empty query' as test_description;
+ test_description 
+------------------
+ Empty query
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('');
+ token_type | token_value 
+------------+-------------
+ EOF        | 
+(1 row)
+
+SELECT 'Whitespace only' as test_description;
+ test_description 
+------------------
+ Whitespace only
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('   ');
+ token_type | token_value 
+------------+-------------
+ EOF        | 
+(1 row)
+
+SELECT 'Multiple consecutive operators' as test_description;
+        test_description        
+--------------------------------
+ Multiple consecutive operators
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('>=<=<>');
+ token_type | token_value 
+------------+-------------
+ GTE        | >=
+ LTE        | <=
+ NEQ        | <>
+ EOF        | 
+(4 rows)
+
+SELECT 'Dot vs dotdot disambiguation' as test_description;
+       test_description       
+------------------------------
+ Dot vs dotdot disambiguation
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('n.name 1..3');
+ token_type | token_value 
+------------+-------------
+ IDENT      | n
+ DOT        | .
+ IDENT      | name
+ INTEGER    | 1
+ DOTDOT     | ..
+ INTEGER    | 3
+ EOF        | 
+(7 rows)
+
+SELECT 'Negative number (unary minus)' as test_description;
+       test_description        
+-------------------------------
+ Negative number (unary minus)
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('-42');
+ token_type | token_value 
+------------+-------------
+ DASH       | -
+ INTEGER    | 42
+ EOF        | 
+(3 rows)
+
+SELECT 'EXISTS keyword' as test_description;
+ test_description 
+------------------
+ EXISTS keyword
+(1 row)
+
+SELECT token_type, token_value FROM pdb_cypher_lex('EXISTS { MATCH (n) }');
+ token_type | token_value 
+------------+-------------
+ EXISTS     | EXISTS
+ LBRACE     | {
+ MATCH      | MATCH
+ LPAREN     | (
+ IDENT      | n
+ RPAREN     | )
+ RBRACE     | }
+ EOF        | 
+(8 rows)
+
+-- ==============================================================================
+-- String escapes, and statements that must run without an error
+-- ==============================================================================
+-- A null character in a Cypher string literal, written as \0 or \x00, is
+-- refused with an error that names it.
+SELECT pdb_cypher('RETURN "null\0here" AS s');
+ERROR:  null character (\0) not allowed in Cypher string
+SELECT pdb_cypher('RETURN "null\x00here" AS s');
+ERROR:  null character (\x00) not allowed in Cypher string
+-- A label expression with the | operator matches a node with either label.
+SELECT pdb_cypher('CREATE (:LexPerson {name: "Alice"}), (:LexEmployee {name: "Alice"}), (:LexPerson {name: "Bob"}), (:LexOther {name: "Alice"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 4, "nodes_created": 4, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 4, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:LexPerson|LexEmployee) WHERE n.name = "Alice" RETURN labels(n)[0] AS l ORDER BY l');
+      pdb_cypher      
+----------------------
+ {"l": "LexEmployee"}
+ {"l": "LexPerson"}
+(2 rows)
+
+-- ORDER BY reads a RETURN or WITH alias inside a subscript, a slice, a
+-- CASE and a list literal as the alias's value.  Each order below differs
+-- from the order the nodes were created in (Alice the person, Alice the
+-- employee, Bob), which is what a key that ignored the alias gave.
+SELECT pdb_cypher('MATCH (n:LexPerson|LexEmployee) WHERE n.name = "Alice" RETURN labels(n) AS l ORDER BY l[0]');
+       pdb_cypher       
+------------------------
+ {"l": ["LexEmployee"]}
+ {"l": ["LexPerson"]}
+(2 rows)
+
+SELECT pdb_cypher('MATCH (n:LexPerson|LexEmployee) WHERE n.name = "Alice" WITH labels(n) AS l ORDER BY l[0] RETURN l[0] AS first');
+        pdb_cypher        
+--------------------------
+ {"first": "LexEmployee"}
+ {"first": "LexPerson"}
+(2 rows)
+
+SELECT pdb_cypher('MATCH (n:LexPerson|LexEmployee) RETURN [n.name, labels(n)[0]] AS p ORDER BY p[1..2], p[0] DESC');
+           pdb_cypher            
+---------------------------------
+ {"p": ["Alice", "LexEmployee"]}
+ {"p": ["Bob", "LexPerson"]}
+ {"p": ["Alice", "LexPerson"]}
+(3 rows)
+
+SELECT pdb_cypher('MATCH (n:LexPerson|LexEmployee) RETURN n.name AS name, labels(n) AS l ORDER BY CASE WHEN l[0] = "LexEmployee" THEN 0 ELSE 1 END, name DESC');
+               pdb_cypher                
+-----------------------------------------
+ {"l": ["LexEmployee"], "name": "Alice"}
+ {"l": ["LexPerson"], "name": "Bob"}
+ {"l": ["LexPerson"], "name": "Alice"}
+(3 rows)
+
+SELECT pdb_cypher('MATCH (n:LexPerson|LexEmployee) RETURN n.name AS name ORDER BY [name][0] DESC');
+    pdb_cypher     
+-------------------
+ {"name": "Bob"}
+ {"name": "Alice"}
+ {"name": "Alice"}
+(3 rows)
+
+-- isNaN() of an integer is false.
+SELECT pdb_cypher('RETURN isNaN(42)');
+      pdb_cypher      
+----------------------
+ {"isNaN(42)": false}
+(1 row)
+
+-- A variable-length match counts every path: node 1 reaches 2, 3 and 4 in
+-- one hop, and each of them reaches 5 and 6, so 5 and 6 are each reached
+-- three times.  From a node that does not exist the list is empty.
+SELECT pdb_cypher('UNWIND range(1, 6) AS i CREATE (:DenseTest {idx: i})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 6, "nodes_created": 6, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 6, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (a:DenseTest {idx: 1}), (b:DenseTest) WHERE b.idx IN [2, 3, 4] CREATE (a)-[:DENSE]->(b)');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 3, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (a:DenseTest), (b:DenseTest) WHERE a.idx IN [2, 3, 4] AND b.idx IN [5, 6] CREATE (a)-[:DENSE]->(b)');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 6, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (a:DenseTest {idx: 1})-[*1..2]->(b:DenseTest) RETURN b.idx AS idx, count(*) AS paths ORDER BY idx');
+       pdb_cypher       
+------------------------
+ {"idx": 2, "paths": 1}
+ {"idx": 3, "paths": 1}
+ {"idx": 4, "paths": 1}
+ {"idx": 5, "paths": 3}
+ {"idx": 6, "paths": 3}
+(5 rows)
+
+SELECT pdb_cypher('MATCH (a:DenseTest {idx: 99})-[*1..2]->(b:DenseTest) RETURN collect(b.idx) AS idxs');
+  pdb_cypher  
+--------------
+ {"idxs": []}
+(1 row)
+
+-- A label scan with a filter counts the nodes that pass it.
+SELECT pdb_cypher('UNWIND range(1, 30) AS i CREATE (:V396 {idx: i})');
+                                                                                        pdb_cypher                                                                                         
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 30, "nodes_created": 30, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 30, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:V396) WHERE n.idx <= 20 RETURN COUNT(*)');
+    pdb_cypher    
+------------------
+ {"COUNT(*)": 20}
+(1 row)
+
+-- The same filtered Expand runs with and without LIMIT: a hub with ten
+-- spokes, five of them even.
+SELECT pdb_cypher('CREATE (:Hub401 {name: "hub"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (h:Hub401) UNWIND range(1, 10) AS i CREATE (h)-[:CONN]->(:Spoke401 {idx: i, parity: CASE WHEN i % 2 = 0 THEN "EVEN" ELSE "ODD" END})');
+                                                                                         pdb_cypher                                                                                         
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 10, "nodes_created": 10, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 20, "_mutation_stats": true, "relationships_created": 10, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (:Hub401)-[:CONN]->(s:Spoke401) WHERE s.parity = ''EVEN'' RETURN s.idx ORDER BY s.idx');
+  pdb_cypher   
+---------------
+ {"s.idx": 2}
+ {"s.idx": 4}
+ {"s.idx": 6}
+ {"s.idx": 8}
+ {"s.idx": 10}
+(5 rows)
+
+SELECT pdb_cypher('MATCH (:Hub401)-[:CONN]->(s:Spoke401) WHERE s.parity = ''EVEN'' RETURN s.idx ORDER BY s.idx LIMIT 3');
+  pdb_cypher  
+--------------
+ {"s.idx": 2}
+ {"s.idx": 4}
+ {"s.idx": 6}
+(3 rows)
+
+SELECT 'plexaridb_cypher_lex tests completed' as status;
+                status                
+--------------------------------------
+ plexaridb_cypher_lex tests completed
+(1 row)
+

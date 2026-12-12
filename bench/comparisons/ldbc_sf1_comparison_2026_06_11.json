@@ -1,0 +1,73 @@
+{
+ "benchmark": "LDBC Social Network Benchmark SF1",
+ "date": "2026-06-11",
+ "conditions": "PG16 dev container (16GB shared_buffers, 512MB work_mem); Neo4j 5.15-community (16GB heap + 16GB pagecache); both hot warm-up; 3 iterations per query, median; fresh load each iteration; NEO4J_QUERY_TIMEOUT_S=300. Post accuracy-parity engine work (per-trail var-length multiplicity, directed PageRank fallback, Leiden parallel/serial list fix, workload-scaled OpenMP teams).",
+ "dataset": "Synthetic SF1: 1K Persons, ~8.3K KNOWS, ~11K nodes, ~70K edges",
+ "harness": "./bench/run_ldbc.sh sf1 3 (results/ldbc_sf1_20260611_001612)",
+ "queries": {
+  "interactive.ic11_friends_at_company": {
+   "plexaridb_median_ms": 6.09,
+   "neo4j_median_ms": 91.43,
+   "speedup": 15.0
+  },
+  "interactive.ic13_shortest_path": {
+   "plexaridb_median_ms": 1.42,
+   "neo4j_median_ms": 30.62,
+   "speedup": 21.6
+  },
+  "interactive.ic1_friends_by_name": {
+   "plexaridb_median_ms": 4.86,
+   "neo4j_median_ms": 9634.73,
+   "speedup": 1982.5
+  },
+  "interactive.ic2_recent_messages": {
+   "plexaridb_median_ms": 8.74,
+   "neo4j_median_ms": 66.01,
+   "speedup": 7.6
+  },
+  "interactive.ic3_friends_in_countries": {
+   "plexaridb_median_ms": 8.77,
+   "neo4j_median_ms": 82.44,
+   "speedup": 9.4
+  },
+  "interactive.ic5_forum_activity": {
+   "plexaridb_median_ms": 166.83,
+   "neo4j_median_ms": 385.21,
+   "speedup": 2.3
+  },
+  "interactive.ic6_tag_cooccurrence": {
+   "plexaridb_median_ms": 29.79,
+   "neo4j_median_ms": 50.8,
+   "speedup": 1.7
+  },
+  "performance.community_detection": {
+   "plexaridb_median_ms": 17.5,
+   "neo4j_median_ms": 431.5,
+   "speedup": 24.7
+  },
+  "performance.pagerank_social": {
+   "plexaridb_median_ms": 4.92,
+   "neo4j_median_ms": 351.2,
+   "speedup": 71.4
+  },
+  "performance.triangle_count": {
+   "plexaridb_median_ms": 21.7,
+   "neo4j_median_ms": 107.7,
+   "speedup": 5.0
+  }
+ },
+ "totals": {
+  "plexaridb_sum_median_ms": 270.62,
+  "neo4j_sum_median_ms": 11231.64,
+  "plexaridb_geomean_ms": 11.16,
+  "neo4j_geomean_ms": 184.97,
+  "sql_sum_speedup_vs_neo4j": "41.5x",
+  "sql_geomean_speedup_vs_neo4j": "16.6x",
+  "sql_wins": "10 of 10 for plexaridb (SQL)"
+ },
+ "accuracy": {
+  "sql_vs_neo4j": "10 match, 0 reorder, 0 subset, 0 mismatch, 0 error",
+  "bolt_vs_neo4j": "8 match, 1 subset (ic3), 1 mismatch (ic11) \u2014 Bolt-runner Cypher variants, pre-existing"
+ },
+ "notes": "Bolt-path timings not re-measured this run. Validates that the 2026-06 accuracy-parity changes preserve LDBC results exactly (SQL path) while keeping 10/10 performance wins."
+}

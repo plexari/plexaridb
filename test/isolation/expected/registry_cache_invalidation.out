@@ -1,0 +1,125 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s2_write1 s1_begin s1_register s2_write2 s1_commit s2_read
+step s2_write1: 
+    INSERT INTO iso_regcache_epoch SELECT 'start', epoch FROM pdb_store_prop_epoch;
+    UPDATE pdb_nodes SET properties = jsonb_build_object('k', 1, 'bio', 'first') WHERE node_id = 925501;
+    SELECT p.epoch - e.epoch AS epoch_moved
+      FROM pdb_store_prop_epoch p, iso_regcache_epoch e WHERE e.at = 'start';
+
+epoch_moved
+-----------
+          0
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_register: 
+    INSERT INTO pdb_store_hot_properties (prop_key, node_type) VALUES ('k', 'IsoRegCache');
+    SELECT pdb_fulltext_create_index('nodes', 'iso_regcache_ft', ARRAY['bio']);
+
+pdb_fulltext_create_index
+-------------------------
+                         
+(1 row)
+
+step s2_write2: 
+    UPDATE pdb_nodes SET properties = jsonb_build_object('k', 2, 'bio', 'second lighthouse') WHERE node_id = 925501;
+ <waiting ...>
+step s1_commit: COMMIT;
+step s2_write2: <... completed>
+step s2_read: 
+    SELECT p.epoch - e.epoch AS epoch_moved
+      FROM pdb_store_prop_epoch p, iso_regcache_epoch e WHERE e.at = 'start';
+    SELECT document @@ to_tsquery('english', 'lighthouse') AS document_current
+      FROM pdb_node_fulltext WHERE nid = 925501 AND index_name = 'iso_regcache_ft';
+
+epoch_moved
+-----------
+          1
+(1 row)
+
+document_current
+----------------
+t               
+(1 row)
+
+
+starting permutation: s2_write1 s1_begin s1_register s1_commit s2_write2 s2_read
+step s2_write1: 
+    INSERT INTO iso_regcache_epoch SELECT 'start', epoch FROM pdb_store_prop_epoch;
+    UPDATE pdb_nodes SET properties = jsonb_build_object('k', 1, 'bio', 'first') WHERE node_id = 925501;
+    SELECT p.epoch - e.epoch AS epoch_moved
+      FROM pdb_store_prop_epoch p, iso_regcache_epoch e WHERE e.at = 'start';
+
+epoch_moved
+-----------
+          0
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_register: 
+    INSERT INTO pdb_store_hot_properties (prop_key, node_type) VALUES ('k', 'IsoRegCache');
+    SELECT pdb_fulltext_create_index('nodes', 'iso_regcache_ft', ARRAY['bio']);
+
+pdb_fulltext_create_index
+-------------------------
+                         
+(1 row)
+
+step s1_commit: COMMIT;
+step s2_write2: 
+    UPDATE pdb_nodes SET properties = jsonb_build_object('k', 2, 'bio', 'second lighthouse') WHERE node_id = 925501;
+
+step s2_read: 
+    SELECT p.epoch - e.epoch AS epoch_moved
+      FROM pdb_store_prop_epoch p, iso_regcache_epoch e WHERE e.at = 'start';
+    SELECT document @@ to_tsquery('english', 'lighthouse') AS document_current
+      FROM pdb_node_fulltext WHERE nid = 925501 AND index_name = 'iso_regcache_ft';
+
+epoch_moved
+-----------
+          1
+(1 row)
+
+document_current
+----------------
+t               
+(1 row)
+
+
+starting permutation: s2_write1 s1_begin s1_settle_kind s2_write2 s2_read s1_commit
+step s2_write1: 
+    INSERT INTO iso_regcache_epoch SELECT 'start', epoch FROM pdb_store_prop_epoch;
+    UPDATE pdb_nodes SET properties = jsonb_build_object('k', 1, 'bio', 'first') WHERE node_id = 925501;
+    SELECT p.epoch - e.epoch AS epoch_moved
+      FROM pdb_store_prop_epoch p, iso_regcache_epoch e WHERE e.at = 'start';
+
+epoch_moved
+-----------
+          0
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_settle_kind: 
+    UPDATE pdb_store_node_columns SET kind = 'int64'
+     WHERE node_type = 'IsoRegCache' AND prop_key = 'unwritten';
+
+step s2_write2: 
+    UPDATE pdb_nodes SET properties = jsonb_build_object('k', 2, 'bio', 'second lighthouse') WHERE node_id = 925501;
+
+step s2_read: 
+    SELECT p.epoch - e.epoch AS epoch_moved
+      FROM pdb_store_prop_epoch p, iso_regcache_epoch e WHERE e.at = 'start';
+    SELECT document @@ to_tsquery('english', 'lighthouse') AS document_current
+      FROM pdb_node_fulltext WHERE nid = 925501 AND index_name = 'iso_regcache_ft';
+
+epoch_moved
+-----------
+          0
+(1 row)
+
+document_current
+----------------
+(0 rows)
+
+step s1_commit: COMMIT;

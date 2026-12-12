@@ -1,0 +1,118 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- Test: Unicode string handling in Cypher queries
+-- Verify multibyte UTF-8 strings are not truncated
+-- Setup: load extension
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+RESET client_min_messages;
+-- Clean up any test data from previous runs
+SELECT pdb_cypher('MATCH (n:Uni317) DETACH DELETE n');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+-- Test 1: CJK characters in node properties
+SELECT pdb_cypher('CREATE (n:Uni317 {name: "東京タワー"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:Uni317 {name: "東京タワー"}) RETURN n.name') AS cjk_roundtrip;
+      cjk_roundtrip       
+--------------------------
+ {"n.name": "東京タワー"}
+(1 row)
+
+-- Test 2: Emoji in node properties
+SELECT pdb_cypher('CREATE (n:Uni317 {emoji: "Hello 🌍🎉 World"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:Uni317 {emoji: "Hello 🌍🎉 World"}) RETURN n.emoji') AS emoji_roundtrip;
+         emoji_roundtrip         
+---------------------------------
+ {"n.emoji": "Hello 🌍🎉 World"}
+(1 row)
+
+-- Test 3: Hindi/Devanagari script
+SELECT pdb_cypher('CREATE (n:Uni317 {hindi: "नमस्ते दुनिया"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:Uni317 {hindi: "नमस्ते दुनिया"}) RETURN n.hindi') AS hindi_roundtrip;
+      hindi_roundtrip      
+---------------------------
+ {"n.hindi": "नमस्ते दुनिया"}
+(1 row)
+
+-- Test 4: Mixed ASCII and multibyte in same string
+SELECT pdb_cypher('CREATE (n:Uni317 {mixed: "café résumé naïve"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:Uni317 {mixed: "café résumé naïve"}) RETURN n.mixed') AS mixed_roundtrip;
+         mixed_roundtrip          
+----------------------------------
+ {"n.mixed": "café résumé naïve"}
+(1 row)
+
+-- Test 5: CONTAINS predicate with multibyte strings
+SELECT pdb_cypher('MATCH (n:Uni317) WHERE n.name CONTAINS "東京" RETURN n.name') AS contains_cjk;
+       contains_cjk       
+--------------------------
+ {"n.name": "東京タワー"}
+(1 row)
+
+-- Test 6: Unicode in edge properties
+SELECT pdb_cypher('MATCH (a:Uni317 {name: "東京タワー"}), (b:Uni317 {hindi: "नमस्ते दुनिया"}) CREATE (a)-[:LINK317 {note: "Ελληνικά"}]->(b)');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 1, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH ()-[r:LINK317]->() RETURN r.note') AS edge_unicode;
+      edge_unicode      
+------------------------
+ {"r.note": "Ελληνικά"}
+(1 row)
+
+-- Test 7: Backtick-quoted identifier with Unicode
+SELECT pdb_cypher('MATCH (a:Uni317 {name: "東京タワー"}) RETURN a.name') AS backtick_unicode;
+     backtick_unicode     
+--------------------------
+ {"a.name": "東京タワー"}
+(1 row)
+
+-- Test 8: A longer string of two-byte characters round-trips with no truncation at a character boundary
+SELECT pdb_cypher('CREATE (n:Uni317 {long_mb: "αβγδεζηθικλμνξοπρστυφχψω"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:Uni317 {long_mb: "αβγδεζηθικλμνξοπρστυφχψω"}) RETURN n.long_mb') AS greek_roundtrip;
+              greek_roundtrip              
+-------------------------------------------
+ {"n.long_mb": "αβγδεζηθικλμνξοπρστυφχψω"}
+(1 row)
+
+-- Cleanup
+SELECT pdb_cypher('MATCH (n:Uni317) DETACH DELETE n');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 5, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 1}
+(1 row)
+

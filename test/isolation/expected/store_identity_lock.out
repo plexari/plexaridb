@@ -1,0 +1,26 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_begin s1_use_store s2_lock s1_commit s2_commit
+step s1_begin: BEGIN;
+step s1_use_store: SELECT count(*) AS read_store FROM plexaridb.pdb_nodes WHERE node_type = 'IsoIdentityLock';
+read_store
+----------
+         0
+(1 row)
+
+step s2_lock: BEGIN; LOCK TABLE plexaridb.pdb_store_identity IN ACCESS EXCLUSIVE MODE; <waiting ...>
+step s1_commit: COMMIT;
+step s2_lock: <... completed>
+step s2_commit: COMMIT;
+
+starting permutation: s1_begin s1_plain s2_lock s2_commit s1_commit
+step s1_begin: BEGIN;
+step s1_plain: SELECT 1 AS plain;
+plain
+-----
+    1
+(1 row)
+
+step s2_lock: BEGIN; LOCK TABLE plexaridb.pdb_store_identity IN ACCESS EXCLUSIVE MODE;
+step s2_commit: COMMIT;
+step s1_commit: COMMIT;

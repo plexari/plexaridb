@@ -1,0 +1,149 @@
+Parsed test spec with 4 sessions
+
+starting permutation: a_begin a_reg1 b_reg1 a_commit
+step a_begin: BEGIN;
+step a_reg1: SELECT pdb_edge_type_id('IsoRlA1') IS NOT NULL AS registered;
+registered
+----------
+t         
+(1 row)
+
+step b_reg1: SELECT pdb_edge_type_id('IsoRlB1') IS NOT NULL AS registered;
+registered
+----------
+t         
+(1 row)
+
+step a_commit: COMMIT;
+
+starting permutation: a_begin a_reg1 a2_reg a_commit
+step a_begin: BEGIN;
+step a_reg1: SELECT pdb_edge_type_id('IsoRlA1') IS NOT NULL AS registered;
+registered
+----------
+t         
+(1 row)
+
+step a2_reg: SELECT pdb_edge_type_id('IsoRlA2') IS NOT NULL AS registered; <waiting ...>
+step a_commit: COMMIT;
+step a2_reg: <... completed>
+registered
+----------
+t         
+(1 row)
+
+
+starting permutation: a_begin a_reg_s b_reg_s a_commit r_shared
+step a_begin: BEGIN;
+step a_reg_s: SELECT pdb_edge_type_id('IsoRlShared') IS NOT NULL AS registered;
+registered
+----------
+t         
+(1 row)
+
+step b_reg_s: SELECT pdb_edge_type_id('IsoRlShared') IS NOT NULL AS registered; <waiting ...>
+step a_commit: COMMIT;
+step b_reg_s: <... completed>
+registered
+----------
+t         
+(1 row)
+
+step r_shared: SELECT count(*) AS shared_rows FROM pdb_edge_type_counts WHERE edge_type = 'IsoRlShared';
+shared_rows
+-----------
+          1
+(1 row)
+
+
+starting permutation: b_rr a_begin a_reg_s b_reg_s a_commit b_commit r_shared
+step b_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step a_begin: BEGIN;
+step a_reg_s: SELECT pdb_edge_type_id('IsoRlShared') IS NOT NULL AS registered;
+registered
+----------
+t         
+(1 row)
+
+step b_reg_s: SELECT pdb_edge_type_id('IsoRlShared') IS NOT NULL AS registered; <waiting ...>
+step a_commit: COMMIT;
+step b_reg_s: <... completed>
+ERROR:  could not serialize access due to concurrent update
+step b_commit: COMMIT;
+step r_shared: SELECT count(*) AS shared_rows FROM pdb_edge_type_counts WHERE edge_type = 'IsoRlShared';
+shared_rows
+-----------
+          1
+(1 row)
+
+
+starting permutation: a_begin a_hole1 a_hole2 b_above a_rollback b_after r_hole
+step a_begin: BEGIN;
+step a_hole1: SELECT pdb_edge_type_id('IsoRlHole1') IS NOT NULL AS registered;
+registered
+----------
+t         
+(1 row)
+
+step a_hole2: SELECT pdb_edge_type_id('IsoRlHole2') IS NOT NULL AS registered;
+registered
+----------
+t         
+(1 row)
+
+step b_above: SELECT pdb_edge_type_id('IsoRlAbove') IS NOT NULL AS registered;
+registered
+----------
+t         
+(1 row)
+
+step a_rollback: ROLLBACK;
+step b_after: SELECT pdb_edge_type_id('IsoRlAfter') IS NOT NULL AS registered;
+registered
+----------
+t         
+(1 row)
+
+step r_hole: 
+    SELECT (SELECT type_id FROM pdb_edge_type_counts WHERE edge_type = 'IsoRlAfter')
+         < (SELECT type_id FROM pdb_edge_type_counts WHERE edge_type = 'IsoRlAbove')
+           AS rolled_back_id_reused;
+
+rolled_back_id_reused
+---------------------
+t                    
+(1 row)
+
+
+starting permutation: a_begin b_begin a_x b_y a_y b_x a_commit b_commit
+step a_begin: BEGIN;
+step b_begin: BEGIN;
+step a_x: SELECT pdb_edge_type_id('IsoRlX') IS NOT NULL AS registered;
+registered
+----------
+t         
+(1 row)
+
+step b_y: SELECT pdb_edge_type_id('IsoRlY') IS NOT NULL AS registered;
+registered
+----------
+t         
+(1 row)
+
+step a_y: SELECT pdb_edge_type_id('IsoRlY') IS NOT NULL AS registered; <waiting ...>
+step b_x: SELECT pdb_edge_type_id('IsoRlX') IS NOT NULL AS registered; <waiting ...>
+step a_y: <... completed>
+ERROR:  deadlock detected
+step b_x: <... completed>
+registered
+----------
+t         
+(1 row)
+
+step a_commit: COMMIT;
+step b_commit: COMMIT;

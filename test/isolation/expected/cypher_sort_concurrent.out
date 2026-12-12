@@ -1,0 +1,162 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_create s2_create s1_sort_asc s2_sort_desc
+step s1_create: 
+    SELECT * FROM pdb_cypher('CREATE (n:SortIso) SET n.name = "A1"');
+    SELECT * FROM pdb_cypher('CREATE (n:SortIso) SET n.name = "A2"');
+    SELECT * FROM pdb_cypher('CREATE (n:SortIso) SET n.name = "A3"');
+
+pdb_cypher                                                                                                                                                                            
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+{"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+pdb_cypher                                                                                                                                                                            
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+{"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+pdb_cypher                                                                                                                                                                            
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+{"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+step s2_create: 
+    SELECT * FROM pdb_cypher('CREATE (n:SortIso) SET n.name = "B3"');
+    SELECT * FROM pdb_cypher('CREATE (n:SortIso) SET n.name = "B2"');
+    SELECT * FROM pdb_cypher('CREATE (n:SortIso) SET n.name = "B1"');
+
+pdb_cypher                                                                                                                                                                            
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+{"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+pdb_cypher                                                                                                                                                                            
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+{"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+pdb_cypher                                                                                                                                                                            
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+{"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+step s1_sort_asc: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (n:SortIso) WHERE n.name STARTS WITH "A" RETURN n.name AS name ORDER BY name ASC'
+    );
+
+pdb_cypher    
+--------------
+{"name": "A1"}
+{"name": "A2"}
+{"name": "A3"}
+(3 rows)
+
+step s2_sort_desc: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (n:SortIso) WHERE n.name STARTS WITH "B" RETURN n.name AS name ORDER BY name DESC'
+    );
+
+pdb_cypher    
+--------------
+{"name": "B3"}
+{"name": "B2"}
+{"name": "B1"}
+(3 rows)
+
+
+starting permutation: s1_begin s1_create s1_sort_asc s2_create s2_sort_desc s2_sort_all s1_commit s2_sort_all
+step s1_begin: BEGIN;
+step s1_create: 
+    SELECT * FROM pdb_cypher('CREATE (n:SortIso) SET n.name = "A1"');
+    SELECT * FROM pdb_cypher('CREATE (n:SortIso) SET n.name = "A2"');
+    SELECT * FROM pdb_cypher('CREATE (n:SortIso) SET n.name = "A3"');
+
+pdb_cypher                                                                                                                                                                            
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+{"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+pdb_cypher                                                                                                                                                                            
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+{"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+pdb_cypher                                                                                                                                                                            
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+{"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+step s1_sort_asc: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (n:SortIso) WHERE n.name STARTS WITH "A" RETURN n.name AS name ORDER BY name ASC'
+    );
+
+pdb_cypher    
+--------------
+{"name": "A1"}
+{"name": "A2"}
+{"name": "A3"}
+(3 rows)
+
+step s2_create: 
+    SELECT * FROM pdb_cypher('CREATE (n:SortIso) SET n.name = "B3"');
+    SELECT * FROM pdb_cypher('CREATE (n:SortIso) SET n.name = "B2"');
+    SELECT * FROM pdb_cypher('CREATE (n:SortIso) SET n.name = "B1"');
+
+pdb_cypher                                                                                                                                                                            
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+{"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+pdb_cypher                                                                                                                                                                            
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+{"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+pdb_cypher                                                                                                                                                                            
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+{"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+step s2_sort_desc: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (n:SortIso) WHERE n.name STARTS WITH "B" RETURN n.name AS name ORDER BY name DESC'
+    );
+
+pdb_cypher    
+--------------
+{"name": "B3"}
+{"name": "B2"}
+{"name": "B1"}
+(3 rows)
+
+step s2_sort_all: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (n:SortIso) RETURN n.name AS name ORDER BY name'
+    );
+
+pdb_cypher    
+--------------
+{"name": "B1"}
+{"name": "B2"}
+{"name": "B3"}
+(3 rows)
+
+step s1_commit: COMMIT;
+step s2_sort_all: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (n:SortIso) RETURN n.name AS name ORDER BY name'
+    );
+
+pdb_cypher    
+--------------
+{"name": "A1"}
+{"name": "A2"}
+{"name": "A3"}
+{"name": "B1"}
+{"name": "B2"}
+{"name": "B3"}
+(6 rows)
+

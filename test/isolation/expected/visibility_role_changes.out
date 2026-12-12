@@ -1,0 +1,185 @@
+Parsed test spec with 2 sessions
+
+starting permutation: r_read r_mark a_other r_read r_reused
+built
+-----
+t    
+(1 row)
+
+step r_read: SELECT count(*) AS seen FROM plexaridb.pdb_cypher('MATCH (a)-[:ISO_VR]->(b) WHERE id(a) = 9621001 RETURN id(b)');
+seen
+----
+   1
+(1 row)
+
+step r_mark: SELECT set_config('iso_vr.k0', plexaridb.pdb_expand_cache_stats() ->> 'store_filter_plans_kept', false) IS NOT NULL AS marked;
+marked
+------
+t     
+(1 row)
+
+step a_other: CREATE ROLE iso_vr_other; DROP ROLE iso_vr_other;
+step r_read: SELECT count(*) AS seen FROM plexaridb.pdb_cypher('MATCH (a)-[:ISO_VR]->(b) WHERE id(a) = 9621001 RETURN id(b)');
+seen
+----
+   1
+(1 row)
+
+step r_reused: SELECT (plexaridb.pdb_expand_cache_stats() ->> 'store_filter_plans_kept')::bigint > current_setting('iso_vr.k0')::bigint AS plan_reused;
+plan_reused
+-----------
+t          
+(1 row)
+
+
+starting permutation: r_read r_mark a_grant r_read r_reused
+built
+-----
+t    
+(1 row)
+
+step r_read: SELECT count(*) AS seen FROM plexaridb.pdb_cypher('MATCH (a)-[:ISO_VR]->(b) WHERE id(a) = 9621001 RETURN id(b)');
+seen
+----
+   1
+(1 row)
+
+step r_mark: SELECT set_config('iso_vr.k0', plexaridb.pdb_expand_cache_stats() ->> 'store_filter_plans_kept', false) IS NOT NULL AS marked;
+marked
+------
+t     
+(1 row)
+
+step a_grant: CREATE ROLE iso_vr_group; GRANT iso_vr_group TO iso_vr_reader;
+step r_read: SELECT count(*) AS seen FROM plexaridb.pdb_cypher('MATCH (a)-[:ISO_VR]->(b) WHERE id(a) = 9621001 RETURN id(b)');
+seen
+----
+   1
+(1 row)
+
+step r_reused: SELECT (plexaridb.pdb_expand_cache_stats() ->> 'store_filter_plans_kept')::bigint > current_setting('iso_vr.k0')::bigint AS plan_reused;
+plan_reused
+-----------
+f          
+(1 row)
+
+
+starting permutation: r_read r_mark a_bypass r_read r_reused
+built
+-----
+t    
+(1 row)
+
+step r_read: SELECT count(*) AS seen FROM plexaridb.pdb_cypher('MATCH (a)-[:ISO_VR]->(b) WHERE id(a) = 9621001 RETURN id(b)');
+seen
+----
+   1
+(1 row)
+
+step r_mark: SELECT set_config('iso_vr.k0', plexaridb.pdb_expand_cache_stats() ->> 'store_filter_plans_kept', false) IS NOT NULL AS marked;
+marked
+------
+t     
+(1 row)
+
+step a_bypass: ALTER ROLE iso_vr_reader BYPASSRLS;
+step r_read: SELECT count(*) AS seen FROM plexaridb.pdb_cypher('MATCH (a)-[:ISO_VR]->(b) WHERE id(a) = 9621001 RETURN id(b)');
+seen
+----
+   2
+(1 row)
+
+step r_reused: SELECT (plexaridb.pdb_expand_cache_stats() ->> 'store_filter_plans_kept')::bigint > current_setting('iso_vr.k0')::bigint AS plan_reused;
+plan_reused
+-----------
+f          
+(1 row)
+
+
+starting permutation: r_view r_view r_mark r_view r_reused a_unbypass_view r_view
+built
+-----
+t    
+(1 row)
+
+step r_view: SELECT count(*) AS seen FROM plexaridb.pdb_cypher('MATCH (a)-[:ISO_VW]->(b) WHERE id(a) = 9621101 RETURN id(b)');
+seen
+----
+   1
+(1 row)
+
+step r_view: SELECT count(*) AS seen FROM plexaridb.pdb_cypher('MATCH (a)-[:ISO_VW]->(b) WHERE id(a) = 9621101 RETURN id(b)');
+seen
+----
+   1
+(1 row)
+
+step r_mark: SELECT set_config('iso_vr.k0', plexaridb.pdb_expand_cache_stats() ->> 'store_filter_plans_kept', false) IS NOT NULL AS marked;
+marked
+------
+t     
+(1 row)
+
+step r_view: SELECT count(*) AS seen FROM plexaridb.pdb_cypher('MATCH (a)-[:ISO_VW]->(b) WHERE id(a) = 9621101 RETURN id(b)');
+seen
+----
+   1
+(1 row)
+
+step r_reused: SELECT (plexaridb.pdb_expand_cache_stats() ->> 'store_filter_plans_kept')::bigint > current_setting('iso_vr.k0')::bigint AS plan_reused;
+plan_reused
+-----------
+t          
+(1 row)
+
+step a_unbypass_view: ALTER ROLE iso_vr_viewer NOBYPASSRLS;
+step r_view: SELECT count(*) AS seen FROM plexaridb.pdb_cypher('MATCH (a)-[:ISO_VW]->(b) WHERE id(a) = 9621101 RETURN id(b)');
+seen
+----
+   0
+(1 row)
+
+
+starting permutation: r_owner r_owner r_mark r_owner r_reused a_db_owner r_owner
+built
+-----
+t    
+(1 row)
+
+step r_owner: SELECT count(*) AS seen FROM plexaridb.pdb_cypher('MATCH (a)-[:ISO_VO]->(b) WHERE id(a) = 9621201 RETURN id(b)');
+seen
+----
+   1
+(1 row)
+
+step r_owner: SELECT count(*) AS seen FROM plexaridb.pdb_cypher('MATCH (a)-[:ISO_VO]->(b) WHERE id(a) = 9621201 RETURN id(b)');
+seen
+----
+   1
+(1 row)
+
+step r_mark: SELECT set_config('iso_vr.k0', plexaridb.pdb_expand_cache_stats() ->> 'store_filter_plans_kept', false) IS NOT NULL AS marked;
+marked
+------
+t     
+(1 row)
+
+step r_owner: SELECT count(*) AS seen FROM plexaridb.pdb_cypher('MATCH (a)-[:ISO_VO]->(b) WHERE id(a) = 9621201 RETURN id(b)');
+seen
+----
+   1
+(1 row)
+
+step r_reused: SELECT (plexaridb.pdb_expand_cache_stats() ->> 'store_filter_plans_kept')::bigint > current_setting('iso_vr.k0')::bigint AS plan_reused;
+plan_reused
+-----------
+t          
+(1 row)
+
+step a_db_owner: DO $$ BEGIN EXECUTE format('ALTER DATABASE %I OWNER TO iso_vr_reader', current_database()); END $$;
+step r_owner: SELECT count(*) AS seen FROM plexaridb.pdb_cypher('MATCH (a)-[:ISO_VO]->(b) WHERE id(a) = 9621201 RETURN id(b)');
+seen
+----
+   0
+(1 row)
+

@@ -1,0 +1,199 @@
+Parsed test spec with 3 sessions
+
+starting permutation: s2_add_edge_pre s1_rebuild s1_bfs_count
+built
+-----
+t    
+(1 row)
+
+step s2_add_edge_pre: 
+    INSERT INTO pdb_nodes (node_id, node_type) VALUES (920050, 'IsoCsrRebuild');
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    VALUES (920050, 920001, 920050, 'csr_rebuild_edge');
+
+step s1_rebuild: 
+    SELECT pdb_graph_store_build() AS rebuilt;
+
+rebuilt
+-------
+t      
+(1 row)
+
+step s1_bfs_count: 
+    SELECT array_length(pdb_graph_store_bfs(920001, 5), 1) AS reach;
+
+reach
+-----
+    6
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: s1_rebuild s2_add_edge_post s1_bfs_count
+built
+-----
+t    
+(1 row)
+
+step s1_rebuild: 
+    SELECT pdb_graph_store_build() AS rebuilt;
+
+rebuilt
+-------
+t      
+(1 row)
+
+step s2_add_edge_post: 
+    INSERT INTO pdb_nodes (node_id, node_type) VALUES (920051, 'IsoCsrRebuild');
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    VALUES (920051, 920001, 920051, 'csr_rebuild_edge');
+
+step s1_bfs_count: 
+    SELECT array_length(pdb_graph_store_bfs(920001, 5), 1) AS reach;
+
+reach
+-----
+    6
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: s2_add_edge_pre s1_rebuild s2_add_edge_post s1_bfs_count
+built
+-----
+t    
+(1 row)
+
+step s2_add_edge_pre: 
+    INSERT INTO pdb_nodes (node_id, node_type) VALUES (920050, 'IsoCsrRebuild');
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    VALUES (920050, 920001, 920050, 'csr_rebuild_edge');
+
+step s1_rebuild: 
+    SELECT pdb_graph_store_build() AS rebuilt;
+
+rebuilt
+-------
+t      
+(1 row)
+
+step s2_add_edge_post: 
+    INSERT INTO pdb_nodes (node_id, node_type) VALUES (920051, 'IsoCsrRebuild');
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    VALUES (920051, 920001, 920051, 'csr_rebuild_edge');
+
+step s1_bfs_count: 
+    SELECT array_length(pdb_graph_store_bfs(920001, 5), 1) AS reach;
+
+reach
+-----
+    7
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: s2_begin s2_add_edge_pre s1_rebuild s1_bfs_count s2_commit s1_bfs_count
+built
+-----
+t    
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_add_edge_pre: 
+    INSERT INTO pdb_nodes (node_id, node_type) VALUES (920050, 'IsoCsrRebuild');
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    VALUES (920050, 920001, 920050, 'csr_rebuild_edge');
+
+step s1_rebuild: 
+    SELECT pdb_graph_store_build() AS rebuilt;
+
+rebuilt
+-------
+t      
+(1 row)
+
+step s1_bfs_count: 
+    SELECT array_length(pdb_graph_store_bfs(920001, 5), 1) AS reach;
+
+reach
+-----
+    5
+(1 row)
+
+step s2_commit: COMMIT;
+step s1_bfs_count: 
+    SELECT array_length(pdb_graph_store_bfs(920001, 5), 1) AS reach;
+
+reach
+-----
+    6
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: s3_rr s3_bfs_count s2_add_edge_pre s1_rebuild s3_bfs_count s3_commit s3_bfs_count
+built
+-----
+t    
+(1 row)
+
+step s3_rr: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step s3_bfs_count: 
+    SELECT array_length(pdb_graph_store_bfs(920001, 5), 1) AS reach;
+
+reach
+-----
+    5
+(1 row)
+
+step s2_add_edge_pre: 
+    INSERT INTO pdb_nodes (node_id, node_type) VALUES (920050, 'IsoCsrRebuild');
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    VALUES (920050, 920001, 920050, 'csr_rebuild_edge');
+
+step s1_rebuild: 
+    SELECT pdb_graph_store_build() AS rebuilt;
+
+rebuilt
+-------
+t      
+(1 row)
+
+step s3_bfs_count: 
+    SELECT array_length(pdb_graph_store_bfs(920001, 5), 1) AS reach;
+
+reach
+-----
+    5
+(1 row)
+
+step s3_commit: COMMIT;
+step s3_bfs_count: 
+    SELECT array_length(pdb_graph_store_bfs(920001, 5), 1) AS reach;
+
+reach
+-----
+    6
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+

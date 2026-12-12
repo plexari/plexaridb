@@ -1,0 +1,947 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- DDL on the source tables of a topology graph.
+--
+-- Each source has an anchor: a view in plexaridb_sources over the columns the
+-- graph reads, returning no row.  PostgreSQL refuses, through it, a DROP or a
+-- type change that would break the graph; with CASCADE the graph follows the
+-- drop in the same statement; a rename is followed.  Each case is marked
+-- "-- ddl: <case>", and scripts/check-topology-ddl.sh fails when a case on its
+-- list has no mark here.
+--
+-- The graph: people with pets (a relation over the pet's foreign key) who know
+-- each other (a join table), all in the default graph, so the store serves it.
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+NOTICE:  extension "plexaridb" already exists, skipping
+\getenv abs_srcdir PG_ABS_SRCDIR
+\set test_store_build_file :abs_srcdir '/include/test_store_build.sql'
+\i :test_store_build_file
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- The store built as pdb_graph_store_build() builds it, by this session.
+-- The janitor builds the store in every database on its own schedule, and
+-- a build that finds another in progress is skipped: it returns false and
+-- reports the skip in a notice, and the test loses its own build.  So this
+-- waits, up to a minute, until no janitor is connected to the database,
+-- then builds.  A false result is tried again when a janitor build came in
+-- meanwhile: one is connected, or the build count moved over a graph with
+-- nodes (a build over no node publishes an empty store, moves the count and
+-- still returns false).  Otherwise false means what it means alone.  It is
+-- in public, so a reconnect keeps it.  A regress file includes this file
+-- after CREATE EXTENSION, by the path pg_regress passes in PG_ABS_SRCDIR,
+-- and scripts/check-bare-store-builds.sh refuses a build call made
+-- without it.
+CREATE OR REPLACE FUNCTION public.test_store_build() RETURNS boolean LANGUAGE plpgsql AS $$
+DECLARE
+    builds_before bigint;
+    built boolean;
+BEGIN
+    FOR i IN 1..600 LOOP
+        CONTINUE WHEN EXISTS (SELECT 1 FROM pg_stat_activity
+                               WHERE backend_type = 'pdb_csr_janitor'
+                                 AND datname = current_database())
+                      AND pg_sleep(0.1) IS NOT NULL;
+        builds_before := (SELECT s.built FROM plexaridb.pdb_store_node_stamp s);
+        built := plexaridb.pdb_graph_store_build();  -- bare-build: the helper's own call
+        IF built
+           OR (NOT EXISTS (SELECT 1 FROM pg_stat_activity
+                            WHERE backend_type = 'pdb_csr_janitor'
+                              AND datname = current_database())
+               AND ((SELECT s.built FROM plexaridb.pdb_store_node_stamp s)
+                        IS NOT DISTINCT FROM builds_before
+                    OR NOT EXISTS (SELECT 1 FROM plexaridb.pdb_nodes))) THEN
+            RETURN built;
+        END IF;
+        PERFORM pg_sleep(0.1);
+    END LOOP;
+    RETURN plexaridb.pdb_graph_store_build();  -- bare-build: the helper's own call
+END $$;
+SET search_path = plexaridb, public;
+CREATE SCHEMA td;
+CREATE TABLE td.person (id bigint PRIMARY KEY, name text, city text);
+CREATE TABLE td.pet (pet_id bigint PRIMARY KEY, owner_id bigint REFERENCES td.person (id), pname text);
+CREATE TABLE td.knows (src bigint NOT NULL REFERENCES td.person (id),
+                       dst bigint NOT NULL REFERENCES td.person (id), PRIMARY KEY (src, dst));
+INSERT INTO td.person VALUES (1, 'Ada', 'London'), (2, 'Grace', 'NYC'), (3, 'Linus', 'Helsinki');
+INSERT INTO td.pet VALUES (10, 1, 'Rex'), (11, 2, 'Tom');
+INSERT INTO td.knows VALUES (1, 2), (2, 3);
+CREATE FUNCTION td.register() RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    SET LOCAL client_min_messages = warning;
+    PERFORM pdb_mapped_graph_create_topology('default', 'td.person', ARRAY['id'], 'Person',
+                                               ARRAY['id', 'name', 'city']);
+    PERFORM pdb_mapped_graph_create_topology('default', 'td.pet', ARRAY['pet_id'], 'Pet',
+                                               ARRAY['pet_id', 'pname']);
+    PERFORM pdb_mapped_graph_add_relation('default', 'td.pet', ARRAY['owner_id'], 'td.person',
+                                            'OWNED_BY');
+    PERFORM pdb_mapped_graph_add_join_table('default', 'td.knows', ARRAY['src'], 'td.person',
+                                              ARRAY['dst'], 'td.person', 'KNOWS');
+END $$;
+-- What the graph holds, store and source reads alike: per label and type the
+-- count, and the people's names and cities.
+CREATE FUNCTION td.shape() RETURNS TABLE(what text, n bigint) LANGUAGE sql AS $$
+    SELECT 'Person', (SELECT (c->>'c')::bigint FROM pdb_cypher('MATCH (p:Person) RETURN count(p) AS c') c)
+    UNION ALL
+    SELECT 'Pet', (SELECT (c->>'c')::bigint FROM pdb_cypher('MATCH (p:Pet) RETURN count(p) AS c') c)
+    UNION ALL
+    SELECT 'OWNED_BY', (SELECT (c->>'c')::bigint FROM pdb_cypher('MATCH ()-[r:OWNED_BY]->() RETURN count(r) AS c') c)
+    UNION ALL
+    SELECT 'KNOWS', (SELECT (c->>'c')::bigint FROM pdb_cypher('MATCH ()-[r:KNOWS]->() RETURN count(r) AS c') c)
+    UNION ALL
+    SELECT 'node map', (SELECT count(*) FROM pdb_mapped_node_map)
+    UNION ALL
+    SELECT 'anchors', (SELECT count(*) FROM pg_class c
+                        WHERE c.relnamespace = 'plexaridb_sources'::regnamespace);
+$$;
+SELECT td.register();
+ register 
+----------
+ 
+(1 row)
+
+SELECT test_store_build() AS built;
+ built 
+-------
+ t
+(1 row)
+
+-- Each source has one anchor, over its keys, its foreign keys and its listed
+-- properties, each once, returning no row; it belongs to the graph's owner and
+-- grants nothing.
+SELECT m.source_table, m.mapping_type, m.edge_type,
+       (SELECT array_agg(a.name ORDER BY a.attnum) FROM _pdb_mapped_anchor_columns(m.anchor_oid) a) AS anchored
+  FROM pdb_mapped_graph_mappings m ORDER BY 1, 2, 3;
+ source_table | mapping_type | edge_type |        anchored         
+--------------+--------------+-----------+-------------------------
+ knows        | edge         | KNOWS     | {src,dst}
+ person       | node         |           | {id,name,city}
+ pet          | edge         | OWNED_BY  | {pet_id,owner_id,pname}
+ pet          | node         |           | {pet_id,owner_id,pname}
+(4 rows)
+
+SELECT count(*) AS anchors,
+       bool_and(c.relacl::text NOT LIKE '%=r/%' AND c.relacl::text NOT LIKE '{=%') AS no_public_grant,
+       bool_and(pg_get_viewdef(c.oid) LIKE '%WHERE false%') AS returns_no_row,
+       bool_and(c.reloptions @> ARRAY['security_invoker=true']) AS invoker
+  FROM pg_class c WHERE c.relnamespace = 'plexaridb_sources'::regnamespace;
+ anchors | no_public_grant | returns_no_row | invoker 
+---------+-----------------+----------------+---------
+       3 | t               | t              | t
+(1 row)
+
+SELECT * FROM td.shape();
+   what   | n 
+----------+---
+ Person   | 3
+ Pet      | 2
+ OWNED_BY | 2
+ KNOWS    | 2
+ node map | 5
+ anchors  | 3
+(6 rows)
+
+-- ddl: drop-table
+-- A plain DROP is refused, with PostgreSQL's own message naming the anchor.
+DROP TABLE td.knows;
+ERROR:  cannot drop table td.knows because other objects depend on it
+DETAIL:  view plexaridb_sources.a4 depends on table td.knows
+HINT:  Use DROP ... CASCADE to drop the dependent objects too.
+-- ddl: drop-column
+ALTER TABLE td.person DROP COLUMN city;
+ERROR:  cannot drop column city of table td.person because other objects depend on it
+DETAIL:  view plexaridb_sources.a1 depends on column city of table td.person
+HINT:  Use DROP ... CASCADE to drop the dependent objects too.
+-- ddl: alter-column-type
+-- Of a property and of a key alike.
+ALTER TABLE td.person ALTER COLUMN city TYPE varchar(80);
+ERROR:  cannot alter type of a column used by a view or rule
+DETAIL:  rule _RETURN on view plexaridb_sources.a1 depends on column "city"
+ALTER TABLE td.pet ALTER COLUMN pet_id TYPE numeric(10, 2);
+ERROR:  cannot alter type of a column used by a view or rule
+DETAIL:  rule _RETURN on view plexaridb_sources.a3 depends on column "pet_id"
+-- ddl: drop-anchor
+-- The anchor itself cannot be dropped out from under its source.
+DO $$ BEGIN
+    EXECUTE format('DROP VIEW %s', (SELECT m.anchor_oid::regclass FROM pdb_mapped_graph_mappings m
+                                     WHERE m.source_table = 'pet' LIMIT 1));
+END $$;
+ERROR:  the view dropped is the anchor of td.pet, a source of topology graph "default"
+HINT:  Release it with pdb_mapped_source_release() around a change to the table, or remove the source with pdb_mapped_source_unregister().
+CONTEXT:  PL/pgSQL function _pdb_mapped_forget_dropped() line 52 at RAISE
+SQL statement "DROP VIEW plexaridb_sources.a3"
+PL/pgSQL function inline_code_block line 2 at EXECUTE
+-- ddl: rename-column
+-- A property keeps the name Cypher reads it by; its column is followed.
+ALTER TABLE td.person RENAME COLUMN name TO full_name;
+SELECT properties_columns, properties_sources FROM pdb_mapped_graph_mappings
+ WHERE source_table = 'person';
+ properties_columns | properties_sources  
+--------------------+---------------------
+ {id,name,city}     | {id,full_name,city}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (p:Person) RETURN p.name AS name ORDER BY name');
+    pdb_cypher     
+-------------------
+ {"name": "Ada"}
+ {"name": "Grace"}
+ {"name": "Linus"}
+(3 rows)
+
+-- A write through the renamed property reaches the renamed column.
+SELECT * FROM pdb_cypher('MATCH (p:Person {id: 1}) SET p.name = ''Ada L'' RETURN p.name AS name');
+    pdb_cypher     
+-------------------
+ {"name": "Ada L"}
+(1 row)
+
+SELECT id, full_name FROM td.person ORDER BY id;
+ id | full_name 
+----+-----------
+  1 | Ada L
+  2 | Grace
+  3 | Linus
+(3 rows)
+
+-- Two columns swapping names: each property stays with its column.
+ALTER TABLE td.person RENAME COLUMN full_name TO tmp;
+ALTER TABLE td.person RENAME COLUMN city TO full_name;
+ALTER TABLE td.person RENAME COLUMN tmp TO city;
+SELECT * FROM pdb_cypher('MATCH (p:Person) RETURN p.name AS name, p.city AS city ORDER BY name');
+              pdb_cypher               
+---------------------------------------
+ {"city": "London", "name": "Ada L"}
+ {"city": "NYC", "name": "Grace"}
+ {"city": "Helsinki", "name": "Linus"}
+(3 rows)
+
+ALTER TABLE td.person RENAME COLUMN full_name TO tmp;
+ALTER TABLE td.person RENAME COLUMN city TO full_name;
+ALTER TABLE td.person RENAME COLUMN tmp TO city;
+ALTER TABLE td.person RENAME COLUMN full_name TO name;
+SELECT properties_columns, properties_sources FROM pdb_mapped_graph_mappings
+ WHERE source_table = 'person';
+ properties_columns | properties_sources 
+--------------------+--------------------
+ {id,name,city}     | {id,name,city}
+(1 row)
+
+-- A foreign key and a key renamed: the relation and the nodes stay, and a
+-- refresh reads them under their new names.
+ALTER TABLE td.pet RENAME COLUMN owner_id TO holder;
+ALTER TABLE td.pet RENAME COLUMN pet_id TO pid;
+SELECT mapping_type, id_columns, fk_columns FROM pdb_mapped_graph_mappings
+ WHERE source_table = 'pet' ORDER BY 1;
+ mapping_type | id_columns | fk_columns 
+--------------+------------+------------
+ edge         |            | {holder}
+ node         | {pid}      | 
+(2 rows)
+
+SELECT count(*) > 0 AS refreshed FROM pdb_mapped_graph_refresh('default');
+ refreshed 
+-----------
+ t
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (p:Pet)-[:OWNED_BY]->(o:Person) RETURN p.pet_id AS pet, p.pname AS pname, o.id AS owner ORDER BY pet');
+               pdb_cypher                
+-----------------------------------------
+ {"pet": 10, "owner": 1, "pname": "Rex"}
+ {"pet": 11, "owner": 2, "pname": "Tom"}
+(2 rows)
+
+-- The change log keys a renamed key's rows under its new name.
+SET client_min_messages = warning;
+SELECT pdb_mapped_graph_install_triggers('default') > 0 AS logging;
+ logging 
+---------
+ t
+(1 row)
+
+RESET client_min_messages;
+INSERT INTO td.pet VALUES (12, 3, 'Kit');
+SELECT source_table, source_pk FROM pdb_mapped_change_log WHERE applied_at IS NULL ORDER BY log_seq;
+ source_table | source_pk 
+--------------+-----------
+ pet          | 12
+(1 row)
+
+SELECT count(*) > 0 AS applied FROM pdb_mapped_graph_refresh_incremental('default');
+ applied 
+---------
+ t
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (p:Pet) RETURN p.pet_id AS pet ORDER BY pet');
+ pdb_cypher  
+-------------
+ {"pet": 10}
+ {"pet": 11}
+ {"pet": 12}
+(3 rows)
+
+DELETE FROM td.pet WHERE pid = 12;
+SELECT count(*) > 0 AS applied FROM pdb_mapped_graph_refresh_incremental('default');
+ applied 
+---------
+ t
+(1 row)
+
+-- ddl: rename-table
+-- A renamed source is still held, by OID.
+ALTER TABLE td.knows RENAME TO knows2;
+SELECT * FROM pdb_cypher('MATCH (a:Person)-[:KNOWS]->(b:Person) RETURN a.id AS a, b.id AS b ORDER BY a');
+    pdb_cypher    
+------------------
+ {"a": 1, "b": 2}
+ {"a": 2, "b": 3}
+(2 rows)
+
+ALTER TABLE td.knows2 RENAME TO knows;
+DROP TABLE td.knows;
+ERROR:  cannot drop table td.knows because other objects depend on it
+DETAIL:  view plexaridb_sources.a4 depends on table td.knows
+HINT:  Use DROP ... CASCADE to drop the dependent objects too.
+-- ddl: release-bind
+-- An intended change between release and bind, in one transaction.
+BEGIN;
+SELECT pdb_mapped_source_release('default', 'td.person');
+ pdb_mapped_source_release 
+---------------------------
+ 
+(1 row)
+
+ALTER TABLE td.person ALTER COLUMN city TYPE varchar(80);
+SELECT pdb_mapped_source_bind('default', 'td.person');
+ pdb_mapped_source_bind 
+------------------------
+ 
+(1 row)
+
+COMMIT;
+SELECT * FROM pdb_cypher('MATCH (p:Person {id: 2}) RETURN p.city AS city');
+   pdb_cypher    
+-----------------
+ {"city": "NYC"}
+(1 row)
+
+-- A property whose column goes while released leaves the label, with a notice.
+BEGIN;
+SELECT pdb_mapped_source_release('default', 'td.person');
+ pdb_mapped_source_release 
+---------------------------
+ 
+(1 row)
+
+ALTER TABLE td.person DROP COLUMN city;
+SELECT pdb_mapped_source_bind('default', 'td.person');
+NOTICE:  label "Person" of graph "default" no longer has the property city, whose column of td.person is gone
+ pdb_mapped_source_bind 
+------------------------
+ 
+(1 row)
+
+SELECT properties_columns FROM pdb_mapped_graph_mappings WHERE source_table = 'person';
+ properties_columns 
+--------------------
+ {id,name}
+(1 row)
+
+ROLLBACK;
+-- Reads and a refresh refuse a released source; a rolled-back release leaves
+-- the anchor in place.
+BEGIN;
+SELECT pdb_mapped_source_release('default', 'td.pet');
+ pdb_mapped_source_release 
+---------------------------
+ 
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (p:Pet) RETURN p.pname AS pname');
+ERROR:  the source td.pet of a topology graph has no anchor
+DETAIL:  It was released and not bound again, or its anchor was dropped while event triggers did not fire, so a change to the columns the graph reads may have gone unseen.
+HINT:  Bind it again with pdb_mapped_source_bind(), or remove it with pdb_mapped_source_unregister().
+CONTEXT:  SQL statement "SELECT node_id, array_to_string(node_labels, ','), properties FROM pdb_nodes WHERE true AND (true AND node_labels @> ARRAY['Pet']::text[])"
+Cypher query stack trace: at ProduceResults > Project > ScanNodes (depth 3)
+ROLLBACK;
+BEGIN;
+SELECT pdb_mapped_source_release('default', 'td.pet');
+ pdb_mapped_source_release 
+---------------------------
+ 
+(1 row)
+
+SELECT count(*) FROM pdb_mapped_graph_refresh('default');
+ERROR:  the source td.pet of topology graph "default" has no anchor
+DETAIL:  It was released and not bound again, or its anchor was dropped while event triggers did not fire, so a change to the columns the graph reads may have gone unseen.
+HINT:  Bind it again with pdb_mapped_source_bind(), or remove it with pdb_mapped_source_unregister().
+CONTEXT:  PL/pgSQL function _pdb_mapped_anchor_held(integer,text,text) line 9 at RAISE
+SQL statement "SELECT _pdb_mapped_anchor_held(p_graph_id, p_schema, p_table)"
+PL/pgSQL function _pdb_mapped_source_rel(integer,text,text) line 21 at PERFORM
+PL/pgSQL function _pdb_mapped_sync_nodes_body(text,text,text) line 33 at assignment
+SQL statement "SELECT _pdb_mapped_sync_nodes_body(
+            p_graph_name, v_mapping.source_schema, v_mapping.source_table
+        )"
+PL/pgSQL function _pdb_mapped_graph_refresh_body(text) line 18 at SQL statement
+SQL statement "SELECT COALESCE(pg_catalog.jsonb_agg(r), '[]')::text FROM plexaridb._pdb_mapped_graph_refresh_body($1) r"
+SQL function "pdb_mapped_graph_refresh" statement 1
+ROLLBACK;
+SELECT count(*) AS held FROM pdb_mapped_graph_mappings m JOIN pg_class c ON c.oid = m.anchor_oid
+ WHERE m.source_table = 'pet';
+ held 
+------
+    2
+(1 row)
+
+-- A release that is not bound fails at commit.
+BEGIN;
+SELECT pdb_mapped_source_release('default', 'td.pet');
+ pdb_mapped_source_release 
+---------------------------
+ 
+(1 row)
+
+COMMIT;
+ERROR:  the source td.pet of graph "default" was released and not bound again
+HINT:  Call pdb_mapped_source_bind() after the change to the table, in the same transaction.
+CONTEXT:  PL/pgSQL function _pdb_mapped_anchor_bound() line 5 at RAISE
+-- A key's type change is refused at bind: it would give every node a new
+-- identity.
+BEGIN;
+SELECT pdb_mapped_source_release('default', 'td.pet');
+ pdb_mapped_source_release 
+---------------------------
+ 
+(1 row)
+
+ALTER TABLE td.pet ALTER COLUMN pid TYPE numeric(10, 2);
+SELECT pdb_mapped_source_bind('default', 'td.pet');
+ERROR:  the key column "pid" of td.pet changed type
+DETAIL:  A node is found by its key's text, so a key of another type would give every node a new identity.
+HINT:  Remove the source with pdb_mapped_source_unregister() and register it again, which numbers its nodes anew.
+CONTEXT:  PL/pgSQL function pdb_mapped_source_bind(text,text) line 42 at RAISE
+ROLLBACK;
+-- ddl: drop-column-cascade-property
+-- The property leaves the label; the nodes and the other properties stay.
+SET client_min_messages = warning;
+ALTER TABLE td.person DROP COLUMN city CASCADE;
+RESET client_min_messages;
+SELECT properties_columns FROM pdb_mapped_graph_mappings WHERE source_table = 'person';
+ properties_columns 
+--------------------
+ {id,name}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (p:Person) RETURN p.name AS name, p.city AS city ORDER BY name');
+           pdb_cypher            
+---------------------------------
+ {"city": null, "name": "Ada L"}
+ {"city": null, "name": "Grace"}
+ {"city": null, "name": "Linus"}
+(3 rows)
+
+SELECT * FROM td.shape();
+   what   | n 
+----------+---
+ Person   | 3
+ Pet      | 2
+ OWNED_BY | 2
+ KNOWS    | 2
+ node map | 5
+ anchors  | 3
+(6 rows)
+
+-- ddl: drop-column-cascade-foreign-key
+-- The relation leaves the graph; the pets stay.
+ALTER TABLE td.pet DROP COLUMN holder CASCADE;
+NOTICE:  drop cascades to view plexaridb_sources.a14
+NOTICE:  a foreign-key column of td.pet was dropped, and the OWNED_BY relationships left graph "default"
+SELECT test_store_build() AS built;
+ built 
+-------
+ t
+(1 row)
+
+SELECT * FROM td.shape();
+   what   | n 
+----------+---
+ Person   | 3
+ Pet      | 2
+ OWNED_BY | 0
+ KNOWS    | 2
+ node map | 5
+ anchors  | 3
+(6 rows)
+
+-- ddl: drop-column-cascade-key
+-- The source leaves the graph: its nodes and keys go, its rows stay.
+ALTER TABLE td.pet DROP COLUMN pid CASCADE;
+NOTICE:  drop cascades to view plexaridb_sources.a18
+NOTICE:  a key column of td.pet was dropped, and its nodes and relationships left graph "default"
+SELECT test_store_build() AS built;
+ built 
+-------
+ t
+(1 row)
+
+SELECT * FROM td.shape();
+   what   | n 
+----------+---
+ Person   | 3
+ Pet      | 0
+ OWNED_BY | 0
+ KNOWS    | 2
+ node map | 3
+ anchors  | 2
+(6 rows)
+
+SELECT count(*) AS pet_rows FROM td.pet;
+ pet_rows 
+----------
+        2
+(1 row)
+
+DROP TABLE td.pet;
+-- ddl: drop-table-cascade
+-- A join table, then a node source with the relations into it.
+CREATE TABLE td.pet (pet_id bigint PRIMARY KEY, owner_id bigint, pname text);
+INSERT INTO td.pet VALUES (10, 1, 'Rex'), (11, 2, 'Tom');
+SET client_min_messages = warning;
+SELECT pdb_mapped_graph_create_topology('default', 'td.pet', ARRAY['pet_id'], 'Pet',
+                                          ARRAY['pet_id', 'pname']) IS NOT NULL AS registered;
+ registered 
+------------
+ t
+(1 row)
+
+SELECT pdb_mapped_graph_add_relation('default', 'td.pet', ARRAY['owner_id'], 'td.person', 'OWNED_BY');
+ pdb_mapped_graph_add_relation 
+-------------------------------
+                             2
+(1 row)
+
+SELECT test_store_build() AS built;
+ built 
+-------
+ t
+(1 row)
+
+RESET client_min_messages;
+SELECT * FROM td.shape();
+   what   | n 
+----------+---
+ Person   | 3
+ Pet      | 2
+ OWNED_BY | 2
+ KNOWS    | 2
+ node map | 5
+ anchors  | 3
+(6 rows)
+
+DROP TABLE td.knows CASCADE;
+NOTICE:  drop cascades to view plexaridb_sources.a4
+NOTICE:  td.knows was dropped, and its nodes and relationships left graph "default"
+SELECT test_store_build() AS built;
+ built 
+-------
+ t
+(1 row)
+
+SELECT * FROM td.shape();
+   what   | n 
+----------+---
+ Person   | 3
+ Pet      | 2
+ OWNED_BY | 2
+ KNOWS    | 0
+ node map | 5
+ anchors  | 2
+(6 rows)
+
+DROP TABLE td.person CASCADE;
+NOTICE:  drop cascades to view plexaridb_sources.a17
+NOTICE:  td.person was dropped, and its nodes and relationships left graph "default"
+SELECT test_store_build() AS built;
+ built 
+-------
+ t
+(1 row)
+
+SELECT source_table, mapping_type FROM pdb_mapped_graph_mappings ORDER BY 1, 2;
+ source_table | mapping_type 
+--------------+--------------
+ pet          | node
+(1 row)
+
+SELECT * FROM td.shape();
+   what   | n 
+----------+---
+ Person   | 0
+ Pet      | 2
+ OWNED_BY | 0
+ KNOWS    | 0
+ node map | 2
+ anchors  | 1
+(6 rows)
+
+-- ddl: unregister
+-- One source leaves, its rows stay, and it can be registered again.
+SELECT pdb_mapped_source_unregister('default', 'td.pet');
+ pdb_mapped_source_unregister 
+------------------------------
+ 
+(1 row)
+
+SELECT count(*) AS pet_rows FROM td.pet;
+ pet_rows 
+----------
+        2
+(1 row)
+
+SELECT * FROM td.shape();
+   what   | n 
+----------+---
+ Person   | 0
+ Pet      | 0
+ OWNED_BY | 0
+ KNOWS    | 0
+ node map | 0
+ anchors  | 0
+(6 rows)
+
+SET client_min_messages = warning;
+SELECT pdb_mapped_graph_create_topology('default', 'td.pet', ARRAY['pet_id'], 'Pet',
+                                          ARRAY['pet_id', 'pname']) IS NOT NULL AS registered_again;
+ registered_again 
+------------------
+ t
+(1 row)
+
+SELECT test_store_build() AS built;
+ built 
+-------
+ t
+(1 row)
+
+RESET client_min_messages;
+SELECT * FROM td.shape();
+   what   | n 
+----------+---
+ Person   | 0
+ Pet      | 2
+ OWNED_BY | 0
+ KNOWS    | 0
+ node map | 2
+ anchors  | 1
+(6 rows)
+
+-- ddl: truncate
+-- Allowed: the rows go, and a refresh empties the label.
+TRUNCATE td.pet;
+SELECT count(*) > 0 AS refreshed FROM pdb_mapped_graph_refresh('default');
+ refreshed 
+-----------
+ t
+(1 row)
+
+SELECT test_store_build() AS built;
+ built 
+-------
+ f
+(1 row)
+
+SELECT * FROM td.shape();
+   what   | n 
+----------+---
+ Person   | 0
+ Pet      | 0
+ OWNED_BY | 0
+ KNOWS    | 0
+ node map | 0
+ anchors  | 1
+(6 rows)
+
+-- ddl: partition
+-- A partitioned source: its parent's columns are anchored; attaching,
+-- detaching and dropping a partition are not blocked, and reads follow.
+CREATE TABLE td.ev (id bigint NOT NULL, part int NOT NULL, label text, PRIMARY KEY (id, part))
+    PARTITION BY LIST (part);
+CREATE TABLE td.ev1 PARTITION OF td.ev FOR VALUES IN (1);
+CREATE TABLE td.ev2 (id bigint NOT NULL, part int NOT NULL, label text, PRIMARY KEY (id, part));
+INSERT INTO td.ev VALUES (1, 1, 'one');
+INSERT INTO td.ev2 VALUES (2, 2, 'two');
+SET client_min_messages = warning;
+SELECT pdb_mapped_graph_create_topology('default', 'td.ev', ARRAY['id', 'part'], 'Ev',
+                                          ARRAY['label']) IS NOT NULL AS registered;
+ registered 
+------------
+ t
+(1 row)
+
+RESET client_min_messages;
+ALTER TABLE td.ev ATTACH PARTITION td.ev2 FOR VALUES IN (2);
+SELECT count(*) > 0 AS refreshed FROM pdb_mapped_graph_refresh('default');
+ refreshed 
+-----------
+ t
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (e:Ev) RETURN e.label AS label ORDER BY label');
+    pdb_cypher    
+------------------
+ {"label": "one"}
+ {"label": "two"}
+(2 rows)
+
+ALTER TABLE td.ev DETACH PARTITION td.ev2;
+DROP TABLE td.ev1;
+SELECT count(*) > 0 AS refreshed FROM pdb_mapped_graph_refresh('default');
+ refreshed 
+-----------
+ t
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (e:Ev) RETURN e.label AS label ORDER BY label');
+ pdb_cypher 
+------------
+(0 rows)
+
+ALTER TABLE td.ev DROP COLUMN label;
+ERROR:  cannot drop column label of table td.ev because other objects depend on it
+DETAIL:  view plexaridb_sources.a23 depends on column label of table td.ev
+HINT:  Use DROP ... CASCADE to drop the dependent objects too.
+SELECT pdb_mapped_source_unregister('default', 'td.ev');
+ pdb_mapped_source_unregister 
+------------------------------
+ 
+(1 row)
+
+-- ddl: drop-schema-cascade
+-- Several sources at once, one with a relation into another.
+CREATE SCHEMA td2;
+CREATE TABLE td2.a (id int PRIMARY KEY, b_id int);
+CREATE TABLE td2.b (id int PRIMARY KEY);
+INSERT INTO td2.b VALUES (1);
+INSERT INTO td2.a VALUES (1, 1);
+SET client_min_messages = warning;
+SELECT pdb_mapped_graph_create_topology('default', 'td2.a', ARRAY['id'], 'TdA') IS NOT NULL AS a;
+ a 
+---
+ t
+(1 row)
+
+SELECT pdb_mapped_graph_create_topology('default', 'td2.b', ARRAY['id'], 'TdB') IS NOT NULL AS b;
+ b 
+---
+ t
+(1 row)
+
+SELECT pdb_mapped_graph_add_relation('default', 'td2.a', ARRAY['b_id'], 'td2.b', 'TD_POINTS');
+ pdb_mapped_graph_add_relation 
+-------------------------------
+                             1
+(1 row)
+
+DROP SCHEMA td2 CASCADE;
+RESET client_min_messages;
+SELECT source_schema, source_table FROM pdb_mapped_graph_mappings ORDER BY 1, 2;
+ source_schema | source_table 
+---------------+--------------
+ td            | pet
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (a:TdA) RETURN count(a) AS c');
+ pdb_cypher 
+------------
+ {"c": 0}
+(1 row)
+
+-- ddl: not-owner
+-- A role that may write the graph's tables but does not own the source table
+-- or the graph can neither release nor unregister it, nor make or drop an
+-- anchor through the functions every role may call.
+SET client_min_messages = warning;
+DROP ROLE IF EXISTS td_other;
+CREATE ROLE td_other NOLOGIN;
+RESET client_min_messages;
+GRANT USAGE ON SCHEMA plexaridb TO td_other;
+GRANT SELECT, UPDATE ON pdb_mapped_graph_mappings TO td_other;
+SELECT m.source_oid AS pet_oid, m.anchor_oid AS pet_anchor FROM pdb_mapped_graph_mappings m
+ WHERE m.source_table = 'pet' LIMIT 1 \gset
+SET ROLE td_other;
+SELECT pdb_mapped_source_release('default', 'td.pet');
+ERROR:  permission denied for mapped graph "default"
+DETAIL:  It is owned by role "postgres".
+CONTEXT:  SQL statement "SELECT _pdb_mapped_owner_check(graph_id)"
+PL/pgSQL function _pdb_mapped_source_arg(text,text,boolean) line 28 at PERFORM
+SQL statement "SELECT *            FROM _pdb_mapped_source_arg(p_graph_name, p_source, true)"
+PL/pgSQL function pdb_mapped_source_release(text,text) line 5 at SQL statement
+SELECT pdb_mapped_source_unregister('default', 'td.pet');
+ERROR:  permission denied for mapped graph "default"
+DETAIL:  It is owned by role "postgres".
+CONTEXT:  SQL statement "SELECT _pdb_mapped_owner_check(graph_id)"
+PL/pgSQL function _pdb_mapped_source_arg(text,text,boolean) line 28 at PERFORM
+SQL statement "SELECT *            FROM _pdb_mapped_source_arg(p_graph_name, p_source, false)"
+PL/pgSQL function pdb_mapped_source_unregister(text,text) line 5 at SQL statement
+SELECT _pdb_mapped_anchor_put(1, :pet_oid, ARRAY['pname'], ARRAY['pname'], NULL);
+ERROR:  permission denied for mapped graph "default"
+DETAIL:  It is owned by role "postgres".
+SELECT _pdb_mapped_anchor_drop(1, :pet_anchor, :pet_oid);
+ERROR:  permission denied for mapped graph "default"
+DETAIL:  It is owned by role "postgres".
+SELECT _pdb_mapped_anchor_drop(NULL, :pet_anchor, NULL);
+ERROR:  permission denied to drop the anchor a22
+RESET ROLE;
+SELECT count(*) AS still_held FROM pdb_mapped_graph_mappings m JOIN pg_class c ON c.oid = m.anchor_oid
+ WHERE m.source_table = 'pet';
+ still_held 
+------------
+          1
+(1 row)
+
+REVOKE ALL ON pdb_mapped_graph_mappings FROM td_other;
+REVOKE ALL ON SCHEMA plexaridb FROM td_other;
+DROP ROLE td_other;
+-- ddl: event-triggers-off
+-- With the event triggers bypassed (session_replication_role = replica, a
+-- superuser's setting) nothing follows the DDL, so what reads a source
+-- refuses instead of answering wrong.
+INSERT INTO td.pet VALUES (10, NULL, 'Rex');
+SELECT count(*) > 0 AS refreshed FROM pdb_mapped_graph_refresh('default');
+ refreshed 
+-----------
+ t
+(1 row)
+
+SET session_replication_role = replica;
+DROP TABLE td.pet CASCADE;
+NOTICE:  drop cascades to view plexaridb_sources.a22
+RESET session_replication_role;
+SELECT * FROM pdb_cypher('MATCH (p:Pet) RETURN p.pname AS pname');
+ERROR:  the source table of a topology graph, td.pet, no longer exists
+HINT:  Remove it with pdb_mapped_source_unregister().
+CONTEXT:  SQL statement "SELECT node_id, array_to_string(node_labels, ','), properties FROM pdb_nodes WHERE true AND (true AND node_labels @> ARRAY['Pet']::text[])"
+Cypher query stack trace: at ProduceResults > Project > ScanNodes (depth 3)
+-- A count reads only the graph, and keeps its answer until the table is removed.
+SELECT * FROM pdb_cypher('MATCH (p:Pet) RETURN count(p) AS c');
+ pdb_cypher 
+------------
+ {"c": 1}
+(1 row)
+
+SELECT count(*) FROM pdb_mapped_graph_refresh('default');
+ERROR:  the source registered as td.pet is gone
+HINT:  Remove it with pdb_mapped_source_unregister().
+CONTEXT:  PL/pgSQL function _pdb_mapped_source_rel(integer,text,text) line 15 at RAISE
+PL/pgSQL function _pdb_mapped_sync_nodes_body(text,text,text) line 33 at assignment
+SQL statement "SELECT _pdb_mapped_sync_nodes_body(
+            p_graph_name, v_mapping.source_schema, v_mapping.source_table
+        )"
+PL/pgSQL function _pdb_mapped_graph_refresh_body(text) line 18 at SQL statement
+SQL statement "SELECT COALESCE(pg_catalog.jsonb_agg(r), '[]')::text FROM plexaridb._pdb_mapped_graph_refresh_body($1) r"
+SQL function "pdb_mapped_graph_refresh" statement 1
+SELECT pdb_mapped_source_unregister('default', 'td.pet');
+ pdb_mapped_source_unregister 
+------------------------------
+ 
+(1 row)
+
+-- Two columns swapping names unseen: the read refuses until bind reads them
+-- as now named.
+CREATE TABLE td.person (id bigint PRIMARY KEY, name text, city text);
+INSERT INTO td.person VALUES (1, 'Ada', 'London');
+SET client_min_messages = warning;
+SELECT pdb_mapped_graph_create_topology('default', 'td.person', ARRAY['id'], 'Person',
+                                          ARRAY['name', 'city']) IS NOT NULL AS registered;
+ registered 
+------------
+ t
+(1 row)
+
+RESET client_min_messages;
+SET session_replication_role = replica;
+ALTER TABLE td.person RENAME COLUMN name TO tmp;
+ALTER TABLE td.person RENAME COLUMN city TO name;
+ALTER TABLE td.person RENAME COLUMN tmp TO city;
+RESET session_replication_role;
+SELECT * FROM pdb_cypher('MATCH (p:Person) RETURN p.name AS name');
+ERROR:  column "name" of "person" is not the column its topology graph registered as "name"
+DETAIL:  The table's columns were renamed while event triggers did not fire.
+HINT:  Rename them back, or bind the source again with pdb_mapped_source_bind() to read the columns as now named.
+CONTEXT:  SQL statement "SELECT node_id, array_to_string(node_labels, ','), properties FROM pdb_nodes WHERE true AND (true AND node_labels @> ARRAY['Person']::text[])"
+Cypher query stack trace: at ProduceResults > Project > ScanNodes (depth 3)
+SELECT pdb_mapped_source_bind('default', 'td.person');
+ pdb_mapped_source_bind 
+------------------------
+ 
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (p:Person) RETURN p.name AS name');
+     pdb_cypher     
+--------------------
+ {"name": "London"}
+(1 row)
+
+-- ddl: orphaned-anchor
+-- An anchor no mapping holds (as a restore without the graph leaves one) is
+-- listed and dropped.
+SET session_replication_role = replica;
+DELETE FROM pdb_mapped_graph_mappings WHERE source_table = 'person';
+RESET session_replication_role;
+SELECT source FROM pdb_mapped_anchors_orphaned();
+  source   
+-----------
+ td.person
+(1 row)
+
+SELECT pdb_mapped_anchors_drop_orphaned() AS dropped;
+ dropped 
+---------
+       1
+(1 row)
+
+SELECT count(*) AS left_over FROM pdb_mapped_anchors_orphaned();
+ left_over 
+-----------
+         0
+(1 row)
+
+SELECT pdb_mapped_graph_drop('default');
+ pdb_mapped_graph_drop 
+-----------------------
+ 
+(1 row)
+
+-- ddl: graph-drop
+-- Dropping the graph frees its tables.
+CREATE TABLE td.solo (id int PRIMARY KEY, v text);
+SET client_min_messages = warning;
+SELECT pdb_mapped_graph_create_topology('solo_graph', 'td.solo', ARRAY['id'], 'Solo') IS NOT NULL AS registered;
+ registered 
+------------
+ t
+(1 row)
+
+RESET client_min_messages;
+SELECT pdb_mapped_graph_drop('solo_graph');
+ pdb_mapped_graph_drop 
+-----------------------
+ 
+(1 row)
+
+SELECT count(*) AS anchors FROM pg_class c WHERE c.relnamespace = 'plexaridb_sources'::regnamespace;
+ anchors 
+---------
+       0
+(1 row)
+
+DROP TABLE td.solo;

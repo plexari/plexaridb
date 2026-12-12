@@ -1,0 +1,43 @@
+{
+  "record": "hybrid",
+  "date": "2026-09-16",
+  "scale": "a subset of LDBC SNB SF100 (see performance/benchmarks.md, Hybrid queries)",
+  "run": "results/hybrid_sf100_20260916_234726/results.jsonl, a private raw run; this record copies its rows unchanged",
+  "results": [
+    {
+      "query": "h1_graph_vector_fts_fused",
+      "median_ms": 309.73,
+      "p95_ms": 311.23,
+      "rows": "20",
+      "iterations": 5
+    },
+    {
+      "query": "h5_graph_only_baseline",
+      "median_ms": 41.63,
+      "p95_ms": 41.84,
+      "rows": "1",
+      "iterations": 5
+    },
+    {
+      "query": "h2_vector_only_baseline",
+      "median_ms": 1.94,
+      "p95_ms": 1.99,
+      "rows": "20",
+      "iterations": 5
+    },
+    {
+      "query": "h3_fts_only_baseline",
+      "median_ms": 231.1,
+      "p95_ms": 233.04,
+      "rows": "20",
+      "iterations": 5
+    },
+    {
+      "query": "h4_pdb_hybrid_search_rrf",
+      "median_ms": 252.28,
+      "p95_ms": 256.45,
+      "rows": "20",
+      "iterations": 5
+    }
+  ]
+}

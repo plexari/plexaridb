@@ -1,0 +1,196 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_begin s1_refresh s2_refresh s1_commit s1_verify s2_verify
+pdb_mapped_graph_add_relation
+-----------------------------
+                            6
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_refresh: 
+    SELECT pdb_mapped_graph_refresh('iso_vg_test');
+
+pdb_mapped_graph_refresh          
+----------------------------------
+(plexaridb.iso_vg_departments,3,0)
+(plexaridb.iso_vg_employees,6,0)  
+(plexaridb.iso_vg_employees,0,6)  
+(3 rows)
+
+step s2_refresh: 
+    SELECT pdb_mapped_graph_refresh('iso_vg_test');
+ <waiting ...>
+step s1_commit: COMMIT;
+step s2_refresh: <... completed>
+pdb_mapped_graph_refresh          
+----------------------------------
+(plexaridb.iso_vg_departments,3,0)
+(plexaridb.iso_vg_employees,6,0)  
+(plexaridb.iso_vg_employees,0,6)  
+(3 rows)
+
+step s1_verify: 
+    SELECT count(*) AS total_nodes
+    FROM pdb_nodes n
+    JOIN pdb_graphs g ON g.graph_id = n.graph_id
+    WHERE g.graph_name = 'iso_vg_test';
+
+total_nodes
+-----------
+          9
+(1 row)
+
+step s2_verify: 
+    SELECT count(*) AS total_edges
+    FROM pdb_edges e
+    JOIN pdb_graphs g ON g.graph_id = e.graph_id
+    WHERE g.graph_name = 'iso_vg_test';
+
+total_edges
+-----------
+          6
+(1 row)
+
+
+starting permutation: s1_mutate_source s1_refresh s2_refresh s2_verify
+pdb_mapped_graph_add_relation
+-----------------------------
+                            6
+(1 row)
+
+step s1_mutate_source: 
+    INSERT INTO iso_vg_employees (id, name, dept_id) VALUES (7, 'Grace', 1);
+
+step s1_refresh: 
+    SELECT pdb_mapped_graph_refresh('iso_vg_test');
+
+pdb_mapped_graph_refresh          
+----------------------------------
+(plexaridb.iso_vg_departments,3,0)
+(plexaridb.iso_vg_employees,7,0)  
+(plexaridb.iso_vg_employees,0,7)  
+(3 rows)
+
+step s2_refresh: 
+    SELECT pdb_mapped_graph_refresh('iso_vg_test');
+
+pdb_mapped_graph_refresh          
+----------------------------------
+(plexaridb.iso_vg_departments,3,0)
+(plexaridb.iso_vg_employees,7,0)  
+(plexaridb.iso_vg_employees,0,7)  
+(3 rows)
+
+step s2_verify: 
+    SELECT count(*) AS total_edges
+    FROM pdb_edges e
+    JOIN pdb_graphs g ON g.graph_id = e.graph_id
+    WHERE g.graph_name = 'iso_vg_test';
+
+total_edges
+-----------
+          7
+(1 row)
+
+
+starting permutation: s2_refresh s1_refresh s2_list s1_verify
+pdb_mapped_graph_add_relation
+-----------------------------
+                            6
+(1 row)
+
+step s2_refresh: 
+    SELECT pdb_mapped_graph_refresh('iso_vg_test');
+
+pdb_mapped_graph_refresh          
+----------------------------------
+(plexaridb.iso_vg_departments,3,0)
+(plexaridb.iso_vg_employees,6,0)  
+(plexaridb.iso_vg_employees,0,6)  
+(3 rows)
+
+step s1_refresh: 
+    SELECT pdb_mapped_graph_refresh('iso_vg_test');
+
+pdb_mapped_graph_refresh          
+----------------------------------
+(plexaridb.iso_vg_departments,3,0)
+(plexaridb.iso_vg_employees,6,0)  
+(plexaridb.iso_vg_employees,0,6)  
+(3 rows)
+
+step s2_list: 
+    SELECT graph_name, node_count, edge_count
+    FROM pdb_mapped_graph_list()
+    WHERE graph_name = 'iso_vg_test';
+
+graph_name |node_count|edge_count
+-----------+----------+----------
+iso_vg_test|         9|         6
+(1 row)
+
+step s1_verify: 
+    SELECT count(*) AS total_nodes
+    FROM pdb_nodes n
+    JOIN pdb_graphs g ON g.graph_id = n.graph_id
+    WHERE g.graph_name = 'iso_vg_test';
+
+total_nodes
+-----------
+          9
+(1 row)
+
+
+starting permutation: s1_begin s1_mutate_source s2_refresh s1_commit s1_verify s2_refresh s1_verify
+pdb_mapped_graph_add_relation
+-----------------------------
+                            6
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_mutate_source: 
+    INSERT INTO iso_vg_employees (id, name, dept_id) VALUES (7, 'Grace', 1);
+
+step s2_refresh: 
+    SELECT pdb_mapped_graph_refresh('iso_vg_test');
+
+pdb_mapped_graph_refresh          
+----------------------------------
+(plexaridb.iso_vg_departments,3,0)
+(plexaridb.iso_vg_employees,6,0)  
+(plexaridb.iso_vg_employees,0,6)  
+(3 rows)
+
+step s1_commit: COMMIT;
+step s1_verify: 
+    SELECT count(*) AS total_nodes
+    FROM pdb_nodes n
+    JOIN pdb_graphs g ON g.graph_id = n.graph_id
+    WHERE g.graph_name = 'iso_vg_test';
+
+total_nodes
+-----------
+          9
+(1 row)
+
+step s2_refresh: 
+    SELECT pdb_mapped_graph_refresh('iso_vg_test');
+
+pdb_mapped_graph_refresh          
+----------------------------------
+(plexaridb.iso_vg_departments,3,0)
+(plexaridb.iso_vg_employees,7,0)  
+(plexaridb.iso_vg_employees,0,7)  
+(3 rows)
+
+step s1_verify: 
+    SELECT count(*) AS total_nodes
+    FROM pdb_nodes n
+    JOIN pdb_graphs g ON g.graph_id = n.graph_id
+    WHERE g.graph_name = 'iso_vg_test';
+
+total_nodes
+-----------
+         10
+(1 row)
+

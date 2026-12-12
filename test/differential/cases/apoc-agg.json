@@ -1,0 +1,30 @@
+{
+  "category": "apoc-agg",
+  "cases": [
+    {"name": "first", "query": "UNWIND [3,1,4,1,5] AS x RETURN apoc.agg.first(x) AS v"},
+    {"name": "first-skips-null", "query": "UNWIND [null,7,8] AS x RETURN apoc.agg.first(x) AS v"},
+    {"name": "last", "query": "UNWIND [3,1,4,1,5] AS x RETURN apoc.agg.last(x) AS v"},
+    {"name": "first-empty-group", "query": "UNWIND [1,2] AS x WITH x WHERE x > 5 RETURN apoc.agg.first(x) AS v"},
+    {"name": "nth", "query": "UNWIND [3,1,4,1,5] AS x RETURN apoc.agg.nth(x, 2) AS v"},
+    {"name": "nth-out-of-range", "query": "UNWIND [3,1,4] AS x RETURN apoc.agg.nth(x, 99) AS v"},
+    {"name": "nth-minus-one-is-last", "query": "UNWIND [3,1,4,1,5] AS x RETURN apoc.agg.nth(x, -1) AS v"},
+    {"name": "slice", "query": "UNWIND [3,1,4,1,5] AS x RETURN apoc.agg.slice(x, 1, 3) AS v"},
+    {"name": "slice-clamps", "query": "UNWIND [3,1,4,1,5] AS x RETURN apoc.agg.slice(x, 3, 99) AS v"},
+    {"name": "median-even", "query": "UNWIND [1,2,3,4] AS x RETURN apoc.agg.median(x) AS v"},
+    {"name": "median-odd-outlier", "query": "UNWIND [1,2,3,4,100] AS x RETURN apoc.agg.median(x) AS v"},
+    {"name": "median-floats", "query": "UNWIND [1.5, 2.5] AS x RETURN apoc.agg.median(x) AS v"},
+    {"name": "median-null", "query": "RETURN apoc.agg.median(null) AS v"},
+    {"name": "product-int", "query": "UNWIND [2,3,4] AS x RETURN apoc.agg.product(x) AS v"},
+    {"name": "product-float", "query": "UNWIND [2.5,4] AS x RETURN apoc.agg.product(x) AS v"},
+    {"name": "product-empty-is-float-zero", "query": "UNWIND [1,2] AS x WITH x WHERE x > 5 RETURN apoc.agg.product(x) AS v"},
+    {"name": "percentiles-default", "query": "UNWIND [1,2,3,4,5,6,7,8,9,10] AS x RETURN apoc.agg.percentiles(x) AS v"},
+    {"name": "percentiles-custom", "query": "UNWIND [1,2,3,4,5,6,7,8,9,10] AS x RETURN apoc.agg.percentiles(x, [0.5, 0.9]) AS v"},
+    {"name": "percentiles-doubles", "query": "UNWIND [1.0,2.0,3.0,4.0] AS x RETURN apoc.agg.percentiles(x, [0.5]) AS v", "float_tol": 0.01},
+    {"name": "statistics", "query": "UNWIND [1,2,3,4,5] AS x RETURN apoc.agg.statistics(x) AS v", "float_tol": 1e-9},
+    {"name": "maxItems", "query": "UNWIND [[1,'a'],[3,'b'],[3,'c'],[2,'d']] AS p RETURN apoc.agg.maxItems(p[1], p[0]) AS v"},
+    {"name": "minItems-grouplimit", "query": "UNWIND [[1,'a'],[3,'b'],[3,'c'],[2,'d']] AS p RETURN apoc.agg.minItems(p[1], p[0], 1) AS v"},
+    {"name": "minItems-ties", "query": "UNWIND [[2,'a'],[1,'b'],[1,'c']] AS p RETURN apoc.agg.minItems(p[1], p[0]) AS v"},
+    {"name": "grouped-aggregation", "query": "UNWIND [['x',1],['x',2],['y',5]] AS p RETURN p[0] AS k, apoc.agg.product(p[1]) AS prod, apoc.agg.first(p[1]) AS f ORDER BY k", "ordered": true},
+    {"name": "alongside-builtin-aggs", "query": "UNWIND [4,2,6] AS x RETURN count(x) AS c, apoc.agg.median(x) AS m, sum(x) AS s"}
+  ]
+}

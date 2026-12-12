@@ -1,0 +1,321 @@
+# Graph Database Benchmark Suite
+# ===============================
+# A compose stack for comparing graph databases on one host: PlexariDB,
+# Neo4j, and optionally Memgraph and TigerGraph, with a benchmark
+# orchestrator container, monitoring, and a results database.
+
+services:
+  # PlexariDB Database Instance
+  plexaridb:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: development
+    container_name: benchmark-plexaridb
+    hostname: plexaridb
+    environment:
+      POSTGRES_PASSWORD: benchmark
+      POSTGRES_USER: postgres
+      POSTGRES_DB: graph_benchmark
+      PGDATA: /var/lib/postgresql/data
+      PLEXARIDB_BENCHMARK_MODE: "true"
+      POSTGRES_INITDB_ARGS: "--encoding=UTF-8 --lc-collate=C --lc-ctype=C"
+    ports:
+      - "15432:5432"
+    volumes:
+      # Every source here is a tracked path (check-scan-roots.sh): Docker
+      # creates a missing one as an empty directory and mounts that.  The
+      # install script is not mounted: the image builds its own from sql/.
+      - ./src:/plexaridb/src:ro
+      - ./bench:/plexaridb/bench:rw
+      - ./test:/test:ro
+      - ./Makefile:/plexaridb/Makefile:ro
+      - ./plexaridb.control:/plexaridb/plexaridb.control:ro
+      - plexaridb_benchmark_data:/var/lib/postgresql/data
+    networks:
+      - benchmark_network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d graph_benchmark"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    
+    # === FAIR RESOURCE ALLOCATION ===
+    # deploy:
+    #   resources:
+    #     limits:
+    #       cpus: '4.0'
+    #       memory: 8G
+    #     reservations:
+    #       cpus: '1.0'
+    #       memory: 4G
+    # The extension must be preloaded, as docker-compose.yml's server is:
+    # without it every graph write is refused.
+    command: >
+      bash -c "
+        echo '🐘 Initializing PlexariDB for benchmarking...'
+        if [ ! -s \"$$PGDATA/PG_VERSION\" ]; then
+          gosu postgres initdb
+        fi
+        echo '🔧 Configuring PostgreSQL for secure benchmark network access...'
+        echo 'host all all 0.0.0.0/0 md5' >> \"$$PGDATA/pg_hba.conf\"
+        gosu postgres pg_ctl start -D \"$$PGDATA\" -o \"-c listen_addresses='*' -c port=5432 -c shared_preload_libraries=plexaridb\"
+        echo '🔑 Setting up secure authentication...'
+        gosu postgres psql -c \"ALTER USER postgres PASSWORD 'benchmark';\"
+        gosu postgres createdb graph_benchmark 2>/dev/null || true
+        until gosu postgres pg_isready -d graph_benchmark; do sleep 1; done
+        echo '✅ PlexariDB ready for benchmark workloads'
+        tail -f /dev/null
+      "
+
+  # Neo4j Database Instance - OPTIMIZED FOR FAIR BENCHMARKING  
+  neo4j:
+    image: neo4j:5.15-community
+    container_name: benchmark-neo4j
+    hostname: neo4j
+    environment:
+      NEO4J_AUTH: neo4j/benchmark
+      NEO4J_PLUGINS: '["apoc", "graph-data-science"]'
+      NEO4J_ACCEPT_LICENSE_AGREEMENT: yes
+      
+      # === MEMORY: the same budget as the PostgreSQL side ===
+      # Neo4j gets 48 GB: a 16G heap and a 32G pagecache, sized to match
+      # a PostgreSQL server given shared_buffers=48G, so neither engine
+      # runs its working set through a smaller cache than the other.  The
+      # plexaridb service in this file sets no shared_buffers of its own;
+      # give it the same budget.  Lower both on a host with less memory or
+      # for a smaller dataset.
+      NEO4J_server_memory_heap_initial__size: 8G
+      NEO4J_server_memory_heap_max__size: 16G
+      NEO4J_server_memory_pagecache_size: 32G
+      NEO4J_server_jvm_additional: -XX:+UseG1GC -XX:+DisableExplicitGC
+      
+      # === ESSENTIAL NETWORK SETTINGS ===
+      NEO4J_server_default__listen__address: 0.0.0.0
+      NEO4J_server_bolt_listen__address: 0.0.0.0:7687
+      NEO4J_server_http_listen__address: 0.0.0.0:7474
+      
+      # === APOC CONFIGURATION ===
+      NEO4J_apoc_export_file_enabled: true
+      NEO4J_apoc_import_file_enabled: true
+      NEO4J_apoc_import_file_use__neo4j__config: true
+    ports:
+      - "17474:7474"  # HTTP Web Interface
+      - "17687:7687"  # Bolt Protocol
+    volumes:
+      - neo4j_benchmark_data:/data
+      - neo4j_benchmark_logs:/logs
+      - neo4j_benchmark_import:/var/lib/neo4j/import
+      - neo4j_benchmark_plugins:/plugins
+      - ./bench:/bench:ro
+    networks:
+      - benchmark_network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u neo4j -p benchmark 'RETURN 1 as health_check' || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    
+    # === RESOURCE LIMITS: none, deliberately ===
+    # The plexaridb container runs with no cgroup limits, so this one has
+    # none either: a limit on one side only would compare a fenced engine
+    # with an unfenced one.  Each engine is bounded by its own memory
+    # settings instead (heap and pagecache here, shared_buffers there).
+    # deploy:
+    #   resources:
+    #     limits:
+    #       cpus: '8.0'
+    #       memory: 40G
+
+  # Memgraph Database Instance (Optional)
+  memgraph:
+    image: memgraph/memgraph-mage:latest
+    container_name: benchmark-memgraph
+    hostname: memgraph
+    environment:
+      MEMGRAPH_USER: memgraph
+      MEMGRAPH_PASSWORD: benchmark
+    ports:
+      - "17688:7687"  # Bolt Protocol
+    volumes:
+      - memgraph_benchmark_data:/var/lib/memgraph
+      - ./bench:/bench:ro
+    networks:
+      - benchmark_network
+    restart: unless-stopped
+    command: ["memgraph", "--log-level=WARNING"]
+    profiles:
+      - memgraph
+
+  # TigerGraph Database Instance (Optional)
+  tigergraph:
+    image: docker.tigergraph.com/tigergraph:latest
+    container_name: benchmark-tigergraph
+    hostname: tigergraph
+    environment:
+      TG_USER: tigergraph
+      TG_PASSWORD: benchmark
+    ports:
+      - "14030:14030"  # HTTP API
+      - "19000:9000"   # GSQL
+    volumes:
+      - tigergraph_benchmark_data:/home/tigergraph/data
+      - ./bench:/bench:ro
+    networks:
+      - benchmark_network
+    restart: unless-stopped
+    profiles:
+      - tigergraph
+
+  # Benchmark Orchestrator
+  benchmark_runner:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.benchmark
+    container_name: benchmark-runner
+    hostname: benchmark-runner
+    environment:
+      # PlexariDB Configuration
+      PLEXARIDB_HOST: plexaridb
+      PLEXARIDB_PORT: 5432
+      PLEXARIDB_USER: postgres
+      PLEXARIDB_DB: graph_benchmark
+      PLEXARIDB_PASSWORD: benchmark
+      # Neo4j Configuration
+      NEO4J_HOST: neo4j
+      NEO4J_HTTP_PORT: 7474
+      NEO4J_BOLT_PORT: 7687
+      NEO4J_USER: neo4j
+      NEO4J_PASSWORD: benchmark
+      # Memgraph Configuration
+      MEMGRAPH_HOST: memgraph
+      MEMGRAPH_PORT: 7687
+      MEMGRAPH_USER: memgraph
+      MEMGRAPH_PASSWORD: benchmark
+      # TigerGraph Configuration
+      TIGERGRAPH_HOST: tigergraph
+      TIGERGRAPH_PORT: 14030
+      TIGERGRAPH_USER: tigergraph
+      TIGERGRAPH_PASSWORD: benchmark
+      # Benchmark Configuration
+      BENCHMARK_MODE: professional
+      PYTHONPATH: /app
+    volumes:
+      # The checkout, bench/ included.
+      - .:/app:rw
+    working_dir: /app
+    networks:
+      - benchmark_network
+    depends_on:
+      plexaridb:
+        condition: service_healthy
+      neo4j:
+        condition: service_healthy
+    command: tail -f /dev/null
+    profiles:
+      - orchestrator
+
+  # Performance Monitoring
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: benchmark-prometheus
+    hostname: prometheus
+    ports:
+      - "19090:9090"
+    volumes:
+      # The image's own configuration (the tree carries none; it scrapes
+      # Prometheus itself).
+      - prometheus_data:/prometheus
+    networks:
+      - benchmark_network
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+      - '--web.enable-lifecycle'
+      - '--web.external-url=http://localhost:19090'
+    profiles:
+      - monitoring
+
+  # Metrics Visualization
+  grafana:
+    image: grafana/grafana:latest
+    container_name: benchmark-grafana
+    hostname: grafana
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: benchmark
+      GF_USERS_ALLOW_SIGN_UP: false
+    ports:
+      - "13000:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+    networks:
+      - benchmark_network
+    depends_on:
+      - prometheus
+    profiles:
+      - monitoring
+
+  # Results Database (Optional - for storing benchmark history)
+  results_db:
+    image: postgres:16-alpine
+    container_name: benchmark-results-db
+    hostname: results-db
+    environment:
+      POSTGRES_DB: benchmark_results
+      POSTGRES_USER: benchmark
+      POSTGRES_PASSWORD: benchmark
+    ports:
+      - "15433:5432"
+    volumes:
+      - results_db_data:/var/lib/postgresql/data
+    networks:
+      - benchmark_network
+    profiles:
+      - results-storage
+
+volumes:
+  # Graph Database Data
+  plexaridb_benchmark_data:
+    driver: local
+    name: plexaridb_benchmark_data
+  neo4j_benchmark_data:
+    driver: local
+    name: neo4j_benchmark_data
+  neo4j_benchmark_logs:
+    driver: local
+    name: neo4j_benchmark_logs
+  neo4j_benchmark_import:
+    driver: local
+    name: neo4j_benchmark_import
+  neo4j_benchmark_plugins:
+    driver: local
+    name: neo4j_benchmark_plugins
+  memgraph_benchmark_data:
+    driver: local
+    name: memgraph_benchmark_data
+  tigergraph_benchmark_data:
+    driver: local
+    name: tigergraph_benchmark_data
+  
+  # Monitoring and Results
+  prometheus_data:
+    driver: local
+    name: benchmark_prometheus_data
+  grafana_data:
+    driver: local
+    name: benchmark_grafana_data
+  results_db_data:
+    driver: local
+    name: benchmark_results_db_data
+  benchmark_results:
+    driver: local
+    name: benchmark_results
+
+networks:
+  benchmark_network:
+    name: graph_database_benchmark
+    driver: bridge

@@ -1,0 +1,82 @@
+Parsed test spec with 3 sessions
+
+starting permutation: s1_read s2_begin s2_write s1_read s2_rollback_to s1_read s2_commit s1_read s3_exception_block s1_read
+step s1_read: 
+    SELECT (SELECT string_agg(node_id || ' ' || properties::text, ', ' ORDER BY node_id)
+              FROM pdb_nodes WHERE node_labels && ARRAY['V346I']) AS nodes,
+           (SELECT count(*) FROM pdb_cypher('MATCH (n:V346I) RETURN n')) AS cypher_nodes,
+           pdb_edge_props_read(9346290) AS edge_props;
+
+nodes                             |cypher_nodes|edge_props
+----------------------------------+------------+----------
+9346200 {"k": 1}, 9346201 {"k": 2}|           2|{"w": 1}  
+(1 row)
+
+step s2_begin: BEGIN; SAVEPOINT s;
+step s2_write: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9346210, 'V346I', ARRAY['V346I']);
+    UPDATE pdb_nodes SET properties = jsonb_build_object('k', 99) WHERE node_id = 9346201;
+    SELECT pdb_edge_props_write(9346290, jsonb_build_object('w', 99)) IS NOT NULL AS staged;
+
+staged
+------
+t     
+(1 row)
+
+step s1_read: 
+    SELECT (SELECT string_agg(node_id || ' ' || properties::text, ', ' ORDER BY node_id)
+              FROM pdb_nodes WHERE node_labels && ARRAY['V346I']) AS nodes,
+           (SELECT count(*) FROM pdb_cypher('MATCH (n:V346I) RETURN n')) AS cypher_nodes,
+           pdb_edge_props_read(9346290) AS edge_props;
+
+nodes                             |cypher_nodes|edge_props
+----------------------------------+------------+----------
+9346200 {"k": 1}, 9346201 {"k": 2}|           2|{"w": 1}  
+(1 row)
+
+step s2_rollback_to: ROLLBACK TO s;
+step s1_read: 
+    SELECT (SELECT string_agg(node_id || ' ' || properties::text, ', ' ORDER BY node_id)
+              FROM pdb_nodes WHERE node_labels && ARRAY['V346I']) AS nodes,
+           (SELECT count(*) FROM pdb_cypher('MATCH (n:V346I) RETURN n')) AS cypher_nodes,
+           pdb_edge_props_read(9346290) AS edge_props;
+
+nodes                             |cypher_nodes|edge_props
+----------------------------------+------------+----------
+9346200 {"k": 1}, 9346201 {"k": 2}|           2|{"w": 1}  
+(1 row)
+
+step s2_commit: COMMIT;
+step s1_read: 
+    SELECT (SELECT string_agg(node_id || ' ' || properties::text, ', ' ORDER BY node_id)
+              FROM pdb_nodes WHERE node_labels && ARRAY['V346I']) AS nodes,
+           (SELECT count(*) FROM pdb_cypher('MATCH (n:V346I) RETURN n')) AS cypher_nodes,
+           pdb_edge_props_read(9346290) AS edge_props;
+
+nodes                             |cypher_nodes|edge_props
+----------------------------------+------------+----------
+9346200 {"k": 1}, 9346201 {"k": 2}|           2|{"w": 1}  
+(1 row)
+
+step s3_exception_block: 
+    DO $$ BEGIN
+        BEGIN
+            PERFORM count(*) FROM pdb_cypher('CREATE (n:V346I) SET n.k = 7');
+            PERFORM count(*) FROM pdb_cypher('MATCH (n:V346I) WHERE n.k = 1 SET n.z = 5');
+            RAISE EXCEPTION 'v346';
+        EXCEPTION WHEN raise_exception THEN NULL;
+        END;
+    END $$;
+
+step s1_read: 
+    SELECT (SELECT string_agg(node_id || ' ' || properties::text, ', ' ORDER BY node_id)
+              FROM pdb_nodes WHERE node_labels && ARRAY['V346I']) AS nodes,
+           (SELECT count(*) FROM pdb_cypher('MATCH (n:V346I) RETURN n')) AS cypher_nodes,
+           pdb_edge_props_read(9346290) AS edge_props;
+
+nodes                             |cypher_nodes|edge_props
+----------------------------------+------------+----------
+9346200 {"k": 1}, 9346201 {"k": 2}|           2|{"w": 1}  
+(1 row)
+

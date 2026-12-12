@@ -1,0 +1,251 @@
+Parsed test spec with 4 sessions
+
+starting permutation: lock scan_and_build ins_node unlock after
+built
+-----
+t    
+(1 row)
+
+step lock: SELECT pg_advisory_lock(926400) IS NOT NULL AS locked;
+locked
+------
+t     
+(1 row)
+
+step scan_and_build: 
+    SELECT a.node_id,
+           (SELECT count(*) FROM pdb_nodes b
+             WHERE b.node_id BETWEEN 926400 AND 926499 AND b.node_id <> a.node_id) + 1 AS nodes_seen
+      FROM pdb_nodes a
+     WHERE a.node_id BETWEEN 926400 AND 926499
+       AND public.iso_build_in_scan(a.node_id)
+     ORDER BY a.node_id;
+ <waiting ...>
+step ins_node: INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+                VALUES (926404, 'IsoBuildInScan', ARRAY['IsoBuildInScan']);
+step unlock: SELECT pg_advisory_unlock(926400) AS unlocked;
+unlocked
+--------
+t       
+(1 row)
+
+step scan_and_build: <... completed>
+node_id|nodes_seen
+-------+----------
+ 926401|         3
+ 926402|         3
+ 926403|         3
+(3 rows)
+
+step after: SELECT count(*) AS nodes FROM pdb_nodes WHERE node_id BETWEEN 926400 AND 926499;
+nodes
+-----
+    4
+(1 row)
+
+
+starting permutation: hold lock scan_and_build ins_node unlock after release
+built
+-----
+t    
+(1 row)
+
+step hold: BEGIN; SELECT txid_current() IS NOT NULL AS has_xid;
+has_xid
+-------
+t      
+(1 row)
+
+step lock: SELECT pg_advisory_lock(926400) IS NOT NULL AS locked;
+locked
+------
+t     
+(1 row)
+
+step scan_and_build: 
+    SELECT a.node_id,
+           (SELECT count(*) FROM pdb_nodes b
+             WHERE b.node_id BETWEEN 926400 AND 926499 AND b.node_id <> a.node_id) + 1 AS nodes_seen
+      FROM pdb_nodes a
+     WHERE a.node_id BETWEEN 926400 AND 926499
+       AND public.iso_build_in_scan(a.node_id)
+     ORDER BY a.node_id;
+ <waiting ...>
+step ins_node: INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+                VALUES (926404, 'IsoBuildInScan', ARRAY['IsoBuildInScan']);
+step unlock: SELECT pg_advisory_unlock(926400) AS unlocked;
+unlocked
+--------
+t       
+(1 row)
+
+step scan_and_build: <... completed>
+node_id|nodes_seen
+-------+----------
+ 926401|         3
+ 926402|         3
+ 926403|         3
+(3 rows)
+
+step after: SELECT count(*) AS nodes FROM pdb_nodes WHERE node_id BETWEEN 926400 AND 926499;
+nodes
+-----
+    4
+(1 row)
+
+step release: COMMIT;
+
+starting permutation: c_open ins_node c_build c_held c_fetch1 c_fetch2 c_done after
+built
+-----
+t    
+(1 row)
+
+step c_open: BEGIN;
+                   DECLARE c1 CURSOR FOR SELECT count(*) AS c1_nodes FROM pdb_nodes
+                    WHERE node_id BETWEEN 926400 AND 926499;
+                   DECLARE c2 CURSOR FOR SELECT count(*) AS c2_nodes FROM pdb_nodes
+                    WHERE node_id BETWEEN 926400 AND 926499;
+step ins_node: INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+                VALUES (926404, 'IsoBuildInScan', ARRAY['IsoBuildInScan']);
+step c_build: SELECT pdb_graph_store_build() IS NOT NULL AS built;  -- bare-build: the build under the open cursors is this spec's subject
+
+built
+-----
+t    
+(1 row)
+
+step c_held: SELECT substring(pdb_graph_store_info()::text from 'build_fold_held=-?[0-9]+') AS fold;  -- build-generation: read in the transaction that just ran the build, before any other session builds
+
+fold             
+-----------------
+build_fold_held=1
+(1 row)
+
+step c_fetch1: FETCH ALL FROM c1;
+c1_nodes
+--------
+       3
+(1 row)
+
+step c_fetch2: FETCH ALL FROM c2;
+c2_nodes
+--------
+       3
+(1 row)
+
+step c_done: COMMIT;
+step after: SELECT count(*) AS nodes FROM pdb_nodes WHERE node_id BETWEEN 926400 AND 926499;
+nodes
+-----
+    4
+(1 row)
+
+
+starting permutation: c_open ins_node c_close1 c_build c_held c_fetch2 c_done after
+built
+-----
+t    
+(1 row)
+
+step c_open: BEGIN;
+                   DECLARE c1 CURSOR FOR SELECT count(*) AS c1_nodes FROM pdb_nodes
+                    WHERE node_id BETWEEN 926400 AND 926499;
+                   DECLARE c2 CURSOR FOR SELECT count(*) AS c2_nodes FROM pdb_nodes
+                    WHERE node_id BETWEEN 926400 AND 926499;
+step ins_node: INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+                VALUES (926404, 'IsoBuildInScan', ARRAY['IsoBuildInScan']);
+step c_close1: CLOSE c1;
+step c_build: SELECT pdb_graph_store_build() IS NOT NULL AS built;  -- bare-build: the build under the open cursors is this spec's subject
+
+built
+-----
+t    
+(1 row)
+
+step c_held: SELECT substring(pdb_graph_store_info()::text from 'build_fold_held=-?[0-9]+') AS fold;  -- build-generation: read in the transaction that just ran the build, before any other session builds
+
+fold             
+-----------------
+build_fold_held=1
+(1 row)
+
+step c_fetch2: FETCH ALL FROM c2;
+c2_nodes
+--------
+       3
+(1 row)
+
+step c_done: COMMIT;
+step after: SELECT count(*) AS nodes FROM pdb_nodes WHERE node_id BETWEEN 926400 AND 926499;
+nodes
+-----
+    4
+(1 row)
+
+
+starting permutation: sub_cursor ins_node sub_rollback c_build c_held c_count c_done
+built
+-----
+t    
+(1 row)
+
+step sub_cursor: BEGIN; SAVEPOINT s;
+                   DECLARE c3 CURSOR FOR SELECT count(*) FROM pdb_nodes
+                    WHERE node_id BETWEEN 926400 AND 926499;
+step ins_node: INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+                VALUES (926404, 'IsoBuildInScan', ARRAY['IsoBuildInScan']);
+step sub_rollback: ROLLBACK TO SAVEPOINT s;
+step c_build: SELECT pdb_graph_store_build() IS NOT NULL AS built;  -- bare-build: the build under the open cursors is this spec's subject
+
+built
+-----
+t    
+(1 row)
+
+step c_held: SELECT substring(pdb_graph_store_info()::text from 'build_fold_held=-?[0-9]+') AS fold;  -- build-generation: read in the transaction that just ran the build, before any other session builds
+
+fold             
+-----------------
+build_fold_held=0
+(1 row)
+
+step c_count: SELECT count(*) AS nodes FROM pdb_nodes WHERE node_id BETWEEN 926400 AND 926499;
+nodes
+-----
+    4
+(1 row)
+
+step c_done: COMMIT;
+
+starting permutation: fail_portal ins_node c_build c_held c_count
+built
+-----
+t    
+(1 row)
+
+step fail_portal: SELECT 1 / (node_id - 926402) FROM pdb_nodes
+                    WHERE node_id BETWEEN 926400 AND 926499 ORDER BY node_id;
+ERROR:  division by zero
+step ins_node: INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+                VALUES (926404, 'IsoBuildInScan', ARRAY['IsoBuildInScan']);
+step c_build: SELECT pdb_graph_store_build() IS NOT NULL AS built;  -- bare-build: the build under the open cursors is this spec's subject
+
+built
+-----
+t    
+(1 row)
+
+step c_held: SELECT substring(pdb_graph_store_info()::text from 'build_fold_held=-?[0-9]+') AS fold;  -- build-generation: read in the transaction that just ran the build, before any other session builds
+
+fold             
+-----------------
+build_fold_held=0
+(1 row)
+
+step c_count: SELECT count(*) AS nodes FROM pdb_nodes WHERE node_id BETWEEN 926400 AND 926499;
+nodes
+-----
+    4
+(1 row)
+

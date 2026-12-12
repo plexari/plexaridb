@@ -1,0 +1,631 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- Cypher vector and similarity functions, and the pgvector integration.
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+\getenv abs_srcdir PG_ABS_SRCDIR
+\set test_store_build_file :abs_srcdir '/include/test_store_build.sql'
+\i :test_store_build_file
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- The store built as pdb_graph_store_build() builds it, by this session.
+-- The janitor builds the store in every database on its own schedule, and
+-- a build that finds another in progress is skipped: it returns false and
+-- reports the skip in a notice, and the test loses its own build.  So this
+-- waits, up to a minute, until no janitor is connected to the database,
+-- then builds.  A false result is tried again when a janitor build came in
+-- meanwhile: one is connected, or the build count moved over a graph with
+-- nodes (a build over no node publishes an empty store, moves the count and
+-- still returns false).  Otherwise false means what it means alone.  It is
+-- in public, so a reconnect keeps it.  A regress file includes this file
+-- after CREATE EXTENSION, by the path pg_regress passes in PG_ABS_SRCDIR,
+-- and scripts/check-bare-store-builds.sh refuses a build call made
+-- without it.
+CREATE OR REPLACE FUNCTION public.test_store_build() RETURNS boolean LANGUAGE plpgsql AS $$
+DECLARE
+    builds_before bigint;
+    built boolean;
+BEGIN
+    FOR i IN 1..600 LOOP
+        CONTINUE WHEN EXISTS (SELECT 1 FROM pg_stat_activity
+                               WHERE backend_type = 'pdb_csr_janitor'
+                                 AND datname = current_database())
+                      AND pg_sleep(0.1) IS NOT NULL;
+        builds_before := (SELECT s.built FROM plexaridb.pdb_store_node_stamp s);
+        built := plexaridb.pdb_graph_store_build();  -- bare-build: the helper's own call
+        IF built
+           OR (NOT EXISTS (SELECT 1 FROM pg_stat_activity
+                            WHERE backend_type = 'pdb_csr_janitor'
+                              AND datname = current_database())
+               AND ((SELECT s.built FROM plexaridb.pdb_store_node_stamp s)
+                        IS NOT DISTINCT FROM builds_before
+                    OR NOT EXISTS (SELECT 1 FROM plexaridb.pdb_nodes))) THEN
+            RETURN built;
+        END IF;
+        PERFORM pg_sleep(0.1);
+    END LOOP;
+    RETURN plexaridb.pdb_graph_store_build();  -- bare-build: the helper's own call
+END $$;
+-- The test loads pgvector itself, so the pgvector-detection check below
+-- has the same answer wherever the test runs.  If pgvector is not
+-- installed on the server, this CREATE fails and so does that check.
+-- pgvector goes in public, outside the extension functions' search path:
+-- the suite shows that every function that depends on pgvector names the
+-- type, operators and operator classes through pgvector's schema.
+CREATE EXTENSION IF NOT EXISTS vector SCHEMA public;
+RESET client_min_messages;
+-- ==============================================================================
+-- Setup: a test graph with vector embeddings
+-- ==============================================================================
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+ALTER SEQUENCE pdb_edge_id_seq RESTART WITH 1;
+ALTER SEQUENCE pdb_node_id_seq RESTART WITH 1;
+SELECT pdb_create_node(1, 'Item', '{"name": "A"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(2, 'Item', '{"name": "B"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(3, 'Item', '{"name": "C"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(100, 'Sentinel', '{"name": "S"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+-- Assign vector embeddings
+INSERT INTO pdb_node_embeddings (nid, embedding) VALUES
+    (1, ARRAY[1.0, 0.0, 0.0]::REAL[]),
+    (2, ARRAY[0.0, 1.0, 0.0]::REAL[]),
+    (3, ARRAY[0.707, 0.707, 0.0]::REAL[])
+ON CONFLICT (nid) DO UPDATE SET embedding = EXCLUDED.embedding;
+-- ==============================================================================
+-- Test: cosineSimilarity - orthogonal vectors
+-- ==============================================================================
+SELECT 'Test: cosine orthogonal' as test_description;
+    test_description     
+-------------------------
+ Test: cosine orthogonal
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN cosineSimilarity([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]) AS sim'
+);
+  pdb_cypher  
+--------------
+ {"sim": 0.0}
+(1 row)
+
+-- ==============================================================================
+-- Test: cosineSimilarity - identical vectors
+-- ==============================================================================
+SELECT 'Test: cosine identical' as test_description;
+    test_description    
+------------------------
+ Test: cosine identical
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN cosineSimilarity([1.0, 2.0, 3.0], [1.0, 2.0, 3.0]) AS sim'
+);
+  pdb_cypher  
+--------------
+ {"sim": 1.0}
+(1 row)
+
+-- ==============================================================================
+-- Test: cosineSimilarity - opposite vectors
+-- ==============================================================================
+SELECT 'Test: cosine opposite' as test_description;
+   test_description    
+-----------------------
+ Test: cosine opposite
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN cosineSimilarity([1.0, 0.0], [-1.0, 0.0]) AS sim'
+);
+  pdb_cypher   
+---------------
+ {"sim": -1.0}
+(1 row)
+
+-- ==============================================================================
+-- Test: euclideanDistance - known distance
+-- ==============================================================================
+SELECT 'Test: euclidean distance' as test_description;
+     test_description     
+--------------------------
+ Test: euclidean distance
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN euclideanDistance([0.0, 0.0], [3.0, 4.0]) AS dist'
+);
+  pdb_cypher   
+---------------
+ {"dist": 5.0}
+(1 row)
+
+-- ==============================================================================
+-- Test: dotProduct
+-- ==============================================================================
+SELECT 'Test: dot product' as test_description;
+ test_description  
+-------------------
+ Test: dot product
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN dotProduct([1.0, 2.0, 3.0], [4.0, 5.0, 6.0]) AS dp'
+);
+  pdb_cypher  
+--------------
+ {"dp": 32.0}
+(1 row)
+
+-- ==============================================================================
+-- Test: l2Norm
+-- ==============================================================================
+SELECT 'Test: L2 norm' as test_description;
+ test_description 
+------------------
+ Test: L2 norm
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (s:Sentinel) RETURN l2Norm([3.0, 4.0]) AS norm'
+);
+  pdb_cypher   
+---------------
+ {"norm": 5.0}
+(1 row)
+
+-- ==============================================================================
+-- Test: SQL vector_search function
+-- ==============================================================================
+SELECT 'Test: SQL vector_search' as test_description;
+    test_description     
+-------------------------
+ Test: SQL vector_search
+(1 row)
+
+SELECT node_id, round(similarity::numeric, 4) as similarity
+FROM pdb_vector_search(ARRAY[0.9, 0.1, 0.0]::REAL[], 3, 'cosine')
+ORDER BY similarity DESC;
+ node_id | similarity 
+---------+------------
+       1 |     0.9939
+       3 |     0.7809
+       2 |     0.1104
+(3 rows)
+
+-- ==============================================================================
+-- Test: SQL vector_similarity function
+-- ==============================================================================
+SELECT 'Test: SQL vector_similarity' as test_description;
+      test_description       
+-----------------------------
+ Test: SQL vector_similarity
+(1 row)
+
+SELECT round(pdb_vector_similarity(
+    ARRAY[1.0, 0.0, 0.0]::REAL[],
+    ARRAY[0.707, 0.707, 0.0]::REAL[],
+    'cosine'
+)::numeric, 4) as similarity;
+ similarity 
+------------
+     0.7071
+(1 row)
+
+-- The JSONB wrapper answers as the REAL[] function, for each metric
+SELECT 'Test: SQL vector_similarity_cypher' as test_description;
+          test_description          
+------------------------------------
+ Test: SQL vector_similarity_cypher
+(1 row)
+
+SELECT m AS metric,
+       (SELECT similarity FROM pdb_vector_similarity_cypher('[1.0, 0.0, 0.0]'::jsonb, '[0.707, 0.707, 0.0]'::jsonb, m))
+         = pdb_vector_similarity(ARRAY[1.0, 0.0, 0.0]::REAL[], ARRAY[0.707, 0.707, 0.0]::REAL[], m) AS same_as_real_array
+FROM unnest(ARRAY['cosine', 'euclidean']) m;
+  metric   | same_as_real_array 
+-----------+--------------------
+ cosine    | t
+ euclidean | t
+(2 rows)
+
+-- ==============================================================================
+-- Test: CALL/YIELD vector_search_cypher (JSONB wrapper)
+-- ==============================================================================
+SELECT 'Test: CALL vector search' as test_description;
+     test_description     
+--------------------------
+ Test: CALL vector search
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'CALL pdb.vector_search_cypher([0.9, 0.1, 0.0], 2, ''cosine'') YIELD node_id, similarity RETURN node_id AS nid, similarity AS sim ORDER BY sim DESC'
+);
+              pdb_cypher               
+---------------------------------------
+ {"nid": 1, "sim": 0.9938837289810181}
+ {"nid": 3, "sim": 0.7808688282966614}
+(2 rows)
+
+-- ==============================================================================
+-- Test: pgvector detection
+-- ==============================================================================
+SELECT 'Test: pgvector detection' as test_description;
+     test_description     
+--------------------------
+ Test: pgvector detection
+(1 row)
+
+SELECT pdb_has_pgvector() as has_pgvector;
+ has_pgvector 
+--------------
+ t
+(1 row)
+
+-- ====================================================================
+-- Vector DDL Statements
+-- The vector DDL (data definition) functions exist in the catalog.
+-- ====================================================================
+-- pdb_vector_ddl_parse exists
+SELECT count(*) >= 1 AS ddl_parse_exists FROM pg_proc WHERE proname = 'pdb_vector_ddl_parse';
+ ddl_parse_exists 
+------------------
+ t
+(1 row)
+
+-- pdb_vector_ddl_create_index exists
+SELECT count(*) >= 1 AS ddl_create_idx_exists FROM pg_proc WHERE proname = 'pdb_vector_ddl_create_index';
+ ddl_create_idx_exists 
+-----------------------
+ t
+(1 row)
+
+-- pdb_vector_ddl_drop_index exists
+SELECT count(*) >= 1 AS ddl_drop_idx_exists FROM pg_proc WHERE proname = 'pdb_vector_ddl_drop_index';
+ ddl_drop_idx_exists 
+---------------------
+ t
+(1 row)
+
+-- pdb_vector_ddl_show_indexes exists
+SELECT count(*) >= 1 AS ddl_show_idx_exists FROM pg_proc WHERE proname = 'pdb_vector_ddl_show_indexes';
+ ddl_show_idx_exists 
+---------------------
+ t
+(1 row)
+
+-- pdb_vector_ddl_execute exists
+SELECT count(*) >= 1 AS ddl_execute_exists FROM pg_proc WHERE proname = 'pdb_vector_ddl_execute';
+ ddl_execute_exists 
+--------------------
+ t
+(1 row)
+
+-- ==============================================================================
+-- A similarity filter on an expanded node
+--
+-- The similarity predicate stays in the Filter whether every node, half
+-- of them or every node again holds an embedding: it reads the node's
+-- property, so the plan never marks the Expand [skip-dst-props] (which
+-- would leave the destination's properties unread).
+--
+-- Setup: the section deletes every node and edge in its database and
+-- restarts the id sequences, then creates 4 V563 nodes with 4-dimensional
+-- embeddings and KNOWS edges from 501 to 502/503/504.  Each node holds the
+-- same vector as its `embedding` property and in pdb_node_embeddings.
+-- ==============================================================================
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+ALTER SEQUENCE pdb_edge_id_seq RESTART WITH 1;
+ALTER SEQUENCE pdb_node_id_seq RESTART WITH 1;
+SELECT pdb_create_node(501, 'V563', '{"name": "v1"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(502, 'V563', '{"name": "v2"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(503, 'V563', '{"name": "v3"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(504, 'V563', '{"name": "v4"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(501, 502, 'KNOWS', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(501, 503, 'KNOWS', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(501, 504, 'KNOWS', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+-- All four nodes get embeddings (full coverage).
+INSERT INTO pdb_node_embeddings (nid, embedding) VALUES
+    (501, ARRAY[1.0, 0.0, 0.0, 0.0]::REAL[]),
+    (502, ARRAY[0.9, 0.1, 0.0, 0.0]::REAL[]),
+    (503, ARRAY[0.8, 0.2, 0.0, 0.0]::REAL[]),
+    (504, ARRAY[0.7, 0.3, 0.0, 0.0]::REAL[])
+ON CONFLICT (nid) DO UPDATE SET embedding = EXCLUDED.embedding;
+UPDATE pdb_nodes SET properties = properties || jsonb_build_object('embedding', '[1.0,0.0,0.0,0.0]'::jsonb)
+ WHERE node_id = 501;
+UPDATE pdb_nodes SET properties = properties || jsonb_build_object('embedding', '[0.9,0.1,0.0,0.0]'::jsonb)
+ WHERE node_id = 502;
+UPDATE pdb_nodes SET properties = properties || jsonb_build_object('embedding', '[0.8,0.2,0.0,0.0]'::jsonb)
+ WHERE node_id = 503;
+UPDATE pdb_nodes SET properties = properties || jsonb_build_object('embedding', '[0.7,0.3,0.0,0.0]'::jsonb)
+ WHERE node_id = 504;
+SELECT public.test_store_build() IS NOT FALSE AS csr_built;
+ csr_built 
+-----------
+ t
+(1 row)
+
+-- ------------------------------------------------------------------------------
+-- Test M5.1: full coverage: the Filter stays and the plan shows no
+-- [skip-dst-props].
+-- With threshold -2.0 every cosineSimilarity is in [-1,1] so all 3 pass.
+-- ------------------------------------------------------------------------------
+SELECT 'Test: M5.1 full coverage keeps the Filter' as test_description;
+             test_description              
+-------------------------------------------
+ Test: M5.1 full coverage keeps the Filter
+(1 row)
+
+SET plexaridb.expand_use_graph_reader = csr;
+SELECT pdb_cypher_cache_clear();
+ pdb_cypher_cache_clear 
+------------------------
+ 
+(1 row)
+
+SELECT position('skip-dst-props' IN pdb_cypher_explain(
+    'MATCH (a:V563)-[:KNOWS]->(b) WHERE id(a)=501 AND cosineSimilarity(b.embedding, [1.0,0.0,0.0,0.0]) > -2.0 RETURN id(b)'
+)) > 0 AS skip_dst_props_present;
+ skip_dst_props_present 
+------------------------
+ f
+(1 row)
+
+SELECT count(*) AS m5_full_rows FROM pdb_cypher(
+    'MATCH (a:V563)-[:KNOWS]->(b) WHERE id(a)=501 AND cosineSimilarity(b.embedding, [1.0,0.0,0.0,0.0]) > -2.0 RETURN id(b)'
+);
+ m5_full_rows 
+--------------
+            3
+(1 row)
+
+-- ------------------------------------------------------------------------------
+-- Test M5.2: partial coverage: the Filter stays.
+-- Remove the embeddings from 502 and 504 and rebuild the store.
+-- The plan must NOT show [skip-dst-props], and the Filter excludes the
+-- two nodes without an embedding (one row remains).
+-- ------------------------------------------------------------------------------
+SELECT 'Test: M5.2 partial coverage, the Filter excludes non-embedded' as test_description;
+                       test_description                        
+---------------------------------------------------------------
+ Test: M5.2 partial coverage, the Filter excludes non-embedded
+(1 row)
+
+DELETE FROM pdb_node_embeddings WHERE nid IN (502, 504);
+UPDATE pdb_nodes SET properties = properties - 'embedding'
+ WHERE node_id IN (502, 504);
+SELECT public.test_store_build() IS NOT FALSE AS csr_rebuilt_partial;
+ csr_rebuilt_partial 
+---------------------
+ t
+(1 row)
+
+SELECT pdb_cypher_cache_clear();
+ pdb_cypher_cache_clear 
+------------------------
+ 
+(1 row)
+
+SELECT position('skip-dst-props' IN pdb_cypher_explain(
+    'MATCH (a:V563)-[:KNOWS]->(b) WHERE id(a)=501 AND cosineSimilarity(b.embedding, [1.0,0.0,0.0,0.0]) > -2.0 RETURN id(b)'
+)) > 0 AS skip_dst_props_present_partial;
+ skip_dst_props_present_partial 
+--------------------------------
+ f
+(1 row)
+
+SELECT count(*) AS m5_partial_rows FROM pdb_cypher(
+    'MATCH (a:V563)-[:KNOWS]->(b) WHERE id(a)=501 AND cosineSimilarity(b.embedding, [1.0,0.0,0.0,0.0]) > -2.0 RETURN id(b)'
+);
+ m5_partial_rows 
+-----------------
+               1
+(1 row)
+
+-- ------------------------------------------------------------------------------
+-- Test M5.3: coverage restored: the Filter still stays.
+-- ------------------------------------------------------------------------------
+SELECT 'Test: M5.3 coverage restored, the Filter stays' as test_description;
+                test_description                
+------------------------------------------------
+ Test: M5.3 coverage restored, the Filter stays
+(1 row)
+
+INSERT INTO pdb_node_embeddings (nid, embedding) VALUES
+    (502, ARRAY[0.9, 0.1, 0.0, 0.0]::REAL[]),
+    (504, ARRAY[0.7, 0.3, 0.0, 0.0]::REAL[])
+ON CONFLICT (nid) DO UPDATE SET embedding = EXCLUDED.embedding;
+UPDATE pdb_nodes SET properties = properties || jsonb_build_object('embedding', '[0.9,0.1,0.0,0.0]'::jsonb)
+ WHERE node_id = 502;
+UPDATE pdb_nodes SET properties = properties || jsonb_build_object('embedding', '[0.7,0.3,0.0,0.0]'::jsonb)
+ WHERE node_id = 504;
+SELECT public.test_store_build() IS NOT FALSE AS csr_rebuilt_full;
+ csr_rebuilt_full 
+------------------
+ t
+(1 row)
+
+SELECT pdb_cypher_cache_clear();
+ pdb_cypher_cache_clear 
+------------------------
+ 
+(1 row)
+
+SELECT position('skip-dst-props' IN pdb_cypher_explain(
+    'MATCH (a:V563)-[:KNOWS]->(b) WHERE id(a)=501 AND cosineSimilarity(b.embedding, [1.0,0.0,0.0,0.0]) > -2.0 RETURN id(b)'
+)) > 0 AS skip_dst_props_restored;
+ skip_dst_props_restored 
+-------------------------
+ f
+(1 row)
+
+SELECT count(*) AS m5_restored_rows FROM pdb_cypher(
+    'MATCH (a:V563)-[:KNOWS]->(b) WHERE id(a)=501 AND cosineSimilarity(b.embedding, [1.0,0.0,0.0,0.0]) > -2.0 RETURN id(b)'
+);
+ m5_restored_rows 
+------------------
+                3
+(1 row)
+
+RESET plexaridb.expand_use_graph_reader;
+-- ==============================================================================
+-- A depth-first variable-length traversal sees writes made after the build
+--
+-- The store's base is built over one graph, then every node and edge is
+-- deleted and a new chain X->Y->Z is written without a build.  A
+-- depth-first (*dfs) and a breadth-first traversal from X must both reach
+-- the new nodes; a walk over the base's old neighbor lists would find
+-- nothing.
+-- ==============================================================================
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+ALTER SEQUENCE pdb_edge_id_seq RESTART WITH 1;
+ALTER SEQUENCE pdb_node_id_seq RESTART WITH 1;
+SELECT 'Test: DFS-freshness initial CSR build' as test_description;
+           test_description            
+---------------------------------------
+ Test: DFS-freshness initial CSR build
+(1 row)
+
+SELECT pdb_create_node(700, 'D571', '{"n": "stale1"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(701, 'D571', '{"n": "stale2"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(700, 701, 'OLD', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT public.test_store_build() IS NOT FALSE AS initial_csr_built;
+ initial_csr_built 
+-------------------
+ t
+(1 row)
+
+-- Change the tables without rebuilding the store.
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+ALTER SEQUENCE pdb_edge_id_seq RESTART WITH 1;
+ALTER SEQUENCE pdb_node_id_seq RESTART WITH 1;
+SELECT * FROM pdb_cypher(
+    'CREATE (:D571 {n: "X"})-[:NEXT]->(:D571 {n: "Y"})-[:NEXT]->(:D571 {n: "Z"})'
+);
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 3, "nodes_created": 3, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 3, "_mutation_stats": true, "relationships_created": 2, "relationships_deleted": 0}
+(1 row)
+
+-- A depth-first *1..2 from X reaches Y (1 hop) and Z (2 hops).  A walk of
+-- the base alone would return 0.
+SELECT 'Test: DFS-freshness *1..2 reaches both hops' as test_description;
+              test_description               
+---------------------------------------------
+ Test: DFS-freshness *1..2 reaches both hops
+(1 row)
+
+SELECT count(*) AS dfs_freshness_rows FROM pdb_cypher(
+    'MATCH (a:D571 {n: "X"})-[*dfs1..2]->(b) RETURN b.n'
+);
+ dfs_freshness_rows 
+--------------------
+                  2
+(1 row)
+
+-- The breadth-first form returns the same rows.
+SELECT 'Test: DFS-freshness BFS variant matches' as test_description;
+            test_description             
+-----------------------------------------
+ Test: DFS-freshness BFS variant matches
+(1 row)
+
+SELECT count(*) AS bfs_freshness_rows FROM pdb_cypher(
+    'MATCH (a:D571 {n: "X"})-[*1..2]->(b) RETURN b.n'
+);
+ bfs_freshness_rows 
+--------------------
+                  2
+(1 row)
+
+-- ==============================================================================
+-- Cleanup
+-- ==============================================================================
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+SELECT 'plexaridb_cypher_vector tests completed' as status;
+                 status                  
+-----------------------------------------
+ plexaridb_cypher_vector tests completed
+(1 row)
+

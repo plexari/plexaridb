@@ -1,0 +1,82 @@
+Parsed test spec with 3 sessions
+
+starting permutation: c_rr l_load c_batch c_commit r_check
+step c_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step l_load: 
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    SELECT s.last_value + g, n.node_id, n.node_id, 'IsoEidL'
+      FROM pdb_edge_id_seq s, generate_series(1, 3) g,
+           (SELECT 9459100::bigint AS node_id) n;
+
+step c_batch: SELECT * FROM pdb_cypher('UNWIND [1, 2, 3] AS i MATCH (a:IsoEidN), (b:IsoEidN) WHERE a.i = 0 AND b.i = i CREATE (a)-[:IsoEidC]->(b) RETURN b.i AS i');
+pdb_cypher
+----------
+{"i": 1}  
+{"i": 2}  
+{"i": 3}  
+(3 rows)
+
+step c_commit: COMMIT;
+step r_check: 
+    SELECT edge_type, count(*) AS edges, count(DISTINCT edge_id) AS ids
+      FROM pdb_edges WHERE edge_type LIKE 'IsoEid%' GROUP BY 1 ORDER BY 1;
+    SELECT count(*) AS shared_ids FROM pdb_edges c JOIN pdb_edges l USING (edge_id)
+     WHERE c.edge_type = 'IsoEidC' AND l.edge_type = 'IsoEidL';
+
+edge_type|edges|ids
+---------+-----+---
+IsoEidC  |    3|  3
+IsoEidL  |    3|  3
+(2 rows)
+
+shared_ids
+----------
+         0
+(1 row)
+
+
+starting permutation: c_rr l_load c_row c_commit r_check
+step c_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step l_load: 
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    SELECT s.last_value + g, n.node_id, n.node_id, 'IsoEidL'
+      FROM pdb_edge_id_seq s, generate_series(1, 3) g,
+           (SELECT 9459100::bigint AS node_id) n;
+
+step c_row: SET LOCAL plexaridb.create_edge_batch = off;
+                 SELECT * FROM pdb_cypher('UNWIND [1, 2, 3] AS i MATCH (a:IsoEidN), (b:IsoEidN) WHERE a.i = 0 AND b.i = i CREATE (a)-[:IsoEidC]->(b) RETURN b.i AS i');
+pdb_cypher
+----------
+{"i": 1}  
+{"i": 2}  
+{"i": 3}  
+(3 rows)
+
+step c_commit: COMMIT;
+step r_check: 
+    SELECT edge_type, count(*) AS edges, count(DISTINCT edge_id) AS ids
+      FROM pdb_edges WHERE edge_type LIKE 'IsoEid%' GROUP BY 1 ORDER BY 1;
+    SELECT count(*) AS shared_ids FROM pdb_edges c JOIN pdb_edges l USING (edge_id)
+     WHERE c.edge_type = 'IsoEidC' AND l.edge_type = 'IsoEidL';
+
+edge_type|edges|ids
+---------+-----+---
+IsoEidC  |    3|  3
+IsoEidL  |    3|  3
+(2 rows)
+
+shared_ids
+----------
+         0
+(1 row)
+

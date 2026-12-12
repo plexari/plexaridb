@@ -1,0 +1,1 @@
+MATCH (n) WHERE n.name STARTS WITH 'A' OR n.age IN [1, 2, 3] RETURN count(n)

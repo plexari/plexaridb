@@ -1,0 +1,68 @@
+Parsed test spec with 3 sessions
+
+starting permutation: s1_add_nodes s2_add_edges
+step s1_add_nodes: 
+    INSERT INTO pdb_nodes (node_id, node_type)
+    SELECT i, 'iso_write'
+    FROM generate_series(6100, 6104) i;
+
+step s2_add_edges: 
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    SELECT 60100 + (i - 6000), i, 6009, 'cross_link'
+    FROM generate_series(6000, 6004) i;
+
+
+starting permutation: s2_add_edges s1_add_nodes
+step s2_add_edges: 
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    SELECT 60100 + (i - 6000), i, 6009, 'cross_link'
+    FROM generate_series(6000, 6004) i;
+
+step s1_add_nodes: 
+    INSERT INTO pdb_nodes (node_id, node_type)
+    SELECT i, 'iso_write'
+    FROM generate_series(6100, 6104) i;
+
+
+starting permutation: s1_add_nodes s3_delete_nodes s3_verify
+step s1_add_nodes: 
+    INSERT INTO pdb_nodes (node_id, node_type)
+    SELECT i, 'iso_write'
+    FROM generate_series(6100, 6104) i;
+
+step s3_delete_nodes: 
+    DELETE FROM pdb_edges WHERE from_node = 6009 OR to_node = 6009;
+    DELETE FROM pdb_nodes WHERE node_id = 6009;
+
+step s3_verify: 
+    SELECT count(*) AS node_count FROM pdb_nodes WHERE node_id >= 6000 AND node_id <= 6299;
+
+node_count
+----------
+        14
+(1 row)
+
+
+starting permutation: s1_add_nodes s2_add_edges s3_delete_nodes s3_verify
+step s1_add_nodes: 
+    INSERT INTO pdb_nodes (node_id, node_type)
+    SELECT i, 'iso_write'
+    FROM generate_series(6100, 6104) i;
+
+step s2_add_edges: 
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    SELECT 60100 + (i - 6000), i, 6009, 'cross_link'
+    FROM generate_series(6000, 6004) i;
+
+step s3_delete_nodes: 
+    DELETE FROM pdb_edges WHERE from_node = 6009 OR to_node = 6009;
+    DELETE FROM pdb_nodes WHERE node_id = 6009;
+
+step s3_verify: 
+    SELECT count(*) AS node_count FROM pdb_nodes WHERE node_id >= 6000 AND node_id <= 6299;
+
+node_count
+----------
+        14
+(1 row)
+

@@ -1,0 +1,1 @@
+UNWIND [1, 2, 3] AS x WITH x WHERE x > 1 RETURN collect(x)

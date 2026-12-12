@@ -1,0 +1,1257 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- PlexariDB Cypher Read Query Tests
+-- Tests end-to-end execution of Cypher read queries via pdb_cypher()
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+RESET client_min_messages;
+-- Helper: strip non-deterministic est-rows from EXPLAIN output
+CREATE OR REPLACE FUNCTION _test_explain(q text) RETURNS text
+LANGUAGE SQL AS $$
+    SELECT regexp_replace(pdb_cypher_explain(q), '\[est-rows=[0-9]+\]', '[est-rows=N]', 'g');
+$$;
+-- ==============================================================================
+-- Setup: Create test graph data
+-- ==============================================================================
+-- Start from an empty graph.
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+ALTER SEQUENCE pdb_edge_id_seq RESTART WITH 1;
+ALTER SEQUENCE pdb_node_id_seq RESTART WITH 1;
+-- Create nodes
+SELECT pdb_create_node(1, 'Person', '{"name": "Alice", "age": 30}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(2, 'Person', '{"name": "Bob", "age": 25}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(3, 'Person', '{"name": "Charlie", "age": 35}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(4, 'Company', '{"name": "Acme", "founded": 1990}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(5, 'Company', '{"name": "TechCo", "founded": 2010}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+-- Create edges
+SELECT pdb_create_edge(1, 2, 'KNOWS', '{"since": 2020}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(2, 3, 'KNOWS', '{"since": 2021}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(1, 3, 'KNOWS', '{"since": 2019}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(1, 4, 'WORKS_AT', '{"role": "engineer"}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(2, 4, 'WORKS_AT', '{"role": "manager"}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(3, 5, 'WORKS_AT', '{"role": "cto"}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+-- ==============================================================================
+-- Basic MATCH + RETURN
+-- ==============================================================================
+SELECT 'Test: MATCH all nodes' as test_description;
+   test_description    
+-----------------------
+ Test: MATCH all nodes
+(1 row)
+
+SELECT count(*) as total FROM pdb_cypher('MATCH (n) RETURN n');
+ total 
+-------
+     5
+(1 row)
+
+SELECT 'Test: MATCH with label filter' as test_description;
+       test_description        
+-------------------------------
+ Test: MATCH with label filter
+(1 row)
+
+SELECT count(*) as total FROM pdb_cypher('MATCH (n:Person) RETURN n');
+ total 
+-------
+     3
+(1 row)
+
+SELECT 'Test: MATCH with label Company' as test_description;
+        test_description        
+--------------------------------
+ Test: MATCH with label Company
+(1 row)
+
+SELECT count(*) as total FROM pdb_cypher('MATCH (n:Company) RETURN n');
+ total 
+-------
+     2
+(1 row)
+
+-- ==============================================================================
+-- Property Access
+-- ==============================================================================
+SELECT 'Test: property access' as test_description;
+   test_description    
+-----------------------
+ Test: property access
+(1 row)
+
+SELECT r->>'name' as name
+FROM pdb_cypher('MATCH (n:Person) RETURN n.name AS name') AS r
+ORDER BY r->>'name';
+  name   
+---------
+ Alice
+ Bob
+ Charlie
+(3 rows)
+
+SELECT 'Test: multiple properties' as test_description;
+     test_description      
+---------------------------
+ Test: multiple properties
+(1 row)
+
+SELECT r->>'name' as name, r->>'age' as age
+FROM pdb_cypher('MATCH (n:Person) RETURN n.name AS name, n.age AS age') AS r
+ORDER BY r->>'name';
+  name   | age 
+---------+-----
+ Alice   | 30
+ Bob     | 25
+ Charlie | 35
+(3 rows)
+
+-- ==============================================================================
+-- WHERE Clause
+-- ==============================================================================
+SELECT 'Test: WHERE with comparison' as test_description;
+      test_description       
+-----------------------------
+ Test: WHERE with comparison
+(1 row)
+
+SELECT r->>'name' as name
+FROM pdb_cypher('MATCH (n:Person) WHERE n.age > 28 RETURN n.name AS name') AS r
+ORDER BY r->>'name';
+  name   
+---------
+ Alice
+ Charlie
+(2 rows)
+
+SELECT 'Test: WHERE with equality' as test_description;
+     test_description      
+---------------------------
+ Test: WHERE with equality
+(1 row)
+
+SELECT r->>'name' as name
+FROM pdb_cypher('MATCH (n:Person) WHERE n.name = ''Alice'' RETURN n.name AS name') AS r;
+ name  
+-------
+ Alice
+(1 row)
+
+-- ==============================================================================
+-- Relationship Traversal
+-- ==============================================================================
+SELECT 'Test: outgoing relationship' as test_description;
+      test_description       
+-----------------------------
+ Test: outgoing relationship
+(1 row)
+
+SELECT r->>'a_name' as a_name, r->>'b_name' as b_name
+FROM pdb_cypher('MATCH (a:Person)-[:KNOWS]->(b:Person) RETURN a.name AS a_name, b.name AS b_name') AS r
+ORDER BY r->>'a_name', r->>'b_name';
+ a_name | b_name  
+--------+---------
+ Alice  | Bob
+ Alice  | Charlie
+ Bob    | Charlie
+(3 rows)
+
+SELECT 'Test: relationship with variable' as test_description;
+         test_description         
+----------------------------------
+ Test: relationship with variable
+(1 row)
+
+SELECT count(*) as total
+FROM pdb_cypher('MATCH (a)-[r:KNOWS]->(b) RETURN a, r, b');
+ total 
+-------
+     3
+(1 row)
+
+SELECT 'Test: multi-hop path' as test_description;
+   test_description   
+----------------------
+ Test: multi-hop path
+(1 row)
+
+SELECT r->>'a_name' as a_name, r->>'c_name' as c_name
+FROM pdb_cypher('MATCH (a:Person)-[:KNOWS]->(b)-[:WORKS_AT]->(c) RETURN a.name AS a_name, c.name AS c_name') AS r
+ORDER BY r->>'a_name', r->>'c_name';
+ a_name | c_name 
+--------+--------
+ Alice  | Acme
+ Alice  | TechCo
+ Bob    | TechCo
+(3 rows)
+
+-- ==============================================================================
+-- Aggregation
+-- ==============================================================================
+SELECT 'Test: count all' as test_description;
+ test_description 
+------------------
+ Test: count all
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n) RETURN count(n) AS total');
+  pdb_cypher  
+--------------
+ {"total": 5}
+(1 row)
+
+SELECT 'Test: count with label' as test_description;
+    test_description    
+------------------------
+ Test: count with label
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Person) RETURN count(n) AS total');
+  pdb_cypher  
+--------------
+ {"total": 3}
+(1 row)
+
+-- ==============================================================================
+-- ORDER BY, SKIP, LIMIT
+-- ==============================================================================
+SELECT 'Test: ORDER BY ASC' as test_description;
+  test_description  
+--------------------
+ Test: ORDER BY ASC
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Person) RETURN n.name AS name ORDER BY n.name');
+     pdb_cypher      
+---------------------
+ {"name": "Alice"}
+ {"name": "Bob"}
+ {"name": "Charlie"}
+(3 rows)
+
+SELECT 'Test: ORDER BY DESC' as test_description;
+  test_description   
+---------------------
+ Test: ORDER BY DESC
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Person) RETURN n.name AS name ORDER BY n.name DESC');
+     pdb_cypher      
+---------------------
+ {"name": "Charlie"}
+ {"name": "Bob"}
+ {"name": "Alice"}
+(3 rows)
+
+SELECT 'Test: ORDER BY numeric' as test_description;
+    test_description    
+------------------------
+ Test: ORDER BY numeric
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Person) RETURN n.name AS name, n.age AS age ORDER BY n.age');
+           pdb_cypher           
+--------------------------------
+ {"age": 25, "name": "Bob"}
+ {"age": 30, "name": "Alice"}
+ {"age": 35, "name": "Charlie"}
+(3 rows)
+
+SELECT 'Test: LIMIT' as test_description;
+ test_description 
+------------------
+ Test: LIMIT
+(1 row)
+
+SELECT count(*) as total
+FROM pdb_cypher('MATCH (n) RETURN n LIMIT 3');
+ total 
+-------
+     3
+(1 row)
+
+SELECT 'Test: SKIP' as test_description;
+ test_description 
+------------------
+ Test: SKIP
+(1 row)
+
+SELECT count(*) as total
+FROM pdb_cypher('MATCH (n) RETURN n SKIP 2');
+ total 
+-------
+     3
+(1 row)
+
+SELECT 'Test: SKIP + LIMIT' as test_description;
+  test_description  
+--------------------
+ Test: SKIP + LIMIT
+(1 row)
+
+SELECT count(*) as total
+FROM pdb_cypher('MATCH (n) RETURN n SKIP 1 LIMIT 2');
+ total 
+-------
+     2
+(1 row)
+
+-- ==============================================================================
+-- DISTINCT
+-- ==============================================================================
+SELECT 'Test: DISTINCT' as test_description;
+ test_description 
+------------------
+ Test: DISTINCT
+(1 row)
+
+SELECT count(*) as total
+FROM pdb_cypher('MATCH (a)-[:KNOWS]->(b) RETURN DISTINCT b.name AS name');
+ total 
+-------
+     2
+(1 row)
+
+-- ==============================================================================
+-- UNWIND
+-- ==============================================================================
+SELECT 'Test: UNWIND list' as test_description;
+ test_description  
+-------------------
+ Test: UNWIND list
+(1 row)
+
+SELECT * FROM pdb_cypher('UNWIND [1, 2, 3] AS x RETURN x');
+ pdb_cypher 
+------------
+ {"x": 1}
+ {"x": 2}
+ {"x": 3}
+(3 rows)
+
+SELECT 'Test: UNWIND with expression' as test_description;
+       test_description       
+------------------------------
+ Test: UNWIND with expression
+(1 row)
+
+SELECT * FROM pdb_cypher('UNWIND [10, 20, 30] AS x RETURN x * 2 AS result');
+   pdb_cypher   
+----------------
+ {"result": 20}
+ {"result": 40}
+ {"result": 60}
+(3 rows)
+
+-- ==============================================================================
+-- OPTIONAL MATCH
+-- ==============================================================================
+SELECT 'Test: OPTIONAL MATCH with matches' as test_description;
+         test_description          
+-----------------------------------
+ Test: OPTIONAL MATCH with matches
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Person) OPTIONAL MATCH (n)-[:WORKS_AT]->(c:Company) RETURN n.name AS person, c.name AS company ORDER BY n.name');
+                 pdb_cypher                 
+--------------------------------------------
+ {"person": "Alice", "company": "Acme"}
+ {"person": "Bob", "company": "Acme"}
+ {"person": "Charlie", "company": "TechCo"}
+(3 rows)
+
+-- ==============================================================================
+-- Edge Property Access
+-- ==============================================================================
+SELECT 'Test: edge property access' as test_description;
+      test_description      
+----------------------------
+ Test: edge property access
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (a:Person)-[r:KNOWS]->(b:Person) RETURN a.name AS src, b.name AS dst, r.since AS since ORDER BY r.since');
+                    pdb_cypher                     
+---------------------------------------------------
+ {"dst": "Charlie", "src": "Alice", "since": 2019}
+ {"dst": "Bob", "src": "Alice", "since": 2020}
+ {"dst": "Charlie", "src": "Bob", "since": 2021}
+(3 rows)
+
+SELECT 'Test: type() on relationship' as test_description;
+       test_description       
+------------------------------
+ Test: type() on relationship
+(1 row)
+
+SELECT r->>'src' as src, r->>'rel' as rel, r->>'dst' as dst
+FROM pdb_cypher('MATCH (a:Person)-[r]->(b) RETURN a.name AS src, type(r) AS rel, b.name AS dst') AS r
+-- dst is in the ORDER BY because without it two rows tie: both have
+-- (src, rel) = (Alice, KNOWS), so their relative order would be the
+-- plan's, not the query's, and could change with the plan.
+ORDER BY r->>'src', r->>'rel', r->>'dst';
+   src   |   rel    |   dst   
+---------+----------+---------
+ Alice   | KNOWS    | Bob
+ Alice   | KNOWS    | Charlie
+ Alice   | WORKS_AT | Acme
+ Bob     | KNOWS    | Charlie
+ Bob     | WORKS_AT | Acme
+ Charlie | WORKS_AT | TechCo
+(6 rows)
+
+-- ==============================================================================
+-- WITH Clause
+-- ==============================================================================
+SELECT 'Test: WITH pipeline' as test_description;
+  test_description   
+---------------------
+ Test: WITH pipeline
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Person) WITH n.name AS name RETURN name ORDER BY name');
+     pdb_cypher      
+---------------------
+ {"name": "Alice"}
+ {"name": "Bob"}
+ {"name": "Charlie"}
+(3 rows)
+
+-- ==============================================================================
+-- LET Clause (Cypher 25)
+-- ==============================================================================
+-- Basic LET: bind expression to variable
+SELECT 'Test: LET basic binding' as test_description;
+    test_description     
+-------------------------
+ Test: LET basic binding
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Person) LET x = n.age RETURN n.name AS name, x AS age ORDER BY name');
+           pdb_cypher           
+--------------------------------
+ {"age": 30, "name": "Alice"}
+ {"age": 25, "name": "Bob"}
+ {"age": 35, "name": "Charlie"}
+(3 rows)
+
+-- LET with computed expression
+SELECT 'Test: LET computed expression' as test_description;
+       test_description        
+-------------------------------
+ Test: LET computed expression
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Person) LET older = n.age + 10 RETURN n.name AS name, older AS age_plus_10 ORDER BY name');
+               pdb_cypher               
+----------------------------------------
+ {"name": "Alice", "age_plus_10": 40}
+ {"name": "Bob", "age_plus_10": 35}
+ {"name": "Charlie", "age_plus_10": 45}
+(3 rows)
+
+-- LET preserves existing scope (n still accessible after LET)
+SELECT 'Test: LET preserves scope' as test_description;
+     test_description      
+---------------------------
+ Test: LET preserves scope
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Person) LET x = n.age * 2 RETURN n.name AS name, n.age AS original, x AS doubled ORDER BY name');
+                     pdb_cypher                     
+----------------------------------------------------
+ {"name": "Alice", "doubled": 60, "original": 30}
+ {"name": "Bob", "doubled": 50, "original": 25}
+ {"name": "Charlie", "doubled": 70, "original": 35}
+(3 rows)
+
+-- Multiple bindings in single LET
+SELECT 'Test: LET multiple bindings' as test_description;
+      test_description       
+-----------------------------
+ Test: LET multiple bindings
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Person) LET a = n.age + 1, b = n.age * 2 RETURN n.name AS name, a AS plus1, b AS times2 ORDER BY name');
+                   pdb_cypher                   
+------------------------------------------------
+ {"name": "Alice", "plus1": 31, "times2": 60}
+ {"name": "Bob", "plus1": 26, "times2": 50}
+ {"name": "Charlie", "plus1": 36, "times2": 70}
+(3 rows)
+
+-- LET with string functions
+SELECT 'Test: LET with string function' as test_description;
+        test_description        
+--------------------------------
+ Test: LET with string function
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Person) LET lower_name = toLower(n.name) RETURN lower_name AS lname ORDER BY lname');
+      pdb_cypher      
+----------------------
+ {"lname": "alice"}
+ {"lname": "bob"}
+ {"lname": "charlie"}
+(3 rows)
+
+-- LET chained: multiple LET clauses
+SELECT 'Test: LET chained' as test_description;
+ test_description  
+-------------------
+ Test: LET chained
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Person) LET x = n.age + 5 LET y = x * 2 RETURN n.name AS name, y AS result ORDER BY name');
+            pdb_cypher             
+-----------------------------------
+ {"name": "Alice", "result": 70}
+ {"name": "Bob", "result": 60}
+ {"name": "Charlie", "result": 80}
+(3 rows)
+
+-- LET with relationship traversal
+SELECT 'Test: LET with relationships' as test_description;
+       test_description       
+------------------------------
+ Test: LET with relationships
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (a:Person)-[r:KNOWS]->(b:Person) LET pair = a.name + '' -> '' + b.name RETURN pair AS connection ORDER BY pair');
+             pdb_cypher             
+------------------------------------
+ {"connection": "Alice -> Bob"}
+ {"connection": "Alice -> Charlie"}
+ {"connection": "Bob -> Charlie"}
+(3 rows)
+
+-- LET followed by WHERE (via WITH)
+SELECT 'Test: LET then filter' as test_description;
+   test_description    
+-----------------------
+ Test: LET then filter
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Person) LET x = n.age WITH n, x WHERE x > 28 RETURN n.name AS name, x AS age ORDER BY name');
+           pdb_cypher           
+--------------------------------
+ {"age": 30, "name": "Alice"}
+ {"age": 35, "name": "Charlie"}
+(2 rows)
+
+-- ==============================================================================
+-- Built-in Functions
+-- ==============================================================================
+SELECT 'Test: id() function' as test_description;
+  test_description   
+---------------------
+ Test: id() function
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Person) RETURN id(n) AS node_id ORDER BY id(n)');
+   pdb_cypher   
+----------------
+ {"node_id": 1}
+ {"node_id": 2}
+ {"node_id": 3}
+(3 rows)
+
+SELECT 'Test: labels() function' as test_description;
+    test_description     
+-------------------------
+ Test: labels() function
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Person) RETURN labels(n) AS lbl LIMIT 1');
+     pdb_cypher      
+---------------------
+ {"lbl": ["Person"]}
+(1 row)
+
+SELECT 'Test: toLower() function' as test_description;
+     test_description     
+--------------------------
+ Test: toLower() function
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Person) RETURN toLower(n.name) AS lower_name ORDER BY toLower(n.name)');
+        pdb_cypher         
+---------------------------
+ {"lower_name": "alice"}
+ {"lower_name": "bob"}
+ {"lower_name": "charlie"}
+(3 rows)
+
+-- ==============================================================================
+-- Parameters
+-- ==============================================================================
+SELECT 'Test: parameter lookup' as test_description;
+    test_description    
+------------------------
+ Test: parameter lookup
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (n:Person) WHERE n.name = $name RETURN n.name AS name',
+    '{"name": "Bob"}'::jsonb
+);
+   pdb_cypher    
+-----------------
+ {"name": "Bob"}
+(1 row)
+
+-- ==============================================================================
+-- CASE Expression
+-- ==============================================================================
+SELECT 'Test: CASE expression' as test_description;
+   test_description    
+-----------------------
+ Test: CASE expression
+(1 row)
+
+SELECT * FROM pdb_cypher(
+    'MATCH (n:Person) RETURN n.name AS name, CASE WHEN n.age > 30 THEN ''senior'' ELSE ''junior'' END AS category ORDER BY n.name'
+);
+                pdb_cypher                 
+-------------------------------------------
+ {"name": "Alice", "category": "junior"}
+ {"name": "Bob", "category": "junior"}
+ {"name": "Charlie", "category": "senior"}
+(3 rows)
+
+-- ==============================================================================
+-- RETURN *
+-- ==============================================================================
+SELECT 'Test: RETURN *' as test_description;
+ test_description 
+------------------
+ Test: RETURN *
+(1 row)
+
+SELECT count(*) as total FROM pdb_cypher('MATCH (n:Person) RETURN *');
+ total 
+-------
+     3
+(1 row)
+
+-- ==============================================================================
+-- Expression text as column name (RETURN alias behavior)
+-- ==============================================================================
+SELECT pdb_cypher('MATCH (n:Person) RETURN n.name LIMIT 1');
+     pdb_cypher      
+---------------------
+ {"n.name": "Alice"}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:Person) RETURN n.name AS person_name LIMIT 1');
+        pdb_cypher        
+--------------------------
+ {"person_name": "Alice"}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:Person) RETURN count(n)');
+   pdb_cypher    
+-----------------
+ {"count(n)": 3}
+(1 row)
+
+SELECT pdb_cypher('RETURN 42');
+ pdb_cypher 
+------------
+ {"42": 42}
+(1 row)
+
+SELECT pdb_cypher('RETURN true');
+   pdb_cypher   
+----------------
+ {"true": true}
+(1 row)
+
+SELECT pdb_cypher('RETURN [1, 2, 3]');
+        pdb_cypher        
+--------------------------
+ {"[1, 2, 3]": [1, 2, 3]}
+(1 row)
+
+-- ==============================================================================
+-- Mandatory match
+-- ==============================================================================
+INSERT INTO pdb_nodes(node_id, node_type, properties, node_labels) VALUES
+    (103001, 'MandTest', '{"name": "Alice"}', ARRAY['MandTest']),
+    (103002, 'MandTest', '{"name": "Bob"}', ARRAY['MandTest']);
+SELECT pdb_mandatory_match_count('MandTest');
+ pdb_mandatory_match_count 
+---------------------------
+                         2
+(1 row)
+
+SELECT count(*) FROM pdb_mandatory_match_nodes('MandTest');
+ count 
+-------
+     2
+(1 row)
+
+SELECT count(*) FROM pdb_mandatory_match_nodes('MandTest', '{"name": "Alice"}'::jsonb);
+ count 
+-------
+     1
+(1 row)
+
+DELETE FROM pdb_nodes WHERE node_type = 'MandTest';
+-- multi-label MATCH and REMOVE
+SELECT * FROM pdb_cypher('CREATE (n:ML185:Dog {name: "Rex"}) RETURN labels(n) AS l');
+       pdb_cypher        
+-------------------------
+ {"l": ["ML185", "Dog"]}
+(1 row)
+
+SELECT count(*) AS multi_match FROM pdb_cypher('MATCH (n:ML185:Dog) RETURN n');
+ multi_match 
+-------------
+           1
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:ML185) DETACH DELETE n RETURN count(*) AS d');
+ pdb_cypher 
+------------
+ {"d": 1}
+(1 row)
+
+-- MATCH with LIMIT/ORDER BY
+SELECT * FROM pdb_cypher('CREATE (:Hub404 {name: "h1"})-[:LINK]->(:Leaf404 {v: 1})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 2, "nodes_created": 2, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 1, "relationships_deleted": 0}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (h:Hub404 {name: "h1"})-[:LINK]->(n) RETURN n.v AS v');
+ pdb_cypher 
+------------
+ {"v": 1}
+(1 row)
+
+SELECT count(*) AS limited FROM pdb_cypher('MATCH (m:Hub404)-[:LINK]->(n) RETURN m.name LIMIT 1');
+ limited 
+---------
+       1
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Hub404) DETACH DELETE n RETURN count(*) AS d');
+ pdb_cypher 
+------------
+ {"d": 1}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Leaf404) DETACH DELETE n RETURN count(*) AS d');
+ pdb_cypher 
+------------
+ {"d": 1}
+(1 row)
+
+-- ==============================================================================
+-- FILTER clause (Cypher 25 standalone post-match filtering)
+-- ==============================================================================
+-- Setup: create test data with distinct labels
+SELECT * FROM pdb_cypher('
+  CREATE (a:FltPerson {name: ''Alice'', age: 30}),
+         (b:FltPerson {name: ''Bob'', age: 25}),
+         (c:FltPerson {name: ''Carol'', age: 35}),
+         (d:FltPerson {name: ''Dave'', age: 20})
+');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 4, "nodes_created": 4, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 8, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+-- Basic FILTER: equivalent to WITH * WHERE
+SELECT * FROM pdb_cypher('
+  MATCH (n:FltPerson) FILTER n.age > 28 RETURN n.name AS name ORDER BY name
+');
+    pdb_cypher     
+-------------------
+ {"name": "Alice"}
+ {"name": "Carol"}
+(2 rows)
+
+-- FILTER with AND predicate
+SELECT * FROM pdb_cypher('
+  MATCH (n:FltPerson) FILTER n.age >= 25 AND n.age <= 35 RETURN n.name AS name ORDER BY name
+');
+    pdb_cypher     
+-------------------
+ {"name": "Alice"}
+ {"name": "Bob"}
+ {"name": "Carol"}
+(3 rows)
+
+-- FILTER preserves all variables in scope
+SELECT * FROM pdb_cypher('
+  MATCH (n:FltPerson) FILTER n.age > 20 RETURN n.name AS name, n.age AS age ORDER BY age
+');
+          pdb_cypher          
+------------------------------
+ {"age": 25, "name": "Bob"}
+ {"age": 30, "name": "Alice"}
+ {"age": 35, "name": "Carol"}
+(3 rows)
+
+-- Multiple FILTER clauses chained
+SELECT * FROM pdb_cypher('
+  MATCH (n:FltPerson) FILTER n.age > 20 FILTER n.age < 35 RETURN n.name AS name ORDER BY name
+');
+    pdb_cypher     
+-------------------
+ {"name": "Alice"}
+ {"name": "Bob"}
+(2 rows)
+
+-- FILTER with string predicate
+SELECT * FROM pdb_cypher('
+  MATCH (n:FltPerson) FILTER n.name STARTS WITH ''A'' RETURN n.name AS name
+');
+    pdb_cypher     
+-------------------
+ {"name": "Alice"}
+(1 row)
+
+-- FILTER with OR predicate
+SELECT * FROM pdb_cypher('
+  MATCH (n:FltPerson) FILTER n.name = ''Alice'' OR n.name = ''Carol'' RETURN n.name AS name ORDER BY name
+');
+    pdb_cypher     
+-------------------
+ {"name": "Alice"}
+ {"name": "Carol"}
+(2 rows)
+
+-- FILTER between MATCH and WITH
+SELECT * FROM pdb_cypher('
+  MATCH (n:FltPerson) FILTER n.age > 25 WITH n.name AS person RETURN person ORDER BY person
+');
+     pdb_cypher      
+---------------------
+ {"person": "Alice"}
+ {"person": "Carol"}
+(2 rows)
+
+-- FILTER that eliminates all rows
+SELECT count(*) AS cnt FROM pdb_cypher('
+  MATCH (n:FltPerson) FILTER n.age > 100 RETURN n.name AS name
+');
+ cnt 
+-----
+   0
+(1 row)
+
+-- Cleanup FILTER test data
+SELECT * FROM pdb_cypher('MATCH (n:FltPerson) DETACH DELETE n RETURN count(*) AS deleted');
+   pdb_cypher   
+----------------
+ {"deleted": 4}
+(1 row)
+
+-- ==============================================================================
+-- Label expressions with OR (|) in patterns
+-- ==============================================================================
+-- Setup: create nodes with various labels
+SELECT * FROM pdb_cypher('
+  CREATE (a:LblOrDev {name: ''Alice''}),
+         (b:LblOrMgr {name: ''Bob''}),
+         (c:LblOrQA {name: ''Carol''}),
+         (a)-[:LOR_KNOWS]->(b),
+         (a)-[:LOR_LIKES]->(c),
+         (b)-[:LOR_WORKS_WITH]->(c)
+');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 3, "nodes_created": 3, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 3, "_mutation_stats": true, "relationships_created": 3, "relationships_deleted": 0}
+(1 row)
+
+-- Node label OR: match either label
+SELECT * FROM pdb_cypher('
+  MATCH (n:LblOrDev|LblOrMgr) RETURN n.name AS name ORDER BY name
+');
+    pdb_cypher     
+-------------------
+ {"name": "Alice"}
+ {"name": "Bob"}
+(2 rows)
+
+-- Node label OR with three labels
+SELECT * FROM pdb_cypher('
+  MATCH (n:LblOrDev|LblOrMgr|LblOrQA) RETURN n.name AS name ORDER BY name
+');
+    pdb_cypher     
+-------------------
+ {"name": "Alice"}
+ {"name": "Bob"}
+ {"name": "Carol"}
+(3 rows)
+
+-- Relationship type OR
+SELECT * FROM pdb_cypher('
+  MATCH (:LblOrDev {name: ''Alice''})-[:LOR_KNOWS|LOR_LIKES]->(b) RETURN b.name AS name ORDER BY name
+');
+    pdb_cypher     
+-------------------
+ {"name": "Bob"}
+ {"name": "Carol"}
+(2 rows)
+
+-- Relationship type OR with three types
+SELECT * FROM pdb_cypher('
+  MATCH (a)-[:LOR_KNOWS|LOR_LIKES|LOR_WORKS_WITH]->(b) RETURN a.name AS src, b.name AS dst ORDER BY src, dst
+');
+            pdb_cypher            
+----------------------------------
+ {"dst": "Bob", "src": "Alice"}
+ {"dst": "Carol", "src": "Alice"}
+ {"dst": "Carol", "src": "Bob"}
+(3 rows)
+
+-- Label OR with WHERE clause
+SELECT * FROM pdb_cypher('
+  MATCH (n:LblOrDev|LblOrQA) WHERE n.name > ''B'' RETURN n.name AS name
+');
+    pdb_cypher     
+-------------------
+ {"name": "Carol"}
+(1 row)
+
+-- Label OR with property filter
+SELECT * FROM pdb_cypher('
+  MATCH (n:LblOrDev|LblOrMgr {name: ''Alice''}) RETURN n.name AS name
+');
+    pdb_cypher     
+-------------------
+ {"name": "Alice"}
+(1 row)
+
+-- Relationship type OR in pattern with filter
+SELECT * FROM pdb_cypher('
+  MATCH (a:LblOrDev)-[:LOR_KNOWS|LOR_WORKS_WITH]->(b) RETURN b.name AS name ORDER BY name
+');
+   pdb_cypher    
+-----------------
+ {"name": "Bob"}
+(1 row)
+
+-- Label OR produces no matches
+SELECT count(*) AS cnt FROM pdb_cypher('
+  MATCH (n:LblOrDev|LblOrMgr {name: ''Zoe''}) RETURN n
+');
+ cnt 
+-----
+   0
+(1 row)
+
+-- Cleanup label OR test data
+SELECT * FROM pdb_cypher('MATCH (n:LblOrDev) DETACH DELETE n RETURN count(*) AS deleted');
+   pdb_cypher   
+----------------
+ {"deleted": 1}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:LblOrMgr) DETACH DELETE n RETURN count(*) AS deleted');
+   pdb_cypher   
+----------------
+ {"deleted": 1}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:LblOrQA) DETACH DELETE n RETURN count(*) AS deleted');
+   pdb_cypher   
+----------------
+ {"deleted": 1}
+(1 row)
+
+-- ==============================================================================
+-- OFFSET as alias for SKIP (Cypher 25 / GQL standard)
+-- ==============================================================================
+-- Setup
+SELECT * FROM pdb_cypher('
+  CREATE (:OffItem {n: 1}), (:OffItem {n: 2}), (:OffItem {n: 3}),
+         (:OffItem {n: 4}), (:OffItem {n: 5})
+');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 5, "nodes_created": 5, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 5, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+-- OFFSET in RETURN clause
+SELECT * FROM pdb_cypher('
+  MATCH (x:OffItem) RETURN x.n AS n ORDER BY n OFFSET 2
+');
+ pdb_cypher 
+------------
+ {"n": 3}
+ {"n": 4}
+ {"n": 5}
+(3 rows)
+
+-- OFFSET with LIMIT
+SELECT * FROM pdb_cypher('
+  MATCH (x:OffItem) RETURN x.n AS n ORDER BY n OFFSET 3 LIMIT 2
+');
+ pdb_cypher 
+------------
+ {"n": 4}
+ {"n": 5}
+(2 rows)
+
+-- OFFSET in WITH clause
+SELECT * FROM pdb_cypher('
+  MATCH (x:OffItem) WITH x ORDER BY x.n OFFSET 2 RETURN x.n AS n
+');
+ pdb_cypher 
+------------
+ {"n": 3}
+ {"n": 4}
+ {"n": 5}
+(3 rows)
+
+-- OFFSET 0 (same as no skip)
+SELECT count(*) AS cnt FROM pdb_cypher('
+  MATCH (x:OffItem) RETURN x.n AS n OFFSET 0
+');
+ cnt 
+-----
+   5
+(1 row)
+
+-- OFFSET skipping all rows
+SELECT count(*) AS cnt FROM pdb_cypher('
+  MATCH (x:OffItem) RETURN x.n AS n OFFSET 100
+');
+ cnt 
+-----
+   0
+(1 row)
+
+-- Cleanup OFFSET test data
+SELECT * FROM pdb_cypher('MATCH (n:OffItem) DETACH DELETE n RETURN count(*) AS deleted');
+   pdb_cypher   
+----------------
+ {"deleted": 5}
+(1 row)
+
+-- ==============================================================================
+-- USING INDEX / USING SCAN hints
+-- ==============================================================================
+-- Setup test data for index hints
+SELECT * FROM pdb_cypher('CREATE (a:HintPerson {name: "Alice", age: 30}) RETURN a.name AS created');
+      pdb_cypher      
+----------------------
+ {"created": "Alice"}
+(1 row)
+
+SELECT * FROM pdb_cypher('CREATE (b:HintPerson {name: "Bob", age: 25}) RETURN b.name AS created');
+     pdb_cypher     
+--------------------
+ {"created": "Bob"}
+(1 row)
+
+SELECT * FROM pdb_cypher('CREATE (c:HintPerson {name: "Carol", age: 35}) RETURN c.name AS created');
+      pdb_cypher      
+----------------------
+ {"created": "Carol"}
+(1 row)
+
+SELECT * FROM pdb_cypher('
+  MATCH (a:HintPerson {name: "Alice"}), (b:HintPerson {name: "Bob"})
+  CREATE (a)-[:HINT_KNOWS]->(b) RETURN "ok" AS status
+');
+    pdb_cypher    
+------------------
+ {"status": "ok"}
+(1 row)
+
+-- USING INDEX hint: basic property index hint
+SELECT * FROM pdb_cypher('
+  MATCH (n:HintPerson) USING INDEX n:HintPerson(name)
+  WHERE n.name = "Alice"
+  RETURN n.name AS name
+');
+    pdb_cypher     
+-------------------
+ {"name": "Alice"}
+(1 row)
+
+-- USING INDEX hint: EXPLAIN shows [index-hint]
+SELECT _test_explain('
+  MATCH (n:HintPerson) USING INDEX n:HintPerson(name)
+  WHERE n.name = "Alice"
+  RETURN n.name AS name
+');
+                                   _test_explain                                   
+-----------------------------------------------------------------------------------
+ ProduceResults                                                                   +
+   Project(name)                                                                  +
+     ScanNodes(n:HintPerson [pushdown] [index-hint=HintPerson(name)] [est-rows=N])+
+ 
+(1 row)
+
+-- USING SCAN hint: force label scan
+SELECT count(*) AS cnt FROM pdb_cypher('
+  MATCH (n:HintPerson) USING SCAN n:HintPerson
+  RETURN n.name AS name
+');
+ cnt 
+-----
+   3
+(1 row)
+
+-- USING SCAN hint: EXPLAIN shows [scan-hint]
+SELECT _test_explain('
+  MATCH (n:HintPerson) USING SCAN n:HintPerson
+  RETURN n.name AS name
+');
+                    _test_explain                     
+------------------------------------------------------
+ ProduceResults                                      +
+   Project(name)                                     +
+     ScanNodes(n:HintPerson [scan-hint] [est-rows=N])+
+ 
+(1 row)
+
+-- USING INDEX hint is advisory — works even if property doesn't exist on nodes
+SELECT count(*) AS cnt FROM pdb_cypher('
+  MATCH (n:HintPerson) USING INDEX n:HintPerson(nonexistent)
+  WHERE n.name = "Bob"
+  RETURN n.name AS name
+');
+ cnt 
+-----
+   0
+(1 row)
+
+-- A labelled node by id: the kept point lookup takes the one label as a
+-- parameter, and answers as the scan's SQL does -- the node under its own
+-- label, none under a label it does not carry; with a USING INDEX hint
+-- the scan's SQL also asks for the hinted property, so a node without it
+-- is not returned
+SELECT (r ->> 'i')::bigint AS hint_bob FROM pdb_cypher('MATCH (n:HintPerson {name: "Bob"}) RETURN id(n) AS i') r \gset
+SELECT count(*) AS own_label FROM pdb_cypher('MATCH (n:HintPerson) WHERE id(n) = ' || :hint_bob || ' RETURN n.name AS name');
+ own_label 
+-----------
+         1
+(1 row)
+
+SELECT count(*) AS other_label FROM pdb_cypher('MATCH (n:HintKnows) WHERE id(n) = ' || :hint_bob || ' RETURN n.name AS name');  -- label-absent: a label the node does not carry finds nothing
+ other_label 
+-------------
+           0
+(1 row)
+
+SELECT count(*) AS hint_without_property FROM pdb_cypher('MATCH (n:HintPerson) USING INDEX n:HintPerson(nonexistent) WHERE id(n) = ' || :hint_bob || ' RETURN n.name AS name');
+ hint_without_property 
+-----------------------
+                     0
+(1 row)
+
+SELECT count(*) AS hint_with_property FROM pdb_cypher('MATCH (n:HintPerson) USING INDEX n:HintPerson(name) WHERE id(n) = ' || :hint_bob || ' RETURN n.name AS name');
+ hint_with_property 
+--------------------
+                  1
+(1 row)
+
+-- Multiple USING hints on same MATCH
+SELECT _test_explain('
+  MATCH (a:HintPerson)-[:HINT_KNOWS]->(b:HintPerson)
+  USING INDEX a:HintPerson(name) USING INDEX b:HintPerson(age)
+  WHERE a.name = "Alice"
+  RETURN a.name AS a_name, b.name AS b_name
+');
+                                    _test_explain                                    
+-------------------------------------------------------------------------------------
+ ProduceResults                                                                     +
+   Project(a_name, b_name)                                                          +
+     Expand(-> :HINT_KNOWS [literal-structural] [est-rows=N])                       +
+       ScanNodes(a:HintPerson [pushdown] [index-hint=HintPerson(name)] [est-rows=N])+
+ 
+(1 row)
+
+-- USING INDEX with pattern that also has inline properties
+SELECT * FROM pdb_cypher('
+  MATCH (n:HintPerson {age: 30}) USING INDEX n:HintPerson(name)
+  RETURN n.name AS name
+');
+    pdb_cypher     
+-------------------
+ {"name": "Alice"}
+(1 row)
+
+-- Cleanup hint test data
+SELECT * FROM pdb_cypher('MATCH (n:HintPerson) DETACH DELETE n RETURN count(*) AS deleted');
+   pdb_cypher   
+----------------
+ {"deleted": 3}
+(1 row)
+
+-- ==============================================================================
+-- Cleanup
+-- ==============================================================================
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+SELECT 'plexaridb_cypher_read tests completed' as status;
+                status                 
+---------------------------------------
+ plexaridb_cypher_read tests completed
+(1 row)
+

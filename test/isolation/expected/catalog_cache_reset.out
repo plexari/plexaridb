@@ -1,0 +1,196 @@
+Parsed test spec with 4 sessions
+
+starting permutation: r_walk r_stats
+built
+-----
+t    
+(1 row)
+
+step r_walk: 
+    SELECT coalesce(array_agg(x::text ORDER BY x::text), ARRAY[]::text[]) AS walk
+      FROM pdb_cypher('MATCH (a)-[:ISO_CCR*1..2]->(c) WHERE id(a) = 934001 RETURN DISTINCT id(c)') x;
+
+walk                                         
+---------------------------------------------
+{"{\"id(c)\": 934002}","{\"id(c)\": 934004}"}
+(1 row)
+
+step r_stats: 
+    SELECT (pdb_expand_cache_stats() ->> 'store_filter_admitted')::bigint
+             - current_setting('ccr.admitted0')::bigint > 0 AS served,
+           (pdb_expand_cache_stats() ->> 'store_filter_declines')::bigint
+             - current_setting('ccr.declines0')::bigint AS declines;
+
+served|declines
+------+--------
+t     |       0
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: h_lock r_walk f_flood h_unlock r_stats
+built
+-----
+t    
+(1 row)
+
+step h_lock: SELECT pg_advisory_lock(x'5044425041555345'::bigint + 10) IS NOT NULL AS held;
+held
+----
+t   
+(1 row)
+
+step r_walk: 
+    SELECT coalesce(array_agg(x::text ORDER BY x::text), ARRAY[]::text[]) AS walk
+      FROM pdb_cypher('MATCH (a)-[:ISO_CCR*1..2]->(c) WHERE id(a) = 934001 RETURN DISTINCT id(c)') x;
+ <waiting ...>
+step f_flood: 
+    GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA plexaridb TO pdb_test_ccr_flood;
+    REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA plexaridb FROM pdb_test_ccr_flood;
+    GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA plexaridb TO pdb_test_ccr_flood;
+    REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA plexaridb FROM pdb_test_ccr_flood;
+    GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA plexaridb TO pdb_test_ccr_flood;
+    REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA plexaridb FROM pdb_test_ccr_flood;
+
+step h_unlock: SELECT pg_advisory_unlock(x'5044425041555345'::bigint + 10) AS released;
+released
+--------
+t       
+(1 row)
+
+step r_walk: <... completed>
+walk                                         
+---------------------------------------------
+{"{\"id(c)\": 934002}","{\"id(c)\": 934004}"}
+(1 row)
+
+step r_stats: 
+    SELECT (pdb_expand_cache_stats() ->> 'store_filter_admitted')::bigint
+             - current_setting('ccr.admitted0')::bigint > 0 AS served,
+           (pdb_expand_cache_stats() ->> 'store_filter_declines')::bigint
+             - current_setting('ccr.declines0')::bigint AS declines;
+
+served|declines
+------+--------
+t     |       0
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: h_lock r_walk g_graph h_unlock r_stats
+built
+-----
+t    
+(1 row)
+
+step h_lock: SELECT pg_advisory_lock(x'5044425041555345'::bigint + 10) IS NOT NULL AS held;
+held
+----
+t   
+(1 row)
+
+step r_walk: 
+    SELECT coalesce(array_agg(x::text ORDER BY x::text), ARRAY[]::text[]) AS walk
+      FROM pdb_cypher('MATCH (a)-[:ISO_CCR*1..2]->(c) WHERE id(a) = 934001 RETURN DISTINCT id(c)') x;
+ <waiting ...>
+step g_graph: SELECT pdb_create_graph('iso_ccr_graph') IS NOT NULL AS graph_created;
+graph_created
+-------------
+t            
+(1 row)
+
+step h_unlock: SELECT pg_advisory_unlock(x'5044425041555345'::bigint + 10) AS released;
+released
+--------
+t       
+(1 row)
+
+step r_walk: <... completed>
+walk                                         
+---------------------------------------------
+{"{\"id(c)\": 934002}","{\"id(c)\": 934004}"}
+(1 row)
+
+step r_stats: 
+    SELECT (pdb_expand_cache_stats() ->> 'store_filter_admitted')::bigint
+             - current_setting('ccr.admitted0')::bigint > 0 AS served,
+           (pdb_expand_cache_stats() ->> 'store_filter_declines')::bigint
+             - current_setting('ccr.declines0')::bigint AS declines;
+
+served|declines
+------+--------
+f     |       1
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: h_lock r_walk g_graph f_flood h_unlock r_stats
+built
+-----
+t    
+(1 row)
+
+step h_lock: SELECT pg_advisory_lock(x'5044425041555345'::bigint + 10) IS NOT NULL AS held;
+held
+----
+t   
+(1 row)
+
+step r_walk: 
+    SELECT coalesce(array_agg(x::text ORDER BY x::text), ARRAY[]::text[]) AS walk
+      FROM pdb_cypher('MATCH (a)-[:ISO_CCR*1..2]->(c) WHERE id(a) = 934001 RETURN DISTINCT id(c)') x;
+ <waiting ...>
+step g_graph: SELECT pdb_create_graph('iso_ccr_graph') IS NOT NULL AS graph_created;
+graph_created
+-------------
+t            
+(1 row)
+
+step f_flood: 
+    GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA plexaridb TO pdb_test_ccr_flood;
+    REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA plexaridb FROM pdb_test_ccr_flood;
+    GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA plexaridb TO pdb_test_ccr_flood;
+    REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA plexaridb FROM pdb_test_ccr_flood;
+    GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA plexaridb TO pdb_test_ccr_flood;
+    REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA plexaridb FROM pdb_test_ccr_flood;
+
+step h_unlock: SELECT pg_advisory_unlock(x'5044425041555345'::bigint + 10) AS released;
+released
+--------
+t       
+(1 row)
+
+step r_walk: <... completed>
+walk                                         
+---------------------------------------------
+{"{\"id(c)\": 934002}","{\"id(c)\": 934004}"}
+(1 row)
+
+step r_stats: 
+    SELECT (pdb_expand_cache_stats() ->> 'store_filter_admitted')::bigint
+             - current_setting('ccr.admitted0')::bigint > 0 AS served,
+           (pdb_expand_cache_stats() ->> 'store_filter_declines')::bigint
+             - current_setting('ccr.declines0')::bigint AS declines;
+
+served|declines
+------+--------
+f     |       1
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+

@@ -1,0 +1,88 @@
+---
+title: Updating PlexariDB
+description: Moving a server to a newer PlexariDB release, new files, one restart, then ALTER EXTENSION in each database, and what the installer checks along the way.
+sidebar:
+  order: 7
+---
+
+Updating to a newer PlexariDB release takes three steps: install the new files, restart
+PostgreSQL once, and run `ALTER EXTENSION plexaridb UPDATE` in each database that has the
+extension. The installer does the first and the third. The restart is yours to schedule.
+
+For a new major version of PostgreSQL itself, see
+[Major-version upgrades](/operations/upgrades/).
+
+## The steps
+
+1. **Take a backup you have restored before.** See
+   [Backups, PITR & replication](/operations/backups/).
+2. **Install the new files.**
+
+   ```bash
+   curl -fsSL https://plexari.com/install.sh | sudo bash -s -- --version <new version>
+   ```
+
+   This replaces the library and the extension's scripts on disk. The running server keeps the
+   library it loaded at startup, so nothing changes yet.
+3. **Restart PostgreSQL.** `plexaridb` is in `shared_preload_libraries`, and a preloaded library
+   is read once, when the server starts. The installer never restarts the server for you.
+4. **Update the extension in every database.**
+
+   ```bash
+   curl -fsSL https://plexari.com/install.sh | sudo bash -s -- --update
+   ```
+
+   For each database that has the extension, this runs `ALTER EXTENSION plexaridb UPDATE` and
+   then `plexaridb.pdb_check_version()`. It prints one line per database and exits non-zero if
+   any database was not updated. A database without the extension is left alone. It installs
+   no files and restarts nothing.
+
+Between steps 3 and 4 the server runs the new library over a catalog that still records the old
+version. Run step 4 straight after the restart.
+
+## Doing step 4 by hand
+
+In each database:
+
+```sql
+SELECT * FROM plexaridb.pdb_check_version();
+ALTER EXTENSION plexaridb UPDATE;
+SELECT match FROM plexaridb.pdb_check_version();
+```
+
+`pdb_check_version()` compares the version built into the loaded library with the version the
+database's catalog records. It returns both, whether they match, and the statement that brings
+the catalog up to date. After the update `match` is true.
+
+## What the installer checks
+
+- **The download.** The installer downloads the release's checksum file with the tarball and
+  installs the tarball only when its SHA-256 is in that file. A mismatch, or a checksum file
+  that does not name the tarball, stops the install before any file is unpacked. For a tarball
+  you downloaded yourself, pass the checksum file too:
+  `--package <tarball> --checksums <SHA256SUMS file>`. Without `--checksums` a local tarball is
+  installed unverified, and the installer says so. Add `--check` to verify without installing.
+- **The restart.** `--update` compares the version of the library the server is running with
+  the version of the installed files. If they differ, the server has not been restarted since
+  the install: `--update` says so and changes nothing.
+- **Each database.** A database whose update fails is named with the version it is left at.
+  The installer goes on to the other databases and exits non-zero at the end.
+
+`test/tap/t/077_installer_update.pl` checks the checksum cases and `--update` over databases
+with and without the extension, including one that cannot be updated. This tree holds one
+version of the extension, so that test does not run an update that changes a version.
+
+## What a release carries
+
+A release that changes the extension's SQL ships an upgrade script from the release before it,
+and `ALTER EXTENSION plexaridb UPDATE` follows the scripts from the version a database is at.
+A release that changes only the library ships an empty one, so the catalog's version still
+matches the library's. There are no downgrade scripts: to go back, restore the backup from
+step 1.
+
+The optional change-capture module is not part of the extension. If you loaded it, load it
+again after the update:
+
+```bash
+PDB_OPTIONAL_MODULES=cdc "$(pg_config --sharedir)"/plexaridb/scripts/load_runtime_modules.sh local <database>
+```

@@ -1,0 +1,267 @@
+{
+  "benchmark": "LDBC Social Network Benchmark SF1",
+  "date": "2026-05-03",
+  "conditions": "PG16 dev container (16GB shared_buffers, 512MB work_mem); Neo4j 5.15-community (16GB heap + 16GB pagecache); PG-Bolt path measured alongside (post DISTINCT-ON-emission fix); both with hot warm-up; 3 iterations per query, median reported; fresh load each iteration; Neo4j queries capped at 300s.",
+  "dataset": "Synthetic SF1: 1K Persons, ~8.3K KNOWS, ~12K nodes, ~70K edges",
+  "harness": "./bench/run_ldbc.sh sf1 3 all with NEO4J_QUERY_TIMEOUT_S=300",
+  "totals": {
+    "plexaridb_sum_median_ms": 64.6,
+    "plexaridb_bolt_sum_median_ms": 31.15,
+    "neo4j_sum_median_ms": 9832.3,
+    "plexaridb_geomean_ms": 2.8,
+    "plexaridb_bolt_geomean_ms": 1.35,
+    "neo4j_geomean_ms": 40.38,
+    "sql_sum_speedup_vs_neo4j": "152.2x",
+    "sql_geomean_speedup_vs_neo4j": "14.4x",
+    "bolt_sum_speedup_vs_neo4j": "315.6x",
+    "bolt_geomean_speedup_vs_neo4j": "29.8x",
+    "sql_wins": "9 of 10 for plexaridb (SQL)",
+    "bolt_wins": "10 of 10 for plexaridb-bolt"
+  },
+  "per_query": {
+    "interactive.ic11_friends_at_company": {
+      "plexaridb_runs_ms": [
+        1.74,
+        1.55,
+        1.31
+      ],
+      "plexaridb_median_ms": 1.55,
+      "plexaridb_bolt_runs_ms": [
+        0.73,
+        0.94,
+        1.16
+      ],
+      "plexaridb_bolt_median_ms": 0.94,
+      "neo4j_runs_ms": [
+        20.13,
+        15.11,
+        17.02
+      ],
+      "neo4j_median_ms": 17.02,
+      "sql_speedup_vs_neo4j": 10.98,
+      "sql_winner": "plexaridb",
+      "bolt_speedup_vs_neo4j": 18.11,
+      "bolt_winner": "plexaridb-bolt"
+    },
+    "interactive.ic13_shortest_path": {
+      "plexaridb_runs_ms": [
+        1.0,
+        0.68,
+        0.36
+      ],
+      "plexaridb_median_ms": 0.68,
+      "plexaridb_bolt_runs_ms": [
+        4.53,
+        2.45,
+        2.75
+      ],
+      "plexaridb_bolt_median_ms": 2.75,
+      "neo4j_runs_ms": [
+        6.26,
+        9.15,
+        6.42
+      ],
+      "neo4j_median_ms": 6.42,
+      "sql_speedup_vs_neo4j": 9.44,
+      "sql_winner": "plexaridb",
+      "bolt_speedup_vs_neo4j": 2.33,
+      "bolt_winner": "plexaridb-bolt"
+    },
+    "interactive.ic1_friends_by_name": {
+      "plexaridb_runs_ms": [
+        1.98,
+        2.14,
+        1.69
+      ],
+      "plexaridb_median_ms": 1.98,
+      "plexaridb_bolt_runs_ms": [
+        0.77,
+        0.65,
+        0.61
+      ],
+      "plexaridb_bolt_median_ms": 0.65,
+      "neo4j_runs_ms": [
+        9484.54,
+        9504.5,
+        8735.81
+      ],
+      "neo4j_median_ms": 9484.54,
+      "sql_speedup_vs_neo4j": 4790.17,
+      "sql_winner": "plexaridb",
+      "bolt_speedup_vs_neo4j": 14591.6,
+      "bolt_winner": "plexaridb-bolt"
+    },
+    "interactive.ic2_recent_messages": {
+      "plexaridb_runs_ms": [
+        0.63,
+        1.81,
+        1.11
+      ],
+      "plexaridb_median_ms": 1.11,
+      "plexaridb_bolt_runs_ms": [
+        0.51,
+        0.4,
+        0.86
+      ],
+      "plexaridb_bolt_median_ms": 0.51,
+      "neo4j_runs_ms": [
+        15.55,
+        14.19,
+        15.53
+      ],
+      "neo4j_median_ms": 15.53,
+      "sql_speedup_vs_neo4j": 13.99,
+      "sql_winner": "plexaridb",
+      "bolt_speedup_vs_neo4j": 30.45,
+      "bolt_winner": "plexaridb-bolt"
+    },
+    "interactive.ic3_friends_in_countries": {
+      "plexaridb_runs_ms": [
+        1.1,
+        1.6,
+        1.11
+      ],
+      "plexaridb_median_ms": 1.11,
+      "plexaridb_bolt_runs_ms": [
+        0.92,
+        0.65,
+        1.05
+      ],
+      "plexaridb_bolt_median_ms": 0.92,
+      "neo4j_runs_ms": [
+        11.97,
+        14.35,
+        11.65
+      ],
+      "neo4j_median_ms": 11.97,
+      "sql_speedup_vs_neo4j": 10.78,
+      "sql_winner": "plexaridb",
+      "bolt_speedup_vs_neo4j": 13.01,
+      "bolt_winner": "plexaridb-bolt"
+    },
+    "interactive.ic5_forum_activity": {
+      "plexaridb_runs_ms": [
+        6.38,
+        7.22,
+        7.27
+      ],
+      "plexaridb_median_ms": 7.22,
+      "plexaridb_bolt_runs_ms": [
+        1.37,
+        0.15,
+        0.81
+      ],
+      "plexaridb_bolt_median_ms": 0.81,
+      "neo4j_runs_ms": [
+        182.81,
+        185.61,
+        184.31
+      ],
+      "neo4j_median_ms": 184.31,
+      "sql_speedup_vs_neo4j": 25.53,
+      "sql_winner": "plexaridb",
+      "bolt_speedup_vs_neo4j": 227.54,
+      "bolt_winner": "plexaridb-bolt"
+    },
+    "interactive.ic6_tag_cooccurrence": {
+      "plexaridb_runs_ms": [
+        27.63,
+        28.59,
+        29.08
+      ],
+      "plexaridb_median_ms": 28.59,
+      "plexaridb_bolt_runs_ms": [
+        0.57,
+        0.67,
+        0.99
+      ],
+      "plexaridb_bolt_median_ms": 0.67,
+      "neo4j_runs_ms": [
+        15.94,
+        17.13,
+        18.02
+      ],
+      "neo4j_median_ms": 17.13,
+      "sql_speedup_vs_neo4j": 0.6,
+      "sql_winner": "neo4j",
+      "bolt_speedup_vs_neo4j": 25.57,
+      "bolt_winner": "plexaridb-bolt"
+    },
+    "performance.community_detection": {
+      "plexaridb_runs_ms": [
+        2.0,
+        2.08,
+        2.18
+      ],
+      "plexaridb_median_ms": 2.08,
+      "plexaridb_bolt_runs_ms": [
+        1.81,
+        2.05,
+        3.29
+      ],
+      "plexaridb_bolt_median_ms": 2.05,
+      "neo4j_runs_ms": [
+        40.8,
+        54.52,
+        143.11
+      ],
+      "neo4j_median_ms": 54.52,
+      "sql_speedup_vs_neo4j": 26.21,
+      "sql_winner": "plexaridb",
+      "bolt_speedup_vs_neo4j": 26.6,
+      "bolt_winner": "plexaridb-bolt"
+    },
+    "performance.pagerank_social": {
+      "plexaridb_runs_ms": [
+        10.89,
+        18.87,
+        25.24
+      ],
+      "plexaridb_median_ms": 18.87,
+      "plexaridb_bolt_runs_ms": [
+        12.58,
+        20.72,
+        21.3
+      ],
+      "plexaridb_bolt_median_ms": 20.72,
+      "neo4j_runs_ms": [
+        28.79,
+        25.63,
+        28.8
+      ],
+      "neo4j_median_ms": 28.79,
+      "sql_speedup_vs_neo4j": 1.53,
+      "sql_winner": "plexaridb",
+      "bolt_speedup_vs_neo4j": 1.39,
+      "bolt_winner": "plexaridb-bolt"
+    },
+    "performance.triangle_count": {
+      "plexaridb_runs_ms": [
+        0.73,
+        2.29,
+        1.41
+      ],
+      "plexaridb_median_ms": 1.41,
+      "plexaridb_bolt_runs_ms": [
+        0.92,
+        1.13,
+        1.49
+      ],
+      "plexaridb_bolt_median_ms": 1.13,
+      "neo4j_runs_ms": [
+        13.07,
+        12.07,
+        11.47
+      ],
+      "neo4j_median_ms": 12.07,
+      "sql_speedup_vs_neo4j": 8.56,
+      "sql_winner": "plexaridb",
+      "bolt_speedup_vs_neo4j": 10.68,
+      "bolt_winner": "plexaridb-bolt"
+    }
+  },
+  "accuracy": {
+    "PG-SQL_vs_Neo4j": "10 match, 0 reorder, 0 subset, 0 mismatch, 0 error",
+    "PG-Bolt_vs_Neo4j": "10 match, 0 reorder, 0 subset, 0 mismatch, 0 error"
+  }
+}

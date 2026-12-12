@@ -1,0 +1,861 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+\getenv abs_srcdir PG_ABS_SRCDIR
+\set test_store_build_file :abs_srcdir '/include/test_store_build.sql'
+\i :test_store_build_file
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- The store built as pdb_graph_store_build() builds it, by this session.
+-- The janitor builds the store in every database on its own schedule, and
+-- a build that finds another in progress is skipped: it returns false and
+-- reports the skip in a notice, and the test loses its own build.  So this
+-- waits, up to a minute, until no janitor is connected to the database,
+-- then builds.  A false result is tried again when a janitor build came in
+-- meanwhile: one is connected, or the build count moved over a graph with
+-- nodes (a build over no node publishes an empty store, moves the count and
+-- still returns false).  Otherwise false means what it means alone.  It is
+-- in public, so a reconnect keeps it.  A regress file includes this file
+-- after CREATE EXTENSION, by the path pg_regress passes in PG_ABS_SRCDIR,
+-- and scripts/check-bare-store-builds.sh refuses a build call made
+-- without it.
+CREATE OR REPLACE FUNCTION public.test_store_build() RETURNS boolean LANGUAGE plpgsql AS $$
+DECLARE
+    builds_before bigint;
+    built boolean;
+BEGIN
+    FOR i IN 1..600 LOOP
+        CONTINUE WHEN EXISTS (SELECT 1 FROM pg_stat_activity
+                               WHERE backend_type = 'pdb_csr_janitor'
+                                 AND datname = current_database())
+                      AND pg_sleep(0.1) IS NOT NULL;
+        builds_before := (SELECT s.built FROM plexaridb.pdb_store_node_stamp s);
+        built := plexaridb.pdb_graph_store_build();  -- bare-build: the helper's own call
+        IF built
+           OR (NOT EXISTS (SELECT 1 FROM pg_stat_activity
+                            WHERE backend_type = 'pdb_csr_janitor'
+                              AND datname = current_database())
+               AND ((SELECT s.built FROM plexaridb.pdb_store_node_stamp s)
+                        IS NOT DISTINCT FROM builds_before
+                    OR NOT EXISTS (SELECT 1 FROM plexaridb.pdb_nodes))) THEN
+            RETURN built;
+        END IF;
+        PERFORM pg_sleep(0.1);
+    END LOOP;
+    RETURN plexaridb.pdb_graph_store_build();  -- bare-build: the helper's own call
+END $$;
+-- ============================================================================
+-- Every function that reads graph data, run as roles that may read less
+--
+-- The functions are the extension inventory's graph-data class: those whose
+-- C entry lives in the engine's graph code, or whose SQL body reads a graph
+-- table or Cypher.  scripts/check-algorithm-role-reads.sh derives the class
+-- and holds the list below to it (--regenerate rewrites it).  Each function
+-- is called with arguments made from its required parameters' types (small
+-- integers for ids and depths, a type name for text), every call in a
+-- subtransaction rolled back after its answer is read, so no call changes
+-- what the next one reads.
+--
+-- 1. The role switch: under row security that hides one edge from rr_few,
+--    each reader answers rr_few in a backend that first ran it as rr_all
+--    exactly what it answers rr_few in a fresh backend.  The readers are
+--    the class less its writers and its randomised algorithms (by name, in
+--    rr_sweep); a function whose answer still differs between two fresh
+--    runs is left out of the comparison.
+-- 2. A role with no privilege on any graph table: every function refuses,
+--    fails, or answers nothing -- or is listed below with why its answer is
+--    no graph data.
+-- The rr_* roles and the RR* labels are this file's.
+-- ============================================================================
+SET client_min_messages = warning;
+DROP ROLE IF EXISTS rr_all;
+DROP ROLE IF EXISTS rr_few;
+DROP ROLE IF EXISTS rr_none;
+DROP ROLE IF EXISTS rr_reader;
+RESET client_min_messages;
+CREATE ROLE rr_reader BYPASSRLS;
+CREATE ROLE rr_all;
+CREATE ROLE rr_few;
+CREATE ROLE rr_none;
+SELECT pdb_grant_tenant_access('rr_reader') IS NOT NULL AS reader_granted,
+       pdb_grant_tenant_access('rr_all') IS NOT NULL AS all_granted,
+       pdb_grant_tenant_access('rr_few') IS NOT NULL AS few_granted;
+ reader_granted | all_granted | few_granted 
+----------------+-------------+-------------
+ t              | t           | t
+(1 row)
+
+GRANT USAGE ON SCHEMA plexaridb TO rr_none;
+-- four nodes: a triangle 1 -> 2 -> 3 -> 1 and a spoke 777 -> 1, the spoke
+-- and its node hidden from rr_few (777: an id no count or depth mistakes)
+INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+SELECT g, 'RR', ARRAY['RR'], jsonb_build_object('id', g, 'name', 'n' || g)
+  FROM unnest(ARRAY[1, 2, 3, 777]) g;
+INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type, properties) VALUES
+    (1, 1, 2, 'RRE', '{"w": 1}'), (2, 2, 3, 'RRE', '{"w": 1}'),
+    (3, 3, 1, 'RRE', '{"w": 1}'), (4, 777, 1, 'RRE', '{"w": 1}');
+SET client_min_messages = warning;
+SELECT public.test_store_build() IS NOT NULL AS built;
+ built 
+-------
+ t
+(1 row)
+
+RESET client_min_messages;
+ALTER TABLE pdb_edges_topology ENABLE ROW LEVEL SECURITY;
+CREATE POLICY rr_all_edges ON pdb_edges_topology TO rr_all USING (true);
+CREATE POLICY rr_few_edges ON pdb_edges_topology TO rr_few USING (edge_id <> 4);
+ALTER TABLE pdb_nodes ENABLE ROW LEVEL SECURITY;
+CREATE POLICY rr_all_nodes ON pdb_nodes TO rr_all USING (true);
+CREATE POLICY rr_few_nodes ON pdb_nodes TO rr_few USING (node_id <> 777);
+CREATE TABLE public.rr_graph_functions (name text PRIMARY KEY);
+\set ECHO none
+-- What this backend did, not what the graph holds: its counters, its
+-- caches and its last build.  They differ from backend to backend, so no
+-- pass compares them.
+CREATE TABLE public.rr_backend_state (fn text PRIMARY KEY);
+INSERT INTO public.rr_backend_state VALUES
+    ('pdb_cypher_cache_stats()'), ('pdb_expand_cache_stats()'),
+    ('pdb_graph_reader_stats()'), ('pdb_delta_index_builds()'), ('pdb_delta_index_extends()'),
+    ('pdb_delta_read_stats()'),
+    ('pdb_journal_dir_scans()'), ('pdb_store_publish_stats()'), ('pdb_tam_topology_scans()'),
+    ('pdb_tam_node_scans()'), ('pdb_tam_node_props_reads()'), ('pdb_graph_store_build_phases()'),
+    ('pdb_topology_key_lookups()'), ('pdb_neighbour_listings()');
+-- The answers a privilege-less role gets that are no graph data.
+CREATE TABLE public.rr_no_graph_data (fn text PRIMARY KEY, why text NOT NULL);
+INSERT INTO public.rr_no_graph_data VALUES
+    ('pdb_ann_status()', 'the vector index settings'),
+    ('pdb_cypher_explain(text)', 'a parse of its argument'),
+    ('pdb_cypher_lex(text)', 'a lex of its argument'),
+    ('pdb_cypher_parse_check(text)', 'a parse of its argument'),
+    ('pdb_cypher_parse(text)', 'a parse of its argument'),
+    ('pdb_graphview_filter_neighbor_count(jsonb,bigint)', 'no view: -1'),
+    ('pdb_graphview_filter_node_count(jsonb)', 'no view: -1'),
+    ('pdb_membership_migrate()', 'the migration''s state: already migrated'),
+    ('pdb_memory_budget_mb()', 'the memory setting'),
+    ('pdb_redact_query(text)', 'a function of its argument'),
+    ('pdb_scope_key_eq(jsonb,jsonb)', 'a function of its arguments'),
+    ('pdb_scope_names(text,text)', 'a function of its arguments'),
+    ('pdb_skip_scan_analyze()', 'index statistics the caller''s catalogue reads give'),
+    ('pdb_skip_scan_optimize(jsonb)', 'nothing to do: as the caller, it drops only what the caller owns'),
+    ('pdb_statement_graph_id()', 'the session''s graph setting'),
+    ('_pdb_scope_graph(integer)', 'the session''s graph setting, or its argument'),
+    ('pdb_vector_index_info()', 'the vector index settings'),
+    ('pdb_version()', 'the version'),
+    ('pdb_check_version()', 'the version of the library and of the catalog'),
+    ('_pdb_float_jsonb(double precision)', 'a float written as JSON: a function of its argument'),
+    ('_pdb_float_jsonb(real)', 'a float written as JSON: a function of its argument'),
+    ('pdb_cypher_order_eq(jsonb,jsonb)', 'a comparison of its arguments'),
+    ('pdb_cypher_order_ge(jsonb,jsonb)', 'a comparison of its arguments'),
+    ('pdb_cypher_order_le(jsonb,jsonb)', 'a comparison of its arguments'),
+    ('pdb_edge_creator_admits(bigint)', 'true with no user set: a policy''s answer, no data'),
+    ('pdb_edge_creator_owns(bigint)', 'true with no user set: a policy''s answer, no data'),
+    ('pdb_ensure_analyzed(integer)', 'whether statistics are fresh, which ANALYZE as the caller keeps'),
+    ('pdb_graph_reader_test_null()', 'the empty reader'),
+    ('pdb_graph_store_typed_runs()', 'whether the store has typed runs'),
+    ('pdb_store_fresh_for_tallies()', 'whether the store is current'),
+    ('pdb_graphview_projection_neighbor_count(text,bigint)', 'no projection the caller may use: -1'),
+    ('pdb_graphview_projection_node_count(text)', 'no projection the caller may use: -1'),
+    ('pdb_mem_project_triangle_count(text)', 'no projection the caller may use: -1'),
+    ('pdb_cypher_cache_stats()', 'this backend''s plan cache: its counters and its capacity setting, and the database''s default-graph departure marker, withheld from a caller row security restricts'),
+    ('pdb_expand_cache_stats()', 'this backend''s expand cache: its counters and its capacity setting'),
+    ('_pdb_scope_nodes_hidden()', 'whether row security restricts the caller itself on pdb_nodes or a topology source'),
+    ('_pdb_scope_ends_unenforced(regrole,boolean)', 'whether the ends probe is needed for the caller itself: its own row security and the relationship table''s policies as they apply to it, which pg_policies shows anyone');
+-- The functions the sweep's arguments do not exercise as rr_all: an error
+-- or no answer from made-up arguments, each with why.
+-- The default modules' functions that answer a role without privilege.
+INSERT INTO public.rr_no_graph_data VALUES
+    ('pdb_cache_hit_ratio()', 'buffer statistics by table, which PostgreSQL shows every role'),
+    ('pdb_cache_metrics()', 'the server''s buffer and background writer statistics'),
+    ('pdb_check_index_coverage(text,text)', 'index advice for the names it is given'),
+    ('pdb_csv_admin_import(text[],text[],text,jsonb)', 'refuses its arguments, in its answer'),
+    ('pdb_datetime_index_audit(text,jsonb)', 'which indexes exist, from the catalog'),
+    ('pdb_disk_metrics()', 'table and index sizes, which PostgreSQL gives every role'),
+    ('pdb_drop_fuzzy_index(text,text)', 'says it dropped an index that never existed'),
+    ('pdb_enable_audit(text,text)', 'refuses its arguments, in its answer'),
+    ('pdb_geojson_point(double precision,double precision)', 'its arguments, as GeoJSON'),
+    ('pdb_import_plan(bigint,bigint)', 'advice worked out from its arguments'),
+    ('pdb_list_graph_indexes()', 'index definitions, from the catalog'),
+    ('pdb_median(text,text,text)', 'refuses its arguments, in its answer'),
+    ('pdb_percentile(text,text,double precision,text)', 'refuses its arguments, in its answer'),
+    ('pdb_plan_cache_status()', 'this backend''s plan cache counters'),
+    ('pdb_reset_plan_cache()', 'this backend''s plan cache counters'),
+    ('pdb_schema_assert(jsonb)', 'a report of nothing asserted'),
+    ('pdb_table_scan_stats()', 'scan statistics by table, which PostgreSQL shows every role'),
+    ('pdb_table_sizes()', 'table sizes, which PostgreSQL gives every role'),
+    ('pdb_validate_cypher(text)', 'a parse of its argument');
+CREATE TABLE public.rr_unexercised (fn text PRIMARY KEY, why text NOT NULL);
+\set ECHO none
+CREATE TABLE public.rr_answers (fn text, pass text, answer text);
+GRANT SELECT ON public.rr_graph_functions, public.rr_no_graph_data, public.rr_backend_state,
+    public.rr_unexercised TO rr_reader, rr_all, rr_few, rr_none;
+GRANT INSERT, SELECT ON public.rr_answers TO rr_reader, rr_all, rr_few, rr_none;
+-- One pass: every listed function the pass takes, called once in byte
+-- order, its answer (a refusal or an error by SQLSTATE) recorded, its
+-- effects rolled back.
+CREATE FUNCTION public.rr_sweep(p_pass text, p_readers_only boolean) RETURNS void
+LANGUAGE plpgsql AS $sweep$
+DECLARE
+    p       record;
+    args    text;
+    call    text;
+    res     text;
+    i       int;
+    t       oid;
+    lit     text;
+    st      text;
+BEGIN
+    -- A named projection is a file, which the rollback below leaves: each
+    -- pass starts without the role's own, and builds it (pdb_mem_project
+    -- sorts before its readers) before they read it.
+    PERFORM pdb_projection_drop('RRE');
+    FOR p IN
+        SELECT pr.oid, pr.proname, pr.pronargs, pr.pronargdefaults, pr.proargtypes,
+               pr.proretset, pr.prorettype, pr.proallargtypes
+          FROM pg_proc pr JOIN pg_namespace n ON n.oid = pr.pronamespace
+         WHERE n.nspname = 'plexaridb' AND pr.prokind = 'f'
+           AND pr.prorettype NOT IN ('trigger'::regtype, 'internal'::regtype)
+           AND pr.proname IN (SELECT name FROM public.rr_graph_functions)
+           AND NOT (p_readers_only AND pr.proname ~
+               '(create|delete|drop|write|set_|update|insert|merge|import|load|build|refresh|register|grant|revoke|enable|disable|reset|cleanup|truncate|generate|add_|remove|attach|detach|rename|migrate|sync|compact|fold|optimize|prewarm|analyze|lock|plant|stage|demo)')
+         ORDER BY pr.oid::regprocedure::text COLLATE "C"
+    LOOP
+        args := '';
+        FOR i IN 0 .. p.pronargs - p.pronargdefaults - 1 LOOP
+            t := p.proargtypes[i];
+            lit := CASE t
+                WHEN 'int2'::regtype THEN (i + 1) || '::int2'
+                WHEN 'int4'::regtype THEN (i + 1)::text
+                WHEN 'int8'::regtype THEN (i + 1) || '::bigint'
+                WHEN 'float8'::regtype THEN '0.85::float8'
+                WHEN 'float4'::regtype THEN '0.5::float4'
+                WHEN 'numeric'::regtype THEN '1::numeric'
+                WHEN 'text'::regtype THEN quote_literal('RRE')
+                WHEN 'bool'::regtype THEN 'true'
+                WHEN 'jsonb'::regtype THEN quote_literal('{}') || '::jsonb'
+                WHEN 'int4[]'::regtype THEN quote_literal('{1,2,3,4}') || '::int4[]'
+                WHEN 'int8[]'::regtype THEN quote_literal('{1,2,3,4}') || '::int8[]'
+                WHEN 'text[]'::regtype THEN quote_literal('{RR}') || '::text[]'
+                ELSE 'NULL::' || format_type(t, NULL) END;
+            args := args || CASE WHEN i > 0 THEN ', ' ELSE '' END || lit;
+        END LOOP;
+        IF p.proretset AND p.prorettype = 'record'::regtype AND p.proallargtypes IS NULL THEN
+            CONTINUE;           -- a record set with no columns of its own
+        END IF;
+        IF p.proretset THEN
+            call := format('SELECT md5(coalesce(string_agg(s::text, %L ORDER BY s::text), %L)) || %L || coalesce(string_agg(s::text, %L ORDER BY s::text), %L) FROM %I(%s) s',
+                           '|', '', ' ', '|', '', p.proname, args);
+        ELSE
+            call := format('SELECT md5(coalesce((%I(%s))::text, %L)) || %L || coalesce((%I(%s))::text, %L)',
+                           p.proname, args, '', ' ', p.proname, args, '');
+        END IF;
+        BEGIN
+            BEGIN
+                EXECUTE call INTO res;
+                st := NULL;
+            EXCEPTION WHEN OTHERS THEN
+                GET STACKED DIAGNOSTICS st = RETURNED_SQLSTATE;
+                res := NULL;
+            END;
+            -- roll the call's effects back, keeping what it answered
+            RAISE EXCEPTION USING ERRCODE = 'P0RR1', MESSAGE = coalesce(st, '') || chr(1) || coalesce(res, '');
+        EXCEPTION WHEN SQLSTATE 'P0RR1' THEN
+            GET STACKED DIAGNOSTICS res = MESSAGE_TEXT;
+            st := nullif(split_part(res, chr(1), 1), '');
+            res := substr(res, strpos(res, chr(1)) + 1);
+        END;
+        INSERT INTO public.rr_answers VALUES (p.oid::regprocedure::text, p_pass,
+            CASE WHEN st = '42501' THEN 'refused'
+                 WHEN st IS NOT NULL THEN 'error ' || st
+                 ELSE res END);
+    END LOOP;
+END $sweep$;
+GRANT EXECUTE ON FUNCTION public.rr_sweep(text, boolean) TO rr_reader, rr_all, rr_few, rr_none;
+SET statement_timeout = '120s';
+SET client_min_messages = error;
+-- ----------------------------------------------------------------------------
+-- 1. The role switch
+-- ----------------------------------------------------------------------------
+SET ROLE rr_all;
+SELECT public.rr_sweep('all', true);
+ rr_sweep 
+----------
+ 
+(1 row)
+
+RESET ROLE;
+SET ROLE rr_few;
+SELECT public.rr_sweep('few after all', true);
+ rr_sweep 
+----------
+ 
+(1 row)
+
+RESET ROLE;
+\c
+SET search_path = plexaridb, public;
+SET statement_timeout = '120s';
+SET client_min_messages = error;
+SET ROLE rr_few;
+SELECT public.rr_sweep('few fresh', true);
+ rr_sweep 
+----------
+ 
+(1 row)
+
+SELECT public.rr_sweep('few fresh again', true);
+ rr_sweep 
+----------
+ 
+(1 row)
+
+RESET ROLE;
+SELECT count(DISTINCT fn) > 100 AS many_readers_swept
+  FROM public.rr_answers WHERE pass = 'few fresh';
+ many_readers_swept 
+--------------------
+ t
+(1 row)
+
+-- the readers whose answers differ between rr_all and rr_few: the hidden
+-- edge and node reached them (the comparison below is not empty-handed)
+SELECT count(*) > 10 AS readers_answer_the_role
+  FROM public.rr_answers a JOIN public.rr_answers f USING (fn)
+ WHERE a.pass = 'all' AND f.pass = 'few fresh' AND a.answer IS DISTINCT FROM f.answer;
+ readers_answer_the_role 
+-------------------------
+ t
+(1 row)
+
+-- no answer rr_few gets, a randomised algorithm's included, names the node
+-- it may not see
+SELECT fn AS named_a_hidden_node, pass
+  FROM public.rr_answers
+ WHERE pass LIKE 'few%' AND answer ~ '\m777\M'
+ ORDER BY 1, 2;
+ named_a_hidden_node | pass 
+---------------------+------
+(0 rows)
+
+-- every deterministic reader answers rr_few after rr_all as it answers a
+-- fresh rr_few; the randomised algorithms (by name) cannot be compared,
+-- nor the readers that report the time they took, and backend state
+-- differs from backend to backend
+SELECT s.fn AS answered_another_role
+  FROM public.rr_answers s
+  JOIN public.rr_answers f1 ON f1.fn = s.fn AND f1.pass = 'few fresh'
+  JOIN public.rr_answers f2 ON f2.fn = s.fn AND f2.pass = 'few fresh again'
+ WHERE s.pass = 'few after all'
+   AND s.fn NOT IN (SELECT fn FROM public.rr_backend_state)
+   AND s.fn !~ '(random|sample|approx|walk|node2vec|embedding|label_propagation|louvain|leiden|shuffle|_timed|dfs_find_root|dfs_profile|dfs_iterative_deepening)'
+   AND f1.answer IS NOT DISTINCT FROM f2.answer
+   AND s.answer IS DISTINCT FROM f1.answer
+ ORDER BY 1;
+ answered_another_role 
+-----------------------
+(0 rows)
+
+-- Every function, writers included, as rr_reader, who may read everything
+-- (granted, and bypassing row security): each answers -- a non-NULL,
+-- non-empty answer, no error -- or is listed as not exercised by the
+-- sweep's made-up arguments, with why.  The list may only shrink.
+SET ROLE rr_reader;
+SELECT public.rr_sweep('all, every function', false);
+ rr_sweep 
+----------
+ 
+(1 row)
+
+RESET ROLE;
+SELECT a.fn AS not_exercised_unlisted, a.answer
+  FROM public.rr_answers a
+ WHERE a.pass = 'all, every function'
+   AND (a.answer IS NULL OR a.answer LIKE 'error %' OR a.answer = 'refused'
+        OR substr(a.answer, 34) = '')
+   AND NOT EXISTS (SELECT 1 FROM public.rr_unexercised u WHERE u.fn = a.fn)
+ ORDER BY 1;
+ not_exercised_unlisted | answer 
+------------------------+--------
+(0 rows)
+
+SELECT u.fn AS listed_but_exercised
+  FROM public.rr_unexercised u
+ WHERE EXISTS (SELECT 1 FROM public.rr_answers a
+                WHERE a.pass = 'all, every function' AND a.fn = u.fn
+                  AND a.answer NOT LIKE 'error %' AND a.answer <> 'refused'
+                  AND substr(a.answer, 34) <> '')
+   -- a sample this small is sometimes empty and sometimes not
+   AND u.why NOT LIKE 'a random sample%'
+ ORDER BY 1;
+ listed_but_exercised 
+----------------------
+(0 rows)
+
+SELECT count(*) AS not_exercised FROM public.rr_unexercised;
+ not_exercised 
+---------------
+           457
+(1 row)
+
+-- pdb_default_graph_rederive() writes the departure marker as the marker's
+-- owner, so the sweep's made-up call above only meets its refusal.  Called
+-- here as it would be, under each of the sweep's roles: every one is
+-- refused, and the marker is as it was.
+SELECT count(*) AS marker_before FROM pdb_default_graph_partial;
+ marker_before 
+---------------
+             0
+(1 row)
+
+CREATE TABLE public.rr_rederive (role text, answer text);
+GRANT INSERT ON public.rr_rederive TO rr_reader, rr_all, rr_few, rr_none;
+DO $$
+DECLARE
+    r text;
+BEGIN
+    FOREACH r IN ARRAY ARRAY['rr_reader', 'rr_all', 'rr_few', 'rr_none'] LOOP
+        EXECUTE format('SET ROLE %I', r);
+        BEGIN
+            INSERT INTO public.rr_rederive
+            SELECT r, 'ran: ' || plexaridb.pdb_default_graph_rederive()::text;
+        EXCEPTION WHEN insufficient_privilege THEN
+            INSERT INTO public.rr_rederive VALUES (r, 'refused');
+        END;
+        RESET ROLE;
+    END LOOP;
+END $$;
+SELECT role, answer FROM public.rr_rederive ORDER BY role;
+   role    | answer  
+-----------+---------
+ rr_all    | refused
+ rr_few    | refused
+ rr_none   | refused
+ rr_reader | refused
+(4 rows)
+
+-- The plan cache's answer carries the marker, a fact about every tenant's
+-- rows: null for a role row security restricts, the bit for one it does
+-- not (rr_reader bypasses it).
+SET ROLE rr_few;
+SELECT 'rr_few' AS role, pdb_cypher_cache_stats() -> 'default_graph_partial' AS marker_bit;
+  role  | marker_bit 
+--------+------------
+ rr_few | null
+(1 row)
+
+RESET ROLE;
+SET ROLE rr_reader;
+SELECT 'rr_reader' AS role, pdb_cypher_cache_stats() -> 'default_graph_partial' AS marker_bit;
+   role    | marker_bit 
+-----------+------------
+ rr_reader | false
+(1 row)
+
+RESET ROLE;
+SELECT count(*) AS marker_after FROM pdb_default_graph_partial;
+ marker_after 
+--------------
+            0
+(1 row)
+
+-- The APOC wrappers the sweep's made-up arguments do not exercise, called
+-- with real ones: each asks for the hidden node by id, from it, or by its
+-- name.  rr_all's answers name it (the probe is not empty-handed); rr_few's
+-- name it nowhere.
+CREATE FUNCTION public.rr_apoc_probe() RETURNS TABLE (probe text, answers bigint, names_hidden boolean)
+LANGUAGE sql AS $probe$
+    SELECT 'nodes_get', count(*), coalesce(bool_or(n::text ~ '\m777\M'), false)
+      FROM apoc_nodes_get('[1, 777]') n
+    UNION ALL
+    SELECT 'neighbors_tohop from 777', count(*), coalesce(bool_or(n::text ~ '\m777\M'), false)
+      FROM apoc_neighbors_tohop('777', 'RRE', 2) n
+    UNION ALL
+    SELECT 'neighbors_tohop from 1', count(*), coalesce(bool_or(n::text ~ '\m777\M'), false)
+      FROM apoc_neighbors_tohop('1', 'RRE', 2) n
+    UNION ALL
+    SELECT 'neighbors_athop from 1', count(*), coalesce(bool_or(n::text ~ '\m777\M'), false)
+      FROM apoc_neighbors_athop('1', 'RRE', 1) n
+    UNION ALL
+    SELECT 'neighbors_byhop from 1', count(*), coalesce(bool_or(n::text ~ '\m777\M'), false)
+      FROM apoc_neighbors_byhop('1', 'RRE', 2) n
+    UNION ALL
+    SELECT 'search_node', count(*), coalesce(bool_or(n::text ~ '\m777\M'), false)
+      FROM apoc_search_node('{"RR": "name"}', '=', 'n777') n
+    UNION ALL
+    SELECT 'search_nodeall', count(*), coalesce(bool_or(n::text ~ '\m777\M'), false)
+      FROM apoc_search_nodeall('{"RR": "name"}', '=', 'n777') n
+$probe$;
+GRANT EXECUTE ON FUNCTION public.rr_apoc_probe() TO rr_all, rr_few;
+SET ROLE rr_all;
+SELECT * FROM public.rr_apoc_probe();
+          probe           | answers | names_hidden 
+--------------------------+---------+--------------
+ nodes_get                |       2 | t
+ neighbors_tohop from 777 |       3 | f
+ neighbors_tohop from 1   |       3 | t
+ neighbors_athop from 1   |       3 | t
+ neighbors_byhop from 1   |       1 | t
+ search_node              |       1 | t
+ search_nodeall           |       1 | t
+(7 rows)
+
+RESET ROLE;
+SET ROLE rr_few;
+SELECT * FROM public.rr_apoc_probe();
+          probe           | answers | names_hidden 
+--------------------------+---------+--------------
+ nodes_get                |       1 | f
+ neighbors_tohop from 777 |       0 | f
+ neighbors_tohop from 1   |       2 | f
+ neighbors_athop from 1   |       2 | f
+ neighbors_byhop from 1   |       1 | f
+ search_node              |       0 | f
+ search_nodeall           |       0 | f
+(7 rows)
+
+RESET ROLE;
+DROP FUNCTION public.rr_apoc_probe();
+-- ----------------------------------------------------------------------------
+-- 2. No privilege at all, in a fresh backend: its own counters start at
+--    zero and must stay there (a refused call scans nothing)
+-- ----------------------------------------------------------------------------
+\c
+SET search_path = plexaridb, public;
+SET statement_timeout = '120s';
+SET client_min_messages = error;
+SET ROLE rr_none;
+SELECT public.rr_sweep('none', false);
+ rr_sweep 
+----------
+ 
+(1 row)
+
+RESET ROLE;
+SELECT count(*) > 300 AS many_functions_swept FROM public.rr_answers WHERE pass = 'none';
+ many_functions_swept 
+----------------------
+ t
+(1 row)
+
+-- an answer with a digit other than 0, or any letter outside false and
+-- null -- true included: a yes is an answer -- is data; each must be listed
+-- with why it is not the graph's.  A backend counter is held to zero.
+SELECT a.fn AS answered_a_role_without_privilege, left(substr(a.answer, 34), 60) AS answer
+  FROM public.rr_answers a
+ WHERE a.pass = 'none'
+   AND a.answer NOT LIKE 'refused' AND a.answer NOT LIKE 'error %'
+   AND CASE WHEN a.fn IN (SELECT fn FROM public.rr_backend_state)
+            THEN substr(a.answer, 34) ~ '[1-9]'
+            ELSE substr(a.answer, 34) !~ '^[(),{}\[\]" |0]*$|^(f|false|null)$' END
+   AND NOT EXISTS (SELECT 1 FROM public.rr_no_graph_data n WHERE n.fn = a.fn)
+ ORDER BY 1;
+ answered_a_role_without_privilege | answer 
+-----------------------------------+--------
+(0 rows)
+
+-- A listed function that refuses or fails needs no entry in the list.
+SELECT n.fn AS listed_but_not_answering
+  FROM public.rr_no_graph_data n
+ WHERE NOT EXISTS (SELECT 1 FROM public.rr_answers a
+                    WHERE a.pass = 'none' AND a.fn = n.fn
+                      AND a.answer NOT LIKE 'refused' AND a.answer NOT LIKE 'error %')
+ ORDER BY 1;
+ listed_but_not_answering 
+--------------------------
+(0 rows)
+
+-- the named-projection readers were swept too: a projection is its
+-- creator's, so rr_none found none (rr_all's and rr_few's are theirs)
+SELECT count(*) >= 10 AS projection_readers_swept
+  FROM public.rr_answers WHERE pass = 'none' AND fn ~ '^pdb_mem_project|^pdb_projection_';
+ projection_readers_swept 
+--------------------------
+ t
+(1 row)
+
+-- ----------------------------------------------------------------------------
+-- Cleanup
+-- ----------------------------------------------------------------------------
+RESET statement_timeout;
+RESET client_min_messages;
+-- the projections the role passes built, by their builders
+SET ROLE rr_all;
+SELECT count(*) AS all_projections_left FROM pdb_mem_project_list() WHERE projection_name = 'RRE';
+ all_projections_left 
+----------------------
+                    1
+(1 row)
+
+SELECT pdb_projection_drop('RRE') AS all_dropped;
+ all_dropped 
+-------------
+ t
+(1 row)
+
+RESET ROLE;
+SET ROLE rr_few;
+SELECT pdb_projection_drop('RRE') AS few_dropped;
+ few_dropped 
+-------------
+ t
+(1 row)
+
+RESET ROLE;
+SET ROLE rr_reader;
+SELECT pdb_projection_drop('RRE') AS reader_dropped;
+ reader_dropped 
+----------------
+ f
+(1 row)
+
+RESET ROLE;
+DROP POLICY rr_all_edges ON pdb_edges_topology;
+DROP POLICY rr_few_edges ON pdb_edges_topology;
+ALTER TABLE pdb_edges_topology DISABLE ROW LEVEL SECURITY;
+DROP POLICY rr_all_nodes ON pdb_nodes;
+DROP POLICY rr_few_nodes ON pdb_nodes;
+ALTER TABLE pdb_nodes DISABLE ROW LEVEL SECURITY;
+DELETE FROM pdb_edges WHERE edge_type = 'RRE';
+DELETE FROM pdb_nodes WHERE node_type = 'RR';
+-- ----------------------------------------------------------------------------
+-- 3. One answer on either path
+--
+-- A reader answers from the store or from SQL depending on what the backend
+-- has mapped, so two sessions on one snapshot must agree.  The graph is
+-- connected, since a disconnected one answers 0 on every connectivity reader,
+-- and holds parallel, reciprocal and self relationships.  The store pass has the
+-- store mapped and nothing pending; the SQL pass has a write and its undo pending
+-- and the snapshot graph off, so the view declines.  Each pass runs twice: a
+-- reader that differs from itself is random and must say so below.  A reader
+-- rr_path_kinds does not name is compared exactly.
+-- ----------------------------------------------------------------------------
+INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+SELECT g, 'RR', ARRAY['RR'], jsonb_build_object('id', g, 'name', 'n' || g, 'age', g % 7)
+  FROM generate_series(1, 30) g;
+INSERT INTO pdb_edges (from_node, to_node, edge_type, properties)
+SELECT a, b, 'RRE', jsonb_build_object('weight', (a + b) % 9 + 1)
+  FROM (SELECT i AS a, i + 1 AS b FROM generate_series(1, 29) i
+        UNION ALL SELECT i, i * 7 % 30 + 1 FROM generate_series(1, 30) i WHERE i * 7 % 30 + 1 <> i
+        UNION ALL SELECT i, (i * 11 + 3) % 30 + 1 FROM generate_series(1, 30) i
+                   WHERE (i * 11 + 3) % 30 + 1 <> i
+        -- reciprocal
+        UNION ALL SELECT i + 1, i FROM generate_series(5, 25, 5) i
+        -- parallel
+        UNION ALL SELECT i, i + 1 FROM generate_series(7, 28, 7) i
+        -- self
+        UNION ALL VALUES (5, 5), (17, 17)) AS e (a, b);
+SELECT public.test_store_build() IS NOT NULL AS path_fixture_built;
+ path_fixture_built 
+--------------------
+ t
+(1 row)
+
+-- pdb_degree_centrality's default top_k (10) cuts through a tie in degree, so
+-- the sweep below holds both paths to one tie-break (the lower node id)
+SELECT d[10] = d[11] AS degree_tie_at_top_k
+  FROM (SELECT array_agg(degree_score ORDER BY degree_score DESC) AS d
+          FROM pdb_degree_centrality('both', 1000)) x;
+ degree_tie_at_top_k 
+---------------------
+ t
+(1 row)
+
+CREATE TABLE public.rr_path_kinds (fn text PRIMARY KEY, kind text NOT NULL, why text NOT NULL);
+INSERT INTO public.rr_path_kinds VALUES
+    ('apoc_periodic_commit(text,jsonb)', 'status', 'reports the time it took'),
+    ('pdb_gds_graph_project(text,jsonb,jsonb,jsonb)', 'status', 'reports the time it took'),
+    ('pdb_bellman_ford(bigint,text)', 'no predecessor',
+     'equal-cost predecessors tie by the path''s neighbour order; distances may not'),
+    ('pdb_betweenness_centrality(integer,integer)', 'random', 'a sampled estimate at this sampling size'),
+    ('pdb_bfs_traversal(bigint,integer,text)', 'order-free', 'visit order within a level follows the neighbour list'),
+    ('pdb_bfs_traversal_original(bigint,integer)', 'order-free', 'visit order within a level follows the neighbour list'),
+    ('pdb_csr_scan_entries()', 'status', 'counts this backend''s store reads'),
+    ('pdb_graph_project(text,jsonb)', 'status', 'answers the time it was built'),
+    ('pdb_graph_store_bfs(bigint,integer)', 'order-free', 'visit order within a level follows the neighbour list'),
+    ('pdb_graph_store_health()', 'status', 'reports the store itself'),
+    ('pdb_graph_store_info()', 'status', 'reports the store itself'),
+    ('pdb_graph_store_pool_info()', 'status', 'reports the store itself'),
+    ('pdb_graphview_filter_neighbor_count(jsonb,bigint)', 'status', 'a test helper over the store: -1 without one'),
+    ('pdb_graphview_filter_node_count(jsonb)', 'status', 'a test helper over the store: -1 without one'),
+    ('pdb_hits(integer,double precision)', 'rounded', 'a float sum in neighbour order'),
+    ('pdb_label_propagation_communities(bigint[],integer,integer)', 'random', 'unseeded by default'),
+    ('pdb_laplacian_spectrum()', 'rounded', 'a float sum in neighbour order'),
+    ('pdb_mem_project_list()', 'status', 'answers the time each was built'),
+    ('pdb_next_edge_id()', 'status', 'a sequence'),
+    ('pdb_next_node_id()', 'status', 'a sequence'),
+    ('pdb_personalized_pagerank(bigint,double precision,integer,double precision,integer)', 'rounded',
+     'a float sum in neighbour order'),
+    ('pdb_projection_list()', 'status', 'answers the time each was built'),
+    ('pdb_random_walk(bigint,integer)', 'random', 'a walk'),
+    ('pdb_random_walk_batch(bigint,integer,integer)', 'random', 'a walk'),
+    ('pdb_random_walk_restart(bigint,integer,double precision,integer)', 'random',
+     'a seeded walk takes the n-th neighbour, and the paths list them in their own order'),
+    ('pdb_simrank(double precision,integer,double precision)', 'rounded', 'a float sum in neighbour order'),
+    ('pdb_store_fresh_for_tallies()', 'status', 'reports the store itself'),
+    ('pdb_store_max_node_id()', 'status', 'reports the store itself');
+-- The default modules' readers that are not compared exactly.
+INSERT INTO public.rr_path_kinds VALUES
+    ('apoc_collapse_nodes(bigint[],text,jsonb)', 'status', 'numbers its virtual node from a session counter'),
+    ('pdb_cache_metrics()', 'status', 'reports server statistics, which move'),
+    ('pdb_disk_metrics()', 'status', 'reports server statistics, which move'),
+    ('pdb_index_report()', 'status', 'reports server statistics, which move'),
+    ('pdb_metrics()', 'status', 'reports server statistics, which move'),
+    ('pdb_metrics_json()', 'status', 'reports server statistics, which move'),
+    ('pdb_table_scan_stats()', 'status', 'reports server statistics, which move'),
+    ('pdb_cypher_timed(text,double precision,integer)', 'status', 'reports the time it took'),
+    ('pdb_dfs_profile(bigint,integer,jsonb)', 'status', 'reports the time it took'),
+    ('pdb_dfs_iterative_deepening(bigint,bigint,integer,jsonb)', 'status', 'reports the time it took'),
+    ('pdb_dfs_find_root(bigint,text,text,integer,jsonb)', 'status', 'reports the time it took'),
+    ('pdb_neighborhood_json(bigint,integer)', 'order-free', 'lists nodes and links in the order the scan gives them'),
+    ('pdb_k_hop_sample(bigint[],integer,integer,text)', 'random', 'a random sample'),
+    ('pdb_pick_random_nodes(integer,text)', 'random', 'a random sample'),
+    ('pdb_reservoir_sample_nodes(integer,text)', 'random', 'a random sample'),
+    ('pdb_sample_edges(integer,text,integer)', 'random', 'a random sample'),
+    ('pdb_sample_edges_fast(numeric)', 'random', 'a random sample'),
+    ('pdb_sample_neighbors_batch(bigint[],integer,text)', 'random', 'a random sample'),
+    ('pdb_sample_nodes(integer,text,integer)', 'random', 'a random sample'),
+    ('pdb_sample_nodes_fast(numeric)', 'random', 'a random sample'),
+    ('pdb_sample_nodes_fraction(double precision,text,text)', 'random', 'a random sample'),
+    ('pdb_large_graph_node2vec(jsonb)', 'random', 'embeddings from random walks');
+CREATE FUNCTION public.rr_path_canon(p_kind text, p_answer text) RETURNS text
+LANGUAGE sql IMMUTABLE AS $canon$
+    SELECT CASE p_kind
+        WHEN 'order-free' THEN
+            (SELECT string_agg(t, ',' ORDER BY t)
+               FROM regexp_split_to_table(substr(p_answer, 34), '[^0-9.-]+') t)
+        WHEN 'rounded' THEN
+            (SELECT string_agg(CASE WHEN t ~ '^-?[0-9]+(\.[0-9]+)?(e-?[0-9]+)?$'
+                                    THEN round(t::numeric, 9)::text ELSE t END,
+                               ',' ORDER BY n)
+               FROM regexp_split_to_table(substr(p_answer, 34), '[(),|{}]+')
+                    WITH ORDINALITY AS r (t, n))
+        WHEN 'no predecessor' THEN regexp_replace(substr(p_answer, 34), ',[^,()]*\)', ')', 'g')
+        ELSE substr(p_answer, 34) END
+$canon$;
+\c
+SET search_path = plexaridb, public;
+SET statement_timeout = '120s';
+SET client_min_messages = error;
+SELECT count(*) AS mapped FROM pdb_nodes;
+ mapped 
+--------
+     30
+(1 row)
+
+SELECT public.rr_sweep('path store', true);
+ rr_sweep 
+----------
+ 
+(1 row)
+
+SELECT public.rr_sweep('path store again', true);
+ rr_sweep 
+----------
+ 
+(1 row)
+
+INSERT INTO pdb_nodes (node_id, node_type, node_labels) VALUES (999, 'RR', ARRAY['RR']);
+DELETE FROM pdb_nodes WHERE node_id = 999;
+SET plexaridb.snapshot_graph = off;
+SELECT public.rr_sweep('path sql', true);
+ rr_sweep 
+----------
+ 
+(1 row)
+
+-- A build between the two SQL passes, which the janitor (the background
+-- build worker) may run here under load, is run here on purpose.
+SELECT public.test_store_build() IS NOT NULL AS built_between_sql_passes;
+ built_between_sql_passes 
+--------------------------
+ t
+(1 row)
+
+SELECT public.rr_sweep('path sql again', true);
+ rr_sweep 
+----------
+ 
+(1 row)
+
+RESET plexaridb.snapshot_graph;
+RESET client_min_messages;
+RESET statement_timeout;
+-- the two passes did take two paths: this helper reads the store or answers -1
+SELECT pass, substr(answer, 34) AS filter_nodes
+  FROM public.rr_answers
+ WHERE fn = 'pdb_graphview_filter_node_count(jsonb)' AND pass IN ('path store', 'path sql')
+ ORDER BY 1 DESC;
+    pass    | filter_nodes 
+------------+--------------
+ path store | 30
+ path sql   | -1
+(2 rows)
+
+SELECT count(DISTINCT fn) > 200 AS readers_on_both_paths
+  FROM public.rr_answers WHERE pass = 'path sql' AND answer NOT LIKE 'error %';
+ readers_on_both_paths 
+-----------------------
+ t
+(1 row)
+
+-- a reader that differs from itself is random, and says so.  The two passes
+-- are compared as the paths are, by kind: the janitor may build the store
+-- between them (the SQL pass has a write pending), and a build changes the
+-- order the SQL path lists neighbours in, so a float sum taken in that order
+-- moves in its last digits.
+SELECT a.fn AS differs_from_itself
+  FROM public.rr_answers a
+  JOIN public.rr_answers b ON b.fn = a.fn
+  LEFT JOIN public.rr_path_kinds k ON k.fn = a.fn
+ WHERE (a.pass, b.pass) IN (('path store', 'path store again'), ('path sql', 'path sql again'))
+   AND public.rr_path_canon(k.kind, a.answer) IS DISTINCT FROM public.rr_path_canon(k.kind, b.answer)
+   AND a.fn NOT IN (SELECT fn FROM public.rr_backend_state)
+   AND coalesce(k.kind, 'exact') NOT IN ('random', 'status')
+ GROUP BY 1 ORDER BY 1;
+ differs_from_itself 
+---------------------
+(0 rows)
+
+-- the rule: every other reader answers alike on both paths
+SELECT s.fn AS answers_differ, left(substr(s.answer, 34), 48) AS on_store,
+       left(substr(q.answer, 34), 48) AS on_sql
+  FROM public.rr_answers s
+  JOIN public.rr_answers q ON q.fn = s.fn AND q.pass = 'path sql'
+  LEFT JOIN public.rr_path_kinds k ON k.fn = s.fn
+ WHERE s.pass = 'path store'
+   AND s.fn NOT IN (SELECT fn FROM public.rr_backend_state)
+   AND coalesce(k.kind, 'exact') NOT IN ('random', 'status')
+   AND public.rr_path_canon(k.kind, s.answer) IS DISTINCT FROM public.rr_path_canon(k.kind, q.answer)
+ ORDER BY 1;
+ answers_differ | on_store | on_sql 
+----------------+----------+--------
+(0 rows)
+
+-- every listed reader is one, and says why
+SELECT k.fn AS listed_but_gone FROM public.rr_path_kinds k
+ WHERE k.why = '' OR NOT EXISTS (SELECT 1 FROM public.rr_answers a WHERE a.fn = k.fn)
+ ORDER BY 1;
+ listed_but_gone 
+-----------------
+(0 rows)
+
+DELETE FROM pdb_edges WHERE edge_type = 'RRE';
+DELETE FROM pdb_nodes WHERE node_type = 'RR';
+DROP FUNCTION public.rr_path_canon(text, text);
+DROP FUNCTION public.rr_sweep(text, boolean);
+DROP TABLE public.rr_answers, public.rr_no_graph_data, public.rr_graph_functions,
+    public.rr_backend_state, public.rr_unexercised, public.rr_path_kinds;
+SET client_min_messages = warning;
+DROP OWNED BY rr_reader, rr_all, rr_few, rr_none;
+DROP ROLE rr_reader;
+DROP ROLE rr_all;
+DROP ROLE rr_few;
+DROP ROLE rr_none;
+RESET client_min_messages;

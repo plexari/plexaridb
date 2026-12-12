@@ -1,0 +1,51 @@
+{
+  "measurement": "adaptive_graph_freshness_mode3_wal_apply_latency",
+  "date": "2026-08-16",
+  "harness": "bench/micro/bench_wal_apply_latency.sh <rows>",
+  "what_is_measured": "End-to-end: source-table INSERT committed -> row visible in pdb_nodes via pdb_adaptive_node_map. Includes WAL flush, logical decode, bgworker drain, and refresh_incremental.",
+  "environment": {
+    "container": "plexaridb-dev",
+    "postgres_version": "16.14 (Debian 16.14-1.pgdg13+1)",
+    "wal_level": "logical",
+    "host_cpus": 20,
+    "host_mem_gb": 31,
+    "note": "Shared developer workstation, not a quiet dedicated bench host. Treat the tail figures as an upper bound on a noisy machine."
+  },
+  "prerequisite_defect_found": {
+    "summary": "The pdb_logical output plugin was not loadable: the bgworker crash-looped with 'could not access file \"pdb_logical\": No such file or directory'.",
+    "cause": "_PG_output_plugin_init is compiled into plexaridb.so via MODULE_big, but pg_create_logical_replication_slot resolves the plugin name to a library file literally named pdb_logical.so, which the build never produces or installs.",
+    "workaround_used_for_this_run": "symlink pdb_logical.so -> plexaridb.so in pkglibdir",
+    "status": "NOT FIXED IN TREE. Mode 3 is unreachable on a stock install without this symlink. Filed for a work order; the numbers below were taken with the workaround in place."
+  },
+  "methodology": "Each run is 50 or 200 sequential INSERTs, each followed by a poll loop against pdb_nodes at 5 ms granularity. The 5 ms poll is a resolution floor: sub-5ms differences are not observable by this harness. Three repeats per idle setting at n=50, plus one n=200 run at each extreme.",
+  "results_n50_three_repeats": {
+    "idle_100ms": [
+      { "min_ms": 12.1, "p50_ms": 13.2, "p99_ms": 136.6 },
+      { "min_ms": 11.9, "p50_ms": 12.9, "p99_ms": 117.2 },
+      { "min_ms": 12.4, "p50_ms": 17.9, "p99_ms": 114.4 }
+    ],
+    "idle_25ms": [
+      { "min_ms": 18.2, "p50_ms": 24.1, "p99_ms": 38.1 },
+      { "min_ms": 17.2, "p50_ms": 23.3, "p99_ms": 29.1 },
+      { "min_ms": 17.5, "p50_ms": 23.4, "p99_ms": 32.6 }
+    ],
+    "idle_10ms": [
+      { "min_ms": 19.9, "p50_ms": 23.0, "p99_ms": 32.2 },
+      { "min_ms": 21.0, "p50_ms": 28.2, "p99_ms": 39.3 },
+      { "min_ms": 21.3, "p50_ms": 28.8, "p99_ms": 37.6 }
+    ]
+  },
+  "results_n200": {
+    "idle_100ms": { "min_ms": 17.2, "p50_ms": 29.0, "p95_ms": 40.6, "p99_ms": 45.4, "max_ms": 82.9 },
+    "idle_10ms":  { "min_ms": 17.6, "p50_ms": 29.4, "p95_ms": 62.6, "p99_ms": 88.4, "max_ms": 1308.3 }
+  },
+  "findings": [
+    "p50 is 23-29 ms across EVERY idle setting tested. The published table claims the idle knob moves p50 from ~30 ms to ~10 ms; it does not move the median materially at all.",
+    "The published idle=10ms figure of '~10 ms p50 (physical floor)' was not reproduced. Measured p50 at idle=10 is 23.0-29.4 ms, roughly 2x the claim. Minimum observed latency at any setting was 11.7 ms, so ~10 ms is closer to a best-case single sample than a median.",
+    "At n=50 the p50 ordering appeared INVERTED (idle=100 better than idle=10). At n=200 both converge to ~29 ms, so the inversion was a small-sample artifact. Recorded because it would have been published as a finding had measurement stopped at n=50.",
+    "The idle knob does affect the TAIL, and in the expected direction at n=50: p99 drops from ~114-137 ms at idle=100 to ~29-39 ms at idle=25/10.",
+    "The n=200 idle=10 run produced a 1308 ms max — a >1 s outlier not anticipated by any published figure. Cause not investigated; a shared workstation is a plausible source, but it is unexplained rather than excluded."
+  ],
+  "verdict": "The Mode 3 claim of 'sub-30 ms p50' HOLDS at the default setting (measured 13-29 ms p50). The per-setting tuning table does NOT hold: p50 does not track the idle interval, and the ~10 ms floor claim overstates by about 2x. The zero-source-side-overhead claim is architecturally sound (no trigger on the source table) but was not separately measured here.",
+  "caveat": "Taken on a shared developer workstation with the symlink workaround in place. Not a quiet-host median. Cite the default-setting p50 only; do not cite the per-setting table until it is re-measured on a dedicated host."
+}

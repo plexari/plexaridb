@@ -1,0 +1,197 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1b s1upd s2upd s1c s2show
+step s1b: BEGIN;
+step s1upd: UPDATE pdb_nodes SET properties = properties || jsonb_build_object('a', 1)
+               WHERE node_id = 931001;
+step s2upd: UPDATE pdb_nodes SET properties = properties || jsonb_build_object('b', 1)
+               WHERE node_id = 931001; <waiting ...>
+step s1c: COMMIT;
+step s2upd: <... completed>
+step s2show: SELECT node_id, properties FROM pdb_nodes
+               WHERE node_id BETWEEN 931001 AND 931002 ORDER BY 1;
+node_id|properties              
+-------+------------------------
+ 931001|{"a": 1, "b": 1, "n": 0}
+(1 row)
+
+
+starting permutation: s2rr s1b s1upd s1c s2upd s2c s2show
+step s2rr: BEGIN ISOLATION LEVEL REPEATABLE READ;
+              SELECT properties FROM pdb_nodes WHERE node_id = 931001;
+properties
+----------
+{"n": 0}  
+(1 row)
+
+step s1b: BEGIN;
+step s1upd: UPDATE pdb_nodes SET properties = properties || jsonb_build_object('a', 1)
+               WHERE node_id = 931001;
+step s1c: COMMIT;
+step s2upd: UPDATE pdb_nodes SET properties = properties || jsonb_build_object('b', 1)
+               WHERE node_id = 931001;
+ERROR:  could not serialize access due to concurrent update
+step s2c: COMMIT;
+step s2show: SELECT node_id, properties FROM pdb_nodes
+               WHERE node_id BETWEEN 931001 AND 931002 ORDER BY 1;
+node_id|properties      
+-------+----------------
+ 931001|{"a": 1, "n": 0}
+(1 row)
+
+
+starting permutation: s1b s1ks s2upd s2del s1c s2show
+step s1b: BEGIN;
+step s1ks: SELECT node_id FROM pdb_nodes WHERE node_id = 931001 FOR KEY SHARE;
+node_id
+-------
+ 931001
+(1 row)
+
+step s2upd: UPDATE pdb_nodes SET properties = properties || jsonb_build_object('b', 1)
+               WHERE node_id = 931001;
+step s2del: DELETE FROM pdb_nodes WHERE node_id = 931001; <waiting ...>
+step s1c: COMMIT;
+step s2del: <... completed>
+step s2show: SELECT node_id, properties FROM pdb_nodes
+               WHERE node_id BETWEEN 931001 AND 931002 ORDER BY 1;
+node_id|properties
+-------+----------
+(0 rows)
+
+
+starting permutation: s1b s1fu s2upd s1c s2show
+step s1b: BEGIN;
+step s1fu: SELECT node_id FROM pdb_nodes WHERE node_id = 931001 FOR UPDATE;
+node_id
+-------
+ 931001
+(1 row)
+
+step s2upd: UPDATE pdb_nodes SET properties = properties || jsonb_build_object('b', 1)
+               WHERE node_id = 931001; <waiting ...>
+step s1c: COMMIT;
+step s2upd: <... completed>
+step s2show: SELECT node_id, properties FROM pdb_nodes
+               WHERE node_id BETWEEN 931001 AND 931002 ORDER BY 1;
+node_id|properties      
+-------+----------------
+ 931001|{"b": 1, "n": 0}
+(1 row)
+
+
+starting permutation: s1b s1ins s2ins s1c s2show
+step s1b: BEGIN;
+step s1ins: INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+              VALUES (931002, 'IsoNodeLock', ARRAY['IsoNodeLock']);
+step s2ins: INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+              VALUES (931002, 'IsoNodeLock', ARRAY['IsoNodeLock']); <waiting ...>
+step s1c: COMMIT;
+step s2ins: <... completed>
+ERROR:  duplicate key value violates unique constraint "pdb_nodes_pkey"
+step s2show: SELECT node_id, properties FROM pdb_nodes
+               WHERE node_id BETWEEN 931001 AND 931002 ORDER BY 1;
+node_id|properties
+-------+----------
+ 931001|{"n": 0}  
+ 931002|{}        
+(2 rows)
+
+
+starting permutation: s1b s1ins s2ins s1a s2show
+step s1b: BEGIN;
+step s1ins: INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+              VALUES (931002, 'IsoNodeLock', ARRAY['IsoNodeLock']);
+step s2ins: INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+              VALUES (931002, 'IsoNodeLock', ARRAY['IsoNodeLock']); <waiting ...>
+step s1a: ROLLBACK;
+step s2ins: <... completed>
+step s2show: SELECT node_id, properties FROM pdb_nodes
+               WHERE node_id BETWEEN 931001 AND 931002 ORDER BY 1;
+node_id|properties
+-------+----------
+ 931001|{"n": 0}  
+ 931002|{}        
+(2 rows)
+
+
+starting permutation: s1b s1del s2upd s1c s2show
+step s1b: BEGIN;
+step s1del: DELETE FROM pdb_nodes WHERE node_id = 931001;
+step s2upd: UPDATE pdb_nodes SET properties = properties || jsonb_build_object('b', 1)
+               WHERE node_id = 931001; <waiting ...>
+step s1c: COMMIT;
+step s2upd: <... completed>
+step s2show: SELECT node_id, properties FROM pdb_nodes
+               WHERE node_id BETWEEN 931001 AND 931002 ORDER BY 1;
+node_id|properties
+-------+----------
+(0 rows)
+
+
+starting permutation: s1b s1ref s2del s1c s2show s2refs
+step s1b: BEGIN;
+step s1ref: INSERT INTO iso_node_ref (node_id) VALUES (931001);
+step s2del: DELETE FROM pdb_nodes WHERE node_id = 931001; <waiting ...>
+step s1c: COMMIT;
+step s2del: <... completed>
+step s2show: SELECT node_id, properties FROM pdb_nodes
+               WHERE node_id BETWEEN 931001 AND 931002 ORDER BY 1;
+node_id|properties
+-------+----------
+(0 rows)
+
+step s2refs: SELECT count(*) AS refs FROM iso_node_ref;
+refs
+----
+   0
+(1 row)
+
+
+starting permutation: s1b s1del s2ref s1c s2refs
+step s1b: BEGIN;
+step s1del: DELETE FROM pdb_nodes WHERE node_id = 931001;
+step s2ref: INSERT INTO iso_node_ref (node_id) VALUES (931001); <waiting ...>
+step s1c: COMMIT;
+step s2ref: <... completed>
+ERROR:  insert or update on table "iso_node_ref" violates foreign key constraint "iso_node_ref_node_id_fkey"
+step s2refs: SELECT count(*) AS refs FROM iso_node_ref;
+refs
+----
+   0
+(1 row)
+
+
+starting permutation: s1b s1edge s2delr s1c s2refe
+step s1b: BEGIN;
+step s1edge: INSERT INTO pdb_edges_topology (edge_id, from_node, to_node, edge_type_id)
+              VALUES (9311001, 931101, 931102, pdb_edge_type_id('ISO_REF_E'));
+step s2delr: DELETE FROM pdb_nodes WHERE node_id = 931101; <waiting ...>
+step s1c: COMMIT;
+step s2delr: <... completed>
+ERROR:  update or delete on table "pdb_nodes" violates foreign key constraint on table "pdb_edges_topology"
+step s2refe: SELECT (SELECT count(*) FROM pdb_edges_topology
+                       WHERE edge_id BETWEEN 9311001 AND 9311002) AS edges,
+                     (SELECT count(*) FROM pdb_nodes WHERE node_id = 931101) AS nodes;
+edges|nodes
+-----+-----
+    1|    1
+(1 row)
+
+
+starting permutation: s1b s1delr s2edge s1c s2refe
+step s1b: BEGIN;
+step s1delr: DELETE FROM pdb_nodes WHERE node_id = 931101;
+step s2edge: INSERT INTO pdb_edges_topology (edge_id, from_node, to_node, edge_type_id)
+              VALUES (9311002, 931101, 931102, pdb_edge_type_id('ISO_REF_E')); <waiting ...>
+step s1c: COMMIT;
+step s2edge: <... completed>
+ERROR:  insert or update on table "pdb_edges_topology" violates foreign key constraint "pdb_edges_from_node_fk"
+step s2refe: SELECT (SELECT count(*) FROM pdb_edges_topology
+                       WHERE edge_id BETWEEN 9311001 AND 9311002) AS edges,
+                     (SELECT count(*) FROM pdb_nodes WHERE node_id = 931101) AS nodes;
+edges|nodes
+-----+-----
+    0|    0
+(1 row)
+

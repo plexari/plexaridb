@@ -1,0 +1,14 @@
+# Tests that DROP/recreate the extension
+# Must run in their own DB (not after module-loaded tests)
+# Run with: ./test/run_regress.sh destructive
+#
+# Currently EMPTY.  reduce/temporal/foreach were quarantined here on the
+# premise that they DROP the extension; they do not — each uses
+# CREATE EXTENSION IF NOT EXISTS and leaves it installed (verified by
+# running them ahead of plexaridb_basic and plexaridb_cypher_read, which
+# pass).  The quarantine was the only thing keeping them out of
+# run_regress.sh 'all', so they now live in cypher_extra.schedule.
+#
+# Keep this file: run_regress.sh special-cases the 'destructive' schedule
+# (it skips runtime-module loading for it), so it is the right home for a
+# genuinely extension-dropping test if one is ever added.

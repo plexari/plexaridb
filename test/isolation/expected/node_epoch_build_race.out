@@ -1,0 +1,163 @@
+Parsed test spec with 3 sessions
+
+starting permutation: s2_insert s1_build s2_commit s1_check
+built
+-----
+t    
+(1 row)
+
+step s2_insert: 
+    BEGIN;
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (924050, 'IsoEpochStamp', ARRAY['IsoEpochStamp']);
+    SELECT live IS NOT NULL AS row_held FROM pdb_store_node_epoch FOR UPDATE;
+
+row_held
+--------
+t       
+(1 row)
+
+step s1_build: SELECT pdb_graph_store_build() AS rebuilt; <waiting ...>
+step s2_commit: COMMIT;
+step s1_build: <... completed>
+rebuilt
+-------
+t      
+(1 row)
+
+step s1_check: 
+    SELECT live = built AS certified FROM pdb_store_node_epoch;
+    SELECT pdb_gai_stats_reset();
+    SELECT pdb_cypher('MATCH (n:IsoEpochStamp) RETURN count(n) AS c') AS c;
+    SELECT pdb_count_store_hits() AS tally_hits;
+
+certified
+---------
+f        
+(1 row)
+
+pdb_gai_stats_reset
+-------------------
+                   
+(1 row)
+
+c       
+--------
+{"c": 4}
+(1 row)
+
+tally_hits
+----------
+         0
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: s2_first s3_insert s1_build s3_commit s1_check
+built
+-----
+t    
+(1 row)
+
+step s2_first: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (924060, 'IsoEpochStamp', ARRAY['IsoEpochStamp']);
+
+step s3_insert: 
+    BEGIN;
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (924051, 'IsoEpochStamp', ARRAY['IsoEpochStamp']);
+    SELECT live IS NOT NULL AS row_held FROM pdb_store_node_epoch FOR UPDATE;
+
+row_held
+--------
+t       
+(1 row)
+
+step s1_build: SELECT pdb_graph_store_build() AS rebuilt; <waiting ...>
+step s3_commit: COMMIT;
+step s1_build: <... completed>
+rebuilt
+-------
+t      
+(1 row)
+
+step s1_check: 
+    SELECT live = built AS certified FROM pdb_store_node_epoch;
+    SELECT pdb_gai_stats_reset();
+    SELECT pdb_cypher('MATCH (n:IsoEpochStamp) RETURN count(n) AS c') AS c;
+    SELECT pdb_count_store_hits() AS tally_hits;
+
+certified
+---------
+f        
+(1 row)
+
+pdb_gai_stats_reset
+-------------------
+                   
+(1 row)
+
+c       
+--------
+{"c": 5}
+(1 row)
+
+tally_hits
+----------
+         0
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: s1_build s1_check
+built
+-----
+t    
+(1 row)
+
+step s1_build: SELECT pdb_graph_store_build() AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step s1_check: 
+    SELECT live = built AS certified FROM pdb_store_node_epoch;
+    SELECT pdb_gai_stats_reset();
+    SELECT pdb_cypher('MATCH (n:IsoEpochStamp) RETURN count(n) AS c') AS c;
+    SELECT pdb_count_store_hits() AS tally_hits;
+
+certified
+---------
+t        
+(1 row)
+
+pdb_gai_stats_reset
+-------------------
+                   
+(1 row)
+
+c       
+--------
+{"c": 3}
+(1 row)
+
+tally_hits
+----------
+         1
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+

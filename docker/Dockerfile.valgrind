@@ -1,0 +1,62 @@
+# ============================================================================
+# PlexariDB Valgrind Build
+#
+# Builds the extension with debug symbols and runs under Valgrind
+# to detect memory leaks, use-after-free, and uninitialized reads.
+#
+# Usage:
+#   docker build -f docker/Dockerfile.valgrind -t plexaridb-valgrind .
+#   docker run --rm plexaridb-valgrind
+# ============================================================================
+
+FROM postgres:16-bookworm
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    postgresql-server-dev-16 \
+    valgrind \
+    libgomp1 \
+    libpq-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /plexaridb
+COPY src/ src/
+COPY sql/ sql/
+COPY test/ test/
+COPY Makefile plexaridb.control ./
+
+# Build with debug symbols, no optimization
+ENV CFLAGS="-g -O0 -DUSE_VALGRIND"
+RUN make clean && make && make install
+
+USER postgres
+RUN pg_ctlcluster 16 main start && \
+    psql -c "CREATE DATABASE valgrind_test;" && \
+    psql -d valgrind_test -c "CREATE EXTENSION plexaridb;" && \
+    pg_ctlcluster 16 main stop
+
+# Run a representative workload under Valgrind
+CMD ["bash", "-c", "\
+    valgrind --leak-check=full --show-leak-kinds=definite \
+             --track-origins=yes --error-exitcode=1 \
+             --suppressions=/usr/share/postgresql/16/valgrind.supp \
+             --log-file=/tmp/valgrind.log \
+    postgres -D /var/lib/postgresql/16/main \
+             -c listen_addresses='' \
+             -c shared_preload_libraries=plexaridb & \
+    PG_PID=$! && sleep 5 && \
+    psql -d valgrind_test -c \" \
+        SELECT pdb_cypher('CREATE (:VGTest {name: \\\"A\\\"})'); \
+        SELECT pdb_cypher('CREATE (:VGTest {name: \\\"B\\\"})'); \
+        SELECT pdb_cypher('MATCH (a:VGTest {name: \\\"A\\\"}), (b:VGTest {name: \\\"B\\\"}) CREATE (a)-[:LINK]->(b)'); \
+        SELECT pdb_cypher('MATCH (n:VGTest)-[*1..3]->(m) RETURN count(m)'); \
+        SELECT pdb_cypher('MATCH (n:VGTest) RETURN collect(n.name)'); \
+        SELECT pdb_cypher('MATCH (n:VGTest) DETACH DELETE n RETURN count(n)'); \
+    \" && \
+    kill $PG_PID && wait $PG_PID 2>/dev/null; \
+    echo '=== Valgrind Results ===' && \
+    grep -E 'definitely lost|indirectly lost|ERROR SUMMARY' /tmp/valgrind.log && \
+    ! grep -q 'definitely lost: [1-9]' /tmp/valgrind.log && \
+    echo 'PASS: No definite memory leaks' || \
+    echo 'FAIL: Memory leaks detected' \
+"]

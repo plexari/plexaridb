@@ -1,0 +1,97 @@
+Parsed test spec with 3 sessions
+
+starting permutation: s1_rr s1_rank s2_grow s1_rank s1_commit s1_rank
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step s1_rank: 
+    SELECT count(*) AS ranked
+    FROM pdb_pagerank(0.85, 10, 1000)
+    WHERE node_id BETWEEN 8000 AND 8099;
+
+ranked
+------
+    30
+(1 row)
+
+step s2_grow: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (8030, 'iso_pagerank', ARRAY['iso_pagerank']);
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    VALUES (80031, 8000, 8030, 'link');
+
+step s1_rank: 
+    SELECT count(*) AS ranked
+    FROM pdb_pagerank(0.85, 10, 1000)
+    WHERE node_id BETWEEN 8000 AND 8099;
+
+ranked
+------
+    30
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_rank: 
+    SELECT count(*) AS ranked
+    FROM pdb_pagerank(0.85, 10, 1000)
+    WHERE node_id BETWEEN 8000 AND 8099;
+
+ranked
+------
+    31
+(1 row)
+
+
+starting permutation: s2_begin s2_grow s2_rank s1_rank s3_bfs s2_commit s1_rank s3_bfs
+step s2_begin: BEGIN;
+step s2_grow: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (8030, 'iso_pagerank', ARRAY['iso_pagerank']);
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    VALUES (80031, 8000, 8030, 'link');
+
+step s2_rank: 
+    SELECT count(*) AS ranked
+    FROM pdb_pagerank(0.85, 10, 1000)
+    WHERE node_id BETWEEN 8000 AND 8099;
+
+ranked
+------
+    31
+(1 row)
+
+step s1_rank: 
+    SELECT count(*) AS ranked
+    FROM pdb_pagerank(0.85, 10, 1000)
+    WHERE node_id BETWEEN 8000 AND 8099;
+
+ranked
+------
+    30
+(1 row)
+
+step s3_bfs: 
+    SELECT 8030 = ANY(pdb_bfs_traversal(8000, 1)) AS reaches_new_node;
+
+reaches_new_node
+----------------
+f               
+(1 row)
+
+step s2_commit: COMMIT;
+step s1_rank: 
+    SELECT count(*) AS ranked
+    FROM pdb_pagerank(0.85, 10, 1000)
+    WHERE node_id BETWEEN 8000 AND 8099;
+
+ranked
+------
+    31
+(1 row)
+
+step s3_bfs: 
+    SELECT 8030 = ANY(pdb_bfs_traversal(8000, 1)) AS reaches_new_node;
+
+reaches_new_node
+----------------
+t               
+(1 row)
+

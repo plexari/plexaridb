@@ -1,0 +1,75 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_rr s1_betweenness s2_grow s1_betweenness s1_commit s1_betweenness
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step s1_betweenness: 
+    SELECT count(*) AS scored
+    FROM pdb_betweenness_centrality(1000)
+    WHERE node_id BETWEEN 4000 AND 4099;
+
+scored
+------
+    15
+(1 row)
+
+step s2_grow: 
+    INSERT INTO pdb_nodes (node_id, node_type)
+    SELECT i, 'iso_algmut'
+    FROM generate_series(4050, 4054) i;
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    SELECT 40050 + (i - 4050), 4000, i, 'new_link'
+    FROM generate_series(4050, 4054) i;
+
+step s1_betweenness: 
+    SELECT count(*) AS scored
+    FROM pdb_betweenness_centrality(1000)
+    WHERE node_id BETWEEN 4000 AND 4099;
+
+scored
+------
+    15
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_betweenness: 
+    SELECT count(*) AS scored
+    FROM pdb_betweenness_centrality(1000)
+    WHERE node_id BETWEEN 4000 AND 4099;
+
+scored
+------
+    20
+(1 row)
+
+
+starting permutation: s2_begin s2_grow s1_betweenness s2_commit s1_betweenness
+step s2_begin: BEGIN;
+step s2_grow: 
+    INSERT INTO pdb_nodes (node_id, node_type)
+    SELECT i, 'iso_algmut'
+    FROM generate_series(4050, 4054) i;
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    SELECT 40050 + (i - 4050), 4000, i, 'new_link'
+    FROM generate_series(4050, 4054) i;
+
+step s1_betweenness: 
+    SELECT count(*) AS scored
+    FROM pdb_betweenness_centrality(1000)
+    WHERE node_id BETWEEN 4000 AND 4099;
+
+scored
+------
+    15
+(1 row)
+
+step s2_commit: COMMIT;
+step s1_betweenness: 
+    SELECT count(*) AS scored
+    FROM pdb_betweenness_centrality(1000)
+    WHERE node_id BETWEEN 4000 AND 4099;
+
+scored
+------
+    20
+(1 row)
+

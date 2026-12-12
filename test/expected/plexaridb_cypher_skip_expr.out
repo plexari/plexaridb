@@ -1,0 +1,298 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- ==============================================================================
+-- SKIP and LIMIT take a constant expression.  A literal works; a variable,
+-- a pattern or a COUNT {} subquery, from the same WITH or an earlier one,
+-- is refused with NonConstantExpression, as Neo4j refuses it.
+-- ==============================================================================
+-- Setup
+SELECT pdb_cypher('MATCH (n) DETACH DELETE n');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+ALTER SEQUENCE pdb_node_id_seq RESTART WITH 1;
+SELECT pdb_cypher('CREATE (a:SkipPerson {name: "Alice"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('CREATE (b:SkipPerson {name: "Bob"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('CREATE (c:SkipPerson {name: "Charlie"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('CREATE (d:SkipPerson {name: "Diana"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('CREATE (e:SkipPerson {name: "Eve"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+-- ==============================================================================
+-- Section 1: SKIP with a literal
+-- ==============================================================================
+SELECT pdb_cypher('MATCH (n:SkipPerson) RETURN n.name ORDER BY n.name SKIP 2');
+      pdb_cypher       
+-----------------------
+ {"n.name": "Charlie"}
+ {"n.name": "Diana"}
+ {"n.name": "Eve"}
+(3 rows)
+
+SELECT pdb_cypher('MATCH (n:SkipPerson) RETURN n.name ORDER BY n.name SKIP 0');
+      pdb_cypher       
+-----------------------
+ {"n.name": "Alice"}
+ {"n.name": "Bob"}
+ {"n.name": "Charlie"}
+ {"n.name": "Diana"}
+ {"n.name": "Eve"}
+(5 rows)
+
+SELECT pdb_cypher('MATCH (n:SkipPerson) RETURN n.name ORDER BY n.name SKIP 5');
+ pdb_cypher 
+------------
+(0 rows)
+
+-- ==============================================================================
+-- Section 2: LIMIT with a literal
+-- ==============================================================================
+SELECT pdb_cypher('MATCH (n:SkipPerson) RETURN n.name ORDER BY n.name LIMIT 3');
+      pdb_cypher       
+-----------------------
+ {"n.name": "Alice"}
+ {"n.name": "Bob"}
+ {"n.name": "Charlie"}
+(3 rows)
+
+SELECT pdb_cypher('MATCH (n:SkipPerson) RETURN n.name ORDER BY n.name LIMIT 0');
+ pdb_cypher 
+------------
+(0 rows)
+
+-- ==============================================================================
+-- Section 3: SKIP reading a variable of the same WITH clause is refused
+-- ==============================================================================
+-- The variable holds a literal.
+SELECT pdb_cypher('MATCH (n:SkipPerson) WITH 2 AS c, n ORDER BY n.name SKIP c RETURN n.name');
+ERROR:  Cypher plan error: SyntaxError: NonConstantExpression — SKIP must be a constant expression: it cannot read a variable, a pattern or a subquery at line 1, column 58
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+-- The variable holds an expression.
+SELECT pdb_cypher('MATCH (n:SkipPerson) WITH 1 + 1 AS c, n ORDER BY n.name SKIP c RETURN n.name');
+ERROR:  Cypher plan error: SyntaxError: NonConstantExpression — SKIP must be a constant expression: it cannot read a variable, a pattern or a subquery at line 1, column 62
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+-- ==============================================================================
+-- Section 4: LIMIT reading a variable of the same WITH clause is refused
+-- ==============================================================================
+-- The variable holds a literal.
+SELECT pdb_cypher('MATCH (n:SkipPerson) WITH 3 AS lim, n ORDER BY n.name LIMIT lim RETURN n.name');
+ERROR:  Cypher plan error: SyntaxError: NonConstantExpression — LIMIT must be a constant expression: it cannot read a variable, a pattern or a subquery at line 1, column 61
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+-- ==============================================================================
+-- Section 5: SKIP reading a COUNT {} subquery's result is refused
+-- ==============================================================================
+-- The count of every SkipPerson node.
+SELECT pdb_cypher('MATCH (n:SkipPerson) WITH COUNT { MATCH (m:SkipPerson) } AS c, n SKIP c RETURN n.name ORDER BY n.name');
+ERROR:  Cypher plan error: SyntaxError: NonConstantExpression — SKIP must be a constant expression: it cannot read a variable, a pattern or a subquery at line 1, column 71
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+-- The count of the nodes a filter keeps.
+SELECT pdb_cypher('MATCH (n:SkipPerson) WITH COUNT { MATCH (m:SkipPerson) WHERE m.name STARTS WITH "A" } AS c, n ORDER BY n.name SKIP c RETURN n.name');
+ERROR:  Cypher plan error: SyntaxError: NonConstantExpression — SKIP must be a constant expression: it cannot read a variable, a pattern or a subquery at line 1, column 116
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+-- ==============================================================================
+-- Section 6: LIMIT reading a COUNT {} subquery's result is refused
+-- ==============================================================================
+-- The count of the nodes whose name starts with "A".
+SELECT pdb_cypher('MATCH (n:SkipPerson) WITH COUNT { MATCH (m:SkipPerson) WHERE m.name STARTS WITH "A" } AS c, n ORDER BY n.name LIMIT c RETURN n.name');
+ERROR:  Cypher plan error: SyntaxError: NonConstantExpression — LIMIT must be a constant expression: it cannot read a variable, a pattern or a subquery at line 1, column 117
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+-- The count of the nodes whose name sorts before "D".
+SELECT pdb_cypher('MATCH (n:SkipPerson) WITH COUNT { MATCH (m:SkipPerson) WHERE m.name < "D" } AS c, n ORDER BY n.name LIMIT c RETURN n.name');
+ERROR:  Cypher plan error: SyntaxError: NonConstantExpression — LIMIT must be a constant expression: it cannot read a variable, a pattern or a subquery at line 1, column 107
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+-- ==============================================================================
+-- Section 7: SKIP or LIMIT reading a variable of an earlier WITH is refused
+-- ==============================================================================
+-- Variable from preceding WITH used in RETURN SKIP
+SELECT pdb_cypher('WITH 2 AS c MATCH (n:SkipPerson) RETURN n.name ORDER BY n.name SKIP c');
+ERROR:  Cypher plan error: SyntaxError: NonConstantExpression — SKIP must be a constant expression: it cannot read a variable, a pattern or a subquery at line 1, column 69
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+-- Variable from preceding WITH used in RETURN LIMIT
+SELECT pdb_cypher('WITH 2 AS lim MATCH (n:SkipPerson) RETURN n.name ORDER BY n.name LIMIT lim');
+ERROR:  Cypher plan error: SyntaxError: NonConstantExpression — LIMIT must be a constant expression: it cannot read a variable, a pattern or a subquery at line 1, column 72
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+-- ==============================================================================
+-- Section 8: SKIP and LIMIT both reading variables are refused
+-- ==============================================================================
+-- Both from same WITH clause
+SELECT pdb_cypher('MATCH (n:SkipPerson) WITH 1 AS s, 2 AS l, n ORDER BY n.name SKIP s LIMIT l RETURN n.name');
+ERROR:  Cypher plan error: SyntaxError: NonConstantExpression — SKIP must be a constant expression: it cannot read a variable, a pattern or a subquery at line 1, column 66
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+-- ==============================================================================
+-- Section 9: variables holding 0 or more than the row count are refused too
+-- ==============================================================================
+-- SKIP of a variable holding 0.
+SELECT pdb_cypher('MATCH (n:SkipPerson) WITH 0 AS c, n ORDER BY n.name SKIP c RETURN n.name');
+ERROR:  Cypher plan error: SyntaxError: NonConstantExpression — SKIP must be a constant expression: it cannot read a variable, a pattern or a subquery at line 1, column 58
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+-- LIMIT of a variable larger than the row count.
+SELECT pdb_cypher('MATCH (n:SkipPerson) WITH 100 AS lim, n ORDER BY n.name LIMIT lim RETURN n.name');
+ERROR:  Cypher plan error: SyntaxError: NonConstantExpression — LIMIT must be a constant expression: it cannot read a variable, a pattern or a subquery at line 1, column 63
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+-- SKIP of a variable larger than the row count.
+SELECT pdb_cypher('MATCH (n:SkipPerson) WITH 100 AS c, n ORDER BY n.name SKIP c RETURN n.name');
+ERROR:  Cypher plan error: SyntaxError: NonConstantExpression — SKIP must be a constant expression: it cannot read a variable, a pattern or a subquery at line 1, column 60
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+-- ==============================================================================
+-- A count is a constant, an integer of zero or more, as Neo4j 5.26 holds it
+-- ==============================================================================
+-- A variable is refused even where its value is the same on every row: k is 2
+-- here, and the executor could otherwise read another row's slot for it.
+SELECT pdb_cypher('WITH 2 AS k UNWIND [1, 2, 3] AS x WITH x, k RETURN x LIMIT k');
+ERROR:  Cypher plan error: SyntaxError: NonConstantExpression — LIMIT must be a constant expression: it cannot read a variable, a pattern or a subquery at line 1, column 60
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+SELECT pdb_cypher('UNWIND [1, 2, 3] AS x WITH x LIMIT x RETURN x');
+ERROR:  Cypher plan error: SyntaxError: NonConstantExpression — LIMIT must be a constant expression: it cannot read a variable, a pattern or a subquery at line 1, column 36
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+SELECT pdb_cypher('WITH 2 AS k UNWIND [1, 2, 3] AS x RETURN x SKIP [k][0]');
+ERROR:  Cypher plan error: SyntaxError: NonConstantExpression — SKIP must be a constant expression: it cannot read a variable, a pattern or a subquery at line 1, column 52
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+SELECT pdb_cypher('UNWIND [1, 2, 3] AS x RETURN x SKIP COUNT { UNWIND [1] AS y RETURN y }');
+ERROR:  Cypher plan error: SyntaxError: NonConstantExpression — SKIP must be a constant expression: it cannot read a variable, a pattern or a subquery at line 1, column 37
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+-- A variable that a list comprehension binds is local to it, so the
+-- comprehension is a constant.
+SELECT count(*) AS comprehension FROM pdb_cypher('UNWIND [1, 2, 3] AS x RETURN x LIMIT size([y IN [1, 2] | y])');
+ comprehension 
+---------------
+             2
+(1 row)
+
+SELECT count(*) AS arithmetic FROM pdb_cypher('UNWIND [1, 2, 3] AS x RETURN x LIMIT 1 + 1');
+ arithmetic 
+------------
+          2
+(1 row)
+
+SELECT count(*) AS by_function FROM pdb_cypher('UNWIND [1, 2, 3] AS x RETURN x LIMIT toInteger($l)', '{"l": "1"}');
+ by_function 
+-------------
+           1
+(1 row)
+
+-- A parameter is checked by its value, even when there are no input rows:
+-- an integer of zero or more is taken, anything else is refused.
+SELECT count(*) AS parameter FROM pdb_cypher('UNWIND [1, 2, 3] AS x RETURN x LIMIT $l', '{"l": 2}');
+ parameter 
+-----------
+         2
+(1 row)
+
+SELECT count(*) AS parameter FROM pdb_cypher('UNWIND [1, 2, 3] AS x RETURN x SKIP $l', '{"l": 2}');
+ parameter 
+-----------
+         1
+(1 row)
+
+SELECT count(*) AS past_an_int FROM pdb_cypher('UNWIND [1, 2, 3] AS x RETURN x LIMIT $l', '{"l": 3000000000}');
+ past_an_int 
+-------------
+           3
+(1 row)
+
+SELECT count(*) AS past_an_int FROM pdb_cypher('UNWIND [1, 2, 3] AS x RETURN x SKIP $l', '{"l": 3000000000}');
+ past_an_int 
+-------------
+           0
+(1 row)
+
+SELECT pdb_cypher('UNWIND [1, 2, 3] AS x RETURN x LIMIT $l', '{"l": "2"}');
+ERROR:  SyntaxError: LIMIT must be a non-negative integer, got "2"
+DETAIL:  PDB_ERROR: PDB.SyntaxError.InvalidArgumentType
+CONTEXT:  Cypher query stack trace: at ProduceResults > Limit (depth 2)
+SELECT pdb_cypher('UNWIND [1, 2, 3] AS x RETURN x SKIP $l', '{"l": "2"}');
+ERROR:  SyntaxError: SKIP must be a non-negative integer, got "2"
+DETAIL:  PDB_ERROR: PDB.SyntaxError.InvalidArgumentType
+CONTEXT:  Cypher query stack trace: at ProduceResults > Skip (depth 2)
+SELECT pdb_cypher('UNWIND [1, 2, 3] AS x RETURN x LIMIT $l', '{"l": 1.5}');
+ERROR:  SyntaxError: LIMIT must be a non-negative integer, got 1.5
+DETAIL:  PDB_ERROR: PDB.SyntaxError.InvalidArgumentType
+CONTEXT:  Cypher query stack trace: at ProduceResults > Limit (depth 2)
+SELECT pdb_cypher('UNWIND [1, 2, 3] AS x RETURN x LIMIT $l', '{"l": 5.0}');
+ERROR:  SyntaxError: LIMIT must be a non-negative integer, got 5.0
+DETAIL:  PDB_ERROR: PDB.SyntaxError.InvalidArgumentType
+CONTEXT:  Cypher query stack trace: at ProduceResults > Limit (depth 2)
+SELECT pdb_cypher('UNWIND [1, 2, 3] AS x RETURN x LIMIT $l', '{"l": -1}');
+ERROR:  SyntaxError: LIMIT must be a non-negative integer, got -1
+DETAIL:  PDB_ERROR: PDB.SyntaxError.NegativeIntegerArgument
+CONTEXT:  Cypher query stack trace: at ProduceResults > Limit (depth 2)
+SELECT pdb_cypher('UNWIND [1, 2, 3] AS x RETURN x LIMIT $l', '{"l": null}');
+ERROR:  SyntaxError: LIMIT must be a non-negative integer, got null
+DETAIL:  PDB_ERROR: PDB.SyntaxError.InvalidArgumentType
+CONTEXT:  Cypher query stack trace: at ProduceResults > Limit (depth 2)
+SELECT pdb_cypher('UNWIND [] AS x RETURN x LIMIT $l', '{"l": "a"}');
+ERROR:  SyntaxError: LIMIT must be a non-negative integer, got "a"
+DETAIL:  PDB_ERROR: PDB.SyntaxError.InvalidArgumentType
+CONTEXT:  Cypher query stack trace: at ProduceResults > Limit (depth 2)
+SELECT pdb_cypher('UNWIND [] AS x RETURN x SKIP $l', '{"l": -1}');
+ERROR:  SyntaxError: SKIP must be a non-negative integer, got -1
+DETAIL:  PDB_ERROR: PDB.SyntaxError.NegativeIntegerArgument
+CONTEXT:  Cypher query stack trace: at ProduceResults > Skip (depth 2)
+SELECT pdb_cypher('UNWIND [1, 2, 3] AS x RETURN x LIMIT ''a''');
+ERROR:  SyntaxError: LIMIT must be a non-negative integer, got "a"
+DETAIL:  PDB_ERROR: PDB.SyntaxError.InvalidArgumentType
+CONTEXT:  Cypher query stack trace: at ProduceResults > Limit (depth 2)
+SELECT pdb_cypher('UNWIND [1, 2, 3] AS x RETURN x LIMIT true');
+ERROR:  SyntaxError: LIMIT must be a non-negative integer, got true
+DETAIL:  PDB_ERROR: PDB.SyntaxError.InvalidArgumentType
+CONTEXT:  Cypher query stack trace: at ProduceResults > Limit (depth 2)
+SELECT pdb_cypher('UNWIND [1, 2, 3] AS x RETURN x LIMIT null');
+ERROR:  SyntaxError: LIMIT must be a non-negative integer, got null
+DETAIL:  PDB_ERROR: PDB.SyntaxError.InvalidArgumentType
+CONTEXT:  Cypher query stack trace: at ProduceResults > Limit (depth 2)
+SELECT pdb_cypher('UNWIND [1, 2, 3] AS x RETURN x LIMIT [1]');
+ERROR:  SyntaxError: LIMIT must be a non-negative integer, got a list
+DETAIL:  PDB_ERROR: PDB.SyntaxError.InvalidArgumentType
+CONTEXT:  Cypher query stack trace: at ProduceResults > Limit (depth 2)
+SELECT pdb_cypher('UNWIND [1, 2, 3] AS x RETURN x LIMIT 0 - 1');
+ERROR:  SyntaxError: LIMIT must be a non-negative integer, got -1
+DETAIL:  PDB_ERROR: PDB.SyntaxError.NegativeIntegerArgument
+CONTEXT:  Cypher query stack trace: at ProduceResults > Limit > Project (depth 3)
+SELECT pdb_cypher('UNWIND [1, 2, 3] AS x RETURN x LIMIT toString(1)');
+ERROR:  SyntaxError: LIMIT must be a non-negative integer, got "1"
+DETAIL:  PDB_ERROR: PDB.SyntaxError.InvalidArgumentType
+CONTEXT:  Cypher query stack trace: at ProduceResults > Limit (depth 2)
+-- The same statement again with a good value runs: no cached plan keeps
+-- the refusal.
+SELECT count(*) AS parameter_again FROM pdb_cypher('UNWIND [1, 2, 3] AS x RETURN x LIMIT $l', '{"l": 1}');
+ parameter_again 
+-----------------
+               1
+(1 row)
+
+-- Cleanup
+SELECT pdb_cypher('MATCH (n:SkipPerson) DELETE n');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 5, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+

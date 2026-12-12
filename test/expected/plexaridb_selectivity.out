@@ -1,0 +1,383 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- ============================================================================
+-- plexaridb_selectivity: compound selectivity estimation + property indexes
+-- ============================================================================
+-- Load extension
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+RESET client_min_messages;
+-- Setup
+DELETE FROM pdb_edges WHERE from_node BETWEEN 35001 AND 35020 OR to_node BETWEEN 35001 AND 35020;
+DELETE FROM pdb_nodes WHERE node_id BETWEEN 35001 AND 35020;
+SELECT pdb_create_node(35001, 'Sel350', '{"name": "Alice", "age": 30, "city": "NYC", "active": true}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(35002, 'Sel350', '{"name": "Bob", "age": 25, "city": "LA", "active": true}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(35003, 'Sel350', '{"name": "Charlie", "age": 35, "city": "NYC", "active": false}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(35004, 'Sel350', '{"name": "Diana", "age": 30, "city": "SF", "active": true}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(35005, 'Sel350', '{"name": "Eve", "age": 28, "city": "NYC", "active": true}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(35001, 35002, 'KNOWS', '{"since": 2020}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(35001, 35003, 'KNOWS', '{"since": 2018}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(35002, 35004, 'KNOWS', '{"since": 2021}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+-- ============================================================================
+-- Section 1: the setting plexaridb.optimizer_selectivity_aware
+-- ============================================================================
+SHOW plexaridb.optimizer_selectivity_aware;
+ plexaridb.optimizer_selectivity_aware 
+---------------------------------------
+ on
+(1 row)
+
+SET plexaridb.optimizer_selectivity_aware = off;
+SHOW plexaridb.optimizer_selectivity_aware;
+ plexaridb.optimizer_selectivity_aware 
+---------------------------------------
+ off
+(1 row)
+
+SET plexaridb.optimizer_selectivity_aware = on;
+-- ============================================================================
+-- Section 2: Two-condition compound WHERE
+-- ============================================================================
+SELECT * FROM pdb_cypher('MATCH (n:Sel350) WHERE n.city = "NYC" AND n.age = 30 RETURN n.name') ORDER BY 1;
+     pdb_cypher      
+---------------------
+ {"n.name": "Alice"}
+(1 row)
+
+-- ============================================================================
+-- Section 3: Three-condition compound WHERE
+-- ============================================================================
+SELECT * FROM pdb_cypher('MATCH (n:Sel350) WHERE n.city = "NYC" AND n.age = 30 AND n.active = true RETURN n.name') ORDER BY 1;
+     pdb_cypher      
+---------------------
+ {"n.name": "Alice"}
+(1 row)
+
+-- ============================================================================
+-- Section 4: Compound WHERE with the setting off — the same answer
+-- ============================================================================
+SET plexaridb.optimizer_selectivity_aware = off;
+SELECT * FROM pdb_cypher('MATCH (n:Sel350) WHERE n.city = "NYC" AND n.age = 30 RETURN n.name') ORDER BY 1;
+     pdb_cypher      
+---------------------
+ {"n.name": "Alice"}
+(1 row)
+
+SET plexaridb.optimizer_selectivity_aware = on;
+-- ============================================================================
+-- Section 5: ORDER BY on JSONB property
+-- ============================================================================
+SELECT * FROM pdb_cypher('MATCH (n:Sel350) RETURN n.name ORDER BY n.name');
+      pdb_cypher       
+-----------------------
+ {"n.name": "Alice"}
+ {"n.name": "Bob"}
+ {"n.name": "Charlie"}
+ {"n.name": "Diana"}
+ {"n.name": "Eve"}
+(5 rows)
+
+-- ============================================================================
+-- Section 6: ORDER BY DESC with LIMIT
+-- ============================================================================
+SELECT * FROM pdb_cypher('MATCH (n:Sel350) RETURN n.name ORDER BY n.name DESC LIMIT 2');
+     pdb_cypher      
+---------------------
+ {"n.name": "Eve"}
+ {"n.name": "Diana"}
+(2 rows)
+
+-- ============================================================================
+-- Section 7: Property index for nodes -- refused:
+-- pdb_nodes is served by the graph store, and no index can be built over it;
+-- the typed-column registration is the hint.  Nothing is created and the
+-- drop reports nothing to drop.
+-- ============================================================================
+SELECT pdb_create_property_index('nodes'::text, 'name'::text, 'pdb_nodes'::text);
+ERROR:  node property indexes are not supported: pdb_nodes is served by the graph store
+HINT:  Register the property with pdb_store_register_node_index(node_type, key, kind): a typed column of the type and its value-sorted pairs, which pdb_store_node_lookup reads.
+CONTEXT:  PL/pgSQL function pdb_create_property_index(text,text,text,jsonb) line 7 at RAISE
+SELECT count(*) FROM pg_indexes WHERE indexname = 'pdb_pidx_nodes';
+ count 
+-------
+     0
+(1 row)
+
+SELECT pdb_drop_property_index('nodes'::text);
+ pdb_drop_property_index 
+-------------------------
+ f
+(1 row)
+
+SELECT count(*) FROM pg_indexes WHERE indexname = 'pdb_pidx_nodes';
+ count 
+-------
+     0
+(1 row)
+
+-- ============================================================================
+-- Section 8: Property index for edges -- refused: the
+-- edge payload is served by the graph store, and no index can be built over
+-- it; the hot-property registry is the hint.  Nothing is created and the
+-- drop reports nothing to drop.
+-- ============================================================================
+SELECT pdb_create_property_index('edges'::text, 'since'::text, 'pdb_edges'::text);
+ERROR:  edge property indexes are not supported: the edge payload is served by the graph store
+HINT:  Register the property with pdb_store_register_hot_edge_property(prop_key, edge_type) to read it from the store's hot columns.
+CONTEXT:  PL/pgSQL function pdb_create_property_index(text,text,text,jsonb) line 11 at RAISE
+SELECT count(*) FROM pg_indexes WHERE indexname = 'pdb_pidx_edges';
+ count 
+-------
+     0
+(1 row)
+
+SELECT pdb_drop_property_index('edges'::text);
+ pdb_drop_property_index 
+-------------------------
+ f
+(1 row)
+
+-- The concurrent form refuses the same way, and any other table is an
+-- error: neither form builds an index, and neither is withheld from
+-- PUBLIC, since neither runs any text it is given.
+SELECT pdb_create_property_index_async('nodes'::text, 'name'::text, 'pdb_nodes'::text);
+ERROR:  node property indexes are not supported: pdb_nodes is served by the graph store
+HINT:  Register the property with pdb_store_register_node_index(node_type, key, kind): a typed column of the type and its value-sorted pairs, which pdb_store_node_lookup reads.
+CONTEXT:  PL/pgSQL function pdb_create_property_index_async(text,text,text,jsonb) line 7 at RAISE
+SELECT pdb_create_property_index_async('edges'::text, 'since'::text, 'pdb_edges'::text,
+                                       '{"partial": true, "partial_filter": "true"}'::jsonb);
+ERROR:  edge property indexes are not supported: the edge payload is served by the graph store
+HINT:  Register the property with pdb_store_register_hot_edge_property(prop_key, edge_type) to read it from the store's hot columns.
+CONTEXT:  PL/pgSQL function pdb_create_property_index_async(text,text,text,jsonb) line 11 at RAISE
+SELECT pdb_create_property_index('other'::text, 'name'::text, 'pdb_other'::text);
+ERROR:  Invalid table: pdb_other (must be pdb_nodes or pdb_edges)
+CONTEXT:  PL/pgSQL function pdb_create_property_index(text,text,text,jsonb) line 15 at RAISE
+SELECT p.oid::regprocedure AS fn,
+       has_function_privilege('public', p.oid, 'EXECUTE') AS public_may
+FROM pg_proc p
+WHERE p.proname IN ('pdb_create_property_index', 'pdb_create_property_index_async')
+ORDER BY 1::text;
+                          fn                           | public_may 
+-------------------------------------------------------+------------
+ pdb_create_property_index(text,text)                  | t
+ pdb_create_property_index(text,text,text,jsonb)       | t
+ pdb_create_property_index_async(text,text,text,jsonb) | t
+(3 rows)
+
+SELECT count(*) FROM pg_indexes WHERE indexname LIKE 'pdb_pidx_%';
+ count 
+-------
+     0
+(1 row)
+
+-- ============================================================================
+-- Section 9: Suggest property indexes
+-- ============================================================================
+SELECT target, property_key, has_index FROM pdb_suggest_property_indexes()
+WHERE target = 'nodes' ORDER BY property_key;
+ target | property_key | has_index 
+--------+--------------+-----------
+ nodes  | active       | f
+ nodes  | age          | f
+ nodes  | city         | f
+ nodes  | name         | f
+(4 rows)
+
+-- has_index answers from the store's registrations: a node key indexed for
+-- a node type (by function and by Cypher CREATE INDEX), an edge key that is a
+-- hot property of a relationship type.
+SELECT pdb_store_register_node_index('Sel350', 'city', 'str');
+ pdb_store_register_node_index 
+-------------------------------
+ 
+(1 row)
+
+SELECT pdb_cypher('CREATE INDEX sel350_name FOR (n:Sel350) ON (n.name)');
+NOTICE:  index "sel350_name" is used from the next store build, which the janitor runs after this commits
+                                        pdb_cypher                                         
+-------------------------------------------------------------------------------------------
+ {"label": "Sel350", "status": "created", "property": "name", "index_name": "sel350_name"}
+(1 row)
+
+SELECT pdb_store_register_hot_edge_property('since', 'KNOWS');
+ pdb_store_register_hot_edge_property 
+--------------------------------------
+ 
+(1 row)
+
+SELECT target, property_key, has_index FROM pdb_suggest_property_indexes()
+WHERE property_key IN ('city', 'name', 'active', 'since') ORDER BY target, property_key;
+ target | property_key | has_index 
+--------+--------------+-----------
+ edges  | since        | t
+ nodes  | active       | f
+ nodes  | city         | t
+ nodes  | name         | t
+(4 rows)
+
+-- pdb_list_property_indexes lists the same registrations.
+SELECT table_name, property_key, index_name, index_type,
+       coalesce(settings->>'node_type', settings->>'edge_type') AS scope
+FROM pdb_list_property_indexes()
+WHERE property_key IN ('city', 'name', 'since') ORDER BY table_name, property_key;
+ table_name | property_key | index_name  | index_type | scope  
+------------+--------------+-------------+------------+--------
+ pdb_edges  | since        |             | HOT        | KNOWS
+ pdb_nodes  | city         |             | RANGE      | Sel350
+ pdb_nodes  | name         | sel350_name | RANGE      | Sel350
+(3 rows)
+
+-- The GIN indexes pdb_index_maintenance_config lists and configures are the
+-- full-text node indexes; the store's indexes above are not among them.
+SELECT pdb_fulltext_create_index('nodes', 'sel350_ft', ARRAY['name']);
+ pdb_fulltext_create_index 
+---------------------------
+ 
+(1 row)
+
+SELECT index_name, pg_index_name, fastupdate, valid FROM pdb_index_maintenance_config();
+ index_name | pg_index_name | fastupdate | valid 
+------------+---------------+------------+-------
+ sel350_ft  | sel350_ft     | on         | t
+(1 row)
+
+SELECT index_name, fastupdate FROM pdb_index_maintenance_config('sel350_ft', false);
+ index_name | fastupdate 
+------------+------------
+ sel350_ft  | false
+(1 row)
+
+SELECT pdb_index_maintenance_config('sel350_name', true);
+ERROR:  Index not found: sel350_name
+HINT:  The GIN indexes the extension builds are the full-text node indexes (pdb_fulltext_create_index); the store's property indexes have no pending list.
+CONTEXT:  PL/pgSQL function pdb_index_maintenance_config(text,boolean,integer) line 10 at RAISE
+SELECT pdb_fulltext_drop_index('sel350_ft');
+ pdb_fulltext_drop_index 
+-------------------------
+ 
+(1 row)
+
+-- The property-index functions act on the store's named indexes: a reindex
+-- is refused (the store rebuilds them), a drop goes through DROP INDEX, and
+-- the form over a target and a property, whose creator refuses, refuses.
+SELECT pdb_reindex_async('sel350_name');
+ERROR:  index sel350_name is a store index: it is rebuilt with the graph store, not reindexed
+HINT:  The janitor rebuilds the store after a write; pdb_graph_store_build() rebuilds it now.
+CONTEXT:  PL/pgSQL function pdb_reindex_async(text) line 6 at RAISE
+SELECT pdb_reindex_async('sel350_no_such_index');
+ERROR:  Index not found: sel350_no_such_index
+HINT:  pdb_list_property_indexes() lists the property indexes.
+CONTEXT:  PL/pgSQL function pdb_reindex_async(text) line 10 at RAISE
+SELECT pdb_remove_property_index('sel350_name') AS removed;
+ removed 
+---------
+ t
+(1 row)
+
+SELECT count(*) AS still_listed FROM pdb_list_property_indexes() WHERE index_name = 'sel350_name';
+ still_listed 
+--------------
+            0
+(1 row)
+
+SELECT pdb_remove_property_index('sel350_name') AS removed_again,
+       pdb_drop_property_index('sel350_name') AS dropped_again;
+ removed_again | dropped_again 
+---------------+---------------
+ f             | f
+(1 row)
+
+SELECT pdb_drop_property_index('nodes', 'city');
+ERROR:  no nodes property index exists to drop: none is built over the store-backed tables
+HINT:  Drop a store node index by name with pdb_drop_property_index(index_name) or Cypher DROP INDEX; pdb_list_property_indexes() lists them.
+CONTEXT:  PL/pgSQL function pdb_drop_property_index(text,text) line 8 at RAISE
+-- ============================================================================
+-- Section 9b: pdb_explain_warnings names a large sequential scan with its
+-- row estimate, and a plan over the cost threshold with its cost
+-- ============================================================================
+CREATE TEMP TABLE sel350_scan AS SELECT generate_series(1, 5000) AS g;
+ANALYZE sel350_scan;
+SELECT warning_type, detail, severity FROM pdb_explain_warnings('SELECT g FROM sel350_scan');
+ warning_type |                   detail                   | severity 
+--------------+--------------------------------------------+----------
+ SEQ_SCAN     | Sequential scan on sel350_scan (5000 rows) | WARNING
+(1 row)
+
+SELECT warning_type, count(*) > 0 AS present,
+       bool_and(detail ~ '^(Sequential scan on sel350_scan \(5000 rows\)|Total cost [0-9.]+ exceeds threshold)$') AS detail_shape
+FROM pdb_explain_warnings('SELECT 1 FROM sel350_scan a, sel350_scan b')
+GROUP BY warning_type ORDER BY warning_type;
+ warning_type | present | detail_shape 
+--------------+---------+--------------
+ HIGH_COST    | t       | t
+ SEQ_SCAN     | t       | t
+(2 rows)
+
+DROP TABLE sel350_scan;
+-- A NULL label or type filters nothing: the whole count, as the forms
+-- without an argument answer.
+SELECT pdb_estimate_node_count(NULL) = pdb_estimate_node_count() AS null_label_counts_all,
+       pdb_estimate_node_count('Sel350') > 0 AS label_counted,
+       pdb_estimate_edge_count(NULL) = pdb_estimate_edge_count() AS null_type_counts_all,
+       pdb_estimate_edge_count(NULL) > 0 AS edges_nonzero;
+ null_label_counts_all | label_counted | null_type_counts_all | edges_nonzero 
+-----------------------+---------------+----------------------+---------------
+ t                     | t             | t                    | t
+(1 row)
+
+-- ============================================================================
+-- Section 10: Compound WHERE on Expand destination
+-- ============================================================================
+SELECT * FROM pdb_cypher('MATCH (a:Sel350 {name: "Alice"})-[:KNOWS]->(b:Sel350) WHERE b.city = "LA" AND b.active = true RETURN b.name');
+    pdb_cypher     
+-------------------
+ {"b.name": "Bob"}
+(1 row)
+
+-- Cleanup
+DELETE FROM pdb_edges WHERE from_node BETWEEN 35001 AND 35020 OR to_node BETWEEN 35001 AND 35020;
+DELETE FROM pdb_nodes WHERE node_id BETWEEN 35001 AND 35020;

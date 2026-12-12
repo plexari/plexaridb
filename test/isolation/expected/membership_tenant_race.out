@@ -1,0 +1,85 @@
+Parsed test spec with 3 sessions
+
+starting permutation: ta_begin ta_del_node tb_begin tb_del_member ta_rollback tb_commit chk_all
+pdb_add_node_to_graph
+---------------------
+                    0
+(1 row)
+
+step ta_begin: BEGIN; SET LOCAL plexaridb.tenant_id = 'ta';
+step ta_del_node: DELETE FROM pdb_nodes WHERE node_id = 9403201;
+step tb_begin: BEGIN; SET LOCAL plexaridb.tenant_id = 'tb';
+step tb_del_member: DELETE FROM pdb_node_graphs WHERE node_id = 9403201; <waiting ...>
+step ta_rollback: ROLLBACK;
+step tb_del_member: <... completed>
+ERROR:  under plexaridb.tenant_id a graph membership may name only the tenant's own nodes and relationships
+step tb_commit: COMMIT;
+step chk_all: 
+    SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id = 9403201) AS node_rows,
+           (SELECT count(*) FROM pdb_node_graphs WHERE node_id = 9403201) AS memberships;
+
+node_rows|memberships
+---------+-----------
+        1|          1
+(1 row)
+
+pdb_drop_graph
+--------------
+t             
+(1 row)
+
+
+starting permutation: ta_begin ta_del_node tb_begin tb_del_member ta_commit tb_commit chk_all
+pdb_add_node_to_graph
+---------------------
+                    0
+(1 row)
+
+step ta_begin: BEGIN; SET LOCAL plexaridb.tenant_id = 'ta';
+step ta_del_node: DELETE FROM pdb_nodes WHERE node_id = 9403201;
+step tb_begin: BEGIN; SET LOCAL plexaridb.tenant_id = 'tb';
+step tb_del_member: DELETE FROM pdb_node_graphs WHERE node_id = 9403201; <waiting ...>
+step ta_commit: COMMIT;
+step tb_del_member: <... completed>
+step tb_commit: COMMIT;
+step chk_all: 
+    SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id = 9403201) AS node_rows,
+           (SELECT count(*) FROM pdb_node_graphs WHERE node_id = 9403201) AS memberships;
+
+node_rows|memberships
+---------+-----------
+        0|          0
+(1 row)
+
+pdb_drop_graph
+--------------
+t             
+(1 row)
+
+
+starting permutation: ta_begin ta_savepoint ta_del_node ta_rollback_to ta_del_member ta_commit chk_all
+pdb_add_node_to_graph
+---------------------
+                    0
+(1 row)
+
+step ta_begin: BEGIN; SET LOCAL plexaridb.tenant_id = 'ta';
+step ta_savepoint: SAVEPOINT s;
+step ta_del_node: DELETE FROM pdb_nodes WHERE node_id = 9403201;
+step ta_rollback_to: ROLLBACK TO SAVEPOINT s;
+step ta_del_member: DELETE FROM pdb_node_graphs WHERE node_id = 9403201;
+step ta_commit: COMMIT;
+step chk_all: 
+    SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id = 9403201) AS node_rows,
+           (SELECT count(*) FROM pdb_node_graphs WHERE node_id = 9403201) AS memberships;
+
+node_rows|memberships
+---------+-----------
+        1|          0
+(1 row)
+
+pdb_drop_graph
+--------------
+t             
+(1 row)
+

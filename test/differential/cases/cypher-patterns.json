@@ -1,0 +1,146 @@
+{
+  "category": "cypher-patterns",
+  "seed": [
+    "CREATE (a:DiffPat {name:'a', v:1}), (b:DiffPat {name:'b', v:2}), (c:DiffPat {name:'c', v:3}), (d:DiffPat {name:'d', v:4}), (e:DiffPat:DiffPatX {name:'e', v:5}), (f:DiffPat {name:'f', v:6})",
+    "MATCH (a:DiffPat {name:'a'}), (b:DiffPat {name:'b'}) CREATE (a)-[:DP_R {w:1}]->(b)",
+    "MATCH (b:DiffPat {name:'b'}), (c:DiffPat {name:'c'}) CREATE (b)-[:DP_R {w:2}]->(c)",
+    "MATCH (c:DiffPat {name:'c'}), (a:DiffPat {name:'a'}) CREATE (c)-[:DP_R {w:3}]->(a)",
+    "MATCH (a:DiffPat {name:'a'}), (c:DiffPat {name:'c'}) CREATE (a)-[:DP_S {w:9}]->(c)",
+    "MATCH (c:DiffPat {name:'c'}), (d:DiffPat {name:'d'}) CREATE (c)-[:DP_S {w:4}]->(d)",
+    "MATCH (d:DiffPat {name:'d'}), (e:DiffPat {name:'e'}) CREATE (d)-[:DP_R {w:5}]->(e)",
+    "MATCH (d:DiffPat {name:'d'}) CREATE (d)-[:DP_LOOP {w:0}]->(d)",
+    "MATCH (a:DiffPat {name:'a'}), (b:DiffPat {name:'b'}) CREATE (a)-[:DP_S {w:7}]->(b)"
+  ],
+  "cleanup": [
+    "MATCH (n:DiffPat) DETACH DELETE n"
+  ],
+  "cases": [
+    {
+      "name": "multi-type-rel",
+      "query": "MATCH (a:DiffPat {name:'a'})-[r:DP_R|DP_S]->(b) RETURN b.name AS name, type(r) AS t ORDER BY name, t",
+      "ordered": true
+    },
+    {
+      "name": "parallel-edges-both-returned",
+      "query": "MATCH (a:DiffPat {name:'a'})-[r]->(b:DiffPat {name:'b'}) RETURN type(r) AS t ORDER BY t",
+      "ordered": true
+    },
+    {
+      "name": "triangle-closed",
+      "query": "MATCH (x:DiffPat)-[:DP_R]->(y:DiffPat)-[:DP_R]->(z:DiffPat)-[:DP_R]->(x) RETURN x.name AS x, y.name AS y, z.name AS z"
+    },
+    {
+      "name": "self-loop-match",
+      "query": "MATCH (n:DiffPat)-[r:DP_LOOP]->(n) RETURN n.name AS name"
+    },
+    {
+      "name": "self-loop-varlen-excluded",
+      "query": "MATCH (n:DiffPat {name:'c'})-[:DP_S*2..2]->(m) RETURN m.name AS name"
+    },
+    {
+      "name": "varlen-undirected-multiplicity",
+      "query": "MATCH (a:DiffPat {name:'b'})-[:DP_R*2..2]-(x) RETURN x.name AS name"
+    },
+    {
+      "name": "varlen-undirected-cycle-1-2",
+      "query": "MATCH (a:DiffPat {name:'b'})-[:DP_R*1..2]-(x) RETURN x.name AS name"
+    },
+    {
+      "name": "varlen-undirected-cycle-exact-3",
+      "query": "MATCH (a:DiffPat {name:'b'})-[:DP_R*3..3]-(x) RETURN x.name AS name"
+    },
+    {
+      "name": "varlen-undirected-cycle-1-3",
+      "query": "MATCH (a:DiffPat {name:'b'})-[:DP_R*1..3]-(x) RETURN x.name AS name"
+    },
+    {
+      "name": "varlen-cycle-trail-semantics",
+      "query": "MATCH (a:DiffPat {name:'a'})-[:DP_R*1..3]->(x) RETURN x.name AS name"
+    },
+    {
+      "name": "varlen-multi-type",
+      "query": "MATCH (a:DiffPat {name:'a'})-[:DP_R|DP_S*2..2]->(x) RETURN x.name AS name"
+    },
+    {
+      "name": "varlen-rel-prop-all-filter",
+      "query": "MATCH p = (a:DiffPat {name:'a'})-[:DP_R|DP_S*2..2]->(x) WHERE all(r IN relationships(p) WHERE r.w < 5) RETURN x.name AS name"
+    },
+    {
+      "name": "mixed-direction-chain",
+      "query": "MATCH (x:DiffPat)-[:DP_R]->(y:DiffPat)<-[:DP_S]-(z:DiffPat) RETURN x.name AS x, y.name AS y, z.name AS z"
+    },
+    {
+      "name": "multi-label-node",
+      "query": "MATCH (n:DiffPat:DiffPatX) RETURN n.name AS name"
+    },
+    {
+      "name": "label-on-mid-node",
+      "query": "MATCH (:DiffPat {name:'d'})-[:DP_R]->(m:DiffPatX) RETURN m.name AS name"
+    },
+    {
+      "name": "optional-chain-partial",
+      "query": "MATCH (a:DiffPat {name:'e'}) OPTIONAL MATCH (a)-[:DP_R]->(b) OPTIONAL MATCH (b)-[:DP_R]->(c) RETURN a.name AS a, b.name AS b, c.name AS c"
+    },
+    {
+      "name": "optional-with-where",
+      "query": "MATCH (a:DiffPat) OPTIONAL MATCH (a)-[r:DP_R]->(b) WHERE r.w > 2 RETURN a.name AS a, b.name AS b"
+    },
+    {
+      "name": "two-match-join",
+      "query": "MATCH (a:DiffPat)-[:DP_R]->(b) MATCH (b)-[:DP_S]->(c) RETURN a.name AS a, b.name AS b, c.name AS c"
+    },
+    {
+      "name": "pattern-comprehension-count",
+      "query": "MATCH (n:DiffPat) RETURN n.name AS name, size([(n)-->() | 1]) AS outdeg ORDER BY name",
+      "ordered": true
+    },
+    {
+      "name": "pattern-comprehension-values",
+      "query": "MATCH (n:DiffPat {name:'a'}) RETURN apoc.coll.sort([(n)-[r]->(m) | m.name + ':' + toString(r.w)]) AS edges"
+    },
+    {
+      "name": "where-pattern-positive",
+      "query": "MATCH (n:DiffPat) WHERE (n)-[:DP_S]->() RETURN n.name AS name"
+    },
+    {
+      "name": "where-not-pattern",
+      "query": "MATCH (n:DiffPat) WHERE NOT (n)-->() RETURN n.name AS name"
+    },
+    {
+      "name": "shortest-path-multi-type",
+      "query": "MATCH p = shortestPath((a:DiffPat {name:'b'})-[:DP_R|DP_S*..6]->(e:DiffPat {name:'e'})) RETURN length(p) AS len"
+    },
+    {
+      "name": "shortest-path-undirected",
+      "query": "MATCH p = shortestPath((a:DiffPat {name:'f'})-[*..6]-(e:DiffPat {name:'a'})) RETURN p IS NULL AS no_path"
+    },
+    {
+      "name": "all-shortest-tie-count",
+      "query": "MATCH p = allShortestPaths((a:DiffPat {name:'a'})-[*..2]->(b:DiffPat {name:'b'})) RETURN count(p) AS n",
+      "xfail": "allShortestPaths returns one path when several tie (P2 inventory)"
+    },
+    {
+      "name": "varlen-zero-hops",
+      "query": "MATCH (a:DiffPat {name:'a'})-[:DP_R*0..1]->(x) RETURN x.name AS name"
+    },
+    {
+      "name": "anonymous-middle-varlen",
+      "query": "MATCH (a:DiffPat {name:'a'})-[:DP_R]->()-[:DP_R]->(x) RETURN x.name AS name"
+    },
+    {
+      "name": "degree-aggregation-direction",
+      "query": "MATCH (n:DiffPat) OPTIONAL MATCH (n)<-[r]-() RETURN n.name AS name, count(r) AS indeg ORDER BY name",
+      "ordered": true
+    },
+    {
+      "name": "distinct-nodes-from-multi-pattern",
+      "query": "MATCH (a:DiffPat {name:'a'})-[:DP_R|DP_S]->(b) RETURN DISTINCT b.name AS name ORDER BY name",
+      "ordered": true
+    },
+    {
+      "name": "quantified-path-pattern",
+      "query": "MATCH (a:DiffPat {name:'a'}) ((x)-[:DP_R]->(y)){1,2} (e) RETURN e.name AS name",
+      "xfail": "quantified path patterns not supported (P2 inventory; Neo4j 5 GQL feature)"
+    }
+  ]
+}

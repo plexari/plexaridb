@@ -1,0 +1,400 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- Regression test for the Semantic SQL Layer for large language model (LLM)
+-- and retrieval-augmented generation (RAG) integration
+-- Tests annotations, relationship discovery, query templates, and context builder.
+-- Clean up from prior runs
+DELETE FROM pdb_semantic_annotations;
+DELETE FROM pdb_semantic_examples;
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+ALTER SEQUENCE pdb_node_id_seq RESTART WITH 1;
+ALTER SEQUENCE pdb_edge_id_seq RESTART WITH 1;
+-- ============================================================
+-- Setup: Create a small social graph
+-- ============================================================
+SELECT pdb_create_node(1, 'Person', '{"name": "Alice", "age": 30}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(2, 'Person', '{"name": "Bob", "age": 25}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(3, 'Person', '{"name": "Carol", "age": 35}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(4, 'Company', '{"name": "Acme Corp", "industry": "tech"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(5, 'Company', '{"name": "Globex", "industry": "finance"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(1, 2, 'KNOWS', '{"since": 2020}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(1, 3, 'KNOWS', '{"since": 2019}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(2, 3, 'KNOWS', '{"since": 2021}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(1, 4, 'WORKS_AT', '{"role": "engineer"}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(2, 5, 'WORKS_AT', '{"role": "analyst"}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(3, 4, 'WORKS_AT', '{"role": "manager"}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+-- ============================================================
+-- Test 1: Semantic annotations (CRUD)
+-- ============================================================
+-- Add annotations
+SELECT pdb_annotate('node_label', 'Person', 'A human individual in the social network');
+ pdb_annotate 
+--------------
+ 
+(1 row)
+
+SELECT pdb_annotate('node_label', 'Company', 'A business organization');
+ pdb_annotate 
+--------------
+ 
+(1 row)
+
+SELECT pdb_annotate('edge_type', 'KNOWS', 'Social connection between two people');
+ pdb_annotate 
+--------------
+ 
+(1 row)
+
+SELECT pdb_annotate('edge_type', 'WORKS_AT', 'Employment relationship');
+ pdb_annotate 
+--------------
+ 
+(1 row)
+
+SELECT pdb_annotate('property', 'Person', 'Age in years', 'age');
+ pdb_annotate 
+--------------
+ 
+(1 row)
+
+-- Retrieve all annotations
+SELECT entity_type, entity_name, property_name, description
+FROM pdb_get_annotations()
+ORDER BY entity_type, entity_name, property_name NULLS FIRST;
+ entity_type | entity_name | property_name |               description                
+-------------+-------------+---------------+------------------------------------------
+ edge_type   | KNOWS       |               | Social connection between two people
+ edge_type   | WORKS_AT    |               | Employment relationship
+ node_label  | Company     |               | A business organization
+ node_label  | Person      |               | A human individual in the social network
+ property    | Person      | age           | Age in years
+(5 rows)
+
+-- Retrieve filtered annotations
+SELECT entity_type, entity_name, description
+FROM pdb_get_annotations('node_label')
+ORDER BY entity_name;
+ entity_type | entity_name |               description                
+-------------+-------------+------------------------------------------
+ node_label  | Company     | A business organization
+ node_label  | Person      | A human individual in the social network
+(2 rows)
+
+-- Update an annotation (upsert)
+SELECT pdb_annotate('node_label', 'Person', 'An individual human being in the social graph');
+ pdb_annotate 
+--------------
+ 
+(1 row)
+
+SELECT description FROM pdb_get_annotations('node_label', 'Person');
+                  description                  
+-----------------------------------------------
+ An individual human being in the social graph
+(1 row)
+
+-- Remove an annotation
+SELECT pdb_remove_annotation('property', 'Person', 'age');
+ pdb_remove_annotation 
+-----------------------
+ t
+(1 row)
+
+SELECT COUNT(*) AS remaining FROM pdb_get_annotations('property', 'Person');
+ remaining 
+-----------
+         0
+(1 row)
+
+-- ============================================================
+-- Test 2: Relationship pattern discovery
+-- ============================================================
+SELECT source_label, edge_type, target_label, edge_count
+FROM pdb_semantic_relationships()
+ORDER BY edge_count DESC, source_label, edge_type;
+ source_label | edge_type | target_label | edge_count 
+--------------+-----------+--------------+------------
+ Person       | KNOWS     | Person       |          3
+ Person       | WORKS_AT  | Company      |          3
+(2 rows)
+
+-- ============================================================
+-- Test 3: Query template registry
+-- ============================================================
+-- Add examples
+SELECT pdb_semantic_add_example(
+    'Find all friends of a person',
+    'MATCH (p:Person)-[:KNOWS]->(f:Person) WHERE p.name = "Alice" RETURN f.name',
+    'social', 'cypher'
+);
+ pdb_semantic_add_example 
+--------------------------
+                        1
+(1 row)
+
+SELECT pdb_semantic_add_example(
+    'Find where a person works',
+    'MATCH (p:Person)-[:WORKS_AT]->(c:Company) WHERE p.name = "Bob" RETURN c.name',
+    'social', 'cypher'
+);
+ pdb_semantic_add_example 
+--------------------------
+                        2
+(1 row)
+
+SELECT pdb_semantic_add_example(
+    'Count nodes by label',
+    'SELECT node_type, COUNT(*) FROM pdb_nodes GROUP BY node_type',
+    'admin', 'sql'
+);
+ pdb_semantic_add_example 
+--------------------------
+                        3
+(1 row)
+
+-- Retrieve all examples
+SELECT category, description, query_lang
+FROM pdb_semantic_get_examples()
+ORDER BY category, example_id;
+ category |         description          | query_lang 
+----------+------------------------------+------------
+ admin    | Count nodes by label         | sql
+ social   | Find all friends of a person | cypher
+ social   | Find where a person works    | cypher
+(3 rows)
+
+-- Retrieve filtered by category
+SELECT description, query_lang
+FROM pdb_semantic_get_examples('social')
+ORDER BY example_id;
+         description          | query_lang 
+------------------------------+------------
+ Find all friends of a person | cypher
+ Find where a person works    | cypher
+(2 rows)
+
+-- Retrieve filtered by language
+SELECT description, category
+FROM pdb_semantic_get_examples(NULL, 'sql')
+ORDER BY example_id;
+     description      | category 
+----------------------+----------
+ Count nodes by label | admin
+(1 row)
+
+-- Remove an example (remove the last one)
+SELECT pdb_semantic_remove_example(
+    (SELECT MAX(example_id) FROM pdb_semantic_examples)
+);
+ pdb_semantic_remove_example 
+-----------------------------
+ t
+(1 row)
+
+SELECT COUNT(*) AS example_count FROM pdb_semantic_get_examples();
+ example_count 
+---------------
+             2
+(1 row)
+
+-- ============================================================
+-- Test 4: Semantic context builder
+-- ============================================================
+-- Basic context (without algorithms list)
+SELECT
+    (ctx->'graph_summary'->>'node_count')::INT AS node_count,
+    (ctx->'graph_summary'->>'edge_count')::INT AS edge_count,
+    (ctx->'graph_summary'->>'label_count')::INT AS label_count,
+    (ctx->'graph_summary'->>'edge_type_count')::INT AS edge_type_count,
+    jsonb_array_length(ctx->'node_labels') AS label_entries,
+    jsonb_array_length(ctx->'edge_types') AS edge_type_entries,
+    jsonb_array_length(ctx->'relationships') AS relationship_entries,
+    jsonb_array_length(ctx->'query_examples') AS example_entries,
+    (ctx->'capabilities'->>'algorithm_count')::INT > 0 AS has_algorithms,
+    ctx->'algorithms' IS NULL AS algorithms_omitted
+FROM pdb_semantic_context() ctx;
+ node_count | edge_count | label_count | edge_type_count | label_entries | edge_type_entries | relationship_entries | example_entries | has_algorithms | algorithms_omitted 
+------------+------------+-------------+-----------------+---------------+-------------------+----------------------+-----------------+----------------+--------------------
+          5 |          6 |           2 |               2 |             2 |                 2 |                    2 |               2 | t              | f
+(1 row)
+
+-- Check node label details include annotations
+SELECT
+    elem->>'label' AS label,
+    elem->>'description' IS NOT NULL AS has_description,
+    jsonb_array_length(elem->'properties') > 0 AS has_properties
+FROM pdb_semantic_context() ctx,
+     jsonb_array_elements(ctx->'node_labels') elem
+ORDER BY elem->>'label';
+  label  | has_description | has_properties 
+---------+-----------------+----------------
+ Company | t               | t
+ Person  | t               | t
+(2 rows)
+
+-- Check edge type details include annotations
+SELECT
+    elem->>'type' AS edge_type,
+    elem->>'description' IS NOT NULL AS has_description
+FROM pdb_semantic_context() ctx,
+     jsonb_array_elements(ctx->'edge_types') elem
+ORDER BY elem->>'type';
+ edge_type | has_description 
+-----------+-----------------
+ KNOWS     | t
+ WORKS_AT  | t
+(2 rows)
+
+-- Check capabilities section
+SELECT
+    ctx->'capabilities'->'query_languages' ? 'cypher' AS has_cypher,
+    ctx->'capabilities'->'query_languages' ? 'sql' AS has_sql,
+    ctx->'capabilities'->'query_languages' ? 'pgq' AS has_pgq
+FROM pdb_semantic_context() ctx;
+ has_cypher | has_sql | has_pgq 
+------------+---------+---------
+ t          | t       | t
+(1 row)
+
+-- ============================================================
+-- Test 5: Auto-annotate (on empty graph elements)
+-- ============================================================
+-- Remove annotations first to test auto-generation
+DELETE FROM pdb_semantic_annotations;
+SELECT entity_type, entity_name, description LIKE '%instances%' AS has_count_info
+FROM pdb_semantic_auto_annotate()
+ORDER BY entity_type, entity_name;
+ entity_type | entity_name | has_count_info 
+-------------+-------------+----------------
+ edge_type   | KNOWS       | t
+ edge_type   | WORKS_AT    | t
+ node_label  | Company     | t
+ node_label  | Person      | t
+(4 rows)
+
+-- Verify auto annotations are stored
+SELECT COUNT(*) > 0 AS has_auto_annotations FROM pdb_semantic_annotations;
+ has_auto_annotations 
+----------------------
+ t
+(1 row)
+
+-- ============================================================
+-- Test 6: Semantic search
+-- ============================================================
+-- Re-add manual annotations for search
+SELECT pdb_annotate('node_label', 'Person', 'A human individual in the social network');
+ pdb_annotate 
+--------------
+ 
+(1 row)
+
+SELECT pdb_annotate('edge_type', 'KNOWS', 'Friendship or social connection');
+ pdb_annotate 
+--------------
+ 
+(1 row)
+
+-- Search by label name
+SELECT match_type, match_name, relevance
+FROM pdb_semantic_search('person')
+ORDER BY match_type, relevance;
+ match_type | match_name | relevance  
+------------+------------+------------
+ edge_type  | WORKS_AT   | annotation
+ example    | social#1   | content
+ example    | social#2   | content
+ node_label | Company    | annotation
+ node_label | Person     | exact
+(5 rows)
+
+-- Search by annotation content
+SELECT match_type, match_name, relevance
+FROM pdb_semantic_search('social')
+ORDER BY match_type, match_name;
+ match_type | match_name | relevance  
+------------+------------+------------
+ edge_type  | KNOWS      | annotation
+ node_label | Person     | annotation
+(2 rows)
+
+-- Search by property name
+SELECT match_type, match_name, relevance
+FROM pdb_semantic_search('name')
+ORDER BY match_type, match_name;
+ match_type |  match_name  | relevance  
+------------+--------------+------------
+ example    | social#1     | content
+ example    | social#2     | content
+ node_label | Company      | annotation
+ property   | Company.name | exact
+ property   | Person.name  | exact
+(5 rows)
+
+-- ============================================================
+-- Cleanup
+-- ============================================================
+DELETE FROM pdb_semantic_annotations;
+DELETE FROM pdb_semantic_examples;
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;

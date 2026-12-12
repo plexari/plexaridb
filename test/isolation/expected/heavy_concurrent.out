@@ -1,0 +1,161 @@
+Parsed test spec with 4 sessions
+
+starting permutation: s1_pagerank s2_leiden
+step s1_pagerank: 
+    SELECT count(*) AS ranked, count(*) FILTER (WHERE node_id BETWEEN 3000 AND 3024) AS ours,
+           round(min(pagerank_score)::numeric, 4) AS low, round(max(pagerank_score)::numeric, 4) AS high
+    FROM pdb_pagerank(0.85, 10, 10);
+
+ranked|ours|   low|  high
+------+----+------+------
+    10|  10|1.0000|1.0000
+(1 row)
+
+step s2_leiden: 
+    SELECT count(*) AS assigned, count(DISTINCT community_id) AS communities FROM pdb_leiden_communities(
+        ARRAY(SELECT node_id::integer FROM pdb_nodes WHERE node_type = 'iso_heavy' ORDER BY node_id),
+        1.0, 0.01, 10
+    );
+
+assigned|communities
+--------+-----------
+      25|          4
+(1 row)
+
+
+starting permutation: s1_pagerank s2_leiden s3_triangles
+step s1_pagerank: 
+    SELECT count(*) AS ranked, count(*) FILTER (WHERE node_id BETWEEN 3000 AND 3024) AS ours,
+           round(min(pagerank_score)::numeric, 4) AS low, round(max(pagerank_score)::numeric, 4) AS high
+    FROM pdb_pagerank(0.85, 10, 10);
+
+ranked|ours|   low|  high
+------+----+------+------
+    10|  10|1.0000|1.0000
+(1 row)
+
+step s2_leiden: 
+    SELECT count(*) AS assigned, count(DISTINCT community_id) AS communities FROM pdb_leiden_communities(
+        ARRAY(SELECT node_id::integer FROM pdb_nodes WHERE node_type = 'iso_heavy' ORDER BY node_id),
+        1.0, 0.01, 10
+    );
+
+assigned|communities
+--------+-----------
+      25|          4
+(1 row)
+
+step s3_triangles: 
+    SELECT pdb_triangle_count(true) AS triangles;
+
+triangles
+---------
+       25
+(1 row)
+
+
+starting permutation: s3_triangles s1_pagerank
+step s3_triangles: 
+    SELECT pdb_triangle_count(true) AS triangles;
+
+triangles
+---------
+       25
+(1 row)
+
+step s1_pagerank: 
+    SELECT count(*) AS ranked, count(*) FILTER (WHERE node_id BETWEEN 3000 AND 3024) AS ours,
+           round(min(pagerank_score)::numeric, 4) AS low, round(max(pagerank_score)::numeric, 4) AS high
+    FROM pdb_pagerank(0.85, 10, 10);
+
+ranked|ours|   low|  high
+------+----+------+------
+    10|  10|1.0000|1.0000
+(1 row)
+
+
+starting permutation: s1_rr s1_triangles s4_chord s1_triangles s2_leiden s1_commit s1_triangles
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step s1_triangles: SELECT pdb_triangle_count(true) AS triangles;
+triangles
+---------
+       25
+(1 row)
+
+step s4_chord: 
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    VALUES (30090, 3000, 3003, 'chord');
+
+step s1_triangles: SELECT pdb_triangle_count(true) AS triangles;
+triangles
+---------
+       25
+(1 row)
+
+step s2_leiden: 
+    SELECT count(*) AS assigned, count(DISTINCT community_id) AS communities FROM pdb_leiden_communities(
+        ARRAY(SELECT node_id::integer FROM pdb_nodes WHERE node_type = 'iso_heavy' ORDER BY node_id),
+        1.0, 0.01, 10
+    );
+
+assigned|communities
+--------+-----------
+      25|          4
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_triangles: SELECT pdb_triangle_count(true) AS triangles;
+triangles
+---------
+       27
+(1 row)
+
+
+starting permutation: s4_begin s4_chord s1_triangles s1_pagerank s2_leiden s3_triangles s4_commit s1_triangles
+step s4_begin: BEGIN;
+step s4_chord: 
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    VALUES (30090, 3000, 3003, 'chord');
+
+step s1_triangles: SELECT pdb_triangle_count(true) AS triangles;
+triangles
+---------
+       25
+(1 row)
+
+step s1_pagerank: 
+    SELECT count(*) AS ranked, count(*) FILTER (WHERE node_id BETWEEN 3000 AND 3024) AS ours,
+           round(min(pagerank_score)::numeric, 4) AS low, round(max(pagerank_score)::numeric, 4) AS high
+    FROM pdb_pagerank(0.85, 10, 10);
+
+ranked|ours|   low|  high
+------+----+------+------
+    10|  10|1.0000|1.0000
+(1 row)
+
+step s2_leiden: 
+    SELECT count(*) AS assigned, count(DISTINCT community_id) AS communities FROM pdb_leiden_communities(
+        ARRAY(SELECT node_id::integer FROM pdb_nodes WHERE node_type = 'iso_heavy' ORDER BY node_id),
+        1.0, 0.01, 10
+    );
+
+assigned|communities
+--------+-----------
+      25|          4
+(1 row)
+
+step s3_triangles: 
+    SELECT pdb_triangle_count(true) AS triangles;
+
+triangles
+---------
+       25
+(1 row)
+
+step s4_commit: COMMIT;
+step s1_triangles: SELECT pdb_triangle_count(true) AS triangles;
+triangles
+---------
+       27
+(1 row)
+

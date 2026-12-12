@@ -1,0 +1,1 @@
+MATCH (a), (b) WHERE id(a) = 1 AND id(b) = 2 MERGE (a)-[:FRIEND]->(b)

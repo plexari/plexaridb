@@ -1,0 +1,233 @@
+{
+  "category": "cypher-functions",
+  "cases": [
+    {
+      "name": "size-string-multibyte",
+      "query": "RETURN size('h\u00e9llo') AS v"
+    },
+    {
+      "name": "characterLength-multibyte",
+      "query": "RETURN characterLength('h\u00e9llo') AS v",
+      "xfail": "PDB extension: characterLength absent in Neo4j 5.15"
+    },
+    {
+      "name": "substring",
+      "query": "RETURN substring('hello', 1, 3) AS v"
+    },
+    {
+      "name": "left-right",
+      "query": "RETURN left('hello', 2) AS l, right('hello', 2) AS r"
+    },
+    {
+      "name": "toUpper-toLower",
+      "query": "RETURN toUpper('aBc') AS u, toLower('aBc') AS l"
+    },
+    {
+      "name": "trim-ltrim-rtrim",
+      "query": "RETURN trim('  x  ') AS t, ltrim('  x') AS l, rtrim('x  ') AS r"
+    },
+    {
+      "name": "reverse-string",
+      "query": "RETURN reverse('abc') AS v"
+    },
+    {
+      "name": "split",
+      "query": "RETURN split('a,b,c', ',') AS v"
+    },
+    {
+      "name": "replace",
+      "query": "RETURN replace('aaa', 'a', 'b') AS v"
+    },
+    {
+      "name": "toString-int",
+      "query": "RETURN toString(42) AS v"
+    },
+    {
+      "name": "toString-float",
+      "query": "RETURN toString(1.5) AS v"
+    },
+    {
+      "name": "toString-bool",
+      "query": "RETURN toString(true) AS v"
+    },
+    {
+      "name": "toInteger",
+      "query": "RETURN toInteger('42') AS a, toInteger('4.9') AS b, toInteger('x') AS c"
+    },
+    {
+      "name": "toFloat",
+      "query": "RETURN toFloat('1.5') AS a, toFloat('x') AS b",
+      "float_tol": 1e-09
+    },
+    {
+      "name": "toBoolean",
+      "query": "RETURN toBoolean('true') AS a, toBoolean('x') AS b"
+    },
+    {
+      "name": "abs-sign",
+      "query": "RETURN abs(-3) AS a, sign(-2) AS s, sign(0) AS z"
+    },
+    {
+      "name": "ceil-floor-round",
+      "query": "RETURN ceil(1.1) AS c, floor(1.9) AS f, round(1.5) AS r",
+      "float_tol": 1e-09
+    },
+    {
+      "name": "round-negative-half",
+      "query": "RETURN round(-1.5) AS v",
+      "float_tol": 1e-09
+    },
+    {
+      "name": "sqrt-exp-log",
+      "query": "RETURN sqrt(16.0) AS s, exp(0.0) AS e, log(1.0) AS l",
+      "float_tol": 1e-09
+    },
+    {
+      "name": "integer-division",
+      "query": "RETURN 7 / 2 AS intdiv, 7.0 / 2 AS floatdiv",
+      "float_tol": 1e-09
+    },
+    {
+      "name": "modulo",
+      "query": "RETURN 7 % 3 AS a, -7 % 3 AS b"
+    },
+    {
+      "name": "exponent",
+      "query": "RETURN 2 ^ 10 AS v",
+      "float_tol": 1e-09
+    },
+    {
+      "name": "range",
+      "query": "RETURN range(1, 5) AS a, range(0, 10, 3) AS b, range(5, 1, -2) AS c"
+    },
+    {
+      "name": "head-tail-last",
+      "query": "RETURN head([1,2,3]) AS h, tail([1,2,3]) AS t, last([1,2,3]) AS l"
+    },
+    {
+      "name": "size-list",
+      "query": "RETURN size([1,2,3]) AS v"
+    },
+    {
+      "name": "list-indexing",
+      "query": "RETURN [1,2,3][0] AS first, [1,2,3][-1] AS neg, [1,2,3][5] AS oob"
+    },
+    {
+      "name": "list-slice",
+      "query": "RETURN [1,2,3,4][1..3] AS v"
+    },
+    {
+      "name": "list-concat",
+      "query": "RETURN [1,2] + [3] AS v"
+    },
+    {
+      "name": "in-operator",
+      "query": "RETURN 2 IN [1,2,3] AS yes, 5 IN [1,2,3] AS no"
+    },
+    {
+      "name": "reduce",
+      "query": "RETURN reduce(acc = 0, x IN [1,2,3] | acc + x) AS v"
+    },
+    {
+      "name": "list-comprehension",
+      "query": "RETURN [x IN range(1,5) WHERE x % 2 = 0 | x * 10] AS v"
+    },
+    {
+      "name": "any-all-none-single",
+      "query": "RETURN any(x IN [1,2] WHERE x > 1) AS a, all(x IN [1,2] WHERE x > 0) AS b, none(x IN [1,2] WHERE x > 5) AS c, single(x IN [1,2] WHERE x = 2) AS d"
+    },
+    {
+      "name": "coalesce",
+      "query": "RETURN coalesce(null, null, 3) AS v"
+    },
+    {
+      "name": "case-simple",
+      "query": "RETURN CASE 2 WHEN 1 THEN 'a' WHEN 2 THEN 'b' ELSE 'c' END AS v"
+    },
+    {
+      "name": "case-searched",
+      "query": "RETURN CASE WHEN 1 > 2 THEN 'x' ELSE 'y' END AS v"
+    },
+    {
+      "name": "null-arithmetic",
+      "query": "RETURN 1 + null AS a, null * 2 AS b"
+    },
+    {
+      "name": "null-comparison",
+      "query": "RETURN null = null AS eq, null <> null AS ne, null IS NULL AS isn"
+    },
+    {
+      "name": "null-in-list",
+      "query": "RETURN null IN [1,2] AS a, 1 IN [1, null] AS b, 3 IN [1, null] AS c"
+    },
+    {
+      "name": "starts-contains-ends",
+      "query": "RETURN 'hello' STARTS WITH 'he' AS s, 'hello' CONTAINS 'ell' AS c, 'hello' ENDS WITH 'lo' AS e"
+    },
+    {
+      "name": "regex-match",
+      "query": "RETURN 'hello' =~ 'h.*o' AS yes, 'hello' =~ 'x.*' AS no"
+    },
+    {
+      "name": "string-comparison",
+      "query": "RETURN 'a' < 'b' AS v"
+    },
+    {
+      "name": "boolean-xor",
+      "query": "RETURN true XOR false AS a, true XOR true AS b"
+    },
+    {
+      "name": "keys-of-map",
+      "query": "RETURN keys({a:1, b:2}) AS v"
+    },
+    {
+      "name": "nested-map-access",
+      "query": "RETURN {a: {b: 7}}.a.b AS v"
+    },
+    {
+      "name": "isEmpty",
+      "query": "RETURN isEmpty([]) AS a, isEmpty('') AS b, isEmpty({}) AS c"
+    },
+    {
+      "name": "toStringOrNull",
+      "query": "RETURN toStringOrNull(1) AS a, toStringOrNull([1]) AS b"
+    },
+    {
+      "name": "valueType-of-int",
+      "query": "RETURN valueType(1) AS v"
+    },
+    {
+      "name": "e-and-pi",
+      "query": "RETURN pi() AS p, e() AS e",
+      "float_tol": 1e-12
+    },
+    {
+      "name": "date-fixed",
+      "query": "RETURN date('2024-02-29') AS v",
+      "xfail": "Bolt temporal types serialized as component maps (P2: bolt executor)"
+    },
+    {
+      "name": "duration-between",
+      "query": "RETURN duration.between(date('2024-01-01'), date('2024-03-01')) AS v",
+      "xfail": "Bolt temporal types serialized as component maps (P2: bolt executor)"
+    },
+    {
+      "name": "btrim-ltrim-rtrim-chars",
+      "query": "RETURN btrim('xxaxx','x') AS b, ltrim('xxaxx','x') AS l, rtrim('xxaxx','x') AS r",
+      "xfail": "btrim / two-arg ltrim+rtrim added in Neo4j 5.20; reference container is 5.15 (PDB follows the 5.20+ semantics)"
+    },
+    {
+      "name": "btrim-chars-multiset",
+      "query": "RETURN btrim('zyxabczyx','xyz') AS v",
+      "xfail": "btrim / two-arg ltrim+rtrim added in Neo4j 5.20; reference container is 5.15 (PDB follows the 5.20+ semantics)"
+    },
+    {
+      "name": "int-div-by-zero-errors",
+      "query": "RETURN 1/0 AS x"
+    },
+    {
+      "name": "int-mod-by-zero-errors",
+      "query": "RETURN 1 % 0 AS x"
+    }
+  ]
+}

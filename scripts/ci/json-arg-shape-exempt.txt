@@ -1,0 +1,28 @@
+# check-json-arg-shape.sh: shaped JSON parameters the rule cannot read in
+# SQL, one per line: function, parameter, and why the argument is still
+# checked (or needs no check).  An entry no longer needed must go.
+#
+# Checked in C, before the value is read:
+pdb_import_json data checked in C (batch_import.c) through _pdb_require_graph_data and the id and end checks
+pdb_multi_source_import data checked in C (batch_import.c) through _pdb_require_multi_source
+pdb_bfs_filtered vertex_collections checked in C (graph_traversal_filtered.c, check_vertex_collections)
+pdb_dfs_filtered vertex_collections checked in C (graph_traversal_filtered.c, check_vertex_collections)
+pdb_traversal_cursor cursor_state checked in C (knowledge_graph_scale.c): an object, a numeric depth, id lists
+pdb_mem_project config checked in C (projection_store.c, projection_store_build): an object of known keys and types
+pdb_projection_create config checked in C (projection_store.c, projection_store_build): an object of known keys and types
+pdb_graphview_filter_node_count config checked in C (graphview_property_filter.c): an object of "node" and "edge"
+pdb_graphview_filter_neighbor_count config checked in C (graphview_property_filter.c): an object of "node" and "edge"
+pdb_cypher params C: a query names its parameters, and one missing from params of any shape is refused as missing
+pdb_cypher_bolt params C: as pdb_cypher, whose executor it shares
+pdb_cypher_profile params C: as pdb_cypher, whose executor it shares
+# Handed unchanged to a function that checks it:
+pdb_merge_upsert p_data passed to _pdb_merge_upsert, which refuses anything but an array of objects
+pdb_merge_upsert_changed p_data passed to _pdb_merge_upsert, which refuses anything but an array of objects
+# Any JSON value is the argument's domain:
+pdb_map_hash p_data hashes the text of any JSON value
+pdb_jsonb_sanitize p_data rewrites a map's special values and returns any other value as it is, recursively
+pdb_geojson_valid p_geojson a validator: false is its answer for a value that is not GeoJSON
+# Refused whatever its shape:
+pdb_create_property_index p_settings every call is refused (the graph store serves both tables), before the settings are read
+pdb_create_property_index_async p_settings every call is refused (the graph store serves both tables), before the settings are read
+pdb_create_vector_index p_property_filters any value but NULL or {} is refused (a vector index cannot be scoped)

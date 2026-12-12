@@ -1,0 +1,84 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s2_b_twice s1_begin s1_probe s2_a_twice s1_probe s1_rows s1_served s1_commit s1_probe s1_rows
+pdb_store_register_hot_property
+-------------------------------
+                               
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s2_b_twice: 
+    UPDATE pdb_nodes SET properties = jsonb_build_object('id', 925302, 'k', 2) WHERE node_id = 923202;
+    UPDATE pdb_nodes SET properties = jsonb_build_object('id', 925402, 'k', 2) WHERE node_id = 923202;
+
+step s1_begin: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step s1_probe: 
+    SELECT w223_probe(925201, true) AS a_orig, w223_probe(925301, true) AS a_first,
+           w223_probe(925401, true) AS a_second, w223_probe(925202, true) AS b_orig,
+           w223_probe(925402, true) AS b_latest, w223_probe(925203, true) AS c_untouched;
+
+a_orig|a_first|a_second|b_orig|b_latest|c_untouched
+------+-------+--------+------+--------+-----------
+     1|none   |none    |none  |       2|          3
+(1 row)
+
+step s2_a_twice: 
+    UPDATE pdb_nodes SET properties = jsonb_build_object('id', 925301, 'k', 1) WHERE node_id = 923201;
+    UPDATE pdb_nodes SET properties = jsonb_build_object('id', 925401, 'k', 1) WHERE node_id = 923201;
+
+step s1_probe: 
+    SELECT w223_probe(925201, true) AS a_orig, w223_probe(925301, true) AS a_first,
+           w223_probe(925401, true) AS a_second, w223_probe(925202, true) AS b_orig,
+           w223_probe(925402, true) AS b_latest, w223_probe(925203, true) AS c_untouched;
+
+a_orig|a_first|a_second|b_orig|b_latest|c_untouched
+------+-------+--------+------+--------+-----------
+     1|none   |none    |none  |       2|          3
+(1 row)
+
+step s1_rows: 
+    SELECT w223_probe(925201, false) AS a_orig, w223_probe(925301, false) AS a_first,
+           w223_probe(925401, false) AS a_second, w223_probe(925202, false) AS b_orig,
+           w223_probe(925402, false) AS b_latest, w223_probe(925203, false) AS c_untouched;
+
+a_orig|a_first|a_second|b_orig|b_latest|c_untouched
+------+-------+--------+------+--------+-----------
+     1|none   |none    |none  |       2|          3
+(1 row)
+
+step s1_served: SELECT pdb_hot_id_probe_hits() > 0 AS probe_served;
+probe_served
+------------
+t           
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_probe: 
+    SELECT w223_probe(925201, true) AS a_orig, w223_probe(925301, true) AS a_first,
+           w223_probe(925401, true) AS a_second, w223_probe(925202, true) AS b_orig,
+           w223_probe(925402, true) AS b_latest, w223_probe(925203, true) AS c_untouched;
+
+a_orig|a_first|a_second|b_orig|b_latest|c_untouched
+------+-------+--------+------+--------+-----------
+none  |none   |       1|none  |       2|          3
+(1 row)
+
+step s1_rows: 
+    SELECT w223_probe(925201, false) AS a_orig, w223_probe(925301, false) AS a_first,
+           w223_probe(925401, false) AS a_second, w223_probe(925202, false) AS b_orig,
+           w223_probe(925402, false) AS b_latest, w223_probe(925203, false) AS c_untouched;
+
+a_orig|a_first|a_second|b_orig|b_latest|c_untouched
+------+-------+--------+------+--------+-----------
+none  |none   |       1|none  |       2|          3
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+

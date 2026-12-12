@@ -1,0 +1,17 @@
+{
+  "category": "apoc-graph",
+  "seed": [
+    "CREATE (a:DiffTG {name: 'A'}), (b:DiffTG {name: 'B'}), (c:DiffTG {name: 'C'})",
+    "MATCH (a:DiffTG {name:'A'}), (b:DiffTG {name:'B'}) CREATE (a)-[:DIFFTG_R]->(b)",
+    "MATCH (c:DiffTG {name:'C'}), (a:DiffTG {name:'A'}) CREATE (c)-[:DIFFTG_R]->(a)"
+  ],
+  "cleanup": ["MATCH (n:DiffTG) DETACH DELETE n"],
+  "cases": [
+    {"name": "node.degree", "query": "MATCH (n:DiffTG {name:'A'}) RETURN apoc.node.degree(n) AS v"},
+    {"name": "node.degree.in", "query": "MATCH (n:DiffTG {name:'A'}) RETURN apoc.node.degree.in(n) AS v"},
+    {"name": "node.degree.out", "query": "MATCH (n:DiffTG {name:'A'}) RETURN apoc.node.degree.out(n) AS v"},
+    {"name": "node.labels", "query": "MATCH (n:DiffTG {name:'A'}) RETURN apoc.node.labels(n) AS v"},
+    {"name": "rel.type", "query": "MATCH (:DiffTG {name:'A'})-[r]->(:DiffTG {name:'B'}) RETURN apoc.rel.type(r) AS v"},
+    {"name": "coll.fromnodes-names", "query": "MATCH (n:DiffTG) WITH n ORDER BY n.name RETURN [x IN collect(n) | x.name] AS v", "ordered": true}
+  ]
+}

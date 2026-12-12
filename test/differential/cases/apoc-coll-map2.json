@@ -1,0 +1,713 @@
+{
+  "category": "apoc-coll-map2",
+  "seed": [
+    "CREATE (:DiffTCM2 {js:'{\"a\":[1,2],\"b\":{\"c\":3}}', num:7})"
+  ],
+  "cleanup": [
+    "MATCH (n:DiffTCM2) DETACH DELETE n"
+  ],
+  "cases": [
+    {
+      "name": "coll.combinations-basic",
+      "query": "RETURN apoc.coll.combinations([1,2,3], 2) AS v"
+    },
+    {
+      "name": "coll.combinations-range-order",
+      "query": "RETURN apoc.coll.combinations([1,2,3,4], 2, 3) AS v"
+    },
+    {
+      "name": "coll.combinations-colex-size3",
+      "query": "RETURN apoc.coll.combinations([1,2,3,4,5], 3) AS v"
+    },
+    {
+      "name": "coll.combinations-min-zero",
+      "query": "RETURN apoc.coll.combinations([1,2,3], 0) AS v"
+    },
+    {
+      "name": "coll.combinations-null-coll",
+      "query": "RETURN apoc.coll.combinations(null, 1) AS v"
+    },
+    {
+      "name": "coll.combinations-max-gt-size",
+      "query": "RETURN apoc.coll.combinations([1,2,3], 2, 5) AS v"
+    },
+    {
+      "name": "coll.combinations-strings",
+      "query": "RETURN apoc.coll.combinations(['a','b','c'], 2) AS v"
+    },
+    {
+      "name": "coll.containsAllSorted-true",
+      "query": "RETURN apoc.coll.containsAllSorted([1,2,3,4], [2,4]) AS v"
+    },
+    {
+      "name": "coll.containsAllSorted-false",
+      "query": "RETURN apoc.coll.containsAllSorted([1,2,3,4], [2,5]) AS v"
+    },
+    {
+      "name": "coll.containsAllSorted-empty-sub",
+      "query": "RETURN apoc.coll.containsAllSorted([1,2,3], []) AS v"
+    },
+    {
+      "name": "coll.containsAllSorted-null",
+      "query": "RETURN apoc.coll.containsAllSorted(null, [1]) AS v"
+    },
+    {
+      "name": "coll.containsDuplicates-true",
+      "query": "RETURN apoc.coll.containsDuplicates([1,2,3,2]) AS v"
+    },
+    {
+      "name": "coll.containsDuplicates-false",
+      "query": "RETURN apoc.coll.containsDuplicates([1,2,3]) AS v"
+    },
+    {
+      "name": "coll.containsDuplicates-nulls",
+      "query": "RETURN apoc.coll.containsDuplicates([null,null]) AS v"
+    },
+    {
+      "name": "coll.containsDuplicates-null-coll",
+      "query": "RETURN apoc.coll.containsDuplicates(null) AS v"
+    },
+    {
+      "name": "coll.different-true",
+      "query": "RETURN apoc.coll.different([1,2,3]) AS v"
+    },
+    {
+      "name": "coll.different-false",
+      "query": "RETURN apoc.coll.different([1,2,2]) AS v"
+    },
+    {
+      "name": "coll.different-empty",
+      "query": "RETURN apoc.coll.different([]) AS v"
+    },
+    {
+      "name": "coll.different-null",
+      "query": "RETURN apoc.coll.different(null) AS v"
+    },
+    {
+      "name": "coll.dropDuplicateNeighbors-basic",
+      "query": "RETURN apoc.coll.dropDuplicateNeighbors([1,1,2,2,1,3,3]) AS v"
+    },
+    {
+      "name": "coll.dropDuplicateNeighbors-int-float",
+      "query": "RETURN apoc.coll.dropDuplicateNeighbors([1,1.0,2]) AS v"
+    },
+    {
+      "name": "coll.dropDuplicateNeighbors-inner-nulls",
+      "query": "RETURN apoc.coll.dropDuplicateNeighbors([1,null,null,2]) AS v"
+    },
+    {
+      "name": "coll.dropDuplicateNeighbors-leading-null",
+      "query": "RETURN apoc.coll.dropDuplicateNeighbors([null,1,1]) AS v"
+    },
+    {
+      "name": "coll.dropDuplicateNeighbors-null",
+      "query": "RETURN apoc.coll.dropDuplicateNeighbors(null) AS v"
+    },
+    {
+      "name": "coll.duplicatesWithCount-basic",
+      "query": "RETURN apoc.coll.duplicatesWithCount([1,2,1,3,2,1]) AS v"
+    },
+    {
+      "name": "coll.duplicatesWithCount-empty",
+      "query": "RETURN apoc.coll.duplicatesWithCount([]) AS v"
+    },
+    {
+      "name": "coll.duplicatesWithCount-null",
+      "query": "RETURN apoc.coll.duplicatesWithCount(null) AS v"
+    },
+    {
+      "name": "coll.fill-basic",
+      "query": "RETURN apoc.coll.fill('abc', 3) AS v"
+    },
+    {
+      "name": "coll.fill-zero",
+      "query": "RETURN apoc.coll.fill('x', 0) AS v"
+    },
+    {
+      "name": "coll.fill-negative-errors",
+      "query": "RETURN apoc.coll.fill('x', -1) AS v"
+    },
+    {
+      "name": "coll.fill-null-items",
+      "query": "RETURN apoc.coll.fill(null, 2) AS v"
+    },
+    {
+      "name": "coll.frequenciesAsMap-basic",
+      "query": "RETURN apoc.coll.frequenciesAsMap([1,2,1,'a']) AS v"
+    },
+    {
+      "name": "coll.frequenciesAsMap-empty",
+      "query": "RETURN apoc.coll.frequenciesAsMap([]) AS v"
+    },
+    {
+      "name": "coll.frequenciesAsMap-null",
+      "query": "RETURN apoc.coll.frequenciesAsMap(null) AS v"
+    },
+    {
+      "name": "coll.insertAll-basic",
+      "query": "RETURN apoc.coll.insertAll([1,2,3], 1, [7,8]) AS v"
+    },
+    {
+      "name": "coll.insertAll-append-at-size",
+      "query": "RETURN apoc.coll.insertAll([1,2,3], 3, [9]) AS v"
+    },
+    {
+      "name": "coll.insertAll-out-of-range",
+      "query": "RETURN apoc.coll.insertAll([1,2,3], 5, [9]) AS v"
+    },
+    {
+      "name": "coll.insertAll-negative-index",
+      "query": "RETURN apoc.coll.insertAll([1,2,3], -1, [9]) AS v"
+    },
+    {
+      "name": "coll.insertAll-null-values",
+      "query": "RETURN apoc.coll.insertAll([1,2], 1, null) AS v"
+    },
+    {
+      "name": "coll.insertAll-null-coll",
+      "query": "RETURN apoc.coll.insertAll(null, 0, [9]) AS v"
+    },
+    {
+      "name": "coll.isEqualCollection-true-multiset",
+      "query": "RETURN apoc.coll.isEqualCollection([1,2,2,3], [3,2,1,2]) AS v"
+    },
+    {
+      "name": "coll.isEqualCollection-false-counts",
+      "query": "RETURN apoc.coll.isEqualCollection([1,2,2], [1,1,2]) AS v"
+    },
+    {
+      "name": "coll.isEqualCollection-both-null",
+      "query": "RETURN apoc.coll.isEqualCollection(null, null) AS v"
+    },
+    {
+      "name": "coll.isEqualCollection-one-null",
+      "query": "RETURN apoc.coll.isEqualCollection(null, []) AS v"
+    },
+    {
+      "name": "coll.pairsMin-basic",
+      "query": "RETURN apoc.coll.pairsMin([1,2,3]) AS v"
+    },
+    {
+      "name": "coll.pairsMin-single",
+      "query": "RETURN apoc.coll.pairsMin([1]) AS v"
+    },
+    {
+      "name": "coll.pairsMin-null",
+      "query": "RETURN apoc.coll.pairsMin(null) AS v"
+    },
+    {
+      "name": "coll.runningTotal-ints",
+      "query": "RETURN apoc.coll.runningTotal([1,2,3]) AS v"
+    },
+    {
+      "name": "coll.runningTotal-mixed-float",
+      "query": "RETURN apoc.coll.runningTotal([1,2,3.5]) AS v"
+    },
+    {
+      "name": "coll.runningTotal-float-first",
+      "query": "RETURN apoc.coll.runningTotal([1.5,1]) AS v"
+    },
+    {
+      "name": "coll.runningTotal-empty-is-null",
+      "query": "RETURN apoc.coll.runningTotal([]) AS v"
+    },
+    {
+      "name": "coll.runningTotal-null",
+      "query": "RETURN apoc.coll.runningTotal(null) AS v"
+    },
+    {
+      "name": "coll.set-basic",
+      "query": "RETURN apoc.coll.set([1,2,3], 1, 9) AS v"
+    },
+    {
+      "name": "coll.set-index-zero",
+      "query": "RETURN apoc.coll.set([1,2,3], 0, 9) AS v"
+    },
+    {
+      "name": "coll.set-out-of-range",
+      "query": "RETURN apoc.coll.set([1,2,3], 5, 9) AS v"
+    },
+    {
+      "name": "coll.set-null-value-unchanged",
+      "query": "RETURN apoc.coll.set([1,2,3], 1, null) AS v"
+    },
+    {
+      "name": "coll.set-string-value",
+      "query": "RETURN apoc.coll.set([1,2,3], 1, 'str') AS v"
+    },
+    {
+      "name": "coll.set-float-value",
+      "query": "RETURN apoc.coll.set([1,2,3], 1, 9.5) AS v"
+    },
+    {
+      "name": "coll.set-bool-value",
+      "query": "RETURN apoc.coll.set([1,2,3], 1, true) AS v"
+    },
+    {
+      "name": "coll.set-null-coll",
+      "query": "RETURN apoc.coll.set(null, 0, 9) AS v"
+    },
+    {
+      "name": "coll.sortMaps-desc-default",
+      "query": "RETURN apoc.coll.sortMaps([{a:2},{a:1},{a:3}], 'a') AS v"
+    },
+    {
+      "name": "coll.sortMaps-caret-asc",
+      "query": "RETURN apoc.coll.sortMaps([{a:2},{a:1}], '^a') AS v"
+    },
+    {
+      "name": "coll.sortMaps-strings",
+      "query": "RETURN apoc.coll.sortMaps([{a:'b'},{a:'a'}], 'a') AS v"
+    },
+    {
+      "name": "coll.sortMaps-missing-key",
+      "query": "RETURN apoc.coll.sortMaps([{a:2},{b:1}], 'a') AS v"
+    },
+    {
+      "name": "coll.sortMaps-missing-key-asc",
+      "query": "RETURN apoc.coll.sortMaps([{a:2},{b:1}], '^a') AS v"
+    },
+    {
+      "name": "coll.sortMaps-null-list",
+      "query": "RETURN apoc.coll.sortMaps(null, 'a') AS v"
+    },
+    {
+      "name": "coll.sortMulti-two-fields",
+      "query": "RETURN apoc.coll.sortMulti([{a:2,b:1},{a:1,b:2},{a:1,b:1}], ['a','b']) AS v"
+    },
+    {
+      "name": "coll.sortMulti-mixed-direction",
+      "query": "RETURN apoc.coll.sortMulti([{a:2,b:1},{a:1,b:2},{a:1,b:1}], ['^a','b']) AS v"
+    },
+    {
+      "name": "coll.sortMulti-stability",
+      "query": "RETURN apoc.coll.sortMulti([{a:1,b:'x'},{a:1,b:'z'},{a:0,b:'y'}], ['a','^b']) AS v"
+    },
+    {
+      "name": "coll.sortMulti-limit",
+      "query": "RETURN apoc.coll.sortMulti([{a:3},{a:1},{a:2}], ['a'], 2) AS v"
+    },
+    {
+      "name": "coll.sortMulti-limit-skip",
+      "query": "RETURN apoc.coll.sortMulti([{a:3},{a:1},{a:2}], ['a'], 2, 1) AS v"
+    },
+    {
+      "name": "coll.sortMulti-skip-no-limit",
+      "query": "RETURN apoc.coll.sortMulti([{a:3},{a:1},{a:2}], ['a'], -1, 1) AS v"
+    },
+    {
+      "name": "coll.sortMulti-no-fields",
+      "query": "RETURN apoc.coll.sortMulti([{a:3},{a:1},{a:2}]) AS v"
+    },
+    {
+      "name": "coll.sortMulti-null-errors",
+      "query": "RETURN apoc.coll.sortMulti(null, ['a']) AS v"
+    },
+    {
+      "name": "coll.sumLongs-ints",
+      "query": "RETURN apoc.coll.sumLongs([1,2,3]) AS v"
+    },
+    {
+      "name": "coll.sumLongs-float-trunc",
+      "query": "RETURN apoc.coll.sumLongs([1.7,2.2]) AS v"
+    },
+    {
+      "name": "coll.sumLongs-negative-trunc",
+      "query": "RETURN apoc.coll.sumLongs([-1.7]) AS v"
+    },
+    {
+      "name": "coll.sumLongs-half-trunc",
+      "query": "RETURN apoc.coll.sumLongs([2.5]) AS v"
+    },
+    {
+      "name": "coll.sumLongs-empty",
+      "query": "RETURN apoc.coll.sumLongs([]) AS v"
+    },
+    {
+      "name": "coll.sumLongs-null",
+      "query": "RETURN apoc.coll.sumLongs(null) AS v"
+    },
+    {
+      "name": "coll.unionAll-basic",
+      "query": "RETURN apoc.coll.unionAll([1,2], [2,3]) AS v"
+    },
+    {
+      "name": "coll.unionAll-null-left",
+      "query": "RETURN apoc.coll.unionAll(null, [1]) AS v"
+    },
+    {
+      "name": "coll.unionAll-null-right",
+      "query": "RETURN apoc.coll.unionAll([1], null) AS v"
+    },
+    {
+      "name": "coll.unionAll-both-null",
+      "query": "RETURN apoc.coll.unionAll(null, null) AS v"
+    },
+    {
+      "name": "coll.randomItems-basic",
+      "query": "RETURN apoc.coll.randomItems([1,2,3], 2) AS v",
+      "skip": "nondeterministic: random selection"
+    },
+    {
+      "name": "coll.randomItems-repick",
+      "query": "RETURN apoc.coll.randomItems([1], 5, true) AS v",
+      "skip": "nondeterministic by contract (this shape happens to be stable, but keep the family skipped)"
+    },
+    {
+      "name": "map.clean-no-nulls",
+      "query": "RETURN apoc.map.clean({a:1,b:2,d:'x'}, ['b'], ['x']) AS v"
+    },
+    {
+      "name": "map.clean-removes-null-values",
+      "query": "RETURN apoc.map.clean({a:1,b:null}, [], []) AS v"
+    },
+    {
+      "name": "map.clean-type-sensitive-values",
+      "query": "RETURN apoc.map.clean({a:1,b:'1'}, [], [1]) AS v"
+    },
+    {
+      "name": "map.flatten-nested",
+      "query": "RETURN apoc.map.flatten({a:{b:1,c:{d:2}},e:3}) AS v"
+    },
+    {
+      "name": "map.flatten-delimiter",
+      "query": "RETURN apoc.map.flatten({a:{b:1}}, '_') AS v"
+    },
+    {
+      "name": "map.flatten-arrays-kept",
+      "query": "RETURN apoc.map.flatten({a:[1,2],b:{c:[3]}}) AS v"
+    },
+    {
+      "name": "map.flatten-empty-submap-vanishes",
+      "query": "RETURN apoc.map.flatten({a:{}}) AS v"
+    },
+    {
+      "name": "map.flatten-null-errors",
+      "query": "RETURN apoc.map.flatten(null) AS v"
+    },
+    {
+      "name": "map.get-present",
+      "query": "RETURN apoc.map.get({a:1}, 'a') AS v"
+    },
+    {
+      "name": "map.get-missing-errors",
+      "query": "RETURN apoc.map.get({a:1}, 'b') AS v"
+    },
+    {
+      "name": "map.get-default",
+      "query": "RETURN apoc.map.get({a:1}, 'b', 42) AS v"
+    },
+    {
+      "name": "map.get-string-default",
+      "query": "RETURN apoc.map.get({a:1}, 'b', 'dflt') AS v"
+    },
+    {
+      "name": "map.get-nofail-null",
+      "query": "RETURN apoc.map.get({a:1}, 'b', null, false) AS v"
+    },
+    {
+      "name": "map.get-present-null-value",
+      "query": "RETURN apoc.map.get({a:null}, 'a', 42, true) AS v"
+    },
+    {
+      "name": "map.get-null-map-errors",
+      "query": "RETURN apoc.map.get(null, 'a', 7, false) AS v"
+    },
+    {
+      "name": "map.mergeList-later-wins",
+      "query": "RETURN apoc.map.mergeList([{a:1},{b:2},{a:3}]) AS v"
+    },
+    {
+      "name": "map.mergeList-empty",
+      "query": "RETURN apoc.map.mergeList([]) AS v"
+    },
+    {
+      "name": "map.mergeList-null-errors",
+      "query": "RETURN apoc.map.mergeList(null) AS v"
+    },
+    {
+      "name": "map.mget-basic",
+      "query": "RETURN apoc.map.mget({a:1,b:2}, ['a','b']) AS v"
+    },
+    {
+      "name": "map.mget-positional-defaults",
+      "query": "RETURN apoc.map.mget({a:1}, ['a','b'], [null,9], false) AS v"
+    },
+    {
+      "name": "map.mget-defaults-nofail-needed",
+      "query": "RETURN apoc.map.mget({a:1}, ['a','b'], [0,0], true) AS v"
+    },
+    {
+      "name": "map.mget-missing-errors",
+      "query": "RETURN apoc.map.mget({a:1}, ['a','b']) AS v"
+    },
+    {
+      "name": "map.mget-empty-keys",
+      "query": "RETURN apoc.map.mget({a:1}, [], [], true) AS v"
+    },
+    {
+      "name": "map.mget-null-map",
+      "query": "RETURN apoc.map.mget(null, ['a'], [1], false) AS v"
+    },
+    {
+      "name": "map.removeKey-basic",
+      "query": "RETURN apoc.map.removeKey({a:1,b:2}, 'a') AS v"
+    },
+    {
+      "name": "map.removeKey-missing-unchanged",
+      "query": "RETURN apoc.map.removeKey({a:1}, 'z') AS v"
+    },
+    {
+      "name": "map.removeKey-recursive-top-missing-unchanged",
+      "query": "RETURN apoc.map.removeKey({a:{b:1,c:2}}, 'b', {recursive:true}) AS v"
+    },
+    {
+      "name": "map.removeKey-recursive-drops-emptied",
+      "query": "RETURN apoc.map.removeKey({a:{b:1},b:2}, 'b', {recursive:true}) AS v"
+    },
+    {
+      "name": "map.removeKey-recursive-nested",
+      "query": "RETURN apoc.map.removeKey({b:0, a:{c:{b:5,d:6}}}, 'b', {recursive:true}) AS v"
+    },
+    {
+      "name": "map.removeKey-recursive-list-of-maps",
+      "query": "RETURN apoc.map.removeKey({b:0, a:[{b:1,c:2}]}, 'b', {recursive:true}) AS v"
+    },
+    {
+      "name": "map.removeKey-recursive-list-emptied",
+      "query": "RETURN apoc.map.removeKey({b:0, a:[{b:1}]}, 'b', {recursive:true}) AS v"
+    },
+    {
+      "name": "map.removeKey-recursive-scalar-list-kept",
+      "query": "RETURN apoc.map.removeKey({b:1, a:[1,2]}, 'b', {recursive:true}) AS v"
+    },
+    {
+      "name": "map.removeKey-null-errors",
+      "query": "RETURN apoc.map.removeKey(null, 'a') AS v"
+    },
+    {
+      "name": "map.setEntry-basic",
+      "query": "RETURN apoc.map.setEntry({a:1}, 'b', 2) AS v"
+    },
+    {
+      "name": "map.setEntry-null-value-kept",
+      "query": "RETURN apoc.map.setEntry({a:1}, 'a', null) AS v"
+    },
+    {
+      "name": "map.setEntry-null-map",
+      "query": "RETURN apoc.map.setEntry(null, 'a', 1) AS v"
+    },
+    {
+      "name": "map.setEntry-string-value",
+      "query": "RETURN apoc.map.setEntry({a:1}, 'b', 'str') AS v"
+    },
+    {
+      "name": "map.setLists-basic",
+      "query": "RETURN apoc.map.setLists({a:1}, ['b','c'], [2,3]) AS v"
+    },
+    {
+      "name": "map.setLists-mismatch-errors",
+      "query": "RETURN apoc.map.setLists({a:1}, ['b','c'], [2]) AS v"
+    },
+    {
+      "name": "map.setLists-empty",
+      "query": "RETURN apoc.map.setLists({a:1}, [], []) AS v"
+    },
+    {
+      "name": "map.setLists-null-map",
+      "query": "RETURN apoc.map.setLists(null, ['a'], [1]) AS v"
+    },
+    {
+      "name": "map.setLists-null-value",
+      "query": "RETURN apoc.map.setLists({a:1}, ['b'], [null]) AS v"
+    },
+    {
+      "name": "map.setPairs-basic",
+      "query": "RETURN apoc.map.setPairs({a:1}, [['b',2],['c',3]]) AS v"
+    },
+    {
+      "name": "map.setPairs-empty",
+      "query": "RETURN apoc.map.setPairs({a:1}, []) AS v"
+    },
+    {
+      "name": "map.setPairs-null-map",
+      "query": "RETURN apoc.map.setPairs(null, [['a',1]]) AS v"
+    },
+    {
+      "name": "map.setValues-basic",
+      "query": "RETURN apoc.map.setValues({a:1}, ['b',2,'c',3]) AS v"
+    },
+    {
+      "name": "map.setValues-odd-errors",
+      "query": "RETURN apoc.map.setValues({a:1}, ['b',2,'c']) AS v"
+    },
+    {
+      "name": "map.setValues-null-map",
+      "query": "RETURN apoc.map.setValues(null, ['a',1]) AS v"
+    },
+    {
+      "name": "map.submap-basic",
+      "query": "RETURN apoc.map.submap({a:1,b:2,c:3}, ['a','c']) AS v"
+    },
+    {
+      "name": "map.submap-positional-defaults",
+      "query": "RETURN apoc.map.submap({a:1}, ['a','b'], [null,9], false) AS v"
+    },
+    {
+      "name": "map.submap-missing-errors",
+      "query": "RETURN apoc.map.submap({a:1}, ['b']) AS v"
+    },
+    {
+      "name": "map.submap-null-values-nofail",
+      "query": "RETURN apoc.map.submap({a:1}, ['b'], null, false) AS v"
+    },
+    {
+      "name": "map.submap-null-map",
+      "query": "RETURN apoc.map.submap(null, ['a'], [2], false) AS v"
+    },
+    {
+      "name": "map.unflatten-basic",
+      "query": "RETURN apoc.map.unflatten({`a.b`:1, `a.c`:2, d:3}) AS v"
+    },
+    {
+      "name": "map.unflatten-delimiter",
+      "query": "RETURN apoc.map.unflatten({`a_b`:1}, '_') AS v"
+    },
+    {
+      "name": "map.unflatten-empty",
+      "query": "RETURN apoc.map.unflatten({}) AS v"
+    },
+    {
+      "name": "map.unflatten-null-errors",
+      "query": "RETURN apoc.map.unflatten(null) AS v"
+    },
+    {
+      "name": "map.updateTree-children",
+      "query": "RETURN apoc.map.updateTree({id:1, children:[{id:2}]}, 'id', [[2,{name:'x'}]]) AS v"
+    },
+    {
+      "name": "map.updateTree-root",
+      "query": "RETURN apoc.map.updateTree({id:1}, 'id', [[1,{name:'y'}]]) AS v"
+    },
+    {
+      "name": "map.updateTree-nested-multi",
+      "query": "RETURN apoc.map.updateTree({id:1, kids:[{id:2, sub:{id:3}}]}, 'id', [[3,{z:9}],[2,{y:8}]]) AS v"
+    },
+    {
+      "name": "map.updateTree-empty-data",
+      "query": "RETURN apoc.map.updateTree({id:1}, 'id', []) AS v"
+    },
+    {
+      "name": "map.updateTree-duplicate-nodes",
+      "query": "RETURN apoc.map.updateTree({id:1, children:[{id:2},{id:2}]}, 'id', [[2,{x:1}]]) AS v"
+    },
+    {
+      "name": "map.updateTree-null-errors",
+      "query": "RETURN apoc.map.updateTree(null, 'id', [[1,{}]]) AS v"
+    },
+    {
+      "name": "convert.toList-list",
+      "query": "RETURN apoc.convert.toList([1,2]) AS v"
+    },
+    {
+      "name": "convert.toList-string",
+      "query": "RETURN apoc.convert.toList('abc') AS v"
+    },
+    {
+      "name": "convert.toList-scalar",
+      "query": "RETURN apoc.convert.toList(3) AS v"
+    },
+    {
+      "name": "convert.toList-map",
+      "query": "RETURN apoc.convert.toList({a:1}) AS v"
+    },
+    {
+      "name": "convert.toList-null",
+      "query": "RETURN apoc.convert.toList(null) AS v"
+    },
+    {
+      "name": "convert.toMap-map",
+      "query": "RETURN apoc.convert.toMap({a:1}) AS v"
+    },
+    {
+      "name": "convert.toMap-string-is-null",
+      "query": "RETURN apoc.convert.toMap('x') AS v"
+    },
+    {
+      "name": "convert.toMap-list-is-null",
+      "query": "RETURN apoc.convert.toMap([1,2]) AS v"
+    },
+    {
+      "name": "convert.toMap-null",
+      "query": "RETURN apoc.convert.toMap(null) AS v"
+    },
+    {
+      "name": "convert.toSet-dedup-order",
+      "query": "RETURN apoc.convert.toSet([1,2,1,3,2]) AS v"
+    },
+    {
+      "name": "convert.toSet-int-float-distinct",
+      "query": "RETURN apoc.convert.toSet([1,1.0,2]) AS v"
+    },
+    {
+      "name": "convert.toSet-scalar",
+      "query": "RETURN apoc.convert.toSet(5) AS v"
+    },
+    {
+      "name": "convert.toSet-string",
+      "query": "RETURN apoc.convert.toSet('ab') AS v"
+    },
+    {
+      "name": "convert.toSet-empty",
+      "query": "RETURN apoc.convert.toSet([]) AS v"
+    },
+    {
+      "name": "convert.toSet-null",
+      "query": "RETURN apoc.convert.toSet(null) AS v"
+    },
+    {
+      "name": "convert.toSortedJsonMap-default",
+      "query": "RETURN apoc.convert.toSortedJsonMap({b:1, A:2, c:3}) AS v"
+    },
+    {
+      "name": "convert.toSortedJsonMap-case-sensitive",
+      "query": "RETURN apoc.convert.toSortedJsonMap({b:1, A:2, c:3}, false) AS v"
+    },
+    {
+      "name": "convert.toSortedJsonMap-nested",
+      "query": "RETURN apoc.convert.toSortedJsonMap({b:1, a:{d:1, c:2}}) AS v"
+    },
+    {
+      "name": "convert.toSortedJsonMap-values",
+      "query": "RETURN apoc.convert.toSortedJsonMap({a:'x', b:[3,1]}) AS v"
+    },
+    {
+      "name": "convert.toSortedJsonMap-empty",
+      "query": "RETURN apoc.convert.toSortedJsonMap({}) AS v"
+    },
+    {
+      "name": "convert.toSortedJsonMap-null-errors",
+      "query": "RETURN apoc.convert.toSortedJsonMap(null) AS v"
+    },
+    {
+      "name": "convert.getJsonProperty-whole",
+      "query": "MATCH (n:DiffTCM2) RETURN apoc.convert.getJsonProperty(n, 'js') AS v"
+    },
+    {
+      "name": "convert.getJsonProperty-path",
+      "query": "MATCH (n:DiffTCM2) RETURN apoc.convert.getJsonProperty(n, 'js', '$.a') AS v"
+    },
+    {
+      "name": "convert.getJsonProperty-missing",
+      "query": "MATCH (n:DiffTCM2) RETURN apoc.convert.getJsonProperty(n, 'missing') AS v"
+    },
+    {
+      "name": "convert.getJsonPropertyMap-whole",
+      "query": "MATCH (n:DiffTCM2) RETURN apoc.convert.getJsonPropertyMap(n, 'js') AS v"
+    },
+    {
+      "name": "convert.getJsonPropertyMap-path",
+      "query": "MATCH (n:DiffTCM2) RETURN apoc.convert.getJsonPropertyMap(n, 'js', '$.b') AS v"
+    }
+  ]
+}

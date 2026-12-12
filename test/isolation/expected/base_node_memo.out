@@ -1,0 +1,54 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_read s2_change s2_build s1_read
+built
+-----
+t    
+(1 row)
+
+step s1_read: SELECT pdb_node_props_read(954801) ->> 'name' AS name;
+name  
+------
+before
+(1 row)
+
+step s2_change: UPDATE pdb_nodes SET properties = jsonb_build_object('name', 'after') WHERE node_id = 954801;
+step s2_build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step s1_read: SELECT pdb_node_props_read(954801) ->> 'name' AS name;
+name 
+-----
+after
+(1 row)
+
+
+starting permutation: s1_memo_off s1_read s2_change s2_build s1_read
+built
+-----
+t    
+(1 row)
+
+step s1_memo_off: SET plexaridb.base_node_memo = off;
+step s1_read: SELECT pdb_node_props_read(954801) ->> 'name' AS name;
+name  
+------
+before
+(1 row)
+
+step s2_change: UPDATE pdb_nodes SET properties = jsonb_build_object('name', 'after') WHERE node_id = 954801;
+step s2_build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step s1_read: SELECT pdb_node_props_read(954801) ->> 'name' AS name;
+name 
+-----
+after
+(1 row)
+

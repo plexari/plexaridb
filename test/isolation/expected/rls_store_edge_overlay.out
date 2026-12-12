@@ -1,0 +1,245 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s2_begin s2_write s1_walk s2_commit s1_walk
+built
+-----
+t    
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_write: 
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type) VALUES
+        (927110, 927002, 927006, 'ISO_RLSO'),
+        (927111, 927001, 927003, 'ISO_RLSO'),
+        (927112, 927003, 927004, 'ISO_RLSO');
+    DELETE FROM pdb_edges WHERE edge_id = 927102;
+
+step s1_walk: 
+    BEGIN;
+    SET LOCAL ROLE pdb_test_rlso_iso;
+    SET LOCAL rlso.tenant = 'ta';
+    SELECT coalesce(array_agg(r::text ORDER BY r::text), ARRAY[]::text[]) AS store_walk
+      FROM pdb_cypher('MATCH (a)-[:ISO_RLSO*1..3]->(c) WHERE id(a) = 927001 RETURN DISTINCT id(c)') r;
+    SET LOCAL plexaridb.store_row_filter = off;
+    SELECT coalesce(array_agg(r::text ORDER BY r::text), ARRAY[]::text[]) AS sql_walk
+      FROM pdb_cypher('MATCH (a)-[:ISO_RLSO*1..3]->(c) WHERE id(a) = 927001 RETURN DISTINCT id(c)') r;
+    COMMIT;
+
+store_walk                                   
+---------------------------------------------
+{"{\"id(c)\": 927002}","{\"id(c)\": 927005}"}
+(1 row)
+
+sql_walk                                     
+---------------------------------------------
+{"{\"id(c)\": 927002}","{\"id(c)\": 927005}"}
+(1 row)
+
+step s2_commit: COMMIT;
+step s1_walk: 
+    BEGIN;
+    SET LOCAL ROLE pdb_test_rlso_iso;
+    SET LOCAL rlso.tenant = 'ta';
+    SELECT coalesce(array_agg(r::text ORDER BY r::text), ARRAY[]::text[]) AS store_walk
+      FROM pdb_cypher('MATCH (a)-[:ISO_RLSO*1..3]->(c) WHERE id(a) = 927001 RETURN DISTINCT id(c)') r;
+    SET LOCAL plexaridb.store_row_filter = off;
+    SELECT coalesce(array_agg(r::text ORDER BY r::text), ARRAY[]::text[]) AS sql_walk
+      FROM pdb_cypher('MATCH (a)-[:ISO_RLSO*1..3]->(c) WHERE id(a) = 927001 RETURN DISTINCT id(c)') r;
+    COMMIT;
+
+store_walk                                   
+---------------------------------------------
+{"{\"id(c)\": 927002}","{\"id(c)\": 927006}"}
+(1 row)
+
+sql_walk                                     
+---------------------------------------------
+{"{\"id(c)\": 927002}","{\"id(c)\": 927006}"}
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: s1_begin_rr s2_begin s2_write s2_commit s1_walk_rr s1_commit
+built
+-----
+t    
+(1 row)
+
+step s1_begin_rr: 
+    BEGIN ISOLATION LEVEL REPEATABLE READ;
+    SET LOCAL ROLE pdb_test_rlso_iso;
+    SET LOCAL rlso.tenant = 'ta';
+    SELECT 1 AS snapshot_taken;
+
+snapshot_taken
+--------------
+             1
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_write: 
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type) VALUES
+        (927110, 927002, 927006, 'ISO_RLSO'),
+        (927111, 927001, 927003, 'ISO_RLSO'),
+        (927112, 927003, 927004, 'ISO_RLSO');
+    DELETE FROM pdb_edges WHERE edge_id = 927102;
+
+step s2_commit: COMMIT;
+step s1_walk_rr: 
+    SELECT coalesce(array_agg(r::text ORDER BY r::text), ARRAY[]::text[]) AS store_walk
+      FROM pdb_cypher('MATCH (a)-[:ISO_RLSO*1..3]->(c) WHERE id(a) = 927001 RETURN DISTINCT id(c)') r;
+    SET LOCAL plexaridb.store_row_filter = off;
+    SELECT coalesce(array_agg(r::text ORDER BY r::text), ARRAY[]::text[]) AS sql_walk
+      FROM pdb_cypher('MATCH (a)-[:ISO_RLSO*1..3]->(c) WHERE id(a) = 927001 RETURN DISTINCT id(c)') r;
+    SET LOCAL plexaridb.store_row_filter = on;
+
+store_walk                                   
+---------------------------------------------
+{"{\"id(c)\": 927002}","{\"id(c)\": 927005}"}
+(1 row)
+
+sql_walk                                     
+---------------------------------------------
+{"{\"id(c)\": 927002}","{\"id(c)\": 927005}"}
+(1 row)
+
+step s1_commit: COMMIT;
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: s1_begin_rr s2_begin s2_write s2_write_node s2_commit s2_build s1_shapes_rr s1_shapes_rr_sql s1_commit
+built
+-----
+t    
+(1 row)
+
+step s1_begin_rr: 
+    BEGIN ISOLATION LEVEL REPEATABLE READ;
+    SET LOCAL ROLE pdb_test_rlso_iso;
+    SET LOCAL rlso.tenant = 'ta';
+    SELECT 1 AS snapshot_taken;
+
+snapshot_taken
+--------------
+             1
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_write: 
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type) VALUES
+        (927110, 927002, 927006, 'ISO_RLSO'),
+        (927111, 927001, 927003, 'ISO_RLSO'),
+        (927112, 927003, 927004, 'ISO_RLSO');
+    DELETE FROM pdb_edges WHERE edge_id = 927102;
+
+step s2_write_node: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties) VALUES
+        (927007, 'IsoRlsOverlay', ARRAY['IsoRlsOverlay'], jsonb_build_object('tenant_id', 'ta'));
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type) VALUES
+        (927113, 927001, 927007, 'ISO_RLSO');
+
+step s2_commit: COMMIT;
+step s2_build: 
+    SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+    SELECT pdb_graph_store_info() ~ 'build_fold_held=[1-9]' AS held_back;
+
+rebuilt
+-------
+t      
+(1 row)
+
+held_back
+---------
+t        
+(1 row)
+
+step s1_shapes_rr: 
+    CREATE TEMP TABLE rlso_admitted AS SELECT (pdb_expand_cache_stats() ->> 'store_filter_admitted')::bigint AS n;
+    SELECT 'hop' AS shape,
+           (SELECT coalesce(array_agg(r::text ORDER BY r::text), ARRAY[]::text[])
+              FROM pdb_cypher('MATCH (a)-[:ISO_RLSO]->(b) WHERE id(a) = 927001 RETURN id(b)') r) AS store_answer;
+    SELECT 'hop2' AS shape,
+           (SELECT coalesce(array_agg(r::text ORDER BY r::text), ARRAY[]::text[])
+              FROM pdb_cypher('MATCH (a)-[:ISO_RLSO]->()-[:ISO_RLSO]->(c) WHERE id(a) = 927001 RETURN DISTINCT id(c)') r) AS store_answer;
+    SELECT 'walk' AS shape,
+           (SELECT coalesce(array_agg(r::text ORDER BY r::text), ARRAY[]::text[])
+              FROM pdb_cypher('MATCH (a)-[:ISO_RLSO*1..3]->(c) WHERE id(a) = 927001 RETURN DISTINCT id(c)') r) AS store_answer;
+    SELECT 'level' AS shape,
+           (SELECT coalesce(array_agg(r::text ORDER BY r::text), ARRAY[]::text[])
+              FROM pdb_cypher('MATCH (a:IsoRlsOverlay)-[:ISO_RLSO*1..3]->(c) WHERE a.k = 1 RETURN DISTINCT id(c)') r) AS store_answer;
+    SELECT (pdb_expand_cache_stats() ->> 'store_filter_admitted')::bigint > n AS store_served FROM rlso_admitted;
+
+shape|store_answer                                 
+-----+---------------------------------------------
+hop  |{"{\"id(b)\": 927002}","{\"id(b)\": 927005}"}
+(1 row)
+
+shape|store_answer
+-----+------------
+hop2 |{}          
+(1 row)
+
+shape|store_answer                                 
+-----+---------------------------------------------
+walk |{"{\"id(c)\": 927002}","{\"id(c)\": 927005}"}
+(1 row)
+
+shape|store_answer                                 
+-----+---------------------------------------------
+level|{"{\"id(c)\": 927002}","{\"id(c)\": 927005}"}
+(1 row)
+
+store_served
+------------
+t           
+(1 row)
+
+step s1_shapes_rr_sql: 
+    SET LOCAL plexaridb.store_row_filter = off;
+    SELECT 'hop' AS shape,
+           (SELECT coalesce(array_agg(r::text ORDER BY r::text), ARRAY[]::text[])
+              FROM pdb_cypher('MATCH (a)-[:ISO_RLSO]->(b) WHERE id(a) = 927001 RETURN id(b)') r) AS sql_answer;
+    SELECT 'hop2' AS shape,
+           (SELECT coalesce(array_agg(r::text ORDER BY r::text), ARRAY[]::text[])
+              FROM pdb_cypher('MATCH (a)-[:ISO_RLSO]->()-[:ISO_RLSO]->(c) WHERE id(a) = 927001 RETURN DISTINCT id(c)') r) AS sql_answer;
+    SELECT 'walk' AS shape,
+           (SELECT coalesce(array_agg(r::text ORDER BY r::text), ARRAY[]::text[])
+              FROM pdb_cypher('MATCH (a)-[:ISO_RLSO*1..3]->(c) WHERE id(a) = 927001 RETURN DISTINCT id(c)') r) AS sql_answer;
+    SELECT 'level' AS shape,
+           (SELECT coalesce(array_agg(r::text ORDER BY r::text), ARRAY[]::text[])
+              FROM pdb_cypher('MATCH (a:IsoRlsOverlay)-[:ISO_RLSO*1..3]->(c) WHERE a.k = 1 RETURN DISTINCT id(c)') r) AS sql_answer;
+    SET LOCAL plexaridb.store_row_filter = on;
+
+shape|sql_answer                                   
+-----+---------------------------------------------
+hop  |{"{\"id(b)\": 927002}","{\"id(b)\": 927005}"}
+(1 row)
+
+shape|sql_answer
+-----+----------
+hop2 |{}        
+(1 row)
+
+shape|sql_answer                                   
+-----+---------------------------------------------
+walk |{"{\"id(c)\": 927002}","{\"id(c)\": 927005}"}
+(1 row)
+
+shape|sql_answer                                   
+-----+---------------------------------------------
+level|{"{\"id(c)\": 927002}","{\"id(c)\": 927005}"}
+(1 row)
+
+step s1_commit: COMMIT;
+rebuilt
+-------
+t      
+(1 row)
+

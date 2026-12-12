@@ -1,0 +1,496 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- Regression test for Bolt+s TLS Connection Helpers
+-- Tests pdb_bolt_tls_status, pdb_bolt_tls_setup_guide,
+-- pdb_bolt_connection_string, pdb_bolt_tls_check,
+-- pdb_bolt_custom_domain_config, pdb_bolt_connection_demo
+-- Ensure extension is loaded
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+RESET client_min_messages;
+-- ============================================================================
+-- 1. pdb_bolt_tls_status
+-- ============================================================================
+-- Basic call should return JSONB with bolt_server info
+SELECT jsonb_typeof(pdb_bolt_tls_status()) = 'object' AS status_is_object;
+ status_is_object 
+------------------
+ t
+(1 row)
+
+-- Should contain bolt_server key with scheme info
+SELECT pdb_bolt_tls_status()->'bolt_server'->>'default_port' = '7687' AS has_default_port;
+ has_default_port 
+------------------
+ t
+(1 row)
+
+-- Should contain scheme descriptions
+SELECT pdb_bolt_tls_status()->'bolt_server'->'schemes' ? 'bolt+s' AS has_bolt_s_scheme;
+ has_bolt_s_scheme 
+-------------------
+ t
+(1 row)
+
+SELECT pdb_bolt_tls_status()->'bolt_server'->'schemes' ? 'bolt' AS has_bolt_scheme;
+ has_bolt_scheme 
+-----------------
+ t
+(1 row)
+
+-- Should contain TLS options reference
+SELECT pdb_bolt_tls_status()->'bolt_server'->'tls_options' ? '--tls-cert' AS has_tls_cert_option;
+ has_tls_cert_option 
+---------------------
+ t
+(1 row)
+
+SELECT pdb_bolt_tls_status()->'bolt_server'->'tls_options' ? '--tls-key' AS has_tls_key_option;
+ has_tls_key_option 
+--------------------
+ t
+(1 row)
+
+-- Should have postgresql_ssl section
+SELECT pdb_bolt_tls_status() ? 'postgresql_ssl' AS has_pg_ssl;
+ has_pg_ssl 
+------------
+ t
+(1 row)
+
+-- Should have vs_neo4j comparison
+SELECT pdb_bolt_tls_status() ? 'vs_neo4j' AS has_neo4j_comparison;
+ has_neo4j_comparison 
+----------------------
+ t
+(1 row)
+
+-- ============================================================================
+-- 2. pdb_bolt_tls_setup_guide
+-- ============================================================================
+-- Let's Encrypt setup (default)
+SELECT jsonb_typeof(pdb_bolt_tls_setup_guide('graph.example.com')) = 'object' AS letsencrypt_is_object;
+ letsencrypt_is_object 
+-----------------------
+ t
+(1 row)
+
+-- Should return connection URI with bolt+s
+SELECT pdb_bolt_tls_setup_guide('graph.example.com')->>'connection_uri'
+    LIKE 'bolt+s://graph.example.com%' AS correct_uri;
+ correct_uri 
+-------------
+ t
+(1 row)
+
+-- Self-signed cert method
+SELECT pdb_bolt_tls_setup_guide('graph.example.com', '{"cert_method": "self_signed"}'::jsonb)->>'scheme'
+    = 'bolt+ssc' AS self_signed_scheme;
+ self_signed_scheme 
+--------------------
+ t
+(1 row)
+
+-- Custom cert method
+SELECT pdb_bolt_tls_setup_guide('graph.example.com', '{"cert_method": "custom"}'::jsonb)->>'cert_method'
+    = 'custom' AS custom_cert;
+ custom_cert 
+-------------
+ t
+(1 row)
+
+-- Custom port
+SELECT pdb_bolt_tls_setup_guide('graph.example.com', '{"port": 7688}'::jsonb)->>'bolt_port'
+    = '7688' AS custom_port;
+ custom_port 
+-------------
+ t
+(1 row)
+
+-- Should have steps array
+SELECT jsonb_array_length(pdb_bolt_tls_setup_guide('graph.example.com')->'steps') > 5
+    AS has_multiple_steps;
+ has_multiple_steps 
+--------------------
+ t
+(1 row)
+
+-- mTLS option
+SELECT (pdb_bolt_tls_setup_guide('graph.example.com', '{"mtls": true}'::jsonb)->>'mtls_enabled')::boolean
+    AS mtls_enabled;
+ mtls_enabled 
+--------------
+ t
+(1 row)
+
+-- Should have vs_neo4j comparison
+SELECT pdb_bolt_tls_setup_guide('graph.example.com') ? 'vs_neo4j' AS setup_has_comparison;
+ setup_has_comparison 
+----------------------
+ t
+(1 row)
+
+-- Error on empty domain
+DO $$
+BEGIN
+    PERFORM pdb_bolt_tls_setup_guide('');
+    RAISE EXCEPTION 'Should have raised error';
+EXCEPTION WHEN raise_exception THEN
+    -- Expected
+    RAISE NOTICE 'OK: Empty domain rejected';
+END;
+$$;
+NOTICE:  OK: Empty domain rejected
+-- Error on NULL domain
+DO $$
+BEGIN
+    PERFORM pdb_bolt_tls_setup_guide(NULL);
+    RAISE EXCEPTION 'Should have raised error';
+EXCEPTION WHEN raise_exception THEN
+    RAISE NOTICE 'OK: NULL domain rejected';
+END;
+$$;
+NOTICE:  OK: NULL domain rejected
+-- Error on invalid cert_method
+DO $$
+BEGIN
+    PERFORM pdb_bolt_tls_setup_guide('example.com', '{"cert_method": "invalid"}'::jsonb);
+    RAISE EXCEPTION 'Should have raised error';
+EXCEPTION WHEN raise_exception THEN
+    RAISE NOTICE 'OK: Invalid cert_method rejected';
+END;
+$$;
+NOTICE:  OK: Invalid cert_method rejected
+-- ============================================================================
+-- 3. pdb_bolt_connection_string
+-- ============================================================================
+-- Basic call
+SELECT jsonb_typeof(pdb_bolt_connection_string('graph.example.com')) = 'object' AS conn_is_object;
+ conn_is_object 
+----------------
+ t
+(1 row)
+
+-- Should return correct URI
+SELECT pdb_bolt_connection_string('graph.example.com')->>'connection_uri'
+    = 'bolt+s://graph.example.com:7687' AS correct_default_uri;
+ correct_default_uri 
+---------------------
+ t
+(1 row)
+
+-- Custom scheme
+SELECT pdb_bolt_connection_string('graph.example.com', '{"scheme": "bolt+ssc"}'::jsonb)->>'scheme'
+    = 'bolt+ssc' AS custom_scheme;
+ custom_scheme 
+---------------
+ t
+(1 row)
+
+-- Should have driver snippets
+SELECT pdb_bolt_connection_string('graph.example.com')->'drivers' ? 'python' AS has_python;
+ has_python 
+------------
+ t
+(1 row)
+
+SELECT pdb_bolt_connection_string('graph.example.com')->'drivers' ? 'javascript' AS has_js;
+ has_js 
+--------
+ t
+(1 row)
+
+SELECT pdb_bolt_connection_string('graph.example.com')->'drivers' ? 'java' AS has_java;
+ has_java 
+----------
+ t
+(1 row)
+
+SELECT pdb_bolt_connection_string('graph.example.com')->'drivers' ? 'go' AS has_go;
+ has_go 
+--------
+ t
+(1 row)
+
+SELECT pdb_bolt_connection_string('graph.example.com')->'drivers' ? 'dotnet' AS has_dotnet;
+ has_dotnet 
+------------
+ t
+(1 row)
+
+SELECT pdb_bolt_connection_string('graph.example.com')->'drivers' ? 'cypher_shell' AS has_cypher_shell;
+ has_cypher_shell 
+------------------
+ t
+(1 row)
+
+-- Python snippet should contain the domain
+SELECT pdb_bolt_connection_string('graph.example.com')->'drivers'->'python'->>'snippet'
+    LIKE '%graph.example.com%' AS python_has_domain;
+ python_has_domain 
+-------------------
+ t
+(1 row)
+
+-- Should have scheme explanation
+SELECT pdb_bolt_connection_string('graph.example.com') ? 'scheme_explanation' AS has_scheme_doc;
+ has_scheme_doc 
+----------------
+ t
+(1 row)
+
+-- Should have troubleshooting
+SELECT pdb_bolt_connection_string('graph.example.com') ? 'troubleshooting' AS has_troubleshooting;
+ has_troubleshooting 
+---------------------
+ t
+(1 row)
+
+-- Error on empty domain
+DO $$
+BEGIN
+    PERFORM pdb_bolt_connection_string('');
+    RAISE EXCEPTION 'Should have raised error';
+EXCEPTION WHEN raise_exception THEN
+    RAISE NOTICE 'OK: Empty domain rejected for connection_string';
+END;
+$$;
+NOTICE:  OK: Empty domain rejected for connection_string
+-- ============================================================================
+-- 4. pdb_bolt_tls_check
+-- ============================================================================
+-- Basic call
+SELECT jsonb_typeof(pdb_bolt_tls_check('graph.example.com')) = 'object' AS check_is_object;
+ check_is_object 
+-----------------
+ t
+(1 row)
+
+-- Should have checks array
+SELECT jsonb_array_length(pdb_bolt_tls_check('graph.example.com')->'checks') >= 5 AS has_checks;
+ has_checks 
+------------
+ t
+(1 row)
+
+-- Should have diagnostic script
+SELECT pdb_bolt_tls_check('graph.example.com') ? 'diagnostic_script' AS has_script;
+ has_script 
+------------
+ t
+(1 row)
+
+-- Should have quick test command
+SELECT pdb_bolt_tls_check('graph.example.com') ? 'quick_test' AS has_quick_test;
+ has_quick_test 
+----------------
+ t
+(1 row)
+
+-- Custom port
+SELECT pdb_bolt_tls_check('graph.example.com', 7688)->>'port' = '7688' AS check_custom_port;
+ check_custom_port 
+-------------------
+ t
+(1 row)
+
+-- Error on empty domain
+DO $$
+BEGIN
+    PERFORM pdb_bolt_tls_check('');
+    RAISE EXCEPTION 'Should have raised error';
+EXCEPTION WHEN raise_exception THEN
+    RAISE NOTICE 'OK: Empty domain rejected for tls_check';
+END;
+$$;
+NOTICE:  OK: Empty domain rejected for tls_check
+-- ============================================================================
+-- 5. pdb_bolt_custom_domain_config
+-- ============================================================================
+-- Basic call
+SELECT jsonb_typeof(pdb_bolt_custom_domain_config('graph.example.com')) = 'object' AS config_is_object;
+ config_is_object 
+------------------
+ t
+(1 row)
+
+-- Should return correct connection URI
+SELECT pdb_bolt_custom_domain_config('graph.example.com')->>'connection_uri'
+    = 'bolt+s://graph.example.com:7687' AS config_correct_uri;
+ config_correct_uri 
+--------------------
+ t
+(1 row)
+
+-- Should have deployment formats
+SELECT pdb_bolt_custom_domain_config('graph.example.com')->'deployment' ? 'cli' AS has_cli;
+ has_cli 
+---------
+ t
+(1 row)
+
+SELECT pdb_bolt_custom_domain_config('graph.example.com')->'deployment' ? 'docker_run' AS has_docker;
+ has_docker 
+------------
+ t
+(1 row)
+
+SELECT pdb_bolt_custom_domain_config('graph.example.com')->'deployment' ? 'docker_compose' AS has_compose;
+ has_compose 
+-------------
+ t
+(1 row)
+
+SELECT pdb_bolt_custom_domain_config('graph.example.com')->'deployment' ? 'kubernetes' AS has_k8s;
+ has_k8s 
+---------
+ t
+(1 row)
+
+SELECT pdb_bolt_custom_domain_config('graph.example.com')->'deployment' ? 'env_file' AS has_env_file;
+ has_env_file 
+--------------
+ t
+(1 row)
+
+-- Should have health check
+SELECT pdb_bolt_custom_domain_config('graph.example.com') ? 'health_check' AS has_health_check;
+ has_health_check 
+------------------
+ t
+(1 row)
+
+-- Should have cert renewal hook
+SELECT pdb_bolt_custom_domain_config('graph.example.com') ? 'cert_renewal_hook' AS has_renewal_hook;
+ has_renewal_hook 
+------------------
+ t
+(1 row)
+
+-- Should have vs_neo4j comparison
+SELECT pdb_bolt_custom_domain_config('graph.example.com') ? 'vs_neo4j' AS config_has_comparison;
+ config_has_comparison 
+-----------------------
+ t
+(1 row)
+
+-- Custom config options
+SELECT pdb_bolt_custom_domain_config('graph.example.com', '{"bolt_port": 7688}'::jsonb)->'ports'->>'bolt'
+    = '7688' AS config_custom_port;
+ config_custom_port 
+--------------------
+ t
+(1 row)
+
+-- Metrics port: the ports map and the command line carry --metrics-port,
+-- and no --http-port flag is emitted.
+SELECT pdb_bolt_custom_domain_config('graph.example.com', '{"metrics_port": 8080}'::jsonb)->'ports'->>'metrics'
+    = '8080' AS has_metrics_port;
+ has_metrics_port 
+------------------
+ t
+(1 row)
+
+SELECT position('--metrics-port 8080' IN
+    pdb_bolt_custom_domain_config('graph.example.com', '{"metrics_port": 8080}'::jsonb)->'deployment'->>'cli') > 0
+    AS cli_has_metrics_port;
+ cli_has_metrics_port 
+----------------------
+ t
+(1 row)
+
+SELECT position('--http-port' IN
+    pdb_bolt_custom_domain_config('graph.example.com', '{"metrics_port": 8080}'::jsonb)->'deployment'->>'cli') = 0
+    AS cli_has_no_http_port;
+ cli_has_no_http_port 
+----------------------
+ t
+(1 row)
+
+-- http_port is no option of the server: it is refused, naming the key,
+-- rather than dropped.
+SELECT pdb_bolt_custom_domain_config('graph.example.com', '{"metrics_port": 8080, "http_port": 8080}'::jsonb);
+ERROR:  config has no option "http_port"
+HINT:  The options of config are: bolt_port, metrics_port, pg_connstr, max_connections, pool_min, pool_max, log_level, cert_path, key_path, ca_path, mtls.
+CONTEXT:  PL/pgSQL function plexaridb.pdb_json_require_keys(jsonb,text,text[]) line 16 at RAISE
+SQL statement "SELECT pdb_json_require_keys(config, 'config', ARRAY['bolt_port', 'metrics_port', 'pg_connstr', 'max_connections', 'pool_min', 'pool_max', 'log_level', 'cert_path', 'key_path', 'ca_path', 'mtls'])"
+PL/pgSQL function pdb_bolt_custom_domain_config(text,jsonb) line 22 at PERFORM
+-- mTLS config
+SELECT (pdb_bolt_custom_domain_config('graph.example.com',
+    '{"mtls": true, "ca_path": "/etc/certs/ca.pem"}'::jsonb)->'tls'->>'mtls')::boolean
+    AS mtls_configured;
+ mtls_configured 
+-----------------
+ t
+(1 row)
+
+-- Error on empty domain
+DO $$
+BEGIN
+    PERFORM pdb_bolt_custom_domain_config('');
+    RAISE EXCEPTION 'Should have raised error';
+EXCEPTION WHEN raise_exception THEN
+    RAISE NOTICE 'OK: Empty domain rejected for config';
+END;
+$$;
+NOTICE:  OK: Empty domain rejected for config
+-- ============================================================================
+-- 6. pdb_bolt_connection_demo
+-- ============================================================================
+-- Basic call with defaults
+SELECT jsonb_typeof(pdb_bolt_connection_demo()) = 'object' AS demo_is_object;
+ demo_is_object 
+----------------
+ t
+(1 row)
+
+-- Should have steps
+SELECT jsonb_array_length(pdb_bolt_connection_demo()->'steps') >= 3 AS demo_has_steps;
+ demo_has_steps 
+----------------
+ t
+(1 row)
+
+-- Should have summary
+SELECT pdb_bolt_connection_demo() ? 'summary' AS demo_has_summary;
+ demo_has_summary 
+------------------
+ t
+(1 row)
+
+-- Should have vs_neo4j
+SELECT pdb_bolt_connection_demo() ? 'vs_neo4j' AS demo_has_comparison;
+ demo_has_comparison 
+---------------------
+ t
+(1 row)
+
+-- Custom domain
+SELECT pdb_bolt_connection_demo('{"domain": "db.myapp.io"}'::jsonb)->>'domain'
+    = 'db.myapp.io' AS demo_custom_domain;
+ demo_custom_domain 
+--------------------
+ t
+(1 row)
+
+-- Minimal demo (no drivers/deployment/troubleshooting)
+SELECT jsonb_array_length(
+    pdb_bolt_connection_demo('{"drivers": false, "deployment": false, "troubleshooting": false}'::jsonb)->'steps'
+) = 2 AS minimal_demo_steps;
+ minimal_demo_steps 
+--------------------
+ t
+(1 row)
+
+-- Full demo default has connection_uri
+SELECT pdb_bolt_connection_demo()->>'connection_uri'
+    LIKE 'bolt+s://%' AS demo_has_uri;
+ demo_has_uri 
+--------------
+ t
+(1 row)
+

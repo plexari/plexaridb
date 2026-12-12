@@ -1,0 +1,168 @@
+# Copyright (c) The PlexariDB Authors
+#
+# This file is part of PlexariDB and is licensed under
+# the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Every plexaridb.* switch the fast-path differential knows, one per line:
+#
+#   <name> <class> <value> <reason...>
+#
+# class
+#   fallback  read at query time; <value> is the fallback, the default is
+#             the fast path.  The gate runs every query at the defaults and
+#             again with all of these at <value>; the rows must agree.
+#   fast      read at query time; the default is the fallback and <value>
+#             turns a fast path on.  Campaigns set it; the gate does not.
+#   build     chosen when the store is built; <value> is the other layout.
+#             The harness rebuilds under it and reads again.
+#   exempt    not compared by the gate; the reason says why.  <value> "-":
+#             not a path a query result depends on.  Any other <value>: a
+#             result path held at that value by default, because it
+#             answers differently from its fallback.
+#
+# scripts/check-fastpath-manifest.sh fails on a boolean switch the source
+# defines and this file does not name, on a name the source no longer
+# defines, and on a class its boot value contradicts: a fallback, fast or
+# build switch's <value> is not its default, and a held exempt switch's
+# <value> is its default.
+
+# --- the store tiers
+plexaridb.expand_csr_topology              fallback off  Expand topology from the store; off emits SQL
+plexaridb.exec_native_chain                fallback off  hop chains traversed in C; off compiles to SQL
+plexaridb.native_chain_key_prune           fallback off  the chain keeps only rows a Sort/Limit above can keep
+plexaridb.native_chain_latest_prune        fallback off  the chain keeps each group's latest path for a top K
+plexaridb.opt_limit_early_stop             fallback off  a chain under a plain LIMIT stops at its rows; off reads the lower hops whole
+plexaridb.native_edge_verdicts             fallback off  edge quantifiers decided from hot pairs
+plexaridb.count_store_paths                fallback off  provable counts from the store without rows
+plexaridb.count_frontier_record_filter    fallback off  frontier count with a destination predicate read per node
+plexaridb.count_match_pushdown             fallback off  a count over one hop from one SQL join, no rows
+plexaridb.sort_limit_pushdown              fallback off  ORDER BY ... LIMIT k over an expand by a top-k fetch, with its projection
+plexaridb.count_scan_sql                   fallback off  a count over a scan as one SQL COUNT(*), no rows
+plexaridb.dst_grouped_pushdown             fallback off  a count grouped by a hop's end from one SQL join, no rows
+plexaridb.topn_degree_pushdown             fallback off  the top-k degree count as one SQL GROUP BY LIMIT
+plexaridb.gai_hub_aggregate                fallback off  a hub-rooted multi-hop count(DISTINCT) by a store walk
+plexaridb.aggregate_tree_pushdown          fallback off  an aggregate over sibling hops from one node as one SQL join
+plexaridb.scan_expand_fusion               fallback off  a scan and its hop in one SQL join
+plexaridb.anchored_expand_sql              fallback off  a hop walked back from a small anchor set in SQL
+plexaridb.expand_gai                       fallback off  one hop from the store's runs, no SQL
+plexaridb.shortest_csr                     fallback off  shortest paths from the store's runs
+plexaridb.varexpand_store_neighbors        fallback off  a variable-length walk's neighbors from the store, no SQL per node
+plexaridb.subq_pair_probe                  fallback off  EXISTS over a bound pair from the store or a cached probe
+plexaridb.aggregate_pushdown               fallback off  a grouped count over one hop from one SQL GROUP BY
+plexaridb.count_distinct_dst_in_emitter    fallback off  count(DISTINCT dst) of a var-length expand in its emitter
+plexaridb.varexpand_csr_friends            fallback off  bidirectional single-type var-expand by store BFS
+plexaridb.sort_distinct_cut                fallback off  a sort under RETURN DISTINCT ... LIMIT k keeps rows through the k-th distinct key
+plexaridb.snapshot_graph                   fallback off  whole-graph algorithms read the base plus the snapshot's changes
+plexaridb.trail_fetch_by_tid               fallback off  a var-length expand's edges fetched by heap TID
+plexaridb.csr_typed_runs                   fallback off  reads bisect a run's (type, direction) sub-range
+plexaridb.csr_ntype_runs                   fallback off  reads bisect neighbor-type sub-bands
+plexaridb.gai_dst_label                    fallback off  the zero-SQL hop checks one clean destination label
+plexaridb.subq_meet_probe                  fallback off  two-hop pattern predicates with both ends bound
+plexaridb.subq_degree_probe                fallback off  COUNT{}/EXISTS{} one-endpoint hops as degree reads
+plexaridb.scan_hot_id_probe                fallback off  the {id: N} arm from a registered hot id column
+plexaridb.scan_topology_key                fallback off  a filter on a topology key narrowed through the map
+plexaridb.merge_key_pairs                  fallback off  a MERGE's node found through the store's pairs of an indexed key
+plexaridb.scan_key_pairs                   fallback off  a scan's nodes found through the store's pairs of an indexed key
+plexaridb.pairs_unbuilt_label              fallback off  an equality on a label no base node carries answered from the delta's value maps
+plexaridb.merge_match_native               fallback off  a MERGE's matched node read and locked without the locking statement
+plexaridb.store_row_filter                 fallback off  a restricted read answered from the store, each node and edge type judged by the caller's policies
+plexaridb.merge_set_on_create              fallback off  a MERGE that creates writes the SET above it into its insert; a matched node holding the value is not rewritten
+plexaridb.constraint_key_lookup            fallback off  a key read found through a uniqueness constraint's keys when the store declines
+plexaridb.create_edge_batch                fallback off  a relationship CREATE's rows written in one statement
+plexaridb.create_node_batch                fallback off  a node CREATE's rows written in one statement
+plexaridb.merge_path_batch                 fallback off  the paths a MERGE over many rows creates written together
+plexaridb.set_row_batch                    fallback off  a SET n.k over many rows, a value per row, written in one statement
+plexaridb.merge_node_batch                 fallback off  the nodes a MERGE creates over many rows written in one statement
+plexaridb.base_node_memo                   fallback off  the last node assembled from the store's base kept for the next read of it
+plexaridb.tam_relation_cache               fallback off  which of the extension's tables a relation is, kept on its relation cache entry
+plexaridb.merge_lock_read_row              fallback off  a MERGE's matched node locked with the row its match read, not read again
+plexaridb.set_row_version                  fallback off  a SET over many rows of base nodes written as store versions, not one UPDATE
+plexaridb.merge_batch_operator             fallback off  an UNWIND MERGE ... SET whose every key names one node or none run as passes: keys looked up together, nodes held written as versions, the rest created
+plexaridb.create_node_batch_direct         fallback off  a batch of new nodes written through the executor's trigger and index machinery, not its INSERT statement
+plexaridb.batch_key_probes                 fallback off  a correlated MATCH's key lookups run as one query a chunk of rows
+plexaridb.scan_probe                       fallback off  a small label's equality plan chosen by a probe
+plexaridb.scan_topk_index                  fallback off  a scan's ORDER BY key LIMIT k from the store's value-sorted pairs
+plexaridb.node_key_rewrite                 fallback off  properties->'k' rewritten to a column read
+plexaridb.push_edge_quantifier             fallback off  any/all/none/single over r decided per distinct edge
+plexaridb.expand_force_path                fallback dynamic  the Expand cache; dynamic always emits literal SQL
+plexaridb.delta_index_tail                 fallback off  new node and relationship entries of the delta kept apart from the sorted index; off merges each into it
+plexaridb.node_changed_keys                fallback off  a node update records which property keys it changed and a value map reads only those versions; off records nothing and reads every version
+# --- the result builders
+plexaridb.edge_jsonb_direct                fallback off  an edge's JSONB written in its binary layout
+plexaridb.node_jsonb_direct                fallback off  a node's JSONB written in its binary layout
+plexaridb.row_jsonb_direct                 fallback off  a result row's JSONB written in its binary layout
+# --- the planner
+plexaridb.cypher_lit_normalize             fallback off  literals become cache parameters
+plexaridb.in_list_memo                     fallback off  IN over 16 or more scalars from sorted canonical keys
+plexaridb.optimizer_predicate_pushdown     fallback off  WHERE pushed into scan and expand SQL
+plexaridb.optimizer_limit_pushdown         fallback off  LIMIT pushed into scan, expand and BFS
+plexaridb.optimizer_sort_pushdown          fallback off  ORDER BY pushed into scan and expand SQL
+plexaridb.opt_sort_predicate_preservation  fallback off  ORDER BY kept through predicate combination
+plexaridb.optimizer_distinct_pushdown      fallback off  DISTINCT pushed into expand SQL
+plexaridb.optimizer_skip_dst_props         fallback off  unread destination properties not fetched
+plexaridb.optimizer_late_materialization   fallback off  key-only stubs below a bounded sort
+plexaridb.optimizer_filter_through_project fallback off  predicates pushed through WITH
+plexaridb.optimizer_column_pruning         fallback off  unread properties not fetched
+plexaridb.optimizer_index_aware            fallback off  index-only-scannable expand SQL
+plexaridb.optimizer_selectivity_aware      fallback off  compound selectivity estimates
+plexaridb.optimizer_index_filter_pushdown  fallback off  pushed predicates stripped from the residual Filter
+plexaridb.opt_count_store_estimates        fallback off  exact count-store cardinalities
+plexaridb.opt_dead_variable_elim           fallback off  unread WITH items pruned; a final CREATE's unread node not built
+plexaridb.opt_path_inversion               fallback off  a var-length path, or a chain whose last node is named by id, planned from its anchored end
+plexaridb.opt_cartesian_reorder            fallback off  Cartesian children reordered by size
+plexaridb.opt_cross_project_pruning        fallback off  pruning carried across WITH
+plexaridb.opt_predicate_simplification     fallback off  IN-list and equality predicates simplified
+plexaridb.opt_lazy_or_filter               fallback off  a Filter under LIMIT stops early
+plexaridb.opt_multihop_cost_hints          fallback off  join-order hints on collapsed chains
+plexaridb.opt_closure_split                fallback off  a closure compiled as an intersection
+plexaridb.opt_multihop_collapse          fallback off  a directed hop chain as one join; off serves each hop, a closing pattern per row
+plexaridb.opt_partial_collapse             fallback off  a chain collapsed up to a clause boundary
+plexaridb.opt_sortlimit_distinct           fallback off  DISTINCT ORDER BY LIMIT through the sort pushdown
+plexaridb.opt_reverse_collapse             fallback off  a chain driven from a selective terminal
+plexaridb.opt_literal_structural_lookups   fallback off  labels and types inlined in prepared plans
+plexaridb.opt_or_index_utilization         fallback off  OR equalities rewritten to containment
+plexaridb.plan_correlated_anchor           fallback off  a scan on an input-bound value as a per-row lookup
+plexaridb.plan_correlated_expressions      fallback off  a scan keyed by an expression of earlier rows as a per-row lookup
+plexaridb.plan_semi_expand                 fallback off  existence-witness expands as semi-joins
+plexaridb.scan_bound_where                 fallback off  UNWIND/WITH-bound WHERE values in the scan SQL
+# --- fast paths off by default
+plexaridb.expand_top_down_sort_limit       fast on       top-down EXISTS-fenced SQL for Expand + ORDER BY + LIMIT
+plexaridb.expand_use_graph_reader          fast csr      Expand through the GraphReader before the inline path
+# --- store layouts
+plexaridb.csr_build_carry_runs             build off     a rebuild copies untouched runs; off collects every run
+plexaridb.csr_neighbor_ids                 build on      the base keeps the int64 neighbor-id block
+# --- held off: they read the stored embedding, not the property
+plexaridb.optimizer_vector_search          exempt off    ORDER BY a vector score LIMIT k ranked by the stored embedding, not the property the query names; held off until a declared vector index serves the property
+# --- not a result path
+plexaridb.cdc_notify                       exempt -      push notifications for LISTEN clients; no read depends on them
+plexaridb.csr_janitor_enabled              exempt -      a background worker; server-wide (SIGHUP)
+plexaridb.mapped_auto_refresh              exempt -      a background worker; server-wide (SIGHUP)
+plexaridb.csr_janitor_build_indexes        exempt -      a background worker; server-wide (SIGHUP): when a declared index is built, not what a read answers
+plexaridb.debug_janitor_pause              exempt -      testing only: holds a janitor pass at one point for a TAP test; off by default
+plexaridb.csr_journal_flush_at_commit      exempt -      durability: who flushes the store's journal, not what a query reads
+plexaridb.csr_group_publish                exempt -      the commit path: who publishes a commit's entries, not what a query reads
+plexaridb.csr_group_publish_delay          exempt -      the commit path: how long a commit waits for others before publishing
+plexaridb.debug_claim_path                 exempt -      testing only: forces the commit identity check's journal or group path for an isolation test, or writes a property version as an older writer did; off by default
+plexaridb.csr_wal_enabled                  exempt -      off refuses every store write; server-wide (SIGHUP)
+plexaridb.segmented_store                  exempt -      a server-wide store mode (SIGHUP); a reload changes every session
+plexaridb.store_first_base                 exempt -      publishes an empty base equal to no base; no query result depends on it
+plexaridb.debug_lost_store_at_staging      exempt -      testing only: a lost store judged at a write's staging alone, for a TAP test; off by default
+plexaridb.wal_apply_enabled                exempt -      the WAL-apply worker; set at server start
+plexaridb.wal_apply_auto_refresh           exempt -      the WAL-apply worker's refresh
+plexaridb.wal_apply_auto_rebuild_csr       exempt -      the WAL-apply worker's rebuild
+plexaridb.use_bulk_copy                    exempt -      mapped-graph registration's loader
+plexaridb.use_deferred_index               exempt -      mapped-graph registration's index rebuild
+plexaridb.mapped_sync_in_progress        exempt -      set by the mapped sync for its own writes
+plexaridb.bulk_edge_insert                 exempt -      cache mode only; in store mode the delta is always written
+plexaridb.skip_count_store                 exempt -      a bulk-load switch; the counts drift by design
+plexaridb.respect_container_limits         exempt -      memory sizing
+plexaridb.jsonb_direct_verify              exempt -      a proof mode that raises on a byte difference; campaigns may set it
+plexaridb.verify_slot_merge                exempt -      a check that raises on two bindings in one Cartesian slot; off skips it
+plexaridb.log_node_columns                 exempt -      logging
+plexaridb.log_expand_sql                   exempt -      logging
+plexaridb.log_redact_parameters            exempt -      logging
+plexaridb.enable_session_tracing           exempt -      logging
+plexaridb.store_key_section fallback off a uniqueness constraint's key lookup answered from the store's node-keys section
+plexaridb.constraint_keys_in_store         exempt -      where a new uniqueness constraint's keys live, read once by CREATE CONSTRAINT; no query reads it, and the suites compare both homes by moving their constraints

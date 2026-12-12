@@ -1,0 +1,309 @@
+Parsed test spec with 3 sessions
+
+starting permutation: w1_rr w2_rr w1_a w2_b w1_commit w2_commit r_check r_build
+built
+-----
+t    
+(1 row)
+
+step w1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step w2_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step w1_a: INSERT INTO pdb_nodes (node_id, node_type, node_labels) VALUES (921011, 'IsoWrA', ARRAY['IsoWrA']);
+step w2_b: INSERT INTO pdb_nodes (node_id, node_type, node_labels) VALUES (921022, 'IsoWrB', ARRAY['IsoWrB']);
+step w1_commit: COMMIT;
+step w2_commit: COMMIT;
+step r_check: 
+    SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 921000 AND 921099) AS nodes,
+           (SELECT count FROM pdb_label_counts WHERE label = 'IsoWrA') AS a_count,
+           (SELECT count FROM pdb_label_counts WHERE label = 'IsoWrB') AS b_count,
+           (SELECT live - built FROM pdb_store_node_epoch) AS writers_since_build;
+    SELECT pdb_cypher('MATCH (n:IsoWrA) RETURN count(n) AS c') AS a_match;
+
+nodes|a_count|b_count|writers_since_build
+-----+-------+-------+-------------------
+    4|      2|      2|                  2
+(1 row)
+
+a_match 
+--------
+{"c": 2}
+(1 row)
+
+step r_build: 
+    SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+    SELECT live = built AS current FROM pdb_store_node_epoch;
+    SELECT pdb_gai_stats_reset();
+    SELECT pdb_cypher('MATCH (n:IsoWrA) RETURN count(n) AS c') AS a_match;
+    SELECT pdb_count_store_hits() AS tally_hits;
+
+rebuilt
+-------
+t      
+(1 row)
+
+current
+-------
+t      
+(1 row)
+
+pdb_gai_stats_reset
+-------------------
+                   
+(1 row)
+
+a_match 
+--------
+{"c": 2}
+(1 row)
+
+tally_hits
+----------
+         1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+
+starting permutation: w1_rr w2_rr w1_a w2_a w1_commit w2_commit r_check r_build
+built
+-----
+t    
+(1 row)
+
+step w1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step w2_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step w1_a: INSERT INTO pdb_nodes (node_id, node_type, node_labels) VALUES (921011, 'IsoWrA', ARRAY['IsoWrA']);
+step w2_a: INSERT INTO pdb_nodes (node_id, node_type, node_labels) VALUES (921012, 'IsoWrA', ARRAY['IsoWrA']);
+step w1_commit: COMMIT;
+step w2_commit: COMMIT;
+step r_check: 
+    SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 921000 AND 921099) AS nodes,
+           (SELECT count FROM pdb_label_counts WHERE label = 'IsoWrA') AS a_count,
+           (SELECT count FROM pdb_label_counts WHERE label = 'IsoWrB') AS b_count,
+           (SELECT live - built FROM pdb_store_node_epoch) AS writers_since_build;
+    SELECT pdb_cypher('MATCH (n:IsoWrA) RETURN count(n) AS c') AS a_match;
+
+nodes|a_count|b_count|writers_since_build
+-----+-------+-------+-------------------
+    4|      3|      1|                  2
+(1 row)
+
+a_match 
+--------
+{"c": 3}
+(1 row)
+
+step r_build: 
+    SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+    SELECT live = built AS current FROM pdb_store_node_epoch;
+    SELECT pdb_gai_stats_reset();
+    SELECT pdb_cypher('MATCH (n:IsoWrA) RETURN count(n) AS c') AS a_match;
+    SELECT pdb_count_store_hits() AS tally_hits;
+
+rebuilt
+-------
+t      
+(1 row)
+
+current
+-------
+t      
+(1 row)
+
+pdb_gai_stats_reset
+-------------------
+                   
+(1 row)
+
+a_match 
+--------
+{"c": 3}
+(1 row)
+
+tally_hits
+----------
+         1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+
+starting permutation: w1_sr w2_sr w1_a w2_b w1_commit w2_commit r_check r_build
+built
+-----
+t    
+(1 row)
+
+step w1_sr: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step w2_sr: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step w1_a: INSERT INTO pdb_nodes (node_id, node_type, node_labels) VALUES (921011, 'IsoWrA', ARRAY['IsoWrA']);
+step w2_b: INSERT INTO pdb_nodes (node_id, node_type, node_labels) VALUES (921022, 'IsoWrB', ARRAY['IsoWrB']);
+step w1_commit: COMMIT;
+step w2_commit: COMMIT;
+step r_check: 
+    SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 921000 AND 921099) AS nodes,
+           (SELECT count FROM pdb_label_counts WHERE label = 'IsoWrA') AS a_count,
+           (SELECT count FROM pdb_label_counts WHERE label = 'IsoWrB') AS b_count,
+           (SELECT live - built FROM pdb_store_node_epoch) AS writers_since_build;
+    SELECT pdb_cypher('MATCH (n:IsoWrA) RETURN count(n) AS c') AS a_match;
+
+nodes|a_count|b_count|writers_since_build
+-----+-------+-------+-------------------
+    4|      2|      2|                  2
+(1 row)
+
+a_match 
+--------
+{"c": 2}
+(1 row)
+
+step r_build: 
+    SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+    SELECT live = built AS current FROM pdb_store_node_epoch;
+    SELECT pdb_gai_stats_reset();
+    SELECT pdb_cypher('MATCH (n:IsoWrA) RETURN count(n) AS c') AS a_match;
+    SELECT pdb_count_store_hits() AS tally_hits;
+
+rebuilt
+-------
+t      
+(1 row)
+
+current
+-------
+t      
+(1 row)
+
+pdb_gai_stats_reset
+-------------------
+                   
+(1 row)
+
+a_match 
+--------
+{"c": 2}
+(1 row)
+
+tally_hits
+----------
+         1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+
+starting permutation: w1_sr w2_sr w1_a w2_a w1_commit w2_commit r_check r_build
+built
+-----
+t    
+(1 row)
+
+step w1_sr: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step w2_sr: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step w1_a: INSERT INTO pdb_nodes (node_id, node_type, node_labels) VALUES (921011, 'IsoWrA', ARRAY['IsoWrA']);
+step w2_a: INSERT INTO pdb_nodes (node_id, node_type, node_labels) VALUES (921012, 'IsoWrA', ARRAY['IsoWrA']);
+step w1_commit: COMMIT;
+step w2_commit: COMMIT;
+step r_check: 
+    SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 921000 AND 921099) AS nodes,
+           (SELECT count FROM pdb_label_counts WHERE label = 'IsoWrA') AS a_count,
+           (SELECT count FROM pdb_label_counts WHERE label = 'IsoWrB') AS b_count,
+           (SELECT live - built FROM pdb_store_node_epoch) AS writers_since_build;
+    SELECT pdb_cypher('MATCH (n:IsoWrA) RETURN count(n) AS c') AS a_match;
+
+nodes|a_count|b_count|writers_since_build
+-----+-------+-------+-------------------
+    4|      3|      1|                  2
+(1 row)
+
+a_match 
+--------
+{"c": 3}
+(1 row)
+
+step r_build: 
+    SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+    SELECT live = built AS current FROM pdb_store_node_epoch;
+    SELECT pdb_gai_stats_reset();
+    SELECT pdb_cypher('MATCH (n:IsoWrA) RETURN count(n) AS c') AS a_match;
+    SELECT pdb_count_store_hits() AS tally_hits;
+
+rebuilt
+-------
+t      
+(1 row)
+
+current
+-------
+t      
+(1 row)
+
+pdb_gai_stats_reset
+-------------------
+                   
+(1 row)
+
+a_match 
+--------
+{"c": 3}
+(1 row)
+
+tally_hits
+----------
+         1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+

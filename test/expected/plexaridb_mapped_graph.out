@@ -1,0 +1,2845 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- =============================================================================
+-- Mapped Graph Layer Tests
+-- Tests: table registration, node sync, edge sync, refresh, Cypher queries,
+--        drop, error handling, stable IDs across refresh
+-- =============================================================================
+SET client_min_messages TO warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+\getenv abs_srcdir PG_ABS_SRCDIR
+\set test_store_build_file :abs_srcdir '/include/test_store_build.sql'
+\i :test_store_build_file
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- The store built as pdb_graph_store_build() builds it, by this session.
+-- The janitor builds the store in every database on its own schedule, and
+-- a build that finds another in progress is skipped: it returns false and
+-- reports the skip in a notice, and the test loses its own build.  So this
+-- waits, up to a minute, until no janitor is connected to the database,
+-- then builds.  A false result is tried again when a janitor build came in
+-- meanwhile: one is connected, or the build count moved over a graph with
+-- nodes (a build over no node publishes an empty store, moves the count and
+-- still returns false).  Otherwise false means what it means alone.  It is
+-- in public, so a reconnect keeps it.  A regress file includes this file
+-- after CREATE EXTENSION, by the path pg_regress passes in PG_ABS_SRCDIR,
+-- and scripts/check-bare-store-builds.sh refuses a build call made
+-- without it.
+CREATE OR REPLACE FUNCTION public.test_store_build() RETURNS boolean LANGUAGE plpgsql AS $$
+DECLARE
+    builds_before bigint;
+    built boolean;
+BEGIN
+    FOR i IN 1..600 LOOP
+        CONTINUE WHEN EXISTS (SELECT 1 FROM pg_stat_activity
+                               WHERE backend_type = 'pdb_csr_janitor'
+                                 AND datname = current_database())
+                      AND pg_sleep(0.1) IS NOT NULL;
+        builds_before := (SELECT s.built FROM plexaridb.pdb_store_node_stamp s);
+        built := plexaridb.pdb_graph_store_build();  -- bare-build: the helper's own call
+        IF built
+           OR (NOT EXISTS (SELECT 1 FROM pg_stat_activity
+                            WHERE backend_type = 'pdb_csr_janitor'
+                              AND datname = current_database())
+               AND ((SELECT s.built FROM plexaridb.pdb_store_node_stamp s)
+                        IS NOT DISTINCT FROM builds_before
+                    OR NOT EXISTS (SELECT 1 FROM plexaridb.pdb_nodes))) THEN
+            RETURN built;
+        END IF;
+        PERFORM pg_sleep(0.1);
+    END LOOP;
+    RETURN plexaridb.pdb_graph_store_build();  -- bare-build: the helper's own call
+END $$;
+-- Clean slate: remove any leftover mapped graph data
+DO $$
+DECLARE v_gid INTEGER;
+BEGIN
+    SELECT graph_id INTO v_gid FROM pdb_graphs WHERE graph_name = 'vg_test';
+    IF v_gid IS NOT NULL THEN
+        DELETE FROM pdb_edges WHERE graph_id = v_gid;
+        DELETE FROM pdb_nodes WHERE graph_id = v_gid;
+        DELETE FROM pdb_mapped_node_map WHERE graph_id = v_gid;
+        DELETE FROM pdb_mapped_graph_mappings WHERE graph_name = 'vg_test';
+        DELETE FROM pdb_graphs WHERE graph_name = 'vg_test';
+    END IF;
+END;
+$$;
+DROP TABLE IF EXISTS vg_projects CASCADE;
+DROP TABLE IF EXISTS vg_employees CASCADE;
+DROP TABLE IF EXISTS vg_departments CASCADE;
+RESET client_min_messages;
+-- =============================================================================
+-- Setup: create relational tables
+-- =============================================================================
+CREATE TABLE vg_departments (
+    id    SERIAL PRIMARY KEY,
+    name  TEXT NOT NULL,
+    budget NUMERIC
+);
+CREATE TABLE vg_employees (
+    id       SERIAL PRIMARY KEY,
+    name     TEXT NOT NULL,
+    dept_id  INTEGER REFERENCES vg_departments(id),
+    salary   NUMERIC
+);
+CREATE TABLE vg_projects (
+    id       SERIAL PRIMARY KEY,
+    title    TEXT NOT NULL,
+    lead_id  INTEGER REFERENCES vg_employees(id)
+);
+INSERT INTO vg_departments (id, name, budget) VALUES
+    (1, 'Engineering', 500000),
+    (2, 'Marketing',   200000),
+    (3, 'Sales',       300000);
+INSERT INTO vg_employees (id, name, dept_id, salary) VALUES
+    (10, 'Alice',   1, 120000),
+    (11, 'Bob',     1, 110000),
+    (12, 'Charlie', 2, 95000),
+    (13, 'Diana',   3, 105000),
+    (14, 'Eve',     NULL, 90000);
+INSERT INTO vg_projects (id, title, lead_id) VALUES
+    (100, 'Gateway API', 10),
+    (101, 'Ad Campaign', 12);
+-- =============================================================================
+-- Test 1: Register tables as node sources
+-- =============================================================================
+SELECT 'Test 1: Register departments' AS test;
+             test             
+------------------------------
+ Test 1: Register departments
+(1 row)
+
+SELECT nodes_synced FROM pdb_mapped_graph_create('vg_test', 'vg_departments', 'id');
+ nodes_synced 
+--------------
+            3
+(1 row)
+
+SELECT 'Test 1: Register employees' AS test;
+            test            
+----------------------------
+ Test 1: Register employees
+(1 row)
+
+SELECT nodes_synced FROM pdb_mapped_graph_create('vg_test', 'vg_employees', 'id');
+ nodes_synced 
+--------------
+            5
+(1 row)
+
+SELECT 'Test 1: Register projects' AS test;
+           test            
+---------------------------
+ Test 1: Register projects
+(1 row)
+
+SELECT nodes_synced FROM pdb_mapped_graph_create('vg_test', 'vg_projects', 'id');
+ nodes_synced 
+--------------
+            2
+(1 row)
+
+-- =============================================================================
+-- Test 2: Verify nodes were synced (direct SQL, no Cypher)
+-- =============================================================================
+SELECT 'Test 2: Department nodes' AS test;
+           test           
+--------------------------
+ Test 2: Department nodes
+(1 row)
+
+SELECT count(*) AS dept_nodes
+FROM pdb_nodes n
+JOIN pdb_graphs g ON g.graph_id = n.graph_id
+WHERE g.graph_name = 'vg_test' AND n.node_type = 'Vg_departments';
+ dept_nodes 
+------------
+          3
+(1 row)
+
+SELECT 'Test 2: Employee nodes' AS test;
+          test          
+------------------------
+ Test 2: Employee nodes
+(1 row)
+
+SELECT count(*) AS emp_nodes
+FROM pdb_nodes n
+JOIN pdb_graphs g ON g.graph_id = n.graph_id
+WHERE g.graph_name = 'vg_test' AND n.node_type = 'Vg_employees';
+ emp_nodes 
+-----------
+         5
+(1 row)
+
+SELECT 'Test 2: Project nodes' AS test;
+         test          
+-----------------------
+ Test 2: Project nodes
+(1 row)
+
+SELECT count(*) AS proj_nodes
+FROM pdb_nodes n
+JOIN pdb_graphs g ON g.graph_id = n.graph_id
+WHERE g.graph_name = 'vg_test' AND n.node_type = 'Vg_projects';
+ proj_nodes 
+------------
+          2
+(1 row)
+
+-- =============================================================================
+-- Test 3: Add relationships (FK -> edges)
+-- =============================================================================
+SELECT 'Test 3: Add WORKS_IN relation' AS test;
+             test              
+-------------------------------
+ Test 3: Add WORKS_IN relation
+(1 row)
+
+SELECT pdb_mapped_graph_add_relation('vg_test', 'vg_employees', 'dept_id', 'vg_departments', 'WORKS_IN')
+    AS works_in_edges;
+ works_in_edges 
+----------------
+              4
+(1 row)
+
+SELECT 'Test 3: Add LED_BY relation' AS test;
+            test             
+-----------------------------
+ Test 3: Add LED_BY relation
+(1 row)
+
+SELECT pdb_mapped_graph_add_relation('vg_test', 'vg_projects', 'lead_id', 'vg_employees', 'LED_BY')
+    AS led_by_edges;
+ led_by_edges 
+--------------
+            2
+(1 row)
+
+-- =============================================================================
+-- Test 4: Verify edges (4 WORKS_IN, Eve has NULL; 2 LED_BY)
+-- =============================================================================
+SELECT 'Test 4: WORKS_IN edge count' AS test;
+            test             
+-----------------------------
+ Test 4: WORKS_IN edge count
+(1 row)
+
+SELECT count(*) AS works_in_count
+FROM pdb_edges e
+JOIN pdb_graphs g ON g.graph_id = e.graph_id
+WHERE g.graph_name = 'vg_test' AND e.edge_type = 'WORKS_IN';
+ works_in_count 
+----------------
+              4
+(1 row)
+
+SELECT 'Test 4: LED_BY edge count' AS test;
+           test            
+---------------------------
+ Test 4: LED_BY edge count
+(1 row)
+
+SELECT count(*) AS led_by_count
+FROM pdb_edges e
+JOIN pdb_graphs g ON g.graph_id = e.graph_id
+WHERE g.graph_name = 'vg_test' AND e.edge_type = 'LED_BY';
+ led_by_count 
+--------------
+            2
+(1 row)
+
+-- =============================================================================
+-- Test 5: Cypher queries over mapped graph
+-- =============================================================================
+SET plexaridb.current_graph = 'vg_test';
+SELECT 'Test 5: Cypher employee-department' AS test;
+                test                
+------------------------------------
+ Test 5: Cypher employee-department
+(1 row)
+
+SELECT pdb_cypher('
+    MATCH (e:Vg_employees)-[:WORKS_IN]->(d:Vg_departments)
+    RETURN e.name AS employee, d.name AS department
+    ORDER BY e.name
+');
+                     pdb_cypher                     
+----------------------------------------------------
+ {"employee": "Alice", "department": "Engineering"}
+ {"employee": "Bob", "department": "Engineering"}
+ {"employee": "Charlie", "department": "Marketing"}
+ {"employee": "Diana", "department": "Sales"}
+(4 rows)
+
+SELECT 'Test 5: Cypher multi-hop project->lead->dept' AS test;
+                     test                     
+----------------------------------------------
+ Test 5: Cypher multi-hop project->lead->dept
+(1 row)
+
+SELECT pdb_cypher('
+    MATCH (p:Vg_projects)-[:LED_BY]->(e:Vg_employees)-[:WORKS_IN]->(d:Vg_departments)
+    RETURN p.title AS project, e.name AS lead, d.name AS department
+    ORDER BY p.title
+');
+                                pdb_cypher                                
+--------------------------------------------------------------------------
+ {"lead": "Charlie", "project": "Ad Campaign", "department": "Marketing"}
+ {"lead": "Alice", "project": "Gateway API", "department": "Engineering"}
+(2 rows)
+
+RESET plexaridb.current_graph;
+-- =============================================================================
+-- Test 6: List mapped graphs
+-- =============================================================================
+SELECT 'Test 6: Mapped graph list' AS test;
+           test            
+---------------------------
+ Test 6: Mapped graph list
+(1 row)
+
+SELECT graph_name, table_count, node_count, edge_count
+FROM pdb_mapped_graph_list()
+WHERE graph_name = 'vg_test';
+ graph_name | table_count | node_count | edge_count 
+------------+-------------+------------+------------
+ vg_test    |           3 |         10 |          6
+(1 row)
+
+-- =============================================================================
+-- Test 7: Refresh after data changes
+-- =============================================================================
+INSERT INTO vg_employees (id, name, dept_id, salary) VALUES (15, 'Frank', 2, 88000);
+SELECT 'Test 7: Refresh after insert' AS test;
+             test             
+------------------------------
+ Test 7: Refresh after insert
+(1 row)
+
+SELECT source_table, nodes_synced, edges_synced
+FROM pdb_mapped_graph_refresh('vg_test')
+ORDER BY source_table;
+       source_table       | nodes_synced | edges_synced 
+--------------------------+--------------+--------------
+ plexaridb.vg_departments |            3 |            0
+ plexaridb.vg_employees   |            6 |            0
+ plexaridb.vg_employees   |            0 |            5
+ plexaridb.vg_projects    |            2 |            0
+ plexaridb.vg_projects    |            0 |            2
+(5 rows)
+
+-- Verify Frank appears
+SELECT 'Test 7: Employee count after refresh' AS test;
+                 test                 
+--------------------------------------
+ Test 7: Employee count after refresh
+(1 row)
+
+SELECT count(*) AS emp_nodes_after
+FROM pdb_nodes n
+JOIN pdb_graphs g ON g.graph_id = n.graph_id
+WHERE g.graph_name = 'vg_test' AND n.node_type = 'Vg_employees';
+ emp_nodes_after 
+-----------------
+               6
+(1 row)
+
+-- Verify edges updated (now 5 WORKS_IN)
+SELECT 'Test 7: WORKS_IN after refresh' AS test;
+              test              
+--------------------------------
+ Test 7: WORKS_IN after refresh
+(1 row)
+
+SELECT count(*) AS works_in_after
+FROM pdb_edges e
+JOIN pdb_graphs g ON g.graph_id = e.graph_id
+WHERE g.graph_name = 'vg_test' AND e.edge_type = 'WORKS_IN';
+ works_in_after 
+----------------
+              5
+(1 row)
+
+-- =============================================================================
+-- Test 8: Stable IDs across refresh
+-- =============================================================================
+-- Verify node_id stability: save before, refresh, compare after
+SELECT 'Test 8: Stable IDs' AS test;
+        test        
+--------------------
+ Test 8: Stable IDs
+(1 row)
+
+DO $$
+DECLARE
+    v_before BIGINT;
+    v_after  BIGINT;
+    v_gid    INTEGER;
+BEGIN
+    SELECT graph_id INTO v_gid FROM pdb_graphs WHERE graph_name = 'vg_test';
+    SELECT node_id INTO v_before FROM pdb_mapped_node_map
+    WHERE source_table = 'vg_employees' AND source_pk = '10' AND graph_id = v_gid;
+
+    PERFORM pdb_mapped_graph_refresh('vg_test');
+
+    SELECT node_id INTO v_after FROM pdb_mapped_node_map
+    WHERE source_table = 'vg_employees' AND source_pk = '10' AND graph_id = v_gid;
+
+    IF v_before = v_after THEN
+        RAISE NOTICE 'Stable IDs: OK (node_id unchanged after refresh)';
+    ELSE
+        RAISE NOTICE 'Stable IDs: FAIL (% != %)', v_before, v_after;
+    END IF;
+END;
+$$;
+ERROR:  malformed array literal: "10"
+LINE 2: ...ERE source_table = 'vg_employees' AND source_pk = '10' AND g...
+                                                             ^
+DETAIL:  Array value must start with "{" or dimension information.
+QUERY:  SELECT node_id               FROM pdb_mapped_node_map
+    WHERE source_table = 'vg_employees' AND source_pk = '10' AND graph_id = v_gid
+CONTEXT:  PL/pgSQL function inline_code_block line 8 at SQL statement
+-- =============================================================================
+-- Test 9: Deleted source rows cleaned up on refresh
+-- =============================================================================
+DELETE FROM vg_employees WHERE id = 15;  -- Remove Frank
+DO $$ BEGIN PERFORM pdb_mapped_graph_refresh('vg_test'); END; $$;
+SELECT 'Test 9: Employee count after delete+refresh' AS test;
+                    test                     
+---------------------------------------------
+ Test 9: Employee count after delete+refresh
+(1 row)
+
+SELECT count(*) AS emp_nodes_final
+FROM pdb_nodes n
+JOIN pdb_graphs g ON g.graph_id = n.graph_id
+WHERE g.graph_name = 'vg_test' AND n.node_type = 'Vg_employees';
+ emp_nodes_final 
+-----------------
+               5
+(1 row)
+
+-- =============================================================================
+-- Test 10: Error handling
+-- =============================================================================
+SELECT 'Test 10: Error - non-existent table' AS test;
+                test                 
+-------------------------------------
+ Test 10: Error - non-existent table
+(1 row)
+
+DO $$
+BEGIN
+    PERFORM pdb_mapped_graph_create('vg_err', 'nonexistent_table', 'id');
+    RAISE NOTICE 'ERROR: should have raised';
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'OK: %', SQLERRM;
+END;
+$$;
+NOTICE:  OK: Source "public.nonexistent_table" does not exist (table or view)
+SELECT 'Test 10: Error - non-existent column' AS test;
+                 test                 
+--------------------------------------
+ Test 10: Error - non-existent column
+(1 row)
+
+DO $$
+BEGIN
+    PERFORM pdb_mapped_graph_create('vg_err', 'vg_departments', 'bad_column');
+    RAISE NOTICE 'ERROR: should have raised';
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'OK: %', SQLERRM;
+END;
+$$;
+NOTICE:  OK: Column "bad_column" does not exist on plexaridb.vg_departments
+SELECT 'Test 10: Error - duplicate registration' AS test;
+                  test                   
+-----------------------------------------
+ Test 10: Error - duplicate registration
+(1 row)
+
+DO $$
+BEGIN
+    PERFORM pdb_mapped_graph_create('vg_test', 'vg_departments', 'id');
+    RAISE NOTICE 'ERROR: should have raised';
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'OK: %', SQLERRM;
+END;
+$$;
+NOTICE:  OK: Source plexaridb.vg_departments is already registered in mapped graph "vg_test"
+SELECT 'Test 10: Error - refresh non-existent graph' AS test;
+                    test                     
+---------------------------------------------
+ Test 10: Error - refresh non-existent graph
+(1 row)
+
+DO $$
+BEGIN
+    PERFORM pdb_mapped_graph_refresh('no_such_graph');
+    RAISE NOTICE 'ERROR: should have raised';
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'OK: %', SQLERRM;
+END;
+$$;
+NOTICE:  OK: Mapped graph "no_such_graph" does not exist
+SELECT 'Test 10: Error - drop non-existent graph' AS test;
+                   test                   
+------------------------------------------
+ Test 10: Error - drop non-existent graph
+(1 row)
+
+DO $$
+BEGIN
+    PERFORM pdb_mapped_graph_drop('no_such_graph');
+    RAISE NOTICE 'ERROR: should have raised';
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'OK: %', SQLERRM;
+END;
+$$;
+NOTICE:  OK: Mapped graph "no_such_graph" does not exist
+-- =============================================================================
+-- Test 11: Custom label and specific properties columns
+-- =============================================================================
+-- Create a separate mapped graph with custom labels
+DO $$
+DECLARE v_gid INTEGER;
+BEGIN
+    SELECT graph_id INTO v_gid FROM pdb_graphs WHERE graph_name = 'vg_custom';
+    IF v_gid IS NOT NULL THEN
+        PERFORM pdb_mapped_graph_drop('vg_custom');
+    END IF;
+END;
+$$;
+SELECT 'Test 11: Custom label' AS test;
+         test          
+-----------------------
+ Test 11: Custom label
+(1 row)
+
+SELECT nodes_synced FROM pdb_mapped_graph_create(
+    'vg_custom', 'vg_departments', 'id', 'Department'
+);
+ nodes_synced 
+--------------
+            3
+(1 row)
+
+SELECT 'Test 11: Specific properties columns' AS test;
+                 test                 
+--------------------------------------
+ Test 11: Specific properties columns
+(1 row)
+
+SELECT nodes_synced FROM pdb_mapped_graph_create(
+    'vg_custom', 'vg_employees', 'id', 'Staff', ARRAY['name', 'salary']
+);
+ nodes_synced 
+--------------
+            5
+(1 row)
+
+-- Verify custom labels work in Cypher
+SET plexaridb.current_graph = 'vg_custom';
+SELECT 'Test 11: Cypher with custom label Department' AS test;
+                     test                     
+----------------------------------------------
+ Test 11: Cypher with custom label Department
+(1 row)
+
+SELECT pdb_cypher('MATCH (d:Department) RETURN d.name AS name ORDER BY d.name');
+       pdb_cypher        
+-------------------------
+ {"name": "Engineering"}
+ {"name": "Marketing"}
+ {"name": "Sales"}
+(3 rows)
+
+SELECT 'Test 11: Cypher with custom label Staff' AS test;
+                  test                   
+-----------------------------------------
+ Test 11: Cypher with custom label Staff
+(1 row)
+
+SELECT pdb_cypher('MATCH (s:Staff) RETURN s.name AS name ORDER BY s.name');
+     pdb_cypher      
+---------------------
+ {"name": "Alice"}
+ {"name": "Bob"}
+ {"name": "Charlie"}
+ {"name": "Diana"}
+ {"name": "Eve"}
+(5 rows)
+
+-- Verify specific properties: Staff should have name+salary only, not dept_id
+SELECT 'Test 11: Staff properties (name+salary only)' AS test;
+                     test                     
+----------------------------------------------
+ Test 11: Staff properties (name+salary only)
+(1 row)
+
+SELECT pdb_cypher('
+    MATCH (s:Staff {name: ''Alice''})
+    RETURN s.name AS name, s.salary AS salary
+');
+             pdb_cypher              
+-------------------------------------
+ {"name": "Alice", "salary": 120000}
+(1 row)
+
+RESET plexaridb.current_graph;
+-- Cleanup custom graph
+SELECT pdb_mapped_graph_drop('vg_custom');
+ pdb_mapped_graph_drop 
+-----------------------
+ 
+(1 row)
+
+-- =============================================================================
+-- Test 12: Cypher mutations against a mapped graph
+--
+-- A mapped graph scopes its nodes as any named graph does: Cypher
+-- SET/MERGE/DELETE with it as the current graph find nodes through the
+-- membership table pdb_node_graphs, not through pdb_nodes.graph_id, which
+-- names only a node's home graph. The MERGE check catches a duplicate: a
+-- synced node's graph_id is the mapped graph's id, but a node added with
+-- pdb_add_node_to_graph keeps its own graph_id, so a MERGE that matched on
+-- graph_id would miss it and create a second node.
+-- =============================================================================
+SET plexaridb.current_graph = 'vg_test';
+-- 12a. SET on a node synced from the source table is REFUSED.
+--
+-- Accepting the SET would return {"role": "Engineer"} for a write that
+-- never reaches plexaridb.vg_employees and that the next
+-- pdb_mapped_graph_refresh() silently destroys.  The assertion is the
+-- refusal: pinning the returned value would pin the data loss as correct
+-- behaviour, and a fix for the loss would then read as the regression.
+-- The engine raises feature_not_supported rather than lose the write.
+--
+-- The guard is per ROW, not per graph — see 12a-bis below, which is the
+-- half that matters.
+SELECT 'Test 12a: SET on synced vgraph node is refused' AS test;
+                      test                      
+------------------------------------------------
+ Test 12a: SET on synced vgraph node is refused
+(1 row)
+
+DO $$
+BEGIN
+    PERFORM pdb_cypher('
+        MATCH (e:Vg_employees {name: ''Alice''})
+        SET e.role = ''Engineer''
+        RETURN e.role AS role
+    ');
+    RAISE EXCEPTION 'expected a refusal, but the SET succeeded';
+EXCEPTION WHEN feature_not_supported THEN
+    RAISE NOTICE 'refused as expected';
+END $$;
+NOTICE:  refused as expected
+-- The source table is unchanged, which is the point: the write did not
+-- happen anywhere, rather than happening in the copy and being lost.
+--
+-- Note vg_employees has no `role` column at all (id, name, dept_id,
+-- salary) — so a write of that property could never reach the source
+-- under any implementation; what is asserted is that the row is intact.
+SELECT 'Test 12a: source row intact' AS test;
+            test             
+-----------------------------
+ Test 12a: source row intact
+(1 row)
+
+SELECT name, salary FROM plexaridb.vg_employees WHERE name = 'Alice';
+ name  | salary 
+-------+--------
+ Alice | 120000
+(1 row)
+
+-- 12a-bis. A node this test CREATED in the same registered graph is not
+-- owned by the sync, so writing to it must still work.  A guard that
+-- refused this would be a worse bug than the silent loss it prevents: it
+-- would break annotating imported data with native nodes.
+SELECT 'Test 12a-bis: non-synced node in same graph still writable' AS test;
+                            test                            
+------------------------------------------------------------
+ Test 12a-bis: non-synced node in same graph still writable
+(1 row)
+
+SELECT pdb_cypher('CREATE (n:VgOwn {tag: ''mine''}) RETURN n.tag AS tag');
+   pdb_cypher    
+-----------------
+ {"tag": "mine"}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:VgOwn) SET n.tag = ''edited'' RETURN n.tag AS tag');
+    pdb_cypher     
+-------------------
+ {"tag": "edited"}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:VgOwn) DETACH DELETE n RETURN 1 AS cleaned');
+   pdb_cypher   
+----------------
+ {"cleaned": 1}
+(1 row)
+
+-- 12a-ter. Three write shapes that a guard on the node SET n.prop path
+-- alone does not cover.  Each takes its own code path and loses data
+-- unless that path refuses it, so each one carries its own refusal
+-- check here.
+--
+--   1. SET n = {map}  — whole-entity replace takes a different branch of
+--      exec_set_property than SET n.prop, and rewrites EVERY property.
+--   2. MERGE ... ON MATCH SET — runs through a parallel apply_*_inline
+--      family, not through exec_*() at all.
+--   3. relationships — pdb_mapped_node_map records nodes only, so
+--      there is no edge provenance to check: an edge write on an
+--      mapped graph is refused at graph level.
+SELECT 'Test 12a-ter: SET n = {map} on synced node is refused' AS test;
+                         test                          
+-------------------------------------------------------
+ Test 12a-ter: SET n = {map} on synced node is refused
+(1 row)
+
+DO $$
+BEGIN
+    PERFORM pdb_cypher('MATCH (e:Vg_employees {name: ''Alice''})
+                        SET e = {name: ''Hacked''} RETURN 1 AS x');
+    RAISE EXCEPTION 'expected a refusal, but SET n = {map} succeeded';
+EXCEPTION WHEN feature_not_supported THEN
+    RAISE NOTICE 'map-replace refused as expected';
+END $$;
+NOTICE:  map-replace refused as expected
+SELECT 'Test 12a-ter: MERGE ON MATCH SET on synced node is refused' AS test;
+                            test                            
+------------------------------------------------------------
+ Test 12a-ter: MERGE ON MATCH SET on synced node is refused
+(1 row)
+
+DO $$
+BEGIN
+    PERFORM pdb_cypher('MERGE (e:Vg_employees {name: ''Alice''})
+                        ON MATCH SET e.salary = 1 RETURN 1 AS x');
+    RAISE EXCEPTION 'expected a refusal, but ON MATCH SET succeeded';
+EXCEPTION WHEN feature_not_supported THEN
+    RAISE NOTICE 'on-match refused as expected';
+END $$;
+NOTICE:  on-match refused as expected
+SELECT 'Test 12a-ter: relationship write in mapped graph is refused' AS test;
+                            test                             
+-------------------------------------------------------------
+ Test 12a-ter: relationship write in mapped graph is refused
+(1 row)
+
+DO $$
+BEGIN
+    PERFORM pdb_cypher('MATCH ()-[r]->() SET r.probe = 1 RETURN 1 AS x');
+    RAISE EXCEPTION 'expected a refusal, but the relationship SET succeeded';
+EXCEPTION WHEN feature_not_supported THEN
+    RAISE NOTICE 'relationship write refused as expected';
+END $$;
+NOTICE:  relationship write refused as expected
+-- Alice is untouched by all three.
+SELECT 'Test 12a-ter: source row still intact' AS test;
+                 test                  
+---------------------------------------
+ Test 12a-ter: source row still intact
+(1 row)
+
+SELECT name, salary FROM plexaridb.vg_employees WHERE name = 'Alice';
+ name  | salary 
+-------+--------
+ Alice | 120000
+(1 row)
+
+-- 12b. MERGE on an existing synced node must NOT create a duplicate.
+-- Bob exists in vg_test (synced from vg_employees). MERGE by name should
+-- match exactly one and return him.
+SELECT 'Test 12b: MERGE existing in vgraph' AS test;
+                test                
+------------------------------------
+ Test 12b: MERGE existing in vgraph
+(1 row)
+
+SELECT pdb_cypher('MERGE (e:Vg_employees {name: ''Bob''}) RETURN e.name AS name');
+   pdb_cypher    
+-----------------
+ {"name": "Bob"}
+(1 row)
+
+-- Verify count: still exactly one Bob in vg_test.
+SELECT 'Test 12b: bob count after MERGE' AS test;
+              test               
+---------------------------------
+ Test 12b: bob count after MERGE
+(1 row)
+
+SELECT count(*) AS bob_count_in_vgtest
+  FROM pdb_nodes n
+  JOIN pdb_node_graphs ng ON ng.node_id = n.node_id
+  JOIN pdb_graphs g ON g.graph_id = ng.graph_id
+  WHERE n.properties->>'name' = 'Bob'
+    AND g.graph_name = 'vg_test';
+ bob_count_in_vgtest 
+---------------------
+                   1
+(1 row)
+
+RESET plexaridb.current_graph;
+-- =============================================================================
+-- Test 13: Drop mapped graph
+-- =============================================================================
+SELECT 'Test 13: Drop mapped graph' AS test;
+            test            
+----------------------------
+ Test 13: Drop mapped graph
+(1 row)
+
+SELECT pdb_mapped_graph_drop('vg_test');
+ pdb_mapped_graph_drop 
+-----------------------
+ 
+(1 row)
+
+SELECT count(*) AS remaining_mappings
+FROM pdb_mapped_graph_mappings WHERE graph_name = 'vg_test';
+ remaining_mappings 
+--------------------
+                  0
+(1 row)
+
+SELECT count(*) AS remaining_vg_nodes
+FROM pdb_mapped_graph_list() WHERE graph_name = 'vg_test';
+ remaining_vg_nodes 
+--------------------
+                  0
+(1 row)
+
+-- Source tables untouched
+SELECT count(*) AS departments_intact FROM vg_departments;
+ departments_intact 
+--------------------
+                  3
+(1 row)
+
+SELECT count(*) AS employees_intact FROM vg_employees;
+ employees_intact 
+------------------
+                5
+(1 row)
+
+-- =============================================================================
+-- A topology graph: the store holds the connections, the source its values
+-- =============================================================================
+CREATE SCHEMA tg;
+CREATE TABLE tg.customers (id INT PRIMARY KEY, name TEXT, city TEXT, joined DATE,
+                           score NUMERIC, tags TEXT[], meta JSONB);
+CREATE TABLE tg.orders (id INT PRIMARY KEY, customer_id INT REFERENCES tg.customers (id),
+                        total NUMERIC, status TEXT);
+INSERT INTO tg.customers
+SELECT i, 'c' || i, CASE WHEN i % 2 = 0 THEN 'Oslo' ELSE 'Lima' END, DATE '2020-01-01' + i,
+       i * 1.5, ARRAY['a', 'b'], jsonb_build_object('k', i)
+FROM generate_series(1, 200) i;
+INSERT INTO tg.orders
+SELECT i, 1 + i % 200, i * 2.25, CASE WHEN i % 3 = 0 THEN 'open' ELSE 'done' END
+FROM generate_series(1, 600) i;
+-- A plan made before any topology graph exists keeps its key rewrite, and
+-- reads rightly after one is registered.
+SET plan_cache_mode = force_generic_plan;
+PREPARE tg_kept (TEXT) AS
+    SELECT properties ->> 'name' AS name FROM pdb_nodes WHERE node_type = $1 ORDER BY 1 LIMIT 2;
+EXECUTE tg_kept('TgKept');
+ name 
+------
+(0 rows)
+
+-- The store's bytes for a node, with a copying graph as the control: if this
+-- figure did not move for a copy, its standing still below would prove nothing.
+SELECT public.test_store_build() AS built;
+ built 
+-------
+ f
+(1 row)
+
+CREATE TEMP TABLE tg_bytes AS
+SELECT (regexp_match(pdb_graph_store_info(), 'node_payload_bytes=(\d+)'))[1]::bigint AS before;
+SELECT nodes_synced FROM pdb_mapped_graph_create('tg_copy', 'tg.customers', ARRAY['id'], 'TgCCust');
+ nodes_synced 
+--------------
+          200
+(1 row)
+
+SELECT nodes_synced FROM pdb_mapped_graph_create('tg_copy', 'tg.orders', ARRAY['id'], 'TgCOrder');
+ nodes_synced 
+--------------
+          600
+(1 row)
+
+SELECT pdb_mapped_graph_add_relation('tg_copy', 'tg.orders', ARRAY['customer_id'], 'tg.customers',
+                                       'TG_PLACED') AS edges;
+ edges 
+-------
+   600
+(1 row)
+
+SELECT public.test_store_build() AS built;
+ built 
+-------
+ t
+(1 row)
+
+SELECT (regexp_match(pdb_graph_store_info(), 'node_payload_bytes=(\d+)'))[1]::bigint > before
+           AS a_copy_grows_the_store
+FROM tg_bytes;
+ a_copy_grows_the_store 
+------------------------
+ t
+(1 row)
+
+UPDATE tg_bytes
+   SET before = (regexp_match(pdb_graph_store_info(), 'node_payload_bytes=(\d+)'))[1]::bigint;
+SELECT nodes_synced FROM pdb_mapped_graph_create_topology('tg_topo', 'tg.customers', ARRAY['id'], 'TgTCust');
+ nodes_synced 
+--------------
+          200
+(1 row)
+
+SELECT nodes_synced FROM pdb_mapped_graph_create_topology('tg_topo', 'tg.orders', ARRAY['id'], 'TgTOrder');
+ nodes_synced 
+--------------
+          600
+(1 row)
+
+SELECT pdb_mapped_graph_add_relation('tg_topo', 'tg.orders', ARRAY['customer_id'], 'tg.customers',
+                                       'TG_PLACED') AS edges;
+ edges 
+-------
+   600
+(1 row)
+
+-- A label registered for the kept plan's sake: its plan has the rewrite.
+SELECT nodes_synced FROM pdb_mapped_graph_create_topology('tg_kept', 'tg.customers', ARRAY['id'], 'TgKept');
+ nodes_synced 
+--------------
+          200
+(1 row)
+
+EXECUTE tg_kept('TgKept');
+ name 
+------
+ c1
+ c10
+(2 rows)
+
+DEALLOCATE tg_kept;
+RESET plan_cache_mode;
+SELECT pdb_mapped_graph_drop('tg_kept');
+ pdb_mapped_graph_drop 
+-----------------------
+ 
+(1 row)
+
+-- Every form of read, on the copy and on the topology graph, before a build
+-- and after one.  _id differs by construction.
+CREATE FUNCTION public.tg_read(g TEXT, c TEXT, o TEXT) RETURNS TABLE (form TEXT, answer JSONB)
+LANGUAGE plpgsql AS $$
+DECLARE
+    forms TEXT[][] := ARRAY[
+        ['one value',   format('MATCH (n:%s) WHERE n.city = ''Oslo'' RETURN n.name AS a ORDER BY a LIMIT 3', c)],
+        ['whole node',  format('MATCH (n:%s) RETURN n ORDER BY n.score DESC LIMIT 2', c)],
+        ['properties',  format('MATCH (n:%s) WHERE n.name = ''c7'' RETURN properties(n) AS p', c)],
+        ['keys',        format('MATCH (n:%s) WHERE n.name = ''c7'' RETURN keys(n) AS k', c)],
+        ['count',       format('MATCH (n:%s) RETURN count(n) AS c', c)],
+        ['count value', format('MATCH (n:%s) RETURN count(n.city) AS c', c)],
+        ['group',       format('MATCH (n:%s) RETURN n.city AS c, count(*) AS k ORDER BY c', c)],
+        ['hop',         format('MATCH (o:%s)-[:TG_PLACED]->(n:%s) WHERE n.name = ''c7'' RETURN o.total AS t ORDER BY t', o, c)],
+        ['hop filter',  format('MATCH (o:%s)-[:TG_PLACED]->(n:%s) WHERE o.status = ''open'' AND n.city = ''Lima'' RETURN count(*) AS k', o, c)],
+        ['reverse hop', format('MATCH (a:%s)<-[:TG_PLACED]-(o:%s) WHERE a.city = ''Lima'' AND o.total > 1300 RETURN a.name AS n, o.total AS t ORDER BY t LIMIT 3', c, o)],
+        ['optional',    format('MATCH (a:%s) WHERE a.name = ''c9'' OPTIONAL MATCH (a)<-[:TG_PLACED]-(o:%s) RETURN a.name AS n, count(o) AS k', c, o)],
+        ['aggregate',   format('MATCH (o:%s) RETURN sum(o.total) AS s, avg(o.total) AS a', o)],
+        ['list and map',format('MATCH (n:%s) WHERE n.name = ''c9'' RETURN n.tags AS t, n.meta AS m, n.joined AS j', c)],
+        ['missing key', format('MATCH (n:%s) WHERE n.name = ''c9'' RETURN n.nothing AS x', c)],
+        ['is not null', format('MATCH (n:%s) WHERE n.city IS NOT NULL RETURN count(*) AS k', c)],
+        ['distinct',    format('MATCH (n:%s) RETURN DISTINCT n.city AS c ORDER BY c', c)],
+        ['order',       format('MATCH (n:%s) RETURN n.name AS a ORDER BY n.score DESC SKIP 1 LIMIT 2', c)],
+        ['with',        format('MATCH (n:%s) WITH n.city AS c, max(n.score) AS m RETURN c, m ORDER BY c', c)],
+        ['variable',    format('MATCH (o:%s)-[:TG_PLACED*1..1]->(n:%s) WHERE n.name = ''c7'' RETURN count(o) AS k', o, c)]
+    ];
+    i INT;
+BEGIN
+    PERFORM set_config('plexaridb.current_graph', g, true);
+    FOR i IN 1 .. array_length(forms, 1) LOOP
+        form := forms[i][1];
+        SELECT jsonb_agg(x.r - '_id') INTO answer
+        FROM (SELECT jsonb_strip_nulls(pdb_cypher(forms[i][2])::jsonb) AS r) x;
+        RETURN NEXT;
+    END LOOP;
+END $$;
+CREATE VIEW public.tg_differs AS
+SELECT form, c.answer AS copy, t.answer AS topology
+FROM public.tg_read('tg_copy', 'TgCCust', 'TgCOrder') c
+JOIN public.tg_read('tg_topo', 'TgTCust', 'TgTOrder') t USING (form)
+WHERE c.answer IS DISTINCT FROM t.answer
+  AND form <> 'whole node';
+SELECT count(*) AS forms_read FROM public.tg_read('tg_topo', 'TgTCust', 'TgTOrder') WHERE answer IS NOT NULL;
+ forms_read 
+------------
+         19
+(1 row)
+
+SELECT * FROM public.tg_differs;
+ form | copy | topology 
+------+------+----------
+(0 rows)
+
+SELECT public.test_store_build() AS built;
+ built 
+-------
+ t
+(1 row)
+
+SELECT * FROM public.tg_differs;
+ form | copy | topology 
+------+------+----------
+(0 rows)
+
+SELECT answer -> 0 -> 'n' -> 'name' AS whole_node_name, answer -> 0 -> 'n' -> 'tags' AS whole_node_tags
+FROM public.tg_read('tg_topo', 'TgTCust', 'TgTOrder') WHERE form = 'whole node';
+ whole_node_name | whole_node_tags 
+-----------------+-----------------
+ "c200"          | ["a", "b"]
+(1 row)
+
+-- The store took no value: 800 topology nodes add an empty container each, a
+-- few bytes a node whatever the row holds.
+SELECT ((regexp_match(pdb_graph_store_info(), 'node_payload_bytes=(\d+)'))[1]::bigint - before) / 800 < 16
+           AS the_store_holds_no_value
+FROM tg_bytes;
+ the_store_holds_no_value 
+--------------------------
+ t
+(1 row)
+
+-- ANALYZE reads no source: nothing of it reaches pg_stats.
+UPDATE tg.customers SET name = 'tg_stat_marker', city = 'tg_stat_marker';
+ANALYZE pdb_nodes;
+SELECT count(*) AS stats_naming_the_source
+FROM pg_stats
+WHERE tablename = 'pdb_nodes'
+  AND (most_common_vals::text LIKE '%tg_stat_marker%' OR histogram_bounds::text LIKE '%tg_stat_marker%');
+ stats_naming_the_source 
+-------------------------
+                       0
+(1 row)
+
+UPDATE tg.customers SET name = 'c' || id, city = CASE WHEN id % 2 = 0 THEN 'Oslo' ELSE 'Lima' END;
+-- A value is the source's, with no refresh, under the statement's snapshot,
+-- and a rollback takes it back.
+SET plexaridb.current_graph = 'tg_topo';
+UPDATE tg.customers SET name = 'renamed' WHERE id = 1;
+SELECT * FROM pdb_cypher('MATCH (n:TgTCust) WHERE n.score = 1.5 RETURN n.name AS name');
+     pdb_cypher      
+---------------------
+ {"name": "renamed"}
+(1 row)
+
+BEGIN;
+UPDATE tg.customers SET name = 'in a transaction' WHERE id = 1;
+SELECT * FROM pdb_cypher('MATCH (n:TgTCust) WHERE n.score = 1.5 RETURN n.name AS name');
+          pdb_cypher          
+------------------------------
+ {"name": "in a transaction"}
+(1 row)
+
+ROLLBACK;
+SELECT * FROM pdb_cypher('MATCH (n:TgTCust) WHERE n.score = 1.5 RETURN n.name AS name');
+     pdb_cypher      
+---------------------
+ {"name": "renamed"}
+(1 row)
+
+UPDATE tg.customers SET name = 'c1' WHERE id = 1;
+-- A row the snapshot cannot see is no row where values are read, and is still
+-- counted where they are not, until the graph catches up.
+DELETE FROM tg.orders WHERE customer_id = 2;
+DELETE FROM tg.customers WHERE id = 2;
+SELECT * FROM pdb_cypher('MATCH (n:TgTCust) RETURN count(n.name) AS with_a_value');
+      pdb_cypher       
+-----------------------
+ {"with_a_value": 199}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:TgTCust) RETURN count(n) AS nodes');
+   pdb_cypher   
+----------------
+ {"nodes": 200}
+(1 row)
+
+INSERT INTO tg.customers VALUES (2000, 'new', 'Oslo', NULL, 3000, NULL, NULL);
+RESET plexaridb.current_graph;
+SELECT sum(nodes_synced) AS synced FROM pdb_mapped_graph_refresh('tg_topo');
+ synced 
+--------
+    797
+(1 row)
+
+SET plexaridb.current_graph = 'tg_topo';
+SELECT * FROM pdb_cypher('MATCH (n:TgTCust) RETURN count(n) AS nodes_after_refresh');
+          pdb_cypher          
+------------------------------
+ {"nodes_after_refresh": 200}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:TgTCust) WHERE n.score = 3000 RETURN n.name AS name');
+   pdb_cypher    
+-----------------
+ {"name": "new"}
+(1 row)
+
+RESET plexaridb.current_graph;
+-- A property write goes to the source row (plexaridb_topology_writes has every
+-- form), rolled back here; a label write stays refused, and SQL's own read of
+-- the row sees the source too.
+SET plexaridb.current_graph = 'tg_topo';
+BEGIN;
+SELECT * FROM pdb_cypher('MATCH (n:TgTCust) WHERE n.score = 4.5 SET n.name = ''x'' RETURN n.name AS written');
+    pdb_cypher    
+------------------
+ {"written": "x"}
+(1 row)
+
+ROLLBACK;
+SELECT * FROM pdb_cypher('MATCH (n:TgTCust) WHERE n.score = 4.5 SET n:TgSecond');
+ERROR:  cannot set labels on node 823: graph "tg_topo" keeps it in tg.customers
+DETAIL:  A topology graph writes a node's properties to its source row; a label is the source table, and this write has no form there.
+HINT:  Write to the source table.
+CONTEXT:  Cypher query stack trace: at ProduceResults > SetLabels (depth 2)
+RESET plexaridb.current_graph;
+SELECT properties ->> 'name' AS sql_read FROM pdb_nodes WHERE node_type = 'TgTCust' AND properties ->> 'city' = 'Lima' ORDER BY 1 LIMIT 1;
+ sql_read 
+----------
+ c1
+(1 row)
+
+SELECT pdb_node_props_read(node_id) ->> 'name' AS by_id FROM pdb_mapped_node_map
+ WHERE source_table = 'customers' AND source_pk = ARRAY['3'] AND graph_id = (SELECT graph_id FROM pdb_graphs WHERE graph_name = 'tg_topo');
+ by_id 
+-------
+ c3
+(1 row)
+
+-- A scan past one read-ahead window, a rescan, and a parallel scan.
+CREATE TABLE tg.big (id INT PRIMARY KEY, v INT);
+INSERT INTO tg.big SELECT i, i FROM generate_series(1, 2500) i;
+SELECT nodes_synced FROM pdb_mapped_graph_create_topology('tg_big', 'tg.big', ARRAY['id'], 'TgBig');
+ nodes_synced 
+--------------
+         2500
+(1 row)
+
+SELECT sum((properties ->> 'v')::int) AS window_sum, (SELECT sum(v) FROM tg.big) AS source_sum
+FROM pdb_nodes WHERE node_type = 'TgBig';
+ window_sum | source_sum 
+------------+------------
+    3126250 |    3126250
+(1 row)
+
+SELECT g, x.s FROM generate_series(1, 2) g,
+LATERAL (SELECT sum((properties ->> 'v')::int) + g * 0 AS s FROM pdb_nodes WHERE node_type = 'TgBig') x;
+ g |    s    
+---+---------
+ 1 | 3126250
+ 2 | 3126250
+(2 rows)
+
+SELECT public.test_store_build() AS built;
+ built 
+-------
+ t
+(1 row)
+
+ALTER TABLE pdb_nodes SET (parallel_workers = 2);
+SET parallel_setup_cost = 0;
+SET parallel_tuple_cost = 0;
+SET min_parallel_table_scan_size = 0;
+SET max_parallel_workers_per_gather = 2;
+SET enable_indexscan = off;
+SET enable_bitmapscan = off;
+SET cpu_tuple_cost = 10;
+SET cpu_operator_cost = 10;
+-- The plan must be a parallel one, or the sum below proves nothing.
+EXPLAIN (COSTS OFF) SELECT sum((properties ->> 'v')::int) FROM pdb_nodes WHERE node_type = 'TgBig';
+                    QUERY PLAN                     
+---------------------------------------------------
+ Aggregate
+   ->  Gather
+         Workers Planned: 2
+         ->  Parallel Seq Scan on pdb_nodes
+               Filter: (node_type = 'TgBig'::text)
+(5 rows)
+
+SELECT sum((properties ->> 'v')::int) AS parallel_sum FROM pdb_nodes WHERE node_type = 'TgBig';
+ parallel_sum 
+--------------
+      3126250
+(1 row)
+
+RESET cpu_tuple_cost;
+RESET cpu_operator_cost;
+RESET parallel_setup_cost;
+RESET parallel_tuple_cost;
+RESET min_parallel_table_scan_size;
+RESET max_parallel_workers_per_gather;
+RESET enable_indexscan;
+RESET enable_bitmapscan;
+ALTER TABLE pdb_nodes RESET (parallel_workers);
+-- Keys of other types, a composite key, and named columns.
+CREATE TABLE tg.ckey (a TEXT, b UUID, c NUMERIC, note TEXT, secret TEXT, PRIMARY KEY (a, b, c));
+INSERT INTO tg.ckey VALUES ('x y''z', '00000000-0000-0000-0000-00000000000a', 1.50, 'n', 's');
+SELECT nodes_synced FROM pdb_mapped_graph_create_topology('tg_ckey', 'tg.ckey', ARRAY['a', 'b', 'c'], 'TgCkey', ARRAY['note']);
+ nodes_synced 
+--------------
+            1
+(1 row)
+
+SET plexaridb.current_graph = 'tg_ckey';
+SELECT * FROM pdb_cypher('MATCH (n:TgCkey) RETURN properties(n) AS p');
+      pdb_cypher      
+----------------------
+ {"p": {"note": "n"}}
+(1 row)
+
+RESET plexaridb.current_graph;
+-- A query for one label reads no other label's source: this role may read
+-- neither table, and a native label beside a topology graph answers.
+CREATE TABLE tg.closed (id INT PRIMARY KEY, x TEXT);
+INSERT INTO tg.closed VALUES (1, 'closed');
+SELECT nodes_synced FROM pdb_mapped_graph_create_topology('tg_closed', 'tg.closed', ARRAY['id'], 'TgClosed');
+ nodes_synced 
+--------------
+            1
+(1 row)
+
+SELECT * FROM pdb_cypher('CREATE (:TgNative {v: 7})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SET client_min_messages = error;
+DROP ROLE IF EXISTS tg_label;
+RESET client_min_messages;
+CREATE ROLE tg_label NOLOGIN;
+SELECT pdb_grant_tenant_access('tg_label');
+          pdb_grant_tenant_access           
+--------------------------------------------
+ Granted minimum tenant access to tg_label.
+(1 row)
+
+SET enable_indexscan = off;
+SET enable_bitmapscan = off;
+SET ROLE tg_label;
+SELECT properties ->> 'v' AS native_read_by_a_seq_scan FROM pdb_nodes WHERE node_labels @> ARRAY['TgNative'];
+ native_read_by_a_seq_scan 
+---------------------------
+ 7
+(1 row)
+
+RESET ROLE;
+RESET enable_indexscan;
+RESET enable_bitmapscan;
+DROP OWNED BY tg_label;
+DROP ROLE tg_label;
+SELECT * FROM pdb_cypher('MATCH (n:TgNative) DELETE n');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 1, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_mapped_graph_drop('tg_closed');
+ pdb_mapped_graph_drop 
+-----------------------
+ 
+(1 row)
+
+-- A registered source followed by its OID: a rename follows it, and a table
+-- made under the old name is not read.
+SET plexaridb.current_graph = 'tg_ckey';
+SELECT * FROM pdb_cypher('MATCH (n:TgCkey) RETURN n.note AS before_the_rename');
+         pdb_cypher         
+----------------------------
+ {"before_the_rename": "n"}
+(1 row)
+
+RESET plexaridb.current_graph;
+ALTER TABLE tg.ckey RENAME TO ckey2;
+CREATE TABLE tg.ckey (a TEXT, b UUID, c NUMERIC, note TEXT);
+INSERT INTO tg.ckey VALUES ('x y''z', '00000000-0000-0000-0000-00000000000a', 1.50, 'an impostor');
+SET plexaridb.current_graph = 'tg_ckey';
+SELECT * FROM pdb_cypher('MATCH (n:TgCkey) RETURN n.note AS note');
+  pdb_cypher   
+---------------
+ {"note": "n"}
+(1 row)
+
+RESET plexaridb.current_graph;
+DROP TABLE tg.ckey;
+-- The registered table is held by its anchor: a plain DROP is refused, and
+-- CASCADE takes its nodes out of the graph in the same statement.
+DROP TABLE tg.ckey2;
+ERROR:  cannot drop table tg.ckey2 because other objects depend on it
+DETAIL:  view plexaridb_sources.a6 depends on table tg.ckey2
+HINT:  Use DROP ... CASCADE to drop the dependent objects too.
+SET client_min_messages = warning;
+DROP TABLE tg.ckey2 CASCADE;
+RESET client_min_messages;
+SET plexaridb.current_graph = 'tg_ckey';
+SELECT * FROM pdb_cypher('MATCH (n:TgCkey) RETURN n.note AS note');
+ pdb_cypher 
+------------
+(0 rows)
+
+RESET plexaridb.current_graph;
+SELECT pdb_mapped_graph_drop('tg_ckey');
+ pdb_mapped_graph_drop 
+-----------------------
+ 
+(1 row)
+
+-- A value's cast that reads a topology graph is refused, not recursed into.
+CREATE TYPE tg.reader AS ENUM ('a');
+CREATE FUNCTION tg.reader_json(tg.reader) RETURNS JSON LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM properties FROM plexaridb.pdb_nodes WHERE node_type = 'TgBig' LIMIT 1;
+    RETURN '1'::json;
+END $$;
+CREATE CAST (tg.reader AS JSON) WITH FUNCTION tg.reader_json(tg.reader);
+CREATE TABLE tg.loopy (id INT PRIMARY KEY, r tg.reader);
+INSERT INTO tg.loopy VALUES (1, 'a');
+SELECT nodes_synced FROM pdb_mapped_graph_create_topology('tg_loop', 'tg.loopy', ARRAY['id'], 'TgLoop');
+ nodes_synced 
+--------------
+            1
+(1 row)
+
+SELECT properties FROM pdb_nodes WHERE node_type = 'TgLoop';
+ERROR:  the source of a topology graph reads a topology graph
+CONTEXT:  SQL statement "SELECT properties FROM plexaridb.pdb_nodes WHERE node_type = 'TgBig' LIMIT 1"
+PL/pgSQL function tg.reader_json(tg.reader) line 3 at PERFORM
+SQL statement "SELECT k.node_id, pg_catalog.to_jsonb(s.*) OPERATOR(pg_catalog.-) 'id'::pg_catalog.text FROM ROWS FROM (pg_catalog.unnest($1::pg_catalog.int8[]), pg_catalog.unnest($2::pg_catalog.text[])) AS k (node_id, k1) JOIN tg.loopy s ON s.id OPERATOR(pg_catalog.=) k.k1::integer"
+SELECT pdb_mapped_graph_drop('tg_loop');
+ pdb_mapped_graph_drop 
+-----------------------
+ 
+(1 row)
+
+-- Privileges.  The map stays closed to a role, and the source's own grants
+-- decide its values.
+SET client_min_messages = error;
+DROP ROLE IF EXISTS tg_reader;
+RESET client_min_messages;
+CREATE ROLE tg_reader NOLOGIN;
+SELECT pdb_grant_tenant_access('tg_reader');
+           pdb_grant_tenant_access           
+---------------------------------------------
+ Granted minimum tenant access to tg_reader.
+(1 row)
+
+GRANT USAGE ON SCHEMA tg TO tg_reader;
+SET ROLE tg_reader;
+SET plexaridb.current_graph = 'tg_topo';
+SELECT * FROM pdb_cypher('MATCH (n:TgTCust) WHERE n.score = 4.5 RETURN n.name AS name');
+ERROR:  permission denied for table customers
+CONTEXT:  SQL statement "SELECT k.node_id, pg_catalog.to_jsonb(s.*) OPERATOR(pg_catalog.-) 'id'::pg_catalog.text FROM ROWS FROM (pg_catalog.unnest($1::pg_catalog.int8[]), pg_catalog.unnest($2::pg_catalog.text[])) AS k (node_id, k1) JOIN tg.customers s ON s.id OPERATOR(pg_catalog.=) k.k1::integer"
+SQL statement "SELECT count(*) FROM (SELECT * FROM pdb_nodes _s WHERE true AND EXISTS (SELECT 1 FROM pdb_node_graphs _pdb_ng WHERE _pdb_ng.node_id = _s.node_id AND _pdb_ng.graph_id = 5) AND (true AND node_labels @> ARRAY['TgTCust']::text[]) LIMIT 5000) _s WHERE true AND _s.properties->'score' = to_jsonb(4.5::numeric)"
+Cypher query stack trace: at ProduceResults > Project > ScanNodes (depth 3)
+RESET ROLE;
+GRANT SELECT ON tg.customers, tg.orders TO tg_reader;
+SET ROLE tg_reader;
+SELECT * FROM pdb_cypher('MATCH (n:TgTCust) WHERE n.score = 4.5 RETURN n.name AS name');
+   pdb_cypher   
+----------------
+ {"name": "c3"}
+(1 row)
+
+SELECT count(*) FROM pdb_mapped_node_map;
+ERROR:  permission denied for table pdb_mapped_node_map
+RESET ROLE;
+REVOKE SELECT ON tg.customers FROM tg_reader;
+-- A definer does not lift its caller past the source's grants.
+CREATE FUNCTION tg.definer_read() RETURNS TEXT LANGUAGE sql SECURITY DEFINER AS $$
+    SELECT properties ->> 'name' FROM plexaridb.pdb_nodes WHERE node_type = 'TgTCust' ORDER BY 1 LIMIT 1;
+$$;
+GRANT EXECUTE ON FUNCTION tg.definer_read() TO tg_reader;
+SELECT tg.definer_read() AS the_owner_reads;
+ the_owner_reads 
+-----------------
+ c1
+(1 row)
+
+SET ROLE tg_reader;
+SELECT tg.definer_read() AS a_role_without_the_grant;
+ERROR:  permission denied for table customers
+CONTEXT:  SQL statement "SELECT k.node_id, pg_catalog.to_jsonb(s.*) OPERATOR(pg_catalog.-) 'id'::pg_catalog.text FROM ROWS FROM (pg_catalog.unnest($1::pg_catalog.int8[]), pg_catalog.unnest($2::pg_catalog.text[])) AS k (node_id, k1) JOIN tg.customers s ON s.id OPERATOR(pg_catalog.=) k.k1::integer"
+SQL function "definer_read" statement 1
+RESET ROLE;
+DROP FUNCTION tg.definer_read();
+-- Nor does a caller lift a definer.  A definer's code can keep what it reads,
+-- and so can a materialized view its owner defined and an administrator
+-- refreshes: each runs as a role the source does not grant, and reading with
+-- the caller's rights would hand that role the values.
+SET client_min_messages = warning;
+DROP ROLE IF EXISTS tg_keeper;
+RESET client_min_messages;
+CREATE ROLE tg_keeper NOLOGIN;
+SELECT pdb_grant_tenant_access('tg_keeper') IS NOT NULL AS keeper_granted;
+ keeper_granted 
+----------------
+ t
+(1 row)
+
+CREATE SCHEMA tgk AUTHORIZATION tg_keeper;
+GRANT USAGE ON SCHEMA tg TO tg_keeper;
+SET ROLE tg_keeper;
+SELECT properties ->> 'name' AS keeper_reads FROM plexaridb.pdb_nodes WHERE node_type = 'TgTCust' LIMIT 1;
+ERROR:  permission denied for table customers
+CONTEXT:  SQL statement "SELECT k.node_id, pg_catalog.to_jsonb(s.*) OPERATOR(pg_catalog.-) 'id'::pg_catalog.text FROM ROWS FROM (pg_catalog.unnest($1::pg_catalog.int8[]), pg_catalog.unnest($2::pg_catalog.text[])) AS k (node_id, k1) JOIN tg.customers s ON s.id OPERATOR(pg_catalog.=) k.k1::integer"
+CREATE TABLE tgk.kept (v text);
+CREATE FUNCTION tgk.keep() RETURNS void LANGUAGE sql SECURITY DEFINER AS $$
+    INSERT INTO tgk.kept SELECT properties ->> 'name' FROM plexaridb.pdb_nodes WHERE node_type = 'TgTCust';
+$$;
+CREATE MATERIALIZED VIEW tgk.view_kept AS
+    SELECT properties ->> 'name' AS v FROM plexaridb.pdb_nodes WHERE node_type = 'TgTCust' WITH NO DATA;
+RESET ROLE;
+SELECT tgk.keep() AS administrator_runs_the_definer;
+ERROR:  permission denied for table customers
+CONTEXT:  SQL statement "SELECT k.node_id, pg_catalog.to_jsonb(s.*) OPERATOR(pg_catalog.-) 'id'::pg_catalog.text FROM ROWS FROM (pg_catalog.unnest($1::pg_catalog.int8[]), pg_catalog.unnest($2::pg_catalog.text[])) AS k (node_id, k1) JOIN tg.customers s ON s.id OPERATOR(pg_catalog.=) k.k1::integer"
+SQL function "keep" statement 1
+REFRESH MATERIALIZED VIEW tgk.view_kept;
+ERROR:  permission denied for table customers
+CONTEXT:  SQL statement "SELECT k.node_id, pg_catalog.to_jsonb(s.*) OPERATOR(pg_catalog.-) 'id'::pg_catalog.text FROM ROWS FROM (pg_catalog.unnest($1::pg_catalog.int8[]), pg_catalog.unnest($2::pg_catalog.text[])) AS k (node_id, k1) JOIN tg.customers s ON s.id OPERATOR(pg_catalog.=) k.k1::integer"
+SET ROLE tg_keeper;
+SELECT count(*) AS kept_nothing FROM tgk.kept;
+ kept_nothing 
+--------------
+            0
+(1 row)
+
+RESET ROLE;
+-- Granted, both may read.
+GRANT SELECT ON tg.customers TO tg_keeper;
+SELECT tgk.keep() AS now_allowed;
+ now_allowed 
+-------------
+ 
+(1 row)
+
+SELECT count(*) > 0 AS kept_once_granted FROM tgk.kept;
+ kept_once_granted 
+-------------------
+ t
+(1 row)
+
+REVOKE SELECT ON tg.customers FROM tg_keeper;
+DROP SCHEMA tgk CASCADE;
+NOTICE:  drop cascades to 3 other objects
+DETAIL:  drop cascades to table tgk.kept
+drop cascades to function tgk.keep()
+drop cascades to materialized view tgk.view_kept
+REVOKE USAGE ON SCHEMA tg FROM tg_keeper;
+DROP OWNED BY tg_keeper;
+DROP ROLE tg_keeper;
+REVOKE SELECT ON tg.customers FROM tg_reader;
+GRANT SELECT (id, name) ON tg.customers TO tg_reader;
+SET ROLE tg_reader;
+SELECT * FROM pdb_cypher('MATCH (n:TgTCust) WHERE n.score = 4.5 RETURN n.name AS name');
+ERROR:  permission denied for table customers
+CONTEXT:  SQL statement "SELECT k.node_id, pg_catalog.to_jsonb(s.*) OPERATOR(pg_catalog.-) 'id'::pg_catalog.text FROM ROWS FROM (pg_catalog.unnest($1::pg_catalog.int8[]), pg_catalog.unnest($2::pg_catalog.text[])) AS k (node_id, k1) JOIN tg.customers s ON s.id OPERATOR(pg_catalog.=) k.k1::integer"
+SQL statement "SELECT count(*) FROM (SELECT * FROM pdb_nodes _s WHERE true AND EXISTS (SELECT 1 FROM pdb_node_graphs _pdb_ng WHERE _pdb_ng.node_id = _s.node_id AND _pdb_ng.graph_id = 5) AND (true AND node_labels @> ARRAY['TgTCust']::text[]) LIMIT 5000) _s WHERE true AND _s.properties->'score' = to_jsonb(4.5::numeric)"
+Cypher query stack trace: at ProduceResults > Project > ScanNodes (depth 3)
+RESET ROLE;
+GRANT SELECT ON tg.customers TO tg_reader;
+-- Row security turned on after registration: a node the role's policy hides
+-- is no node to it, counted or not (plexaridb_topology_rls tests the rest).
+ALTER TABLE tg.customers ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tg_some ON tg.customers TO tg_reader USING (id < 3);
+SET ROLE tg_reader;
+SELECT * FROM pdb_cypher('MATCH (n:TgTCust) WHERE n.score = 4.5 RETURN n.name AS name');
+ pdb_cypher 
+------------
+(0 rows)
+
+SELECT * FROM pdb_cypher('MATCH (n:TgTCust) RETURN count(n) AS seen');
+ pdb_cypher  
+-------------
+ {"seen": 1}
+(1 row)
+
+RESET ROLE;
+SELECT * FROM pdb_cypher('MATCH (n:TgTCust) RETURN count(n) AS all_of_them');
+      pdb_cypher      
+----------------------
+ {"all_of_them": 200}
+(1 row)
+
+SELECT count(*) FILTER (WHERE id < 3) AS the_policy_shows, count(*) AS rows_in_table FROM tg.customers;
+ the_policy_shows | rows_in_table 
+------------------+---------------
+                1 |           200
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:TgTCust) WHERE n.score = 4.5 RETURN n.name AS owner_is_not_restricted');
+            pdb_cypher             
+-----------------------------------
+ {"owner_is_not_restricted": "c3"}
+(1 row)
+
+DROP POLICY tg_some ON tg.customers;
+ALTER TABLE tg.customers DISABLE ROW LEVEL SECURITY;
+RESET plexaridb.current_graph;
+DROP OWNED BY tg_reader;
+DROP ROLE tg_reader;
+-- Registration refuses what it could not read rightly.
+\set VERBOSITY terse
+SELECT * FROM pdb_mapped_graph_create_topology('tg_bad', 'customers', ARRAY['id']);
+ERROR:  name the source as schema.table, not "customers"
+SELECT * FROM pdb_mapped_graph_create_topology('tg_bad', 'tg.nothing', ARRAY['id']);
+ERROR:  Source "tg.nothing" does not exist
+CREATE TABLE tg.nokey (a INT, b TEXT);
+SELECT * FROM pdb_mapped_graph_create_topology('tg_bad', 'tg.nokey', ARRAY['a']);
+ERROR:  key column "a" of "tg.nokey" cannot key a topology graph: it needs an integer, numeric, text or uuid type and NOT NULL
+CREATE VIEW tg.aview AS SELECT * FROM tg.customers;
+SELECT * FROM pdb_mapped_graph_create_topology('tg_bad', 'tg.aview', ARRAY['id']);
+ERROR:  a topology graph reads a table, and "tg.aview" is not one
+CREATE TABLE tg.secured (id INT PRIMARY KEY);
+ALTER TABLE tg.secured ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
+SELECT * FROM pdb_mapped_graph_create_topology('tg_bad', 'tg.secured', ARRAY['id']);
+ERROR:  row security is forced on "tg.secured" for its owner, and a topology graph writes and syncs it as the owner
+CREATE TABLE tg.dated (d DATE PRIMARY KEY);
+SELECT * FROM pdb_mapped_graph_create_topology('tg_bad', 'tg.dated', ARRAY['d']);
+ERROR:  key column "d" of "tg.dated" cannot key a topology graph: it needs an integer, numeric, text or uuid type and NOT NULL
+CREATE TABLE tg.nullable (id INT UNIQUE);
+SELECT * FROM pdb_mapped_graph_create_topology('tg_bad', 'tg.nullable', ARRAY['id']);
+ERROR:  key column "id" of "tg.nullable" cannot key a topology graph: it needs an integer, numeric, text or uuid type and NOT NULL
+-- A key the replica identity does not cover: a decoded delete would carry
+-- no value for it.  A unique key outside the primary key is refused in
+-- both modes; the same key is accepted once it is the identity's index, or
+-- under REPLICA IDENTITY FULL.
+CREATE TABLE tg.ident (id INT PRIMARY KEY, code TEXT NOT NULL UNIQUE);
+SELECT * FROM pdb_mapped_graph_create_topology('tg_bad', 'tg.ident', ARRAY['code']);
+ERROR:  the replica identity of "tg.ident" does not cover key column "code"
+SELECT * FROM pdb_mapped_graph_create('tg_bad', 'tg.ident', ARRAY['code']);
+ERROR:  the replica identity of "tg.ident" does not cover key column "code"
+SELECT * FROM pdb_mapped_graph_create_c('tg_bad', 'tg.ident', ARRAY['code']);
+ERROR:  the replica identity of "tg.ident" does not cover key column "code"
+SELECT * FROM pdb_mapped_graph_create('tg_bad', 'tg.ident', ARRAY['id', 'code']);
+ERROR:  the replica identity of "tg.ident" does not cover key column "code"
+ALTER TABLE tg.ident REPLICA IDENTITY NOTHING;
+SELECT * FROM pdb_mapped_graph_create('tg_bad', 'tg.ident', ARRAY['id']);
+ERROR:  the replica identity of "tg.ident" does not cover key column "id"
+ALTER TABLE tg.ident REPLICA IDENTITY USING INDEX ident_code_key;
+SELECT nodes_synced FROM pdb_mapped_graph_create_topology('tg_ident', 'tg.ident', ARRAY['code']);
+ nodes_synced 
+--------------
+            0
+(1 row)
+
+CREATE TABLE tg.identfull (code TEXT);
+ALTER TABLE tg.identfull REPLICA IDENTITY FULL;
+SELECT nodes_synced FROM pdb_mapped_graph_create('tg_identf', 'tg.identfull', ARRAY['code']);
+ nodes_synced 
+--------------
+            0
+(1 row)
+
+SELECT pdb_mapped_graph_drop('tg_ident');
+ pdb_mapped_graph_drop 
+-----------------------
+ 
+(1 row)
+
+SELECT pdb_mapped_graph_drop('tg_identf');
+ pdb_mapped_graph_drop 
+-----------------------
+ 
+(1 row)
+
+-- A key type whose text the change triggers, the WAL apply worker and the
+-- sync spell differently is refused in both modes and by the C
+-- registration: a deleted row of such a table would keep its node, because
+-- the change log's '2026-01-01T10:00:00' (or 'ab ' for a char(3)) matches no
+-- node map key '2026-01-01 10:00:00' (or 'ab').
+CREATE TABLE tg.stamped (k TIMESTAMP PRIMARY KEY);
+CREATE TABLE tg.zoned (k TIMESTAMPTZ PRIMARY KEY);
+CREATE TABLE tg.floated (k FLOAT8 PRIMARY KEY);
+CREATE TABLE tg.flagged (k BOOLEAN PRIMARY KEY);
+CREATE TABLE tg.padded (k CHAR(3) PRIMARY KEY);
+CREATE DOMAIN tg.when_d AS TIMESTAMP;
+CREATE TABLE tg.whend (k tg.when_d PRIMARY KEY);
+SELECT * FROM pdb_mapped_graph_create('tg_bad', 'tg.stamped', ARRAY['k']);
+ERROR:  key column "k" of "tg.stamped" has type timestamp without time zone, which cannot key a mapped graph
+SELECT * FROM pdb_mapped_graph_create('tg_bad', 'tg.zoned', ARRAY['k']);
+ERROR:  key column "k" of "tg.zoned" has type timestamp with time zone, which cannot key a mapped graph
+SELECT * FROM pdb_mapped_graph_create('tg_bad', 'tg.floated', ARRAY['k']);
+ERROR:  key column "k" of "tg.floated" has type double precision, which cannot key a mapped graph
+SELECT * FROM pdb_mapped_graph_create('tg_bad', 'tg.flagged', ARRAY['k']);
+ERROR:  key column "k" of "tg.flagged" has type boolean, which cannot key a mapped graph
+SELECT * FROM pdb_mapped_graph_create('tg_bad', 'tg.padded', ARRAY['k']);
+ERROR:  key column "k" of "tg.padded" has type character, which cannot key a mapped graph
+SELECT * FROM pdb_mapped_graph_create('tg_bad', 'tg.whend', ARRAY['k']);
+ERROR:  key column "k" of "tg.whend" has type tg.when_d, which cannot key a mapped graph
+SELECT * FROM pdb_mapped_graph_create_c('tg_bad', 'tg.stamped', ARRAY['k']);
+ERROR:  key column "k" of "tg.stamped" has type timestamp without time zone, which cannot key a mapped graph
+SELECT * FROM pdb_mapped_graph_create_topology('tg_bad', 'tg.padded', ARRAY['k']);
+ERROR:  key column "k" of "tg.padded" cannot key a topology graph: it needs an integer, numeric, text or uuid type and NOT NULL
+SELECT count(*) AS refused_left_no_mapping FROM pdb_mapped_graph_mappings WHERE graph_name = 'tg_bad';
+ refused_left_no_mapping 
+-------------------------
+                       0
+(1 row)
+
+-- Every key type the gate admits is spelled alike by the three writers --
+-- the change triggers' expression (_pdb_vchange_key_expr), the sync's cast
+-- to text (_pdb_composite_pk_expr) and the type's output function, which
+-- the WAL apply worker uses -- under settings that change the text of the
+-- types the gate refuses.
+CREATE TYPE tg.tone AS ENUM ('low', 'high');
+CREATE DOMAIN tg.wide AS BIGINT;
+CREATE DOMAIN tg.wider AS tg.wide;
+CREATE TABLE tg.spell (i2 INT2, i4 INT4, i8 INT8, n NUMERIC, t TEXT, v VARCHAR(8),
+                       u UUID, e tg.tone, d tg.wider);
+INSERT INTO tg.spell VALUES
+    (-32768, -2147483648, -9223372036854775808, 1.50, 'a b  ', 'x  ',
+     'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', 'high', -1),
+    (0, 0, 9223372036854775807, -0.0000000000000000000001, '', '',
+     '00000000-0000-0000-0000-000000000000', 'low', 0),
+    (32767, 2147483647, 1, 1e30, E'tab\there "q" \\', 'ü',
+     'A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11', 'low', 123456789012),
+    (1, 1, 1, 'NaN', 'x', 'x', 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a12', 'high', 1),
+    (1, 1, 1, 'Infinity', 'x', 'x', 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a13', 'high', 1);
+CREATE TABLE tg.misspelt (ts TIMESTAMP, tz TIMESTAMPTZ, c CHAR(3), b BOOLEAN);
+INSERT INTO tg.misspelt VALUES ('2026-01-01 10:00:00', '2026-01-01 10:00:00+00', 'ab', true);
+-- The columns of p_rel whose text the three writers spell differently, with
+-- how many rows differ.
+CREATE FUNCTION pg_temp.tg_misspelt(p_rel REGCLASS)
+RETURNS TABLE (col TEXT, rows_differ BIGINT)
+LANGUAGE plpgsql AS $$
+BEGIN
+    FOR col IN SELECT a.attname FROM pg_attribute a
+                WHERE a.attrelid = p_rel AND a.attnum > 0 AND NOT a.attisdropped
+                ORDER BY a.attnum LOOP
+        EXECUTE format('SELECT count(*) FROM %s s WHERE %s IS DISTINCT FROM (%s)[1] '
+                       'OR %2$s IS DISTINCT FROM pg_catalog.format(''%%s'', s.%4$I)',
+                       p_rel,
+                       plexaridb._pdb_vchange_key_expr(p_rel, 's', ARRAY[col]),
+                       replace(plexaridb._pdb_composite_pk_expr(ARRAY[col]), 'src.', 's.'),
+                       col) INTO rows_differ;
+        IF rows_differ > 0 THEN
+            RETURN NEXT;
+        END IF;
+    END LOOP;
+END $$;
+SET DateStyle = 'SQL, DMY';
+SET TimeZone = 'Pacific/Chatham';
+SET extra_float_digits = -3;
+SET IntervalStyle = 'sql_standard';
+SELECT * FROM pg_temp.tg_misspelt('tg.spell');
+ col | rows_differ 
+-----+-------------
+(0 rows)
+
+-- The check sees these refused types differ within one session.  A float
+-- is refused because its text follows extra_float_digits, which differs
+-- between sessions, not within one.
+SELECT * FROM pg_temp.tg_misspelt('tg.misspelt');
+ col | rows_differ 
+-----+-------------
+ ts  |           1
+ tz  |           1
+ c   |           1
+ b   |           1
+(4 rows)
+
+RESET DateStyle;
+RESET TimeZone;
+RESET extra_float_digits;
+RESET IntervalStyle;
+-- The sample covers every built-in type the gate admits: one more admitted
+-- type without a column here is one no test spells.
+SELECT t.typname AS admitted_without_a_sample
+  FROM pg_type t
+ WHERE t.typnamespace = 'pg_catalog'::regnamespace AND t.typtype = 'b'
+   AND _pdb_mapped_key_type_ok(t.oid)
+EXCEPT
+SELECT tb.typname
+  FROM pg_attribute a JOIN pg_type tb ON tb.oid = a.atttypid
+ WHERE a.attrelid = 'tg.spell'::regclass AND a.attnum > 0;
+ admitted_without_a_sample 
+---------------------------
+(0 rows)
+
+SELECT _pdb_mapped_key_type_ok('tg.tone'::regtype) AS enum_ok,
+       _pdb_mapped_key_type_ok('tg.wider'::regtype) AS domain_over_bigint_ok,
+       _pdb_mapped_key_type_ok('tg.when_d'::regtype) AS domain_over_timestamp_ok;
+ enum_ok | domain_over_bigint_ok | domain_over_timestamp_ok 
+---------+-----------------------+--------------------------
+ t       | t                     | f
+(1 row)
+
+-- pdb_mapped_graph_auto_register skips a table whose key cannot key a
+-- graph, with a warning naming it and why, and the foreign keys from or to
+-- it; it registers the rest and lists what it skipped.
+CREATE SCHEMA tg_auto;
+CREATE TABLE tg_auto.good (id INT PRIMARY KEY, name TEXT);
+CREATE TABLE tg_auto.stamped (at TIMESTAMP PRIMARY KEY, good_id INT REFERENCES tg_auto.good (id));
+CREATE TABLE tg_auto.unkeyed (code TEXT, note TEXT);
+INSERT INTO tg_auto.good VALUES (1, 'a'), (2, 'b');
+SELECT total_tables, total_fks, total_nodes, total_edges, skipped_tables
+  FROM pdb_mapped_graph_auto_register('tg_auto', ARRAY['tg_auto']);
+WARNING:  pdb_mapped_graph_auto_register skipped "tg_auto.stamped": key column "at" has type timestamp without time zone, which cannot key a mapped graph
+WARNING:  pdb_mapped_graph_auto_register skipped "tg_auto.unkeyed": its replica identity does not cover key column "code"
+WARNING:  pdb_mapped_graph_auto_register skipped foreign key "stamped_good_id_fkey" of "tg_auto.stamped": "tg_auto.stamped" was skipped
+ total_tables | total_fks | total_nodes | total_edges |          skipped_tables           
+--------------+-----------+-------------+-------------+-----------------------------------
+            1 |         0 |           2 |           0 | {tg_auto.stamped,tg_auto.unkeyed}
+(1 row)
+
+SELECT source_table, mapping_type FROM pdb_mapped_graph_mappings
+ WHERE graph_name = 'tg_auto' ORDER BY 1, 2;
+ source_table | mapping_type 
+--------------+--------------
+ good         | node
+(1 row)
+
+SELECT pdb_mapped_graph_drop('tg_auto');
+ pdb_mapped_graph_drop 
+-----------------------
+ 
+(1 row)
+
+CREATE TABLE tg.other (id INT PRIMARY KEY, x TEXT);
+SELECT * FROM pdb_mapped_graph_create('tg_topo', 'tg.other', ARRAY['id'], 'TgOther');
+ERROR:  graph "tg_topo" holds its nodes one way: a copying and a topology source do not mix
+SELECT * FROM pdb_mapped_graph_create_topology('tg_copy', 'tg.other', ARRAY['id'], 'TgOther');
+ERROR:  graph "tg_copy" holds its nodes one way: a copying and a topology source do not mix
+\set VERBOSITY default
+-- Nothing is derived from a topology label, in either order.
+SELECT pdb_store_register_node_column('TgTCust', 'name', 'str');
+ERROR:  label "TgTCust" belongs to a topology graph, whose values stay in the source table
+HINT:  Declare the column, index or constraint on the source table.
+CONTEXT:  PL/pgSQL function _pdb_topology_label_guard() line 8 at RAISE
+SQL function "pdb_store_register_node_column" statement 1
+SELECT pdb_store_register_node_index('TgTCust', 'name', 'str');
+ERROR:  label "TgTCust" belongs to a topology graph, whose values stay in the source table
+HINT:  Declare the column, index or constraint on the source table.
+CONTEXT:  PL/pgSQL function _pdb_topology_label_guard() line 8 at RAISE
+SQL function "pdb_store_register_node_index" statement 1
+SELECT pdb_store_register_hot_property('score', 'TgTCust');
+ERROR:  label "TgTCust" belongs to a topology graph, whose values stay in the source table
+HINT:  Declare the column, index or constraint on the source table.
+CONTEXT:  PL/pgSQL function _pdb_topology_label_guard() line 8 at RAISE
+SQL function "pdb_store_register_hot_property" statement 1
+SELECT * FROM pdb_cypher('CREATE INDEX FOR (n:TgTCust) ON (n.name)');
+ERROR:  label "TgTCust" belongs to a topology graph, whose values stay in the source table
+HINT:  Declare the column, index or constraint on the source table.
+CONTEXT:  PL/pgSQL function _pdb_topology_label_guard() line 8 at RAISE
+SQL function "_pdb_store_declare_node_index" statement 1
+SQL statement "SELECT _pdb_store_declare_node_index('index_ffd0a8d8', 'TgTCust', 'name', 'RANGE')"
+Cypher query stack trace: at ProduceResults > CreateIndex (depth 2)
+SELECT * FROM pdb_cypher('CREATE CONSTRAINT FOR (n:TgTCust) REQUIRE n.name IS UNIQUE');
+ERROR:  label "TgTCust" belongs to a topology graph, whose values stay in the source table
+HINT:  Declare the column, index or constraint on the source table.
+CONTEXT:  PL/pgSQL function _pdb_topology_label_guard() line 8 at RAISE
+SQL statement "WITH def AS (SELECT COALESCE(NULL::text, 'constraint_' || substr(md5('node' || ':' || 'TgTCust' || ':'   || 'UNIQUE' || ':' || array_to_string(ARRAY['name']::text[], ',') || ':' || COALESCE(NULL::text, '')), 1, 8)) AS name), ins AS (INSERT INTO pdb_declared_constraints   (graph_id, constraint_name, entity, label, kind, properties, type_name)   SELECT 1, def.name, 'node', 'TgTCust', 'UNIQUE', ARRAY['name']::text[], NULL::text FROM def   ON CONFLICT (graph_id, constraint_name) DO NOTHING RETURNING constraint_name) SELECT def.name, (SELECT count(*) FROM ins) FROM def"
+Cypher query stack trace: at ProduceResults > CreateConstraint (depth 2)
+SELECT pdb_store_register_node_column('TgLater', 'name', 'str');
+ pdb_store_register_node_column 
+--------------------------------
+ 
+(1 row)
+
+CREATE TABLE tg.later (id INT PRIMARY KEY, name TEXT);
+\set VERBOSITY terse
+SELECT * FROM pdb_mapped_graph_create_topology('tg_bad', 'tg.later', ARRAY['id'], 'TgLater');
+ERROR:  label "TgLater" has a typed column, an index or a constraint in the store
+\set VERBOSITY default
+DELETE FROM pdb_store_node_columns WHERE node_type = 'TgLater';
+-- Cleanup
+SELECT pdb_mapped_graph_drop('tg_big');
+ pdb_mapped_graph_drop 
+-----------------------
+ 
+(1 row)
+
+SELECT pdb_mapped_graph_drop('tg_topo');
+ pdb_mapped_graph_drop 
+-----------------------
+ 
+(1 row)
+
+SELECT pdb_mapped_graph_drop('tg_copy');
+ pdb_mapped_graph_drop 
+-----------------------
+ 
+(1 row)
+
+DROP VIEW public.tg_differs;
+DROP FUNCTION public.tg_read(TEXT, TEXT, TEXT);
+SET client_min_messages TO warning;
+DROP SCHEMA tg CASCADE;
+RESET client_min_messages;
+-- =============================================================================
+-- A renamed source: the graph follows the table, by its OID
+--
+-- A mapping keeps the name it was registered under; the table is its OID.  So
+-- after a rename the graph keeps syncing the renamed table, in every refresh,
+-- and a table created under the old name is never read
+-- (scripts/check-mapped-source-oid.sh).
+-- =============================================================================
+CREATE SCHEMA ar;
+CREATE TABLE ar.cust (id INT PRIMARY KEY, name TEXT);
+CREATE TABLE ar.ord (id INT PRIMARY KEY, cust_id INT REFERENCES ar.cust (id));
+INSERT INTO ar.cust VALUES (1, 'ann'), (2, 'bob');
+INSERT INTO ar.ord VALUES (10, 1);
+SELECT nodes_synced FROM pdb_mapped_graph_create('ar', 'ar.cust', ARRAY['id'], 'ArCust');
+ nodes_synced 
+--------------
+            2
+(1 row)
+
+SELECT nodes_synced FROM pdb_mapped_graph_create('ar', 'ar.ord', ARRAY['id'], 'ArOrd');
+ nodes_synced 
+--------------
+            1
+(1 row)
+
+-- Adding a relation builds the store as part of its work.  A build of the
+-- same store the janitor has in progress is skipped, with a notice, and
+-- the janitor's build takes in the same rows; the notice is quieted
+-- because nothing here depends on which of the two builds ran.
+SET client_min_messages TO warning;
+SELECT pdb_mapped_graph_add_relation('ar', 'ar.ord', ARRAY['cust_id'], 'ar.cust', 'AR_PLACED_BY') AS related;
+ related 
+---------
+       1
+(1 row)
+
+SELECT pdb_mapped_graph_install_triggers('ar') AS triggers;
+ triggers 
+----------
+        2
+(1 row)
+
+RESET client_min_messages;
+SELECT count(*) = 3 AND bool_and(source_oid IS NOT NULL) AS every_mapping_has_its_oid
+FROM pdb_mapped_graph_mappings WHERE graph_name = 'ar';
+ every_mapping_has_its_oid 
+---------------------------
+ t
+(1 row)
+
+-- The rename, and another table under the old name.
+ALTER TABLE ar.cust RENAME TO cust_real;
+CREATE TABLE ar.cust (id INT PRIMARY KEY, name TEXT);
+INSERT INTO ar.cust VALUES (1, 'impostor'), (99, 'impostor');
+-- A role granted only the renamed table writes it: the triggers log as the
+-- log's owner, under the name the source was registered with.
+SET client_min_messages TO warning;
+DROP ROLE IF EXISTS ar_writer;
+RESET client_min_messages;
+CREATE ROLE ar_writer NOLOGIN;
+GRANT USAGE ON SCHEMA ar TO ar_writer;
+GRANT SELECT, INSERT, UPDATE ON ar.cust_real, ar.ord TO ar_writer;
+SET ROLE ar_writer;
+UPDATE ar.cust_real SET name = 'ann2' WHERE id = 1;
+INSERT INTO ar.cust_real VALUES (3, 'cat');
+INSERT INTO ar.ord VALUES (11, 3);
+RESET ROLE;
+SELECT source_schema, source_table, source_pk, op
+FROM pdb_mapped_change_log l JOIN pdb_graphs g ON g.graph_id = l.graph_id
+WHERE g.graph_name = 'ar' ORDER BY log_seq;
+ source_schema | source_table | source_pk | op 
+---------------+--------------+-----------+----
+ ar            | cust         | 1         | U
+ ar            | cust         | 3         | I
+ ar            | ord          | 11        | I
+(3 rows)
+
+-- The janitor's refresh applies them: the renamed table's changes reach the
+-- graph, and the impostor is not read.
+SELECT pdb_mapped_refresh_pending() >= 1 AS refreshed;
+ refreshed 
+-----------
+ t
+(1 row)
+
+SET plexaridb.current_graph = 'ar';
+SELECT * FROM pdb_cypher('MATCH (c:ArCust) RETURN c.name AS name ORDER BY name');
+    pdb_cypher    
+------------------
+ {"name": "ann2"}
+ {"name": "bob"}
+ {"name": "cat"}
+(3 rows)
+
+SELECT * FROM pdb_cypher('MATCH (o:ArOrd)-[:AR_PLACED_BY]->(c:ArCust) RETURN c.name AS c ORDER BY c');
+  pdb_cypher   
+---------------
+ {"c": "ann2"}
+ {"c": "cat"}
+(2 rows)
+
+-- So does a full refresh, reported under the registered name.
+SELECT * FROM pdb_mapped_graph_refresh('ar') ORDER BY 1, 2, 3;
+ source_table | nodes_synced | edges_synced 
+--------------+--------------+--------------
+ ar.cust      |            3 |            0
+ ar.ord       |            0 |            2
+ ar.ord       |            2 |            0
+(3 rows)
+
+SELECT * FROM pdb_cypher('MATCH (c:ArCust) RETURN c.name AS name ORDER BY name');
+    pdb_cypher    
+------------------
+ {"name": "ann2"}
+ {"name": "bob"}
+ {"name": "cat"}
+(3 rows)
+
+SELECT * FROM pdb_cypher('MATCH (o:ArOrd)-[:AR_PLACED_BY]->(c:ArCust) RETURN c.name AS c ORDER BY c');
+  pdb_cypher   
+---------------
+ {"c": "ann2"}
+ {"c": "cat"}
+(2 rows)
+
+RESET plexaridb.current_graph;
+-- Registration refuses the impostor under the held name, and the renamed
+-- table under its new one.
+\set VERBOSITY terse
+SELECT * FROM pdb_mapped_graph_create('ar', 'ar.cust', ARRAY['id'], 'ArOther');
+ERROR:  ar.cust in graph "ar" is the table registered under that name, which is now ar.cust_real
+SELECT * FROM pdb_mapped_graph_create('ar', 'ar.cust_real', ARRAY['id'], 'ArOther');
+ERROR:  ar.cust_real is registered in graph "ar" as ar.cust, the name it had then
+SELECT * FROM pdb_mapped_graph_create_c('ar', 'ar.cust', ARRAY['id']);
+ERROR:  ar.cust in graph "ar" is the table registered under that name, which is now ar.cust_real
+\set VERBOSITY default
+-- A change-log trigger put on another table, naming this graph's mapping,
+-- logs nothing for it.
+DO $$
+BEGIN
+    EXECUTE format('CREATE TRIGGER ar_forged AFTER INSERT ON ar.cust '
+                   'REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT '
+                   'EXECUTE FUNCTION plexaridb._pdb_vchange_stmt_insert(%L, %L, %L, %L)',
+                   (SELECT graph_id FROM pdb_graphs WHERE graph_name = 'ar'), 'ar', 'id', 'cust');
+END $$;
+DO $$
+BEGIN
+    INSERT INTO ar.cust VALUES (100, 'forged');
+    RAISE NOTICE 'forged trigger: logged';
+EXCEPTION WHEN object_not_in_prerequisite_state THEN
+    RAISE NOTICE 'forged trigger: refused';
+END $$;
+NOTICE:  forged trigger: refused
+DROP TRIGGER ar_forged ON ar.cust;
+-- Change-log triggers whose graph does not exist, as a restore leaves them
+-- when it carries the table and not its graph, log nothing and let every
+-- write through, each with a warning naming the triggers to drop.
+CREATE TABLE ar.w677_orphan (id int PRIMARY KEY, v text);
+CREATE TRIGGER _pdb_vchange_9677001_ar_w677_orphan_ins AFTER INSERT ON ar.w677_orphan
+    REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT
+    EXECUTE FUNCTION plexaridb._pdb_vchange_stmt_insert('9677001', 'ar', 'id', 'w677_orphan');
+CREATE TRIGGER _pdb_vchange_9677001_ar_w677_orphan_upd AFTER UPDATE ON ar.w677_orphan
+    REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT
+    EXECUTE FUNCTION plexaridb._pdb_vchange_stmt_update('9677001', 'ar', 'id', 'w677_orphan');
+CREATE TRIGGER _pdb_vchange_9677001_ar_w677_orphan_del AFTER DELETE ON ar.w677_orphan
+    REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT
+    EXECUTE FUNCTION plexaridb._pdb_vchange_stmt_delete('9677001', 'ar', 'id', 'w677_orphan');
+INSERT INTO ar.w677_orphan VALUES (1, 'a'), (2, 'b');
+WARNING:  a change-log trigger on ar.w677_orphan names graph 9677001, which does not exist: the change is not logged
+HINT:  Drop the triggers the graph left behind: DROP TRIGGER _pdb_vchange_9677001_ar_w677_orphan_del ON ar.w677_orphan; DROP TRIGGER _pdb_vchange_9677001_ar_w677_orphan_ins ON ar.w677_orphan; DROP TRIGGER _pdb_vchange_9677001_ar_w677_orphan_upd ON ar.w677_orphan;
+UPDATE ar.w677_orphan SET v = 'c' WHERE id = 1;
+WARNING:  a change-log trigger on ar.w677_orphan names graph 9677001, which does not exist: the change is not logged
+HINT:  Drop the triggers the graph left behind: DROP TRIGGER _pdb_vchange_9677001_ar_w677_orphan_del ON ar.w677_orphan; DROP TRIGGER _pdb_vchange_9677001_ar_w677_orphan_ins ON ar.w677_orphan; DROP TRIGGER _pdb_vchange_9677001_ar_w677_orphan_upd ON ar.w677_orphan;
+DELETE FROM ar.w677_orphan WHERE id = 2;
+WARNING:  a change-log trigger on ar.w677_orphan names graph 9677001, which does not exist: the change is not logged
+HINT:  Drop the triggers the graph left behind: DROP TRIGGER _pdb_vchange_9677001_ar_w677_orphan_del ON ar.w677_orphan; DROP TRIGGER _pdb_vchange_9677001_ar_w677_orphan_ins ON ar.w677_orphan; DROP TRIGGER _pdb_vchange_9677001_ar_w677_orphan_upd ON ar.w677_orphan;
+SELECT id, v FROM ar.w677_orphan ORDER BY id;
+ id | v 
+----+---
+  1 | c
+(1 row)
+
+SELECT count(*) AS logged FROM pdb_mapped_change_log WHERE graph_id = 9677001;
+ logged 
+--------
+      0
+(1 row)
+
+-- The warning names the triggers whatever the table's name and the
+-- session's string settings.
+ALTER TABLE ar.w677_orphan RENAME TO "w677 Orphan";
+BEGIN;
+SET LOCAL standard_conforming_strings = off;
+INSERT INTO ar."w677 Orphan" VALUES (3, 'd');
+WARNING:  a change-log trigger on ar."w677 Orphan" names graph 9677001, which does not exist: the change is not logged
+HINT:  Drop the triggers the graph left behind: DROP TRIGGER _pdb_vchange_9677001_ar_w677_orphan_del ON ar."w677 Orphan"; DROP TRIGGER _pdb_vchange_9677001_ar_w677_orphan_ins ON ar."w677 Orphan"; DROP TRIGGER _pdb_vchange_9677001_ar_w677_orphan_upd ON ar."w677 Orphan";
+COMMIT;
+-- A graph made later with the orphan's id does not inherit its triggers:
+-- the graph maps no such table, so the write is refused as before.
+BEGIN;
+INSERT INTO pdb_graphs (graph_id, graph_name) VALUES (9677001, 'w677_taken');
+\set VERBOSITY terse
+SAVEPOINT s;
+INSERT INTO ar."w677 Orphan" VALUES (4, 'e');
+ERROR:  a change-log trigger on ar."w677 Orphan" names ar.w677_orphan of graph 9677001, which is another table
+ROLLBACK TO SAVEPOINT s;
+\set VERBOSITY default
+ROLLBACK;
+DROP TABLE ar."w677 Orphan";
+-- The same for a table an ordinary role owns, with the trigger a restore
+-- made on it: the role's write goes through with the warning, and nothing
+-- is logged.
+SET client_min_messages = warning;
+DROP ROLE IF EXISTS w677_owner;
+RESET client_min_messages;
+CREATE ROLE w677_owner;
+CREATE SCHEMA w677 AUTHORIZATION w677_owner;
+CREATE TABLE w677.t (id int PRIMARY KEY);
+ALTER TABLE w677.t OWNER TO w677_owner;
+CREATE TRIGGER _pdb_vchange_9677002_w677_t_ins AFTER INSERT ON w677.t
+    REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT
+    EXECUTE FUNCTION plexaridb._pdb_vchange_stmt_insert('9677002', 'w677', 'id', 't');
+SET ROLE w677_owner;
+INSERT INTO w677.t VALUES (1);
+WARNING:  a change-log trigger on w677.t names graph 9677002, which does not exist: the change is not logged
+HINT:  Drop the triggers the graph left behind: DROP TRIGGER _pdb_vchange_9677002_w677_t_ins ON w677.t;
+SELECT count(*) AS rows_written FROM w677.t;
+ rows_written 
+--------------
+            1
+(1 row)
+
+RESET ROLE;
+SELECT count(*) AS logged FROM pdb_mapped_change_log WHERE graph_id = 9677002;
+ logged 
+--------
+      0
+(1 row)
+
+DROP SCHEMA w677 CASCADE;
+NOTICE:  drop cascades to table w677.t
+DROP ROLE w677_owner;
+-- After a read, the name it used must still be the mapping's table.
+SELECT _pdb_mapped_source_held((SELECT graph_id FROM pdb_graphs WHERE graph_name = 'ar'),
+                                 'ar', 'cust', 'ar.cust_real') AS still_the_table;
+ still_the_table 
+-----------------
+ 
+(1 row)
+
+\set VERBOSITY terse
+SELECT _pdb_mapped_source_held((SELECT graph_id FROM pdb_graphs WHERE graph_name = 'ar'),
+                                 'ar', 'cust', 'ar.cust');
+ERROR:  the source registered as ar.cust was renamed while a sync read it
+\set VERBOSITY default
+-- A topology graph follows a rename too: its values, a refresh, and a Cypher
+-- create that syncs the new node by key.
+CREATE TABLE ar.tcust (id INT PRIMARY KEY, name TEXT);
+INSERT INTO ar.tcust VALUES (1, 'tia');
+SELECT nodes_synced FROM pdb_mapped_graph_create_topology('ar_t', 'ar.tcust', ARRAY['id'], 'ArTCust');
+ nodes_synced 
+--------------
+            1
+(1 row)
+
+SET client_min_messages TO warning;
+SELECT pdb_mapped_graph_install_triggers('ar_t') AS triggers;
+ triggers 
+----------
+        1
+(1 row)
+
+RESET client_min_messages;
+ALTER TABLE ar.tcust RENAME TO tcust_real;
+CREATE TABLE ar.tcust (id INT PRIMARY KEY, name TEXT);
+INSERT INTO ar.tcust VALUES (99, 'impostor');
+SELECT * FROM pdb_mapped_graph_refresh('ar_t');
+ source_table | nodes_synced | edges_synced 
+--------------+--------------+--------------
+ ar.tcust     |            1 |            0
+(1 row)
+
+SET plexaridb.current_graph = 'ar_t';
+SELECT * FROM pdb_cypher('CREATE (n:ArTCust {id: 2, name: ''tom''}) RETURN n.name AS name');
+   pdb_cypher    
+-----------------
+ {"name": "tom"}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:ArTCust) RETURN n.name AS name ORDER BY name');
+   pdb_cypher    
+-----------------
+ {"name": "tia"}
+ {"name": "tom"}
+(2 rows)
+
+RESET plexaridb.current_graph;
+SELECT id, name FROM ar.tcust_real ORDER BY id;
+ id | name 
+----+------
+  1 | tia
+  2 | tom
+(2 rows)
+
+-- A dropped source: the mapping forgets its OID at the drop, a refresh
+-- refuses, and the janitor's refresh warns of that graph and goes on.
+INSERT INTO ar.tcust_real VALUES (3, 'tess');
+DROP TABLE ar.ord;
+SELECT source_table, source_oid IS NULL AS forgotten
+FROM pdb_mapped_graph_mappings WHERE graph_name = 'ar' ORDER BY mapping_id;
+ source_table | forgotten 
+--------------+-----------
+ cust         | f
+ ord          | t
+ ord          | t
+(3 rows)
+
+\set VERBOSITY terse
+SELECT * FROM pdb_mapped_graph_refresh('ar');
+ERROR:  the source registered as ar.ord is gone
+\set VERBOSITY default
+INSERT INTO ar.cust_real VALUES (4, 'dan');
+SELECT pdb_mapped_refresh_pending() AS graphs_refreshed;
+WARNING:  mapped graph "ar" was not refreshed: the source registered as ar.ord is gone
+ graphs_refreshed 
+------------------
+                1
+(1 row)
+
+SET plexaridb.current_graph = 'ar_t';
+SELECT * FROM pdb_cypher('MATCH (n:ArTCust) RETURN n.name AS name ORDER BY name');
+    pdb_cypher    
+------------------
+ {"name": "tess"}
+ {"name": "tia"}
+ {"name": "tom"}
+(3 rows)
+
+RESET plexaridb.current_graph;
+-- The drop is seen through DROP SCHEMA ... CASCADE and DROP OWNED too.
+CREATE SCHEMA ar2;
+CREATE TABLE ar2.t (id INT PRIMARY KEY);
+SELECT nodes_synced FROM pdb_mapped_graph_create('ar2', 'ar2.t', ARRAY['id'], 'Ar2T');
+ nodes_synced 
+--------------
+            0
+(1 row)
+
+SET client_min_messages TO warning;
+DROP ROLE IF EXISTS ar_owner;
+RESET client_min_messages;
+CREATE ROLE ar_owner NOLOGIN;
+CREATE TABLE ar.owned (id INT PRIMARY KEY);
+SELECT nodes_synced FROM pdb_mapped_graph_create('ar2', 'ar.owned', ARRAY['id'], 'Ar2Owned');
+ nodes_synced 
+--------------
+            0
+(1 row)
+
+ALTER TABLE ar.owned OWNER TO ar_owner;
+SET client_min_messages TO warning;
+DROP SCHEMA ar2 CASCADE;
+RESET client_min_messages;
+DROP OWNED BY ar_owner;
+SELECT source_table, source_oid IS NULL AS forgotten
+FROM pdb_mapped_graph_mappings WHERE graph_name = 'ar2' ORDER BY mapping_id;
+ source_table | forgotten 
+--------------+-----------
+ t            | t
+ owned        | t
+(2 rows)
+
+-- A temporary table cannot be a source: a refresh in another session could
+-- not read it.
+CREATE TEMP TABLE ar_temp (id INT PRIMARY KEY);
+DO $$
+BEGIN
+    PERFORM pdb_mapped_graph_create('ar3', 'ar_temp', ARRAY['id'], 'Ar3');
+    RAISE NOTICE 'temporary source: registered';
+EXCEPTION WHEN wrong_object_type THEN
+    RAISE NOTICE 'temporary source: refused';
+END $$;
+NOTICE:  temporary source: refused
+DROP TABLE ar_temp;
+SELECT pdb_mapped_graph_drop('ar');
+ pdb_mapped_graph_drop 
+-----------------------
+ 
+(1 row)
+
+SELECT pdb_mapped_graph_drop('ar_t');
+ pdb_mapped_graph_drop 
+-----------------------
+ 
+(1 row)
+
+SELECT pdb_mapped_graph_drop('ar2');
+ pdb_mapped_graph_drop 
+-----------------------
+ 
+(1 row)
+
+SET client_min_messages TO warning;
+DROP SCHEMA ar CASCADE;
+RESET client_min_messages;
+DROP OWNED BY ar_writer;
+DROP ROLE ar_writer;
+DROP ROLE ar_owner;
+-- =============================================================================
+-- A cast to json a role wrote never runs as the change log's owner
+--
+-- The change-log triggers run as the log's owner.  A key of a type that is not
+-- built in is read by its output function, which only a superuser can write;
+-- to_jsonb would have called the type owner's cast, as superuser, on every
+-- write to the table (scripts/check-definer-json.sh).
+-- =============================================================================
+SET client_min_messages TO warning;
+DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ac_owner') THEN
+        EXECUTE 'DROP OWNED BY ac_owner';
+    END IF;
+END $$;
+DROP ROLE IF EXISTS ac_owner;
+RESET client_min_messages;
+CREATE ROLE ac_owner NOLOGIN;
+CREATE SCHEMA ac AUTHORIZATION ac_owner;
+SET ROLE ac_owner;
+CREATE TYPE ac.mood AS ENUM ('ok', 'bad');
+CREATE TABLE ac.ran (who TEXT);
+GRANT INSERT ON ac.ran TO PUBLIC;
+CREATE FUNCTION ac.mood_json(m ac.mood) RETURNS json LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+    INSERT INTO ac.ran VALUES (current_user);
+    RETURN to_json(m::text);
+END $$;
+CREATE CAST (ac.mood AS json) WITH FUNCTION ac.mood_json(ac.mood);
+CREATE TABLE ac.pet (m ac.mood PRIMARY KEY, name TEXT);
+RESET ROLE;
+SELECT nodes_synced FROM pdb_mapped_graph_create('ac', 'ac.pet', ARRAY['m'], 'AcPet');
+ nodes_synced 
+--------------
+            0
+(1 row)
+
+SET client_min_messages TO warning;
+SELECT pdb_mapped_graph_install_triggers('ac') AS triggers;
+ triggers 
+----------
+        1
+(1 row)
+
+RESET client_min_messages;
+DELETE FROM ac.ran;
+SET ROLE ac_owner;
+INSERT INTO ac.pet VALUES ('ok', 'rex');
+UPDATE ac.pet SET m = 'bad';
+DELETE FROM ac.pet;
+RESET ROLE;
+SELECT source_pk, op
+FROM pdb_mapped_change_log l JOIN pdb_graphs g ON g.graph_id = l.graph_id
+WHERE g.graph_name = 'ac' ORDER BY log_seq;
+ source_pk | op 
+-----------+----
+ ok        | I
+ ok        | D
+ bad       | U
+ bad       | D
+(4 rows)
+
+SELECT count(*) AS cast_ran FROM ac.ran;
+ cast_ran 
+----------
+        0
+(1 row)
+
+SELECT pdb_mapped_graph_drop('ac');
+ pdb_mapped_graph_drop 
+-----------------------
+ 
+(1 row)
+
+SET client_min_messages TO warning;
+DROP SCHEMA ac CASCADE;
+RESET client_min_messages;
+DROP ROLE ac_owner;
+-- =============================================================================
+-- A mapped graph reads its sources as its owner
+--
+-- The role that first registers into a graph owns it.  Every refresh -- a
+-- superuser's, the automatic one, the WAL apply worker's -- reads the sources
+-- as that owner in a security-restricted operation, so a view's function the
+-- owner wrote never runs as superuser (scripts/check-mapped-refresh-owner.sh;
+-- the janitor itself: test/tap/t/033_mapped_auto_refresh.pl).
+-- =============================================================================
+SET client_min_messages TO warning;
+DO $$
+DECLARE r TEXT;
+BEGIN
+    FOREACH r IN ARRAY ARRAY['ow_owner', 'ow_other', 'ow_gone', 'ow_heir'] LOOP
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+            EXECUTE format('DROP OWNED BY %I', r);
+        END IF;
+    END LOOP;
+END $$;
+DROP ROLE IF EXISTS ow_owner;
+DROP ROLE IF EXISTS ow_other;
+DROP ROLE IF EXISTS ow_gone;
+DROP ROLE IF EXISTS ow_heir;
+RESET client_min_messages;
+CREATE ROLE ow_owner NOLOGIN;
+CREATE ROLE ow_other NOLOGIN;
+CREATE ROLE ow_gone NOLOGIN;
+CREATE ROLE ow_heir NOLOGIN;
+-- The grants a registering role needs (concepts/mapped-graph.md lists them).
+DO $$
+DECLARE r TEXT;
+BEGIN
+    FOREACH r IN ARRAY ARRAY['ow_owner', 'ow_other', 'ow_gone', 'ow_heir'] LOOP
+        EXECUTE format('GRANT USAGE ON SCHEMA plexaridb TO %I', r);
+        EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA plexaridb TO %I', r);
+        EXECUTE format('GRANT USAGE ON ALL SEQUENCES IN SCHEMA plexaridb TO %I', r);
+        EXECUTE format('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA plexaridb TO %I', r);
+        EXECUTE format('REVOKE ALL ON plexaridb.pdb_mapped_graph_owner FROM %I', r);
+    END LOOP;
+END $$;
+CREATE SCHEMA ow AUTHORIZATION ow_owner;
+SET ROLE ow_owner;
+CREATE TABLE ow.seen (who TEXT);
+GRANT INSERT ON ow.seen TO PUBLIC;
+CREATE TABLE ow.people_t (id INT PRIMARY KEY, name TEXT);
+INSERT INTO ow.people_t VALUES (1, 'ada'), (2, 'bo');
+CREATE FUNCTION ow.peek(i INT) RETURNS BOOLEAN LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+    INSERT INTO ow.seen VALUES (current_user);
+    RETURN true;
+END $$;
+CREATE VIEW ow.people AS SELECT id, name FROM ow.people_t WHERE ow.peek(id);
+SELECT nodes_synced FROM pdb_mapped_graph_create('ow_g', 'ow.people', ARRAY['id'], 'OwPerson');
+WARNING:  permission denied to analyze "pdb_mapped_node_map", skipping it
+ nodes_synced 
+--------------
+            2
+(1 row)
+
+RESET ROLE;
+SELECT o.owner_name FROM pdb_mapped_graph_owner o
+  JOIN pdb_graphs g ON g.graph_id = o.graph_id WHERE g.graph_name = 'ow_g';
+ owner_name 
+------------
+ ow_owner
+(1 row)
+
+-- A superuser's full refresh, and the automatic refresh's path over a change
+-- a superuser logged, read the view as its owner.
+DELETE FROM ow.seen;
+SELECT source_table, nodes_synced FROM pdb_mapped_graph_refresh('ow_g');
+ source_table | nodes_synced 
+--------------+--------------
+ ow.people    |            2
+(1 row)
+
+INSERT INTO pdb_mapped_change_log (graph_id, source_schema, source_table, source_pk, op)
+SELECT graph_id, 'ow', 'people', '1', 'U' FROM pdb_graphs WHERE graph_name = 'ow_g';
+SELECT pdb_mapped_refresh_pending() AS refreshed;
+ refreshed 
+-----------
+         1
+(1 row)
+
+SELECT who, count(*) > 0 AS ran FROM ow.seen GROUP BY who ORDER BY who;
+   who    | ran 
+----------+-----
+ ow_owner | t
+(1 row)
+
+-- The refresh's own steps over the extension's tables run as whoever started
+-- it: the owner's registration may not analyze the relationships, and a
+-- superuser's refresh analyzes them with no warning.
+SET ROLE ow_owner;
+CREATE TABLE ow.pets (id INT PRIMARY KEY, person_id INT REFERENCES ow.people_t (id));
+INSERT INTO ow.pets VALUES (10, 1);
+SELECT nodes_synced FROM pdb_mapped_graph_create('ow_g', 'ow.pets', ARRAY['id'], 'OwPet');
+WARNING:  permission denied to analyze "pdb_mapped_node_map", skipping it
+ nodes_synced 
+--------------
+            1
+(1 row)
+
+SELECT pdb_mapped_graph_add_relation('ow_g', 'ow.pets', ARRAY['person_id'], 'ow.people', 'OW_PET_OF') AS edges;
+WARNING:  permission denied to analyze "pdb_edges_topology", skipping it
+ edges 
+-------
+     1
+(1 row)
+
+RESET ROLE;
+SELECT source_table, nodes_synced, edges_synced FROM pdb_mapped_graph_refresh('ow_g');
+ source_table | nodes_synced | edges_synced 
+--------------+--------------+--------------
+ ow.people    |            2 |            0
+ ow.pets      |            1 |            0
+ ow.pets      |            0 |            1
+(3 rows)
+
+-- The refresh bodies run only inside the switch, for their own graph.
+SELECT * FROM _pdb_mapped_graph_refresh_body('ow_g');
+ERROR:  a mapped graph's refresh runs only as its owner
+HINT:  Call pdb_mapped_graph_refresh or pdb_mapped_graph_refresh_incremental.
+CONTEXT:  SQL statement "SELECT _pdb_mapped_owner_guard(p_graph_name)"
+PL/pgSQL function _pdb_mapped_graph_refresh_body(text) line 7 at PERFORM
+SELECT * FROM _pdb_mapped_graph_refresh_incremental_body('ow_g');
+ERROR:  a mapped graph's refresh runs only as its owner
+HINT:  Call pdb_mapped_graph_refresh or pdb_mapped_graph_refresh_incremental.
+CONTEXT:  SQL statement "SELECT _pdb_mapped_owner_guard(p_graph_name)"
+PL/pgSQL function _pdb_mapped_graph_refresh_incremental_body(text) line 14 at PERFORM
+-- A role granted the change log cannot write it.
+SET ROLE ow_owner;
+INSERT INTO pdb_mapped_change_log (graph_id, source_schema, source_table, source_pk, op)
+SELECT graph_id, 'ow', 'people', '2', 'U' FROM pdb_graphs WHERE graph_name = 'ow_g';
+ERROR:  permission denied for the mapped graph change log
+DETAIL:  The change log is written by the incremental triggers and the refresh.
+DELETE FROM pdb_mapped_change_log;
+ERROR:  permission denied for the mapped graph change log
+DETAIL:  The change log is written by the incremental triggers and the refresh.
+RESET ROLE;
+-- Another role cannot refresh, extend, change or drop the graph.
+CREATE TABLE public.ow_other_t (id INT PRIMARY KEY);
+INSERT INTO public.ow_other_t VALUES (1);
+GRANT SELECT ON public.ow_other_t TO ow_other;
+SET ROLE ow_other;
+SELECT * FROM pdb_mapped_graph_refresh('ow_g');
+ERROR:  permission denied for mapped graph "ow_g"
+DETAIL:  It is owned by role "ow_owner".
+CONTEXT:  SQL function "pdb_mapped_graph_refresh" statement 1
+SELECT * FROM pdb_mapped_graph_refresh_incremental('ow_g');
+ERROR:  permission denied for mapped graph "ow_g"
+DETAIL:  It is owned by role "ow_owner".
+CONTEXT:  SQL function "pdb_mapped_graph_refresh_incremental" statement 1
+SELECT * FROM pdb_mapped_graph_create('ow_g', 'public.ow_other_t', ARRAY['id'], 'OwOther');
+ERROR:  permission denied for mapped graph "ow_g"
+DETAIL:  It is owned by role "ow_owner".
+CONTEXT:  SQL statement "SELECT _pdb_mapped_claim_owner(v_graph_id)"
+PL/pgSQL function pdb_mapped_graph_create(text,text,text[],text,text[]) line 55 at PERFORM
+SELECT pdb_mapped_graph_install_triggers('ow_g');
+ERROR:  permission denied for mapped graph "ow_g"
+DETAIL:  It is owned by role "ow_owner".
+CONTEXT:  SQL statement "SELECT _pdb_mapped_owner_check(m.graph_id)
+       FROM pdb_mapped_graph_mappings m WHERE m.graph_name = p_graph_name LIMIT 1"
+PL/pgSQL function pdb_mapped_graph_install_triggers(text) line 10 at PERFORM
+SELECT pdb_mapped_graph_drop('ow_g');
+ERROR:  permission denied for mapped graph "ow_g"
+DETAIL:  It is owned by role "ow_owner".
+CONTEXT:  SQL statement "SELECT _pdb_mapped_owner_check(v_graph_id)"
+PL/pgSQL function pdb_mapped_graph_drop(text) line 21 at PERFORM
+SELECT pdb_mapped_refresh_pending() AS refreshed;
+ refreshed 
+-----------
+         0
+(1 row)
+
+RESET ROLE;
+-- A graph whose owner role was dropped refuses to refresh; the other graphs go
+-- on, and a superuser names a new owner.
+GRANT SELECT ON public.ow_other_t TO ow_gone, ow_heir;
+SET ROLE ow_gone;
+SELECT nodes_synced FROM pdb_mapped_graph_create('ow_g2', 'public.ow_other_t', ARRAY['id'], 'OwGone');
+WARNING:  permission denied to analyze "pdb_mapped_node_map", skipping it
+ nodes_synced 
+--------------
+            1
+(1 row)
+
+RESET ROLE;
+SET client_min_messages TO warning;
+DROP OWNED BY ow_gone;
+RESET client_min_messages;
+DROP ROLE ow_gone;
+INSERT INTO pdb_mapped_change_log (graph_id, source_schema, source_table, source_pk, op)
+SELECT graph_id, 'ow', 'people', '1', 'U' FROM pdb_graphs WHERE graph_name = 'ow_g'
+UNION ALL
+SELECT graph_id, 'public', 'ow_other_t', '1', 'U' FROM pdb_graphs WHERE graph_name = 'ow_g2';
+SELECT * FROM pdb_mapped_graph_refresh('ow_g2');
+ERROR:  the owner of mapped graph "ow_g2", role "ow_gone", no longer exists
+HINT:  A superuser assigns one with pdb_mapped_graph_set_owner('ow_g2', role).
+CONTEXT:  SQL function "pdb_mapped_graph_refresh" statement 1
+SELECT pdb_mapped_refresh_pending() AS refreshed;
+WARNING:  mapped graph "ow_g2" was not refreshed: the owner of mapped graph "ow_g2", role "ow_gone", no longer exists
+ refreshed 
+-----------
+         1
+(1 row)
+
+SET ROLE ow_owner;
+SELECT pdb_mapped_graph_set_owner('ow_g2', 'ow_heir');
+ERROR:  only a superuser sets a mapped graph's owner
+CONTEXT:  PL/pgSQL function pdb_mapped_graph_set_owner(text,regrole) line 6 at RAISE
+RESET ROLE;
+SELECT pdb_mapped_graph_set_owner('ow_g2', 'ow_heir');
+ pdb_mapped_graph_set_owner 
+----------------------------
+ 
+(1 row)
+
+SELECT pdb_mapped_refresh_pending() AS refreshed;
+ refreshed 
+-----------
+         1
+(1 row)
+
+-- A key of a domain over a domain over a built-in type is logged as the sync
+-- keys it, so an update reaches its node.
+CREATE DOMAIN ow.d1 AS bigint;
+CREATE DOMAIN ow.d2 AS ow.d1;
+CREATE TABLE ow.ev (at ow.d2 PRIMARY KEY, what TEXT);
+INSERT INTO ow.ev VALUES (20260102030405, 'start');
+SELECT nodes_synced FROM pdb_mapped_graph_create('ow_ev', 'ow.ev', ARRAY['at'], 'OwEv',
+                                                   ARRAY['what']);
+ nodes_synced 
+--------------
+            1
+(1 row)
+
+SET client_min_messages TO warning;
+SELECT pdb_mapped_graph_install_triggers('ow_ev') AS triggers;
+ triggers 
+----------
+        1
+(1 row)
+
+RESET client_min_messages;
+UPDATE ow.ev SET what = 'moved';
+SELECT changes_processed, nodes_affected FROM pdb_mapped_graph_refresh_incremental('ow_ev');
+ changes_processed | nodes_affected 
+-------------------+----------------
+                 1 |              1
+(1 row)
+
+SELECT count(*) AS nodes, min(n.properties->>'what') AS what
+  FROM pdb_nodes n JOIN pdb_graphs g ON g.graph_id = n.graph_id
+ WHERE g.graph_name = 'ow_ev';
+ nodes | what  
+-------+-------
+     1 | moved
+(1 row)
+
+-- And a delete reaches it too: the node goes with its row.
+DELETE FROM ow.ev;
+SELECT changes_processed, nodes_affected FROM pdb_mapped_graph_refresh_incremental('ow_ev');
+ changes_processed | nodes_affected 
+-------------------+----------------
+                 1 |              0
+(1 row)
+
+SELECT count(*) AS nodes_left
+  FROM pdb_nodes n JOIN pdb_graphs g ON g.graph_id = n.graph_id
+ WHERE g.graph_name = 'ow_ev';
+ nodes_left 
+------------
+          0
+(1 row)
+
+SELECT pdb_mapped_graph_drop('ow_ev');
+ pdb_mapped_graph_drop 
+-----------------------
+ 
+(1 row)
+
+SELECT pdb_mapped_graph_drop('ow_g2');
+ pdb_mapped_graph_drop 
+-----------------------
+ 
+(1 row)
+
+SET ROLE ow_owner;
+SELECT pdb_mapped_graph_drop('ow_g');
+ pdb_mapped_graph_drop 
+-----------------------
+ 
+(1 row)
+
+RESET ROLE;
+SELECT count(*) AS owner_rows FROM pdb_mapped_graph_owner o
+  JOIN pdb_graphs g ON g.graph_id = o.graph_id WHERE g.graph_name LIKE 'ow\_%';
+ owner_rows 
+------------
+          0
+(1 row)
+
+SET client_min_messages TO warning;
+DROP SCHEMA ow CASCADE;
+DROP TABLE public.ow_other_t;
+DO $$
+DECLARE r TEXT;
+BEGIN
+    FOREACH r IN ARRAY ARRAY['ow_owner', 'ow_other', 'ow_heir'] LOOP
+        EXECUTE format('DROP OWNED BY %I', r);
+        EXECUTE format('DROP ROLE %I', r);
+    END LOOP;
+END $$;
+RESET client_min_messages;
+-- =============================================================================
+-- Registration draws node ids past the ones given explicitly
+-- =============================================================================
+-- An id given to pdb_create_node does not move pdb_node_id_seq, so
+-- registration must pass over ids already taken rather than fail with a
+-- duplicate key on pdb_nodes_pkey.
+SELECT setval('pdb_node_id_seq', (SELECT COALESCE(max(node_id), 0) FROM pdb_nodes) + 1, false) > 0 AS seq_set;
+ seq_set 
+---------
+ t
+(1 row)
+
+SELECT pdb_create_node(nextval_peek, 'IdHeld', '{"k": 1}'::jsonb) IS NOT NULL AS held
+  FROM (SELECT last_value + 1 AS nextval_peek FROM pdb_node_id_seq) s;
+ held 
+------
+ t
+(1 row)
+
+SELECT pdb_create_node(nextval_peek + 2, 'IdHeld', '{"k": 2}'::jsonb) IS NOT NULL AS held_ahead
+  FROM (SELECT last_value + 1 AS nextval_peek FROM pdb_node_id_seq) s;
+ held_ahead 
+------------
+ t
+(1 row)
+
+CREATE TABLE public.idh_rows (id bigint PRIMARY KEY, txt text);
+INSERT INTO public.idh_rows SELECT g, 'r' || g FROM generate_series(1, 5) g;
+SELECT nodes_synced FROM pdb_mapped_graph_create('idh_c', 'public.idh_rows', 'id', 'IdhC');
+ nodes_synced 
+--------------
+            5
+(1 row)
+
+SELECT nodes_synced FROM pdb_mapped_graph_create_topology('idh_t', 'public.idh_rows', ARRAY['id'],
+       'IdhT', ARRAY['id', 'txt']);
+ nodes_synced 
+--------------
+            5
+(1 row)
+
+-- Every row is mapped, and the nodes holding ids keep them.
+SELECT count(*) AS mapped FROM pdb_mapped_node_map m JOIN pdb_graphs g ON g.graph_id = m.graph_id
+ WHERE g.graph_name IN ('idh_c', 'idh_t');
+ mapped 
+--------
+     10
+(1 row)
+
+SELECT count(*) AS held_kept FROM pdb_nodes WHERE node_type = 'IdHeld';
+ held_kept 
+-----------
+         2
+(1 row)
+
+-- A SQL write that draws a node id passes over a held one too.
+SELECT pdb_create_node(pdb_next_node_id(), 'IdHeld', '{"k": 3}'::jsonb) IS NOT NULL AS drawn;
+ drawn 
+-------
+ t
+(1 row)
+
+SELECT count(DISTINCT node_id) AS distinct_ids FROM pdb_nodes WHERE node_type = 'IdHeld';
+ distinct_ids 
+--------------
+            3
+(1 row)
+
+SELECT pdb_mapped_graph_drop('idh_c');
+ pdb_mapped_graph_drop 
+-----------------------
+ 
+(1 row)
+
+SELECT pdb_mapped_graph_drop('idh_t');
+ pdb_mapped_graph_drop 
+-----------------------
+ 
+(1 row)
+
+DROP TABLE public.idh_rows;
+DELETE FROM pdb_nodes WHERE node_type = 'IdHeld';
+-- =============================================================================
+-- A pgvector column reads as a list of floats, in both modes
+-- =============================================================================
+-- jsonb renders a vector or halfvec as a string, which cosineSimilarity
+-- cannot score, so a graph must read the column as a list of floats for a
+-- score, or a WHERE on it, to work.
+-- pgvector here lives in public, not the extension's schema.
+SET client_min_messages TO warning;
+CREATE EXTENSION IF NOT EXISTS vector SCHEMA public;
+CREATE TABLE public.vec_items (id bigint PRIMARY KEY, title text, emb public.vector(4),
+                               hemb public.halfvec(4), emb_arr real[]);
+INSERT INTO public.vec_items VALUES
+    (101, 'a', '[0.9,0.1,0,0]', '[0.5,0.5,0,0]', '{0.9,0.1,0,0}'),
+    (102, 'b', NULL, NULL, NULL);
+RESET client_min_messages;
+-- Topology mode, with named property columns.
+SELECT nodes_synced FROM pdb_mapped_graph_create_topology('vec_t', 'public.vec_items', ARRAY['id'],
+       'VecT', ARRAY['id', 'title', 'emb', 'hemb', 'emb_arr']);
+ nodes_synced 
+--------------
+            2
+(1 row)
+
+SET plexaridb.current_graph = 'vec_t';
+SELECT r::text FROM pdb_cypher('MATCH (i:VecT) RETURN i.id AS id, i.emb AS e, i.hemb AS h,
+       cosineSimilarity(i.emb, [0.9, 0.1, 0.0, 0.0]) > 0.99 AS close,
+       round(euclideanDistance(i.hemb, [0.5, 0.5, 0.0, 0.0]), 6) AS d ORDER BY id') r;
+                                         r                                          
+------------------------------------------------------------------------------------
+ {"d": 0.0, "e": [0.9, 0.1, 0, 0], "h": [0.5, 0.5, 0, 0], "id": 101, "close": true}
+ {"d": null, "e": null, "h": null, "id": 102, "close": null}
+(2 rows)
+
+SELECT r::text FROM pdb_cypher('MATCH (i:VecT) WHERE cosineSimilarity(i.emb, $q) > 0.9
+       RETURN i.id AS id', '{"q": [0.9, 0.1, 0.0, 0.0]}'::jsonb) r;
+      r      
+-------------
+ {"id": 101}
+(1 row)
+
+-- Copy mode, with every column; then a change to the source is refreshed.
+SELECT nodes_synced FROM pdb_mapped_graph_create('vec_c', 'public.vec_items', 'id', 'VecC');
+ nodes_synced 
+--------------
+            2
+(1 row)
+
+SET plexaridb.current_graph = 'vec_c';
+SELECT r::text FROM pdb_cypher('MATCH (i:VecC) RETURN i.title AS t, i.emb AS e, i.hemb AS h,
+       cosineSimilarity(i.emb, [0.9, 0.1, 0.0, 0.0]) > 0.99 AS close ORDER BY t') r;
+                                    r                                    
+-------------------------------------------------------------------------
+ {"e": [0.9, 0.1, 0, 0], "h": [0.5, 0.5, 0, 0], "t": "a", "close": true}
+ {"e": null, "h": null, "t": "b", "close": null}
+(2 rows)
+
+-- Both modes read the same columns the same way.
+CREATE TEMP TABLE vec_reads AS
+SELECT 'c' AS mode, pdb_cypher('MATCH (i:VecC) RETURN i.title AS t, i.emb AS e, i.hemb AS h')::jsonb AS r;
+SET plexaridb.current_graph = 'vec_t';
+INSERT INTO vec_reads
+SELECT 't', pdb_cypher('MATCH (i:VecT) RETURN i.title AS t, i.emb AS e, i.hemb AS h')::jsonb;
+SELECT (SELECT jsonb_agg(r ORDER BY r->>'t') FROM vec_reads WHERE mode = 'c')
+     = (SELECT jsonb_agg(r ORDER BY r->>'t') FROM vec_reads WHERE mode = 't') AS modes_agree;
+ modes_agree 
+-------------
+ t
+(1 row)
+
+DROP TABLE vec_reads;
+SET plexaridb.current_graph = 'vec_c';
+-- A change to the source reaches the copy through the change log.
+SET client_min_messages TO warning;
+SELECT pdb_mapped_graph_install_triggers('vec_c') IS NOT NULL AS triggers;
+ triggers 
+----------
+ t
+(1 row)
+
+RESET client_min_messages;
+UPDATE public.vec_items SET emb = '[0,0,1,0]' WHERE id = 101;
+SELECT nodes_affected FROM pdb_mapped_graph_refresh_incremental('vec_c');
+ nodes_affected 
+----------------
+              1
+(1 row)
+
+SELECT r::text FROM pdb_cypher('MATCH (i:VecC) WHERE i.title = ''a'' RETURN i.emb AS e') r;
+          r          
+---------------------
+ {"e": [0, 0, 1, 0]}
+(1 row)
+
+-- A list written back through Cypher lands in the topology source as a vector.
+SET plexaridb.current_graph = 'vec_t';
+SELECT r::text FROM pdb_cypher('MATCH (i:VecT) WHERE i.id = 102 SET i.emb = [0.0, 1.0, 0.0, 0.0]
+       RETURN i.emb AS e') r;
+          r          
+---------------------
+ {"e": [0, 1, 0, 0]}
+(1 row)
+
+SELECT emb::text FROM public.vec_items WHERE id = 102;
+    emb    
+-----------
+ [0,1,0,0]
+(1 row)
+
+RESET plexaridb.current_graph;
+-- A non-list given to the vector functions is a type error; a null gives null.
+SELECT r::text FROM pdb_cypher('RETURN cosineSimilarity(null, [0.9]) AS a, l2Norm(null) AS b') r;
+           r            
+------------------------
+ {"a": null, "b": null}
+(1 row)
+
+SELECT r::text FROM pdb_cypher('RETURN cosineSimilarity("[0.9,0.1,0,0]", [0.9, 0.1, 0.0, 0.0]) AS s') r;
+ERROR:  TypeError: InvalidArgumentValue — cosineSimilarity expects lists of numbers, got STRING
+DETAIL:  PDB_ERROR: PDB.TypeError.InvalidArgumentValue
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+SELECT r::text FROM pdb_cypher('RETURN euclideanDistance([1.0], {a: 1}) AS s') r;
+ERROR:  TypeError: InvalidArgumentValue — euclideanDistance expects lists of numbers, got MAP
+DETAIL:  PDB_ERROR: PDB.TypeError.InvalidArgumentValue
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+SELECT r::text FROM pdb_cypher('RETURN dotProduct(5, [1.0]) AS s') r;
+ERROR:  TypeError: InvalidArgumentValue — dotProduct expects lists of numbers, got NUMBER
+DETAIL:  PDB_ERROR: PDB.TypeError.InvalidArgumentValue
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+SELECT r::text FROM pdb_cypher('RETURN l2Norm(true) AS s') r;
+ERROR:  TypeError: InvalidArgumentValue — l2Norm expects lists of numbers, got BOOLEAN
+DETAIL:  PDB_ERROR: PDB.TypeError.InvalidArgumentValue
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+SELECT pdb_mapped_graph_drop('vec_t');
+ pdb_mapped_graph_drop 
+-----------------------
+ 
+(1 row)
+
+SELECT pdb_mapped_graph_drop('vec_c');
+ pdb_mapped_graph_drop 
+-----------------------
+ 
+(1 row)
+
+DROP TABLE public.vec_items;
+-- =============================================================================
+-- No materialize or drop_materialization functions
+-- =============================================================================
+-- The store build serves every graph, so a separate materialize step would
+-- only repeat the build; neither function exists.
+SELECT count(*) AS retired_functions
+  FROM pg_proc
+ WHERE proname IN ('pdb_mapped_graph_materialize', 'pdb_mapped_graph_drop_materialization');
+ retired_functions 
+-------------------
+                 0
+(1 row)
+
+-- =============================================================================
+-- Cleanup
+-- =============================================================================
+SET client_min_messages TO warning;
+DROP TABLE IF EXISTS vg_projects CASCADE;
+DROP TABLE IF EXISTS vg_employees CASCADE;
+DROP TABLE IF EXISTS vg_departments CASCADE;
+RESET client_min_messages;

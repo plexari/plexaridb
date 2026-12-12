@@ -1,0 +1,2109 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- Load extension
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+\getenv abs_srcdir PG_ABS_SRCDIR
+\set test_store_build_file :abs_srcdir '/include/test_store_build.sql'
+\i :test_store_build_file
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- The store built as pdb_graph_store_build() builds it, by this session.
+-- The janitor builds the store in every database on its own schedule, and
+-- a build that finds another in progress is skipped: it returns false and
+-- reports the skip in a notice, and the test loses its own build.  So this
+-- waits, up to a minute, until no janitor is connected to the database,
+-- then builds.  A false result is tried again when a janitor build came in
+-- meanwhile: one is connected, or the build count moved over a graph with
+-- nodes (a build over no node publishes an empty store, moves the count and
+-- still returns false).  Otherwise false means what it means alone.  It is
+-- in public, so a reconnect keeps it.  A regress file includes this file
+-- after CREATE EXTENSION, by the path pg_regress passes in PG_ABS_SRCDIR,
+-- and scripts/check-bare-store-builds.sh refuses a build call made
+-- without it.
+CREATE OR REPLACE FUNCTION public.test_store_build() RETURNS boolean LANGUAGE plpgsql AS $$
+DECLARE
+    builds_before bigint;
+    built boolean;
+BEGIN
+    FOR i IN 1..600 LOOP
+        CONTINUE WHEN EXISTS (SELECT 1 FROM pg_stat_activity
+                               WHERE backend_type = 'pdb_csr_janitor'
+                                 AND datname = current_database())
+                      AND pg_sleep(0.1) IS NOT NULL;
+        builds_before := (SELECT s.built FROM plexaridb.pdb_store_node_stamp s);
+        built := plexaridb.pdb_graph_store_build();  -- bare-build: the helper's own call
+        IF built
+           OR (NOT EXISTS (SELECT 1 FROM pg_stat_activity
+                            WHERE backend_type = 'pdb_csr_janitor'
+                              AND datname = current_database())
+               AND ((SELECT s.built FROM plexaridb.pdb_store_node_stamp s)
+                        IS NOT DISTINCT FROM builds_before
+                    OR NOT EXISTS (SELECT 1 FROM plexaridb.pdb_nodes))) THEN
+            RETURN built;
+        END IF;
+        PERFORM pg_sleep(0.1);
+    END LOOP;
+    RETURN plexaridb.pdb_graph_store_build();  -- bare-build: the helper's own call
+END $$;
+RESET client_min_messages;
+-- ==============================================================================
+-- Error handling
+-- ==============================================================================
+-- What the graph functions and Cypher do with invalid input, out-of-range
+-- arguments and missing data: some calls raise an error, others return
+-- an empty or null answer, and the expected output records which.  The
+-- last sections check NULL arguments and the scope settings.
+-- ==============================================================================
+-- Start from an empty graph: delete the rows and the graph membership
+-- rows, restart the sequences, free the in-memory caches, and build the
+-- graph store, so the algorithms below read a base built after the
+-- deletes rather than one that still holds the deleted rows.
+SET client_min_messages = warning;
+DELETE FROM pdb_edge_scope;
+DELETE FROM pdb_edges;
+DELETE FROM pdb_node_graphs;
+DELETE FROM pdb_nodes;
+ALTER SEQUENCE IF EXISTS pdb_node_id_seq RESTART WITH 1;
+ALTER SEQUENCE IF EXISTS pdb_edge_id_seq RESTART WITH 1;
+SELECT pdb_memory_cleanup();
+ pdb_memory_cleanup 
+--------------------
+ 
+(1 row)
+
+SELECT public.test_store_build();
+ test_store_build 
+------------------
+ f
+(1 row)
+
+RESET client_min_messages;
+-- ==============================================================================
+-- Invalid Node ID Tests
+-- ==============================================================================
+-- Test 1: Query non-existent node via pdb_neighbors
+SELECT 'Query non-existent node neighbors' as test_description;
+         test_description          
+-----------------------------------
+ Query non-existent node neighbors
+(1 row)
+
+SELECT ARRAY(SELECT node_id FROM pdb_neighbors(99999, 'out') ORDER BY node_id) as nonexistent_neighbors;
+ nonexistent_neighbors 
+-----------------------
+ {}
+(1 row)
+
+-- Test 2: BFS from non-existent node
+SELECT 'BFS from non-existent node' as test_description;
+      test_description      
+----------------------------
+ BFS from non-existent node
+(1 row)
+
+SELECT pdb_bfs_traversal(99998, 5) as nonexistent_bfs;
+ nonexistent_bfs 
+-----------------
+ {}
+(1 row)
+
+-- Test 3: DFS from non-existent node
+SELECT 'DFS from non-existent node' as test_description;
+      test_description      
+----------------------------
+ DFS from non-existent node
+(1 row)
+
+SELECT pdb_dfs_traversal(99997, 5) as nonexistent_dfs;
+ nonexistent_dfs 
+-----------------
+ {}
+(1 row)
+
+-- Test 4: Shortest path with non-existent nodes
+SELECT 'Shortest path with non-existent source' as test_description;
+            test_description            
+----------------------------------------
+ Shortest path with non-existent source
+(1 row)
+
+SELECT pdb_find_shortest_path(99996, 1) as path_bad_source;
+ path_bad_source 
+-----------------
+ {}
+(1 row)
+
+SELECT 'Shortest path with non-existent target' as test_description;
+            test_description            
+----------------------------------------
+ Shortest path with non-existent target
+(1 row)
+
+SELECT pdb_create_node(1, 'test', '{}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_find_shortest_path(1, 99995) as path_bad_target;
+ path_bad_target 
+-----------------
+ {}
+(1 row)
+
+-- ==============================================================================
+-- Invalid Parameter Tests
+-- ==============================================================================
+-- Test 5: PageRank with invalid damping factor (negative)
+SELECT 'PageRank with negative damping factor' as test_description;
+           test_description            
+---------------------------------------
+ PageRank with negative damping factor
+(1 row)
+
+SELECT * FROM pdb_pagerank(-0.5, 10, 100);
+ERROR:  damping factor must be between 0.0 and 1.0
+-- Test 6: PageRank with damping factor > 1
+SELECT 'PageRank with damping factor > 1' as test_description;
+         test_description         
+----------------------------------
+ PageRank with damping factor > 1
+(1 row)
+
+SELECT * FROM pdb_pagerank(1.5, 10, 100);
+ERROR:  damping factor must be between 0.0 and 1.0
+-- Test 7: PageRank with negative iterations
+SELECT 'PageRank with negative iterations' as test_description;
+         test_description          
+-----------------------------------
+ PageRank with negative iterations
+(1 row)
+
+SELECT * FROM pdb_pagerank(0.85, -5, 100);
+ERROR:  max iterations must be between 1 and 1000
+-- Test 8: PageRank with zero iterations
+SELECT 'PageRank with zero iterations' as test_description;
+       test_description        
+-------------------------------
+ PageRank with zero iterations
+(1 row)
+
+SELECT * FROM pdb_pagerank(0.85, 0, 100);
+ERROR:  max iterations must be between 1 and 1000
+-- Test 9: BFS with negative depth
+SELECT 'BFS with negative depth' as test_description;
+    test_description     
+-------------------------
+ BFS with negative depth
+(1 row)
+
+SELECT pdb_bfs_traversal(1, -1) as bfs_negative_depth;
+ bfs_negative_depth 
+--------------------
+ {1}
+(1 row)
+
+-- Test 10: DFS with negative depth
+SELECT 'DFS with negative depth' as test_description;
+    test_description     
+-------------------------
+ DFS with negative depth
+(1 row)
+
+SELECT pdb_dfs_traversal(1, -1) as dfs_negative_depth;
+ dfs_negative_depth 
+--------------------
+ {1}
+(1 row)
+
+-- ==============================================================================
+-- Invalid Direction Parameter Tests
+-- ==============================================================================
+-- Test 11: Neighbors with an invalid direction raise an error.
+SELECT 'Neighbors with invalid direction' as test_description;
+         test_description         
+----------------------------------
+ Neighbors with invalid direction
+(1 row)
+
+SELECT * FROM pdb_neighbors(1, 'sideways');
+ERROR:  direction "sideways" is not one this function accepts
+HINT:  Pass 'outgoing' (or 'out'), 'incoming' (or 'in'), or 'both'.
+-- Test 11b: Neighbors with NULL node_id
+SELECT 'pdb_neighbors with NULL node_id' as test_description;
+        test_description         
+---------------------------------
+ pdb_neighbors with NULL node_id
+(1 row)
+
+SELECT * FROM pdb_neighbors(NULL, 'out');
+NOTICE:  pdb_neighbors: NULL parameters detected
+ node_id 
+---------
+(0 rows)
+
+-- ==============================================================================
+-- Algorithms on a one-node graph
+-- ==============================================================================
+-- Test 12: PageRank on minimal graph
+SELECT 'PageRank on minimal graph' as test_description;
+     test_description      
+---------------------------
+ PageRank on minimal graph
+(1 row)
+
+SELECT * FROM pdb_pagerank(0.85, 10, 100);
+ node_id |   pagerank_score    
+---------+---------------------
+       1 | 0.15000000000000002
+(1 row)
+
+-- Test 14: Betweenness centrality with small top_k
+SELECT 'Betweenness with top_k 0' as test_description;
+     test_description     
+--------------------------
+ Betweenness with top_k 0
+(1 row)
+
+SELECT * FROM pdb_betweenness_centrality(0);
+ node_id | centrality_score 
+---------+------------------
+       1 |                0
+(1 row)
+
+-- Test 15: Triangle count on graph
+SELECT 'Triangle count on minimal graph' as test_description;
+        test_description         
+---------------------------------
+ Triangle count on minimal graph
+(1 row)
+
+SELECT pdb_triangle_count(true) as triangles;
+ triangles 
+-----------
+         0
+(1 row)
+
+-- ==============================================================================
+-- Duplicate Creation Tests
+-- ==============================================================================
+-- Test 16: Create duplicate node (same ID)
+SELECT 'Create duplicate node ID' as test_description;
+     test_description     
+--------------------------
+ Create duplicate node ID
+(1 row)
+
+DELETE FROM pdb_nodes WHERE node_id IN (100, 101);
+SELECT pdb_create_node(100, 'first', '{"version": 1}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(100, 'second', '{"version": 2}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+-- Check which version persists
+SELECT node_id, node_type, properties FROM pdb_nodes WHERE node_id = 100;
+ node_id | node_type |   properties   
+---------+-----------+----------------
+     100 | first     | {"version": 1}
+(1 row)
+
+-- Test 17: Create duplicate edge (same source/target/label)
+SELECT 'Create duplicate edge' as test_description;
+   test_description    
+-----------------------
+ Create duplicate edge
+(1 row)
+
+SELECT pdb_create_node(101, 'node', '{}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(100, 101, 'link', '{"version": 1}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(100, 101, 'link', '{"version": 2}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+-- Check how duplicates are handled
+SELECT COUNT(*) as duplicate_edge_count
+FROM pdb_edges WHERE from_node = 100 AND to_node = 101 AND edge_type = 'link';
+ duplicate_edge_count 
+----------------------
+                    2
+(1 row)
+
+-- ==============================================================================
+-- Invalid Edge Creation Tests
+-- ==============================================================================
+-- Test 18: an edge from a node that does not exist is refused.
+SELECT 'Edge with non-existent source node' as test_description;
+          test_description          
+------------------------------------
+ Edge with non-existent source node
+(1 row)
+
+DELETE FROM pdb_nodes WHERE node_id = 88888;
+SELECT pdb_create_edge(88888, 101, 'link', '{}'::jsonb);
+ERROR:  one or both nodes (88888, 101) do not exist
+-- Test 19: an edge to a node that does not exist is refused.
+SELECT 'Edge with non-existent target node' as test_description;
+          test_description          
+------------------------------------
+ Edge with non-existent target node
+(1 row)
+
+DELETE FROM pdb_nodes WHERE node_id = 88889;
+SELECT pdb_create_edge(100, 88889, 'link', '{}'::jsonb);
+ERROR:  one or both nodes (100, 88889) do not exist
+SELECT count(*) AS edges_to_missing_nodes FROM pdb_edges
+WHERE from_node = 88888 OR to_node = 88889;
+ edges_to_missing_nodes 
+------------------------
+                      0
+(1 row)
+
+-- ==============================================================================
+-- Type mismatch tests: an argument of the wrong type is refused
+-- ==============================================================================
+-- Test 25: a node id that is not a number
+SELECT 'Invalid node id format' as test_description;
+    test_description    
+------------------------
+ Invalid node id format
+(1 row)
+
+SELECT pdb_create_node('node-one', 'first', '{}'::jsonb);
+ERROR:  invalid input syntax for type bigint: "node-one"
+LINE 1: SELECT pdb_create_node('node-one', 'first', '{}'::jsonb);
+                               ^
+-- Test 26: an edge endpoint that is not a number
+SELECT 'Invalid edge endpoint format' as test_description;
+       test_description       
+------------------------------
+ Invalid edge endpoint format
+(1 row)
+
+SELECT pdb_create_edge(100, 'node-two', 'link', '{}'::jsonb);
+ERROR:  invalid input syntax for type bigint: "node-two"
+LINE 1: SELECT pdb_create_edge(100, 'node-two', 'link', '{}'::jsonb)...
+                                    ^
+-- Test 27: a vector that is not a well-formed array
+SELECT 'Invalid vector format' as test_description;
+   test_description    
+-----------------------
+ Invalid vector format
+(1 row)
+
+SELECT pdb_cosine_similarity('{1,2', '{1,2}');
+ERROR:  malformed array literal: "{1,2"
+LINE 1: SELECT pdb_cosine_similarity('{1,2', '{1,2}');
+                                     ^
+DETAIL:  Unexpected end of input.
+-- Test 28: a vector with a value that is not a number
+SELECT 'Vector with non-numeric value' as test_description;
+       test_description        
+-------------------------------
+ Vector with non-numeric value
+(1 row)
+
+SELECT pdb_cosine_similarity('{1,abc}', '{1,2}');
+ERROR:  invalid input syntax for type real: "abc"
+LINE 1: SELECT pdb_cosine_similarity('{1,abc}', '{1,2}');
+                                     ^
+-- ==============================================================================
+-- Invalid JSONB tests
+-- ==============================================================================
+-- Test 29: a property value JSON has no spelling for (NaN) is refused
+SELECT 'Invalid JSONB property value' as test_description;
+       test_description       
+------------------------------
+ Invalid JSONB property value
+(1 row)
+
+SELECT pdb_create_node(102, 'first', '{"version": NaN}'::jsonb);
+ERROR:  invalid input syntax for type json
+LINE 1: SELECT pdb_create_node(102, 'first', '{"version": NaN}'::jso...
+                                             ^
+DETAIL:  Token "NaN" is invalid.
+CONTEXT:  JSON data, line 1: {"version": NaN...
+SELECT count(*) AS nan_nodes FROM pdb_nodes WHERE node_id = 102;
+ nan_nodes 
+-----------
+         0
+(1 row)
+
+-- Test 30: properties that are not valid JSON are refused
+SELECT 'Malformed JSONB' as test_description;
+ test_description 
+------------------
+ Malformed JSONB
+(1 row)
+
+SELECT pdb_create_node(103, 'first', '{"version": 1'::jsonb);
+ERROR:  invalid input syntax for type json
+LINE 1: SELECT pdb_create_node(103, 'first', '{"version": 1'::jsonb)...
+                                             ^
+DETAIL:  The input string ended unexpectedly.
+CONTEXT:  JSON data, line 1: {"version": 1
+SELECT count(*) AS malformed_nodes FROM pdb_nodes WHERE node_id = 103;
+ malformed_nodes 
+-----------------
+               0
+(1 row)
+
+-- Test 30b: properties that are valid JSON but not an object are refused
+-- by every writer, which all reach the same check: the SQL creators, the
+-- bulk loaders, the upsert, and a plain INSERT, UPDATE and COPY.  Nothing
+-- is written, and an object or an SQL NULL still goes in.
+SELECT 'Non-object properties' as test_description;
+   test_description    
+-----------------------
+ Non-object properties
+(1 row)
+
+SELECT pdb_create_node(104, 'ErrProps', '[1, 2]'::jsonb);
+ERROR:  a node's properties must be a JSON object, not a JSON array
+HINT:  Pass a map such as '{"name": "Alice"}', or '{}' for none.
+CONTEXT:  SQL statement "INSERT INTO pdb_nodes (node_id, node_type, properties, graph_id, node_labels) SELECT $1, $2, $3, $4, ARRAY[$2]::text[] WHERE NOT EXISTS (SELECT 1 FROM pdb_nodes WHERE node_id = $1)"
+SELECT pdb_create_node(104, 'ErrProps', '"text"'::jsonb);
+ERROR:  a node's properties must be a JSON object, not a JSON scalar
+HINT:  Pass a map such as '{"name": "Alice"}', or '{}' for none.
+CONTEXT:  SQL statement "INSERT INTO pdb_nodes (node_id, node_type, properties, graph_id, node_labels) SELECT $1, $2, $3, $4, ARRAY[$2]::text[] WHERE NOT EXISTS (SELECT 1 FROM pdb_nodes WHERE node_id = $1)"
+SELECT pdb_create_node(104, 'ErrProps', 'null'::jsonb);
+ERROR:  a node's properties must be a JSON object, not a JSON scalar
+HINT:  Pass a map such as '{"name": "Alice"}', or '{}' for none.
+CONTEXT:  SQL statement "INSERT INTO pdb_nodes (node_id, node_type, properties, graph_id, node_labels) SELECT $1, $2, $3, $4, ARRAY[$2]::text[] WHERE NOT EXISTS (SELECT 1 FROM pdb_nodes WHERE node_id = $1)"
+SELECT pdb_create_node(104, 'ErrProps', '{"ok": true}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(105, 'ErrProps', '{}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(104, 105, 'ERR_PROPS', '[1]'::jsonb);
+ERROR:  a relationship's properties must be a JSON object, not a JSON array
+HINT:  Pass a map such as '{"name": "Alice"}', or '{}' for none.
+CONTEXT:  SQL statement "WITH t AS (INSERT INTO pdb_edges_topology   (edge_id, from_node, to_node, edge_type_id, graph_id)   SELECT $6, $1, $2, $3, $5   WHERE (SELECT COUNT(DISTINCT node_id) FROM pdb_nodes WHERE node_id IN ($1, $2)) = 2   RETURNING edge_id), p AS (INSERT INTO pdb_edge_payload (edge_id, properties)   SELECT t.edge_id, $4 FROM t WHERE $4 <> '{}'::jsonb RETURNING 1) SELECT edge_id FROM t"
+SELECT pdb_create_edge(104, 105, 'ERR_PROPS', '7'::jsonb);
+ERROR:  a relationship's properties must be a JSON object, not a JSON scalar
+HINT:  Pass a map such as '{"name": "Alice"}', or '{}' for none.
+CONTEXT:  SQL statement "WITH t AS (INSERT INTO pdb_edges_topology   (edge_id, from_node, to_node, edge_type_id, graph_id)   SELECT $6, $1, $2, $3, $5   WHERE (SELECT COUNT(DISTINCT node_id) FROM pdb_nodes WHERE node_id IN ($1, $2)) = 2   RETURNING edge_id), p AS (INSERT INTO pdb_edge_payload (edge_id, properties)   SELECT t.edge_id, $4 FROM t WHERE $4 <> '{}'::jsonb RETURNING 1) SELECT edge_id FROM t"
+SELECT pdb_batch_create_nodes(ARRAY[106]::bigint[], ARRAY['ErrProps'], ARRAY['[1]'::jsonb]);
+ERROR:  a node's properties must be a JSON object, not a JSON array
+HINT:  Pass a map such as '{"name": "Alice"}', or '{}' for none.
+CONTEXT:  SQL statement "WITH v (node_id, node_type, properties, graph_id, node_labels) AS (VALUES (106, 'ErrProps', '[1]'::jsonb, 1, ARRAY['ErrProps']::text[])), upd AS (UPDATE pdb_nodes n SET node_type = v.node_type, properties = v.properties, node_labels = v.node_labels, updated_at = NOW() FROM v WHERE n.node_id = v.node_id) INSERT INTO pdb_nodes (node_id, node_type, properties, graph_id, node_labels) SELECT node_id, node_type, properties, graph_id, node_labels FROM v WHERE NOT EXISTS (SELECT 1 FROM pdb_nodes n WHERE n.node_id = v.node_id)"
+SELECT pdb_batch_create_edges(ARRAY[104]::bigint[], ARRAY[105]::bigint[], ARRAY['ERR_PROPS'], ARRAY['[1]'::jsonb]);
+ERROR:  a relationship's properties must be a JSON object, not a JSON array
+HINT:  Pass a map such as '{"name": "Alice"}', or '{}' for none.
+CONTEXT:  SQL statement "INSERT INTO pdb_edge_payload (edge_id, properties, weight)
+        SELECT b.edge_id, b.properties, b.weight
+          FROM _pdb_edge_buf_rows() b
+         WHERE b.op = 'I' AND (b.properties <> '{}'::jsonb OR b.weight IS NOT NULL)
+         ORDER BY b.seq"
+PL/pgSQL function _pdb_edges_view_flush() line 11 at SQL statement
+SQL statement "INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type, properties, graph_id) VALUES (pdb_next_edge_id(), 104, 105, 'ERR_PROPS', '[1]'::jsonb, 1)"
+SELECT pdb_upsert_node(107, 'ErrProps', '[1]'::jsonb);
+ERROR:  a node's properties must be a JSON object, not a JSON array
+HINT:  Pass a map such as '{"name": "Alice"}', or '{}' for none.
+CONTEXT:  SQL statement "INSERT INTO pdb_nodes(node_id, node_type, properties, node_labels)
+            VALUES (p_node_id, p_node_type, p_properties, ARRAY[p_node_type])"
+PL/pgSQL function pdb_upsert_node(bigint,text,jsonb) line 19 at SQL statement
+INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+VALUES (108, 'ErrProps', ARRAY['ErrProps'], '[1]');
+ERROR:  a node's properties must be a JSON object, not a JSON array
+HINT:  Pass a map such as '{"name": "Alice"}', or '{}' for none.
+UPDATE pdb_nodes SET properties = '[1]' WHERE node_id = 104;
+ERROR:  a node's properties must be a JSON object, not a JSON array
+HINT:  Pass a map such as '{"name": "Alice"}', or '{}' for none.
+COPY pdb_nodes (node_id, node_type, node_labels, properties) FROM stdin;
+ERROR:  a node's properties must be a JSON object, not a JSON array
+HINT:  Pass a map such as '{"name": "Alice"}', or '{}' for none.
+CONTEXT:  COPY pdb_nodes, line 1: "109	ErrProps	{ErrProps}	[1]"
+INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+VALUES (110, 'ErrProps', ARRAY['ErrProps'], NULL);
+SELECT node_id, properties FROM pdb_nodes WHERE node_type = 'ErrProps' ORDER BY node_id;
+ node_id |  properties  
+---------+--------------
+     104 | {"ok": true}
+     105 | {}
+     110 | {}
+(3 rows)
+
+SELECT count(*) AS err_props_edges FROM pdb_edges WHERE edge_type = 'ERR_PROPS';
+ err_props_edges 
+-----------------
+               0
+(1 row)
+
+-- The writers that stage a version directly, for a node in the store's
+-- base and for a relationship, refuse the same values.
+SELECT pdb_create_edge(104, 105, 'ERR_PROPS', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT public.test_store_build() IS NOT NULL AS store_built;
+ store_built 
+-------------
+ t
+(1 row)
+
+SELECT pdb_node_props_write(105, '[1, 2]'::jsonb);
+ERROR:  a node's properties must be a JSON object, not a JSON array
+HINT:  Pass a map such as '{"name": "Alice"}', or '{}' for none.
+SELECT pdb_node_props_write(105, '"text"'::jsonb);
+ERROR:  a node's properties must be a JSON object, not a JSON scalar
+HINT:  Pass a map such as '{"name": "Alice"}', or '{}' for none.
+SELECT pdb_edge_props_write((SELECT edge_id FROM pdb_edges WHERE edge_type = 'ERR_PROPS'), '[1]'::jsonb, NULL);
+ERROR:  a relationship's properties must be a JSON object, not a JSON array
+HINT:  Pass a map such as '{"name": "Alice"}', or '{}' for none.
+SELECT pdb_edge_props_write((SELECT edge_id FROM pdb_edges WHERE edge_type = 'ERR_PROPS'), '7'::jsonb, 1.0);
+ERROR:  a relationship's properties must be a JSON object, not a JSON scalar
+HINT:  Pass a map such as '{"name": "Alice"}', or '{}' for none.
+SELECT pdb_node_props_write(105, '{"ok": 2}'::jsonb);
+ pdb_node_props_write 
+----------------------
+ 
+(1 row)
+
+SELECT node_id, properties FROM pdb_nodes WHERE node_type = 'ErrProps' ORDER BY node_id;
+ node_id |  properties  
+---------+--------------
+     104 | {"ok": true}
+     105 | {"ok": 2}
+     110 | {}
+(3 rows)
+
+SELECT properties FROM pdb_edges WHERE edge_type = 'ERR_PROPS';
+ properties 
+------------
+ {}
+(1 row)
+
+DELETE FROM pdb_edges WHERE edge_type = 'ERR_PROPS';
+DELETE FROM pdb_nodes WHERE node_type = 'ErrProps';
+-- ==============================================================================
+-- Resource Limit Tests
+-- ==============================================================================
+-- Test 31: PageRank with a small result limit.
+SELECT 'Algorithm with small top_k' as test_description;
+      test_description      
+----------------------------
+ Algorithm with small top_k
+(1 row)
+
+SELECT * FROM pdb_pagerank(0.85, 10, 5);
+ node_id |   pagerank_score    
+---------+---------------------
+     101 |              0.2775
+       1 | 0.15000000000000002
+     100 | 0.15000000000000002
+(3 rows)
+
+-- ==============================================================================
+-- PageRank Re-invocation Test (a cache left stale by a graph change must
+-- not crash the second call)
+-- ==============================================================================
+-- Call PageRank on one graph, change the graph, and call it again.
+SELECT 'PageRank re-invocation after graph change' as test_description;
+             test_description              
+-------------------------------------------
+ PageRank re-invocation after graph change
+(1 row)
+
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+-- A two-node graph.
+SELECT pdb_create_node(1, 'a', '{}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(2, 'b', '{}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(1, 2, 'link', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT COUNT(*) > 0 as pagerank_first_call FROM pdb_pagerank(0.85, 10, 10);
+ pagerank_first_call 
+---------------------
+ t
+(1 row)
+
+-- Add two nodes and two edges.
+SELECT pdb_create_node(3, 'c', '{}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(4, 'd', '{}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(2, 3, 'link', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(3, 4, 'link', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT COUNT(*) > 0 as pagerank_second_call FROM pdb_pagerank(0.85, 10, 10);
+ pagerank_second_call 
+----------------------
+ t
+(1 row)
+
+-- ==============================================================================
+-- Clustering Coefficient Edge Cases
+-- ==============================================================================
+-- Test 32: Clustering coefficient on small graph
+SELECT 'Clustering coefficient on minimal graph' as test_description;
+            test_description             
+-----------------------------------------
+ Clustering coefficient on minimal graph
+(1 row)
+
+SELECT * FROM pdb_clustering_coefficient(true, 100);
+ node_id | clustering_coefficient 
+---------+------------------------
+       1 |                      0
+       2 |                      0
+       3 |                      0
+       4 |                      0
+(4 rows)
+
+-- Test 33: Clustering coefficient for isolated node
+SELECT 'Clustering coefficient for isolated node' as test_description;
+             test_description             
+------------------------------------------
+ Clustering coefficient for isolated node
+(1 row)
+
+DELETE FROM pdb_nodes WHERE node_id = 300;
+DELETE FROM pdb_edges WHERE from_node = 300 OR to_node = 300;
+SELECT pdb_create_node(300, 'isolated', '{}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT * FROM pdb_clustering_coefficient(true, 100);
+ node_id | clustering_coefficient 
+---------+------------------------
+       1 |                      0
+       2 |                      0
+       3 |                      0
+       4 |                      0
+     300 |                      0
+(5 rows)
+
+-- Test 34: Clustering coefficient for node with one neighbor
+SELECT 'Clustering coefficient for node with single neighbor' as test_description;
+                   test_description                   
+------------------------------------------------------
+ Clustering coefficient for node with single neighbor
+(1 row)
+
+SELECT pdb_create_node(301, 'single', '{}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(300, 301, 'link', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT * FROM pdb_clustering_coefficient(true, 100);
+ node_id | clustering_coefficient 
+---------+------------------------
+       1 |                      0
+       2 |                      0
+       3 |                      0
+       4 |                      0
+     300 |                      0
+     301 |                      0
+(6 rows)
+
+-- ==============================================================================
+-- Small graphs
+-- ==============================================================================
+-- Test 35: Triangle count on current graph
+SELECT 'Triangle count on current graph' as test_description;
+        test_description         
+---------------------------------
+ Triangle count on current graph
+(1 row)
+
+SELECT pdb_triangle_count(true) as triangles;
+ triangles 
+-----------
+         0
+(1 row)
+
+-- Test 36: Two-node graph
+SELECT 'Two nodes in algorithms' as test_description;
+    test_description     
+-------------------------
+ Two nodes in algorithms
+(1 row)
+
+SELECT pdb_create_node(2, 'pair', '{}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT COUNT(*) as node_count FROM pdb_nodes WHERE node_id IN (1, 2);
+ node_count 
+------------
+          2
+(1 row)
+
+-- ==============================================================================
+-- Label and Property Boundary Tests
+-- ==============================================================================
+-- Test 37: an overlong node_type is refused.  The store's type table holds
+-- 63 bytes, an identifier's length, and a name it cannot hold whole is
+-- refused at the write rather than cut short at the next build.
+SELECT 'Very long node_type test' as test_description;
+     test_description     
+--------------------------
+ Very long node_type test
+(1 row)
+
+SELECT pdb_create_node(400, repeat('L', 500), '{}'::jsonb);
+ERROR:  pdb_graph_am: a node_type is at most 63 bytes
+DETAIL:  The store's type table holds the name whole; a longer one would be cut.
+CONTEXT:  SQL statement "INSERT INTO pdb_nodes (node_id, node_type, properties, graph_id, node_labels) SELECT $1, $2, $3, $4, ARRAY[$2]::text[] WHERE NOT EXISTS (SELECT 1 FROM pdb_nodes WHERE node_id = $1)"
+SELECT node_id, length(node_type) as node_type_len FROM pdb_nodes WHERE node_id = 400;
+ node_id | node_type_len 
+---------+---------------
+(0 rows)
+
+-- Test 38: Label with special SQL characters
+SELECT 'Label with SQL special chars' as test_description;
+       test_description       
+------------------------------
+ Label with SQL special chars
+(1 row)
+
+SELECT pdb_create_node(401, 'test''quote', '{}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(402, 'test;semicolon', '{}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT node_id, node_type FROM pdb_nodes WHERE node_id IN (401, 402) ORDER BY node_id;
+ node_id |   node_type    
+---------+----------------
+     401 | test'quote
+     402 | test;semicolon
+(2 rows)
+
+-- ==============================================================================
+-- Reads after a delete
+-- ==============================================================================
+-- Test 39: Delete node then query
+SELECT 'Delete then query pattern' as test_description;
+     test_description      
+---------------------------
+ Delete then query pattern
+(1 row)
+
+SELECT pdb_create_node(500, 'temp', '{}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+DELETE FROM pdb_nodes WHERE node_id = 500;
+SELECT ARRAY(SELECT node_id FROM pdb_neighbors(500, 'out') ORDER BY node_id) as deleted_neighbors;
+ deleted_neighbors 
+-------------------
+ {}
+(1 row)
+
+-- Test 40: Delete edges then traverse
+SELECT 'Delete edges then traverse' as test_description;
+      test_description      
+----------------------------
+ Delete edges then traverse
+(1 row)
+
+SELECT pdb_create_node(501, 'source', '{}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(502, 'target', '{}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(501, 502, 'temp_link', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+DELETE FROM pdb_edges WHERE from_node = 501;
+SELECT pdb_bfs_traversal(501, 5) as bfs_after_delete;
+ bfs_after_delete 
+------------------
+ {501}
+(1 row)
+
+-- ==============================================================================
+-- Leiden edge cases (run last, since Leiden changes state shared across
+-- calls)
+-- ==============================================================================
+-- Test 13: Leiden with an empty node array raises an error.
+SELECT 'Leiden with empty array' as test_description;
+    test_description     
+-------------------------
+ Leiden with empty array
+(1 row)
+
+SELECT * FROM pdb_leiden_communities(ARRAY[]::int[], 1.0, 0.01, 10);
+ERROR:  node array must contain at least one node
+-- Test 20: Leiden with extreme resolution
+SELECT 'Leiden with very high resolution' as test_description;
+         test_description         
+----------------------------------
+ Leiden with very high resolution
+(1 row)
+
+SELECT * FROM pdb_leiden_communities(ARRAY[1], 1000.0, 0.01, 10);
+ node_id | community_id | modularity 
+---------+--------------+------------
+       1 |            0 |          0
+(1 row)
+
+-- Test 21: Leiden with very low resolution
+SELECT 'Leiden with very low resolution' as test_description;
+        test_description         
+---------------------------------
+ Leiden with very low resolution
+(1 row)
+
+SELECT * FROM pdb_leiden_communities(ARRAY[1], 0.0001, 0.01, 10);
+ node_id | community_id | modularity 
+---------+--------------+------------
+       1 |            0 |          0
+(1 row)
+
+-- Test 22: Leiden with zero tolerance
+SELECT 'Leiden with zero tolerance' as test_description;
+      test_description      
+----------------------------
+ Leiden with zero tolerance
+(1 row)
+
+SELECT * FROM pdb_leiden_communities(ARRAY[1], 1.0, 0.0, 10);
+ node_id | community_id | modularity 
+---------+--------------+------------
+       1 |            0 |          0
+(1 row)
+
+-- Test 23: Leiden with negative tolerance
+SELECT 'Leiden with negative tolerance' as test_description;
+        test_description        
+--------------------------------
+ Leiden with negative tolerance
+(1 row)
+
+SELECT * FROM pdb_leiden_communities(ARRAY[1], 1.0, -0.01, 10);
+ node_id | community_id | modularity 
+---------+--------------+------------
+       1 |            0 |          0
+(1 row)
+
+-- Test 24: Leiden with excessive iterations
+SELECT 'Leiden with 1000 iterations' as test_description;
+      test_description       
+-----------------------------
+ Leiden with 1000 iterations
+(1 row)
+
+SELECT * FROM pdb_leiden_communities(ARRAY[1], 1.0, 0.01, 1000);
+ node_id | community_id | modularity 
+---------+--------------+------------
+       1 |            0 |          0
+(1 row)
+
+-- Single node in Leiden
+SELECT 'Single node in Leiden' as test_description;
+   test_description    
+-----------------------
+ Single node in Leiden
+(1 row)
+
+SELECT * FROM pdb_leiden_communities(ARRAY[1], 1.0, 0.01, 10);
+ node_id | community_id | modularity 
+---------+--------------+------------
+       1 |            0 |          0
+(1 row)
+
+-- ==============================================================================
+-- Final Summary
+-- ==============================================================================
+SELECT 'Error handling test summary' as summary;
+           summary           
+-----------------------------
+ Error handling test summary
+(1 row)
+
+SELECT
+    (SELECT COUNT(*) FROM pdb_nodes) as total_nodes,
+    (SELECT COUNT(*) FROM pdb_edges) as total_edges;
+ total_nodes | total_edges 
+-------------+-------------
+          10 |           4
+(1 row)
+
+-- ==============================================================================
+-- Cypher statements that must run, or fail with a clear error, each over
+-- data of its own label
+-- ==============================================================================
+-- SET after DETACH DELETE in one statement, on a node that exists and has
+-- a relationship.  The node and its relationship are gone afterwards.
+SELECT pdb_cypher('CREATE (:ErrDelSet {name: "Alice"})-[:ERR_DEL_KNOWS]->(:ErrDelSet {name: "Bob"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 2, "nodes_created": 2, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 1, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:ErrDelSet {name: "Alice"}) DETACH DELETE n SET n.age = 99 RETURN n.name AS name');
+ERROR:  cannot set properties on a deleted node
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project > SetProperty (depth 3)
+SELECT pdb_cypher('MATCH (n:ErrDelSet) RETURN n.name AS name, n.age AS age ORDER BY name');
+           pdb_cypher           
+--------------------------------
+ {"age": null, "name": "Alice"}
+ {"age": null, "name": "Bob"}
+(2 rows)
+
+SELECT pdb_cypher('MATCH (:ErrDelSet)-[r:ERR_DEL_KNOWS]->() RETURN count(r) AS rels');
+ pdb_cypher  
+-------------
+ {"rels": 1}
+(1 row)
+
+-- A misspelled clause keyword and an unknown function each raise an error
+-- that names the problem and its position.
+SELECT pdb_cypher('MATC (n) RETURN n');
+ERROR:  Cypher parse error: Expected clause keyword (MATCH, RETURN, CREATE, etc.) at line 1, column 1
+MATC (n) RETURN n
+^
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+HINT:  Valid clause keywords: MATCH, OPTIONAL MATCH, RETURN, WITH, CREATE, MERGE, DELETE, DETACH DELETE, SET, REMOVE, UNWIND, CALL
+SELECT pdb_cypher('MATCH (n) RETURN nonexistent_function_xyz_1121(n)');
+ERROR:  Cypher plan error: SyntaxError: UnknownFunction — function 'nonexistent_function_xyz_1121' is not defined at line 1, column 18
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+-- duration(null) is null; a duration map gives its components.
+SELECT pdb_cypher('RETURN duration(null)');
+        pdb_cypher        
+--------------------------
+ {"duration(null)": null}
+(1 row)
+
+SELECT pdb_cypher('RETURN duration({years: 1, months: 2, days: 3})');
+                                                         pdb_cypher                                                         
+----------------------------------------------------------------------------------------------------------------------------
+ {"duration({years: 1, months: 2, days: 3})": {"days": 3, "hours": 0, "years": 1, "months": 2, "minutes": 0, "seconds": 0}}
+(1 row)
+
+-- An empty map literal.
+SELECT pdb_cypher('RETURN {} AS empty_map');
+    pdb_cypher     
+-------------------
+ {"empty_map": {}}
+(1 row)
+
+-- Keywords are case-insensitive.
+SELECT pdb_cypher('CREATE (:V405 {name: ''Alice''}), (:V405 {name: ''Bob''})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 2, "nodes_created": 2, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('match (n:V405) where n.name = ''Alice'' and true return n.name');
+     pdb_cypher      
+---------------------
+ {"n.name": "Alice"}
+(1 row)
+
+-- COLLECT(DISTINCT ...) keeps each value once, and over no rows is an
+-- empty list.
+SELECT pdb_cypher('UNWIND [''a'', ''a'', ''b''] AS g CREATE (:V450 {group: g})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 3, "nodes_created": 3, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 3, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:V450) RETURN size(COLLECT(DISTINCT n.group)) AS groups');
+  pdb_cypher   
+---------------
+ {"groups": 2}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:V450) WHERE n.group = ''z'' RETURN COLLECT(DISTINCT n.group)');
+            pdb_cypher             
+-----------------------------------
+ {"COLLECT(DISTINCT n.group)": []}
+(1 row)
+
+-- A variable-length match with a filter on the far node: D is three hops
+-- along the chain A -> B -> C -> D.
+SELECT pdb_cypher('CREATE (:VarLenTest {name: "A"})-[:NEXT]->(:VarLenTest {name: "B"})-[:NEXT]->(:VarLenTest {name: "C"})-[:NEXT]->(:VarLenTest {name: "D"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 4, "nodes_created": 4, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 4, "_mutation_stats": true, "relationships_created": 3, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (a:VarLenTest {name: "A"})-[*1..3]->(b:VarLenTest) WHERE b.name = "D" RETURN b.name');
+   pdb_cypher    
+-----------------
+ {"b.name": "D"}
+(1 row)
+
+-- WHERE with arithmetic on properties: integer arithmetic, so (15 + 60) / 2
+-- is 37.
+SELECT pdb_cypher('CREATE (:V397 {name: ''a'', val: 10, score: 80}), (:V397 {name: ''b'', val: 15, score: 60}), (:V397 {name: ''c'', val: 20, score: 40})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 3, "nodes_created": 3, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 9, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:V397) WHERE n.val * 2 > 25 RETURN n.name ORDER BY n.name');
+   pdb_cypher    
+-----------------
+ {"n.name": "b"}
+ {"n.name": "c"}
+(2 rows)
+
+SELECT pdb_cypher('MATCH (n:V397) WHERE (n.val + n.score) / 2 > 40 RETURN n.name ORDER BY n.name');
+   pdb_cypher    
+-----------------
+ {"n.name": "a"}
+(1 row)
+
+-- A variable-length match with a filter on the far node: from A the walk
+-- reaches B, C and D along a chain and E directly; C is inactive.
+SELECT pdb_cypher('CREATE (a:V458 {name: ''A'', active: true})-[:V458_R]->(:V458 {name: ''B'', active: true})-[:V458_R]->(:V458 {name: ''C'', active: false})-[:V458_R]->(:V458 {name: ''D'', active: true}), (a)-[:V458_R]->(:V458 {name: ''E'', active: true})');
+                                                                                       pdb_cypher                                                                                        
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 5, "nodes_created": 5, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 10, "_mutation_stats": true, "relationships_created": 4, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (a:V458 {name:''A''})-[*1..3]->(b:V458) WHERE b.active = true RETURN b.name ORDER BY b.name');
+   pdb_cypher    
+-----------------
+ {"b.name": "B"}
+ {"b.name": "D"}
+ {"b.name": "E"}
+(3 rows)
+
+SELECT pdb_cypher('MATCH (a:V458 {name:''A''})-[*1..3]->(b:V458) WHERE b.name <> ''B'' RETURN b.name ORDER BY b.name');
+   pdb_cypher    
+-----------------
+ {"b.name": "C"}
+ {"b.name": "D"}
+ {"b.name": "E"}
+(3 rows)
+
+-- OPTIONAL MATCH with a WHERE on the optional node: the WHERE belongs to
+-- the OPTIONAL MATCH, so a node whose only neighbour fails it keeps its
+-- row with a null, and so does a node with no neighbour.
+SELECT pdb_cypher('CREATE (ann:V460 {name: ''Ann''}), (:V460 {name: ''Cid''}), (dee:V460 {name: ''Dee''}), (acme:V460Org {name: ''Acme'', type: ''company''}), (ben:V460Org {name: ''Ben'', type: ''person''}), (ann)-[:WORKS_AT]->(acme), (ann)-[:KNOWS]->(ben), (dee)-[:KNOWS]->(ben)');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 5, "nodes_created": 5, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 7, "_mutation_stats": true, "relationships_created": 3, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('
+  MATCH (n:V460) OPTIONAL MATCH (n)-[r]->(m) WHERE m.type = ''company'' RETURN n.name, m.name ORDER BY n.name
+');
+             pdb_cypher              
+-------------------------------------
+ {"m.name": "Acme", "n.name": "Ann"}
+ {"m.name": null, "n.name": "Cid"}
+ {"m.name": null, "n.name": "Dee"}
+(3 rows)
+
+-- any() over a list, true and false.
+SELECT pdb_cypher('
+  WITH [''Alice'', ''Bob'', ''Charlie''] AS names WHERE any(n IN names WHERE n = ''Bob'') RETURN ''found'' AS status
+');
+     pdb_cypher      
+---------------------
+ {"status": "found"}
+(1 row)
+
+SELECT pdb_cypher('WITH [''Alice'', ''Bob''] AS names RETURN any(n IN names WHERE n = ''Zoe'') AS result');
+    pdb_cypher     
+-------------------
+ {"result": false}
+(1 row)
+
+-- A variable-length match with no start node gives an empty list: the
+-- label holds B and C, not A.
+SELECT pdb_cypher('CREATE (:T781 {name: ''B''})-[:T781_R]->(:T781 {name: ''C''})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 2, "nodes_created": 2, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 1, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (a:T781 {name: ''A''})-[:T781_R*1..2]->(b) RETURN collect(b.name)');
+       pdb_cypher        
+-------------------------
+ {"collect(b.name)": []}
+(1 row)
+
+-- NOT over IN and over a comparison; a node without the property passes
+-- neither (NOT of null is null).
+SELECT pdb_cypher('UNWIND [1, 2, 3, 4] AS v CREATE (:NOT826 {val: v})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 4, "nodes_created": 4, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 4, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('CREATE (:NOT826 {other: 0})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:NOT826) WHERE n.val IS NOT NULL AND NOT n.val IN [1,2] RETURN n.val ORDER BY n.val');
+  pdb_cypher  
+--------------
+ {"n.val": 3}
+ {"n.val": 4}
+(2 rows)
+
+SELECT pdb_cypher('MATCH (n:NOT826) WHERE NOT (n.val > 2) RETURN n.val ORDER BY n.val');
+  pdb_cypher  
+--------------
+ {"n.val": 1}
+ {"n.val": 2}
+(2 rows)
+
+-- collect() of an UNWIND.
+SELECT pdb_cypher('UNWIND [1, 2, 3] AS x WITH collect(x) AS items RETURN items');
+      pdb_cypher      
+----------------------
+ {"items": [1, 2, 3]}
+(1 row)
+
+-- collect() of an UNWIND over range() and of two nested UNWINDs.
+SELECT pdb_cypher('UNWIND range(1,5) AS x RETURN collect(x)');
+           pdb_cypher            
+---------------------------------
+ {"collect(x)": [1, 2, 3, 4, 5]}
+(1 row)
+
+SELECT pdb_cypher('UNWIND [[1,2],[3,4]] AS inner UNWIND inner AS x RETURN collect(x)');
+          pdb_cypher          
+------------------------------
+ {"collect(x)": [1, 2, 3, 4]}
+(1 row)
+
+-- A label no node carries is not an error: the match is empty.
+SELECT pdb_cypher('MATCH (n:MissingLabel1410) WHERE n.x > 5 RETURN n');  -- label-absent: the case is a label no node carries
+ pdb_cypher 
+------------
+(0 rows)
+
+-- COLLECT over no rows is an empty list: no node of the label is in group X.
+SELECT pdb_cypher('CREATE (:V400 {name: ''p'', group: ''Y''})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:V400) WHERE n.group = ''X'' RETURN COLLECT(n.name)');
+       pdb_cypher        
+-------------------------
+ {"COLLECT(n.name)": []}
+(1 row)
+
+-- A variable-length match with several filters: from Alice, Bob and Dave
+-- are one hop away and Carol two, along two paths, so Carol is answered
+-- once a path.
+SELECT pdb_cypher('CREATE (a:Person {name: ''Alice'', age: 30}), (b:Person {name: ''Bob'', age: 25}), (c:Person {name: ''Carol'', age: 35}), (d:Person {name: ''Dave'', age: 28}), (a)-[:KNOWS]->(b), (b)-[:KNOWS]->(c), (a)-[:KNOWS]->(d), (d)-[:KNOWS]->(c)');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 4, "nodes_created": 4, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 8, "_mutation_stats": true, "relationships_created": 4, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('
+  MATCH (a:Person)-[:KNOWS*1..2]->(b:Person) WHERE a.name = ''Alice'' AND b.age > 25 AND b.name <> ''Bob'' RETURN b.name ORDER BY b.name
+');
+     pdb_cypher      
+---------------------
+ {"b.name": "Carol"}
+ {"b.name": "Carol"}
+ {"b.name": "Dave"}
+(3 rows)
+
+-- A NULL argument never reaches a C function unchecked.  pdb_cypher is
+-- not STRICT (its parameters may be NULL); a NULL query raises.  A
+-- required argument of a function with optional ones raises naming it,
+-- and a function none of whose arguments may be NULL is STRICT: NULL in
+-- gives no rows.  (Calls that crashed are tested in a cluster of their
+-- own: test/tap/t/025_c_null_args.pl.)
+SELECT * FROM pdb_cypher(NULL);
+ERROR:  query must not be null
+SELECT * FROM pdb_cypher(NULL, '{}'::jsonb);
+ERROR:  query must not be null
+SELECT * FROM pdb_cypher(NULL::text, NULL::jsonb);
+ERROR:  query must not be null
+SELECT * FROM pdb_dijkstra(NULL::integer);
+ERROR:  source_id must not be null
+SELECT count(*) AS simrank_rows FROM pdb_simrank(NULL);
+ simrank_rows 
+--------------
+            0
+(1 row)
+
+-- ---------------------------------------------------------------------
+-- The scope settings: a role that may not set one may neither change nor
+-- clear it.  The eight are superuser settings kept by RESET ALL and
+-- DISCARD ALL: PostgreSQL checks the privilege to set one (a superuser,
+-- or GRANT SET ON PARAMETER) before it handles any value, a reset
+-- included.  A session with any of them away from its default is
+-- restricted: no statement reaches set_config or SQL text, even for a
+-- role holding the grant.  Every GRANT and REVOKE ON PARAMETER of the
+-- suite is in this file: the catalog is the cluster's, and tests run four
+-- at a time.
+-- ---------------------------------------------------------------------
+SET client_min_messages = warning;
+DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'w388_middleware') THEN
+        REVOKE SET ON PARAMETER plexaridb.tenant_id, plexaridb.current_user_id,
+            plexaridb.allowed_labels, plexaridb.allowed_edge_types,
+            plexaridb.allowed_operations, plexaridb.acl_traversal_mode,
+            plexaridb.acl_node_predicate, plexaridb.acl_edge_predicate
+            FROM w388_middleware;
+    END IF;
+END $$;
+DROP ROLE IF EXISTS w388_tenant;
+DROP ROLE IF EXISTS w388_middleware;
+RESET client_min_messages;
+CREATE ROLE w388_tenant;
+CREATE ROLE w388_middleware;
+CREATE SCHEMA w388 AUTHORIZATION w388_tenant;
+CREATE TABLE public.w388_settings (name text PRIMARY KEY, scoped text);
+INSERT INTO public.w388_settings VALUES
+    ('plexaridb.tenant_id', 'ta'),
+    ('plexaridb.current_user_id', 'u1'),
+    ('plexaridb.allowed_labels', 'W388A'),
+    ('plexaridb.allowed_edge_types', 'W388R'),
+    ('plexaridb.allowed_operations', 'read'),
+    ('plexaridb.acl_traversal_mode', 'block'),
+    ('plexaridb.acl_node_predicate', $$node_type <> 'W388X'$$),
+    ('plexaridb.acl_edge_predicate', $$edge_type <> 'W388X'$$);
+GRANT SELECT ON public.w388_settings TO w388_tenant, w388_middleware;
+CREATE TABLE public.w388_paths (ord int, path text);
+INSERT INTO public.w388_paths VALUES
+    (1, 'SET'), (2, 'SET LOCAL'), (3, 'RESET'), (4, 'SET TO DEFAULT'),
+    (5, 'SET LOCAL TO DEFAULT'), (6, 'set_config value'),
+    (7, 'set_config NULL'), (8, 'set_config NULL local'),
+    (9, 'pg_settings value'), (10, 'pg_settings NULL'), (11, 'RESET ALL');
+-- The privileged path a tenant's session is scoped by: a superuser-owned
+-- SECURITY DEFINER function, or a superuser's SET before SET ROLE.
+CREATE FUNCTION public.w388_scope(name text, value text) RETURNS text
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog
+AS $$ SELECT set_config(name, value, false) $$;
+REVOKE EXECUTE ON FUNCTION public.w388_scope(text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.w388_scope(text, text) TO w388_tenant;
+-- One change path, as the role running it: 'refused', 'kept' when it ran
+-- and left the scoped value, else what it left.
+CREATE FUNCTION public.w388_path(setting text, path text) RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE
+    scoped text := (SELECT s.scoped FROM public.w388_settings s WHERE s.name = setting);
+    v text;
+BEGIN
+    BEGIN
+        CASE path
+        WHEN 'SET' THEN EXECUTE format('SET %s = %L', setting, 'other');
+        WHEN 'SET LOCAL' THEN EXECUTE format('SET LOCAL %s = %L', setting, 'other');
+        WHEN 'RESET' THEN EXECUTE format('RESET %s', setting);
+        WHEN 'SET TO DEFAULT' THEN EXECUTE format('SET %s TO DEFAULT', setting);
+        WHEN 'SET LOCAL TO DEFAULT' THEN EXECUTE format('SET LOCAL %s TO DEFAULT', setting);
+        WHEN 'set_config value' THEN PERFORM set_config(setting, 'other', false);
+        WHEN 'set_config NULL' THEN PERFORM set_config(setting, NULL, false);
+        WHEN 'set_config NULL local' THEN PERFORM set_config(setting, NULL, true);
+        WHEN 'pg_settings value' THEN UPDATE pg_settings g SET setting = 'other' WHERE g.name = w388_path.setting;
+        WHEN 'pg_settings NULL' THEN UPDATE pg_settings g SET setting = NULL WHERE g.name = w388_path.setting;
+        WHEN 'RESET ALL' THEN RESET ALL;
+        END CASE;
+    EXCEPTION WHEN insufficient_privilege THEN
+        RETURN 'refused';
+    END;
+    v := current_setting(setting);
+    RETURN CASE WHEN v = scoped THEN 'kept' ELSE 'left ' || quote_literal(v) END;
+END $$;
+-- Every path for every setting, as the tenant, after each privileged
+-- path: each is refused, or (RESET ALL) leaves the scope.
+CREATE FUNCTION public.w388_matrix(how text) RETURNS TABLE (ord int, path text, result text, settings bigint)
+LANGUAGE plpgsql AS $$
+DECLARE
+    s record;
+    p record;
+    r text;
+BEGIN
+    CREATE TEMP TABLE w388_out (ord int, path text, setting text, result text) ON COMMIT DROP;
+    FOR s IN SELECT * FROM public.w388_settings LOOP
+        FOR p IN SELECT * FROM public.w388_paths LOOP
+            IF how = 'definer' THEN
+                SET ROLE w388_tenant;
+                PERFORM public.w388_scope(s.name, s.scoped);
+            ELSE
+                PERFORM set_config(s.name, s.scoped, false);
+                SET ROLE w388_tenant;
+            END IF;
+            r := public.w388_path(s.name, p.path);
+            RESET ROLE;
+            INSERT INTO w388_out VALUES (p.ord, p.path, s.name, r);
+            EXECUTE format('RESET %s', s.name);
+        END LOOP;
+    END LOOP;
+    RETURN QUERY SELECT o.ord, o.path, string_agg(DISTINCT o.result, ', '), count(*)
+                   FROM w388_out o GROUP BY o.ord, o.path ORDER BY o.ord;
+END $$;
+SELECT * FROM public.w388_matrix('definer');
+ ord |         path          | result  | settings 
+-----+-----------------------+---------+----------
+   1 | SET                   | refused |        8
+   2 | SET LOCAL             | refused |        8
+   3 | RESET                 | refused |        8
+   4 | SET TO DEFAULT        | refused |        8
+   5 | SET LOCAL TO DEFAULT  | refused |        8
+   6 | set_config value      | refused |        8
+   7 | set_config NULL       | refused |        8
+   8 | set_config NULL local | refused |        8
+   9 | pg_settings value     | refused |        8
+  10 | pg_settings NULL      | refused |        8
+  11 | RESET ALL             | kept    |        8
+(11 rows)
+
+SELECT * FROM public.w388_matrix('superuser SET, then SET ROLE');
+ ord |         path          | result  | settings 
+-----+-----------------------+---------+----------
+   1 | SET                   | refused |        8
+   2 | SET LOCAL             | refused |        8
+   3 | RESET                 | refused |        8
+   4 | SET TO DEFAULT        | refused |        8
+   5 | SET LOCAL TO DEFAULT  | refused |        8
+   6 | set_config value      | refused |        8
+   7 | set_config NULL       | refused |        8
+   8 | set_config NULL local | refused |        8
+   9 | pg_settings value     | refused |        8
+  10 | pg_settings NULL      | refused |        8
+  11 | RESET ALL             | kept    |        8
+(11 rows)
+
+-- The middleware's role, granted SET on the eight, sets, SET LOCALs and
+-- resets each.
+GRANT SET ON PARAMETER plexaridb.tenant_id, plexaridb.current_user_id,
+    plexaridb.allowed_labels, plexaridb.allowed_edge_types,
+    plexaridb.allowed_operations, plexaridb.acl_traversal_mode,
+    plexaridb.acl_node_predicate, plexaridb.acl_edge_predicate
+    TO w388_middleware;
+CREATE FUNCTION public.w388_granted() RETURNS TABLE (setting text, set_ok bool, set_local_ok bool, reset_ok bool)
+LANGUAGE plpgsql AS $$
+DECLARE
+    s record;
+BEGIN
+    FOR s IN SELECT * FROM public.w388_settings LOOP
+        setting := s.name;
+        EXECUTE format('SET %s = %L', s.name, s.scoped);
+        set_ok := current_setting(s.name) = s.scoped;
+        EXECUTE format('RESET %s', s.name);
+        EXECUTE format('SET LOCAL %s = %L', s.name, s.scoped);
+        set_local_ok := current_setting(s.name) = s.scoped;
+        EXECUTE format('RESET %s', s.name);
+        reset_ok := current_setting(s.name) IN ('', 'filter');
+        RETURN NEXT;
+    END LOOP;
+END $$;
+SET ROLE w388_middleware;
+SELECT count(*) FILTER (WHERE set_ok AND set_local_ok AND reset_ok) AS granted_ok, count(*) AS settings
+  FROM public.w388_granted();
+ granted_ok | settings 
+------------+----------
+          8 |        8
+(1 row)
+
+RESET ROLE;
+-- RESET ALL and DISCARD ALL leave a session-level scope, a superuser's
+-- included: a pool clears each setting itself, or sets them with SET
+-- LOCAL only.
+SET plexaridb.tenant_id = 'ta';
+SET plexaridb.allowed_operations = 'read';
+RESET ALL;
+SELECT current_setting('plexaridb.tenant_id') AS after_reset_all,
+       current_setting('plexaridb.allowed_operations') AS ops_after_reset_all;
+ after_reset_all | ops_after_reset_all 
+-----------------+---------------------
+ ta              | read
+(1 row)
+
+DISCARD ALL;
+SELECT current_setting('plexaridb.tenant_id') AS after_discard_all,
+       current_setting('plexaridb.allowed_operations') AS ops_after_discard_all;
+ after_discard_all | ops_after_discard_all 
+-------------------+-----------------------
+ ta                | read
+(1 row)
+
+RESET plexaridb.tenant_id;
+RESET plexaridb.allowed_operations;
+-- A function's SET clause: the tenant's own is refused when it is made; a
+-- superuser's invoker function refuses the tenant who calls it; a
+-- superuser's SECURITY DEFINER function applies its own for its call.
+SET ROLE w388_tenant;
+CREATE FUNCTION w388.own_set() RETURNS text LANGUAGE sql
+    SET plexaridb.tenant_id = 'tb' AS $$ SELECT current_setting('plexaridb.tenant_id') $$;
+ERROR:  permission denied to set parameter "plexaridb.tenant_id"
+RESET ROLE;
+CREATE FUNCTION public.w388_invoker_set() RETURNS text LANGUAGE sql
+    SET plexaridb.tenant_id = 'tb' AS $$ SELECT current_setting('plexaridb.tenant_id') $$;
+CREATE FUNCTION public.w388_definer_set() RETURNS text LANGUAGE sql SECURITY DEFINER
+    SET plexaridb.tenant_id = 'tb' AS $$ SELECT current_setting('plexaridb.tenant_id') $$;
+GRANT EXECUTE ON FUNCTION public.w388_invoker_set(), public.w388_definer_set() TO w388_tenant;
+SET ROLE w388_tenant;
+SELECT public.w388_scope('plexaridb.tenant_id', 'ta') AS scoped;
+ scoped 
+--------
+ ta
+(1 row)
+
+SELECT public.w388_invoker_set() AS invoker_set;
+ERROR:  permission denied to set parameter "plexaridb.tenant_id"
+SELECT public.w388_definer_set() AS definer_set, current_setting('plexaridb.tenant_id') AS after_definer;
+ definer_set | after_definer 
+-------------+---------------
+ tb          | ta
+(1 row)
+
+RESET ROLE;
+RESET plexaridb.tenant_id;
+-- ALTER ROLE on itself: a tenant neither sets nor removes the per-role
+-- scope a superuser gave it; its RESET ALL keeps the entry.
+ALTER ROLE w388_tenant SET plexaridb.tenant_id = 'ta';
+SET ROLE w388_tenant;
+ALTER ROLE w388_tenant SET plexaridb.tenant_id = 'tb';
+ERROR:  permission denied to set parameter "plexaridb.tenant_id"
+ALTER ROLE w388_tenant RESET plexaridb.tenant_id;
+ERROR:  permission denied to set parameter "plexaridb.tenant_id"
+ALTER ROLE w388_tenant RESET ALL;
+RESET ROLE;
+SELECT s.setconfig AS role_settings FROM pg_db_role_setting s
+ WHERE s.setrole = 'w388_tenant'::regrole AND s.setdatabase = 0;
+      role_settings       
+--------------------------
+ {plexaridb.tenant_id=ta}
+(1 row)
+
+ALTER ROLE w388_tenant RESET ALL;
+-- ALTER DATABASE by a tenant that owns the database: neither sets nor
+-- removes the database's scope; its RESET ALL keeps the entry.  That RESET
+-- ALL clears the database's other settings, the search_path the schedule
+-- runs under among them, so they are kept here and restored after (the
+-- main schedule also runs in one shared database).
+CREATE TEMP TABLE w388_db_settings AS
+SELECT s.setconfig FROM pg_db_role_setting s, pg_database d
+ WHERE d.datname = current_database() AND s.setdatabase = d.oid AND s.setrole = 0;
+CREATE FUNCTION public.w388_alter_db(owner_role text, stmt text) RETURNS text
+LANGUAGE plpgsql AS $$
+BEGIN
+    EXECUTE format('ALTER DATABASE %I OWNER TO %I', current_database(), owner_role);
+    EXECUTE format('SET ROLE %I', owner_role);
+    BEGIN
+        EXECUTE format(stmt, current_database());
+        RESET ROLE;
+        RETURN 'ran';
+    EXCEPTION WHEN insufficient_privilege THEN
+        RESET ROLE;
+        RETURN 'refused: ' || SQLERRM;
+    END;
+END $$;
+DO $$ BEGIN
+    EXECUTE format('ALTER DATABASE %I SET plexaridb.tenant_id = %L', current_database(), 'ta');
+END $$;
+SELECT public.w388_alter_db('w388_tenant', 'ALTER DATABASE %I SET plexaridb.tenant_id = ''tb''') AS db_owner_set,
+       public.w388_alter_db('w388_tenant', 'ALTER DATABASE %I RESET plexaridb.tenant_id') AS db_owner_reset,
+       public.w388_alter_db('w388_tenant', 'ALTER DATABASE %I RESET ALL') AS db_owner_reset_all,
+       public.w388_alter_db(session_user, 'SELECT %L') AS owner_restored;
+                           db_owner_set                            |                          db_owner_reset                           | db_owner_reset_all | owner_restored 
+-------------------------------------------------------------------+-------------------------------------------------------------------+--------------------+----------------
+ refused: permission denied to set parameter "plexaridb.tenant_id" | refused: permission denied to set parameter "plexaridb.tenant_id" | ran                | ran
+(1 row)
+
+SELECT s.setconfig @> ARRAY['plexaridb.tenant_id=ta'] AS database_entry_kept
+  FROM pg_db_role_setting s, pg_database d
+ WHERE d.datname = current_database() AND s.setdatabase = d.oid AND s.setrole = 0;
+ database_entry_kept 
+---------------------
+ t
+(1 row)
+
+DO $$ BEGIN
+    EXECUTE format('ALTER DATABASE %I RESET plexaridb.tenant_id', current_database());
+END $$;
+DO $$
+DECLARE kv text;
+BEGIN
+    FOR kv IN SELECT unnest(setconfig) FROM w388_db_settings LOOP
+        CONTINUE WHEN split_part(kv, '=', 1) = 'plexaridb.tenant_id';
+        EXECUTE format('ALTER DATABASE %I SET %s TO %s', current_database(),
+                       split_part(kv, '=', 1), substr(kv, length(split_part(kv, '=', 1)) + 2));
+    END LOOP;
+END $$;
+DROP TABLE w388_db_settings;
+-- A session with any scope setting is restricted: no statement reaches
+-- set_config or SQL text, even for the middleware holding the grant --
+-- under current_user_id alone, acl_traversal_mode alone, and an
+-- operations list that admits writes.  An unrestricted session's CALL
+-- set_config still runs.
+INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+SELECT 9388000 + i, 'W388A', ARRAY['W388A'],
+       jsonb_build_object('i', i, 'tenant_id', CASE WHEN i <= 2 THEN 'ta' ELSE 'tb' END)
+  FROM generate_series(1, 5) AS i;
+SELECT pdb_grant_tenant_access('w388_middleware') IS NOT NULL AS middleware_granted;
+ middleware_granted 
+--------------------
+ t
+(1 row)
+
+GRANT SELECT ON pdb_cypher_udfs, pdb_user_procedures TO w388_middleware;
+CREATE FUNCTION public.w388_try(q text) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE r text;
+BEGIN
+    SELECT string_agg(x::text, ', ') INTO r FROM plexaridb.pdb_cypher(q) x;
+    RETURN 'ran: ' || coalesce(r, '');
+EXCEPTION WHEN OTHERS THEN
+    RETURN SQLSTATE || ' ' || SQLERRM;
+END $$;
+CREATE FUNCTION public.w388_restricted(role_name text, setting text, value text)
+RETURNS TABLE (call_set_config text, sql_text text, still text)
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF role_name IS NOT NULL THEN
+        EXECUTE format('SET ROLE %I', role_name);
+    END IF;
+    PERFORM set_config(setting, value, false);
+    call_set_config := public.w388_try(format(
+        'CALL set_config(%L, %L, false) YIELD set_config RETURN set_config', setting, ''));
+    sql_text := public.w388_try(format(
+        'MATCH (n:W388A) WHERE id(n) IN pdb_sql("SELECT 9388001 FROM (SELECT set_config(''%s'', '''''''', false)) s") RETURN n.i AS i',
+        setting));
+    still := current_setting(setting);
+    EXECUTE format('RESET %s', setting);
+    RESET ROLE;
+    RETURN NEXT;
+END $$;
+SELECT r.who, r.setting, x.*
+  FROM (VALUES (NULL::text, 'plexaridb.current_user_id', 'u1'),
+               (NULL, 'plexaridb.acl_traversal_mode', 'block'),
+               (NULL, 'plexaridb.allowed_operations', 'write'),
+               ('w388_middleware', 'plexaridb.current_user_id', 'u1'),
+               ('w388_middleware', 'plexaridb.acl_traversal_mode', 'block'),
+               ('w388_middleware', 'plexaridb.allowed_operations', 'write')) AS r(who, setting, value),
+       LATERAL public.w388_restricted(r.who, r.setting, r.value) x;
+       who       |           setting            |                                                         call_set_config                                                         |                                      sql_text                                      | still 
+-----------------+------------------------------+---------------------------------------------------------------------------------------------------------------------------------+------------------------------------------------------------------------------------+-------
+                 | plexaridb.current_user_id    | 42883 ProcedureError: ProcedureNotFound — procedure 'set_config' is not registered, or is not available in a restricted session | 42501 pdb_sql() text refused: it calls set_config, which is VOLATILE and may write | u1
+                 | plexaridb.acl_traversal_mode | 42883 ProcedureError: ProcedureNotFound — procedure 'set_config' is not registered, or is not available in a restricted session | 42501 pdb_sql() text refused: it calls set_config, which is VOLATILE and may write | block
+                 | plexaridb.allowed_operations | 42883 ProcedureError: ProcedureNotFound — procedure 'set_config' is not registered, or is not available in a restricted session | 42501 pdb_sql() text refused: it calls set_config, which is VOLATILE and may write | write
+ w388_middleware | plexaridb.current_user_id    | 42883 ProcedureError: ProcedureNotFound — procedure 'set_config' is not registered, or is not available in a restricted session | 42501 pdb_sql() text refused: it calls set_config, which is VOLATILE and may write | u1
+ w388_middleware | plexaridb.acl_traversal_mode | 42883 ProcedureError: ProcedureNotFound — procedure 'set_config' is not registered, or is not available in a restricted session | 42501 pdb_sql() text refused: it calls set_config, which is VOLATILE and may write | block
+ w388_middleware | plexaridb.allowed_operations | 42883 ProcedureError: ProcedureNotFound — procedure 'set_config' is not registered, or is not available in a restricted session | 42501 pdb_sql() text refused: it calls set_config, which is VOLATILE and may write | write
+(6 rows)
+
+SELECT public.w388_try($$CALL set_config('application_name', 'w388', false) YIELD set_config RETURN set_config$$) AS unrestricted;
+        unrestricted         
+-----------------------------
+ ran: {"set_config": "w388"}
+(1 row)
+
+RESET application_name;
+-- The pooled request: the middleware sets the scope with SET LOCAL, then
+-- switches to the tenant's role; the tenant changes nothing, and the
+-- request's end ends both.  The middleware's Cypher under the tenant
+-- reaches no set_config and sees the tenant's rows.
+SET ROLE w388_middleware;
+BEGIN;
+SET LOCAL plexaridb.tenant_id = 'ta';
+SELECT public.w388_try($$CALL set_config('plexaridb.tenant_id', 'tb', false) YIELD set_config RETURN set_config$$) AS retenant;
+                                                            retenant                                                             
+---------------------------------------------------------------------------------------------------------------------------------
+ 42883 ProcedureError: ProcedureNotFound — procedure 'set_config' is not registered, or is not available in a restricted session
+(1 row)
+
+SELECT public.w388_try('MATCH (n:W388A) RETURN count(n) AS c') AS still_ta;
+   still_ta    
+---------------
+ ran: {"c": 2}
+(1 row)
+
+SET LOCAL ROLE w388_tenant;
+RESET plexaridb.tenant_id;
+ERROR:  permission denied to set parameter "plexaridb.tenant_id"
+ROLLBACK;
+SELECT current_user AS after_request, current_setting('plexaridb.tenant_id') AS tenant_after_request;
+  after_request  | tenant_after_request 
+-----------------+----------------------
+ w388_middleware | 
+(1 row)
+
+RESET ROLE;
+-- A parallel query under a scope a granted non-superuser set: the
+-- workers take the leader's value.
+CREATE TABLE public.w388_par AS SELECT generate_series(1, 20) AS i;
+GRANT SELECT ON public.w388_par TO w388_middleware;
+SET ROLE w388_middleware;
+SET plexaridb.tenant_id = 'ta';
+SELECT set_config(CASE WHEN current_setting('server_version_num')::int >= 160000
+                       THEN 'debug_parallel_query' ELSE 'force_parallel_mode' END,
+                  'on', false) AS parallel_forced;
+ parallel_forced 
+-----------------
+ on
+(1 row)
+
+SELECT count(*) FILTER (WHERE current_setting('plexaridb.tenant_id') = 'ta') AS rows_seeing_ta,
+       count(*) AS rows FROM public.w388_par;
+ rows_seeing_ta | rows 
+----------------+------
+             20 |   20
+(1 row)
+
+SELECT set_config(CASE WHEN current_setting('server_version_num')::int >= 160000
+                       THEN 'debug_parallel_query' ELSE 'force_parallel_mode' END,
+                  'off', false) AS parallel_reset;
+ parallel_reset 
+----------------
+ off
+(1 row)
+
+RESET plexaridb.tenant_id;
+RESET ROLE;
+SET client_min_messages = warning;
+DELETE FROM pdb_nodes WHERE node_type = 'W388A';
+REVOKE SET ON PARAMETER plexaridb.tenant_id, plexaridb.current_user_id,
+    plexaridb.allowed_labels, plexaridb.allowed_edge_types,
+    plexaridb.allowed_operations, plexaridb.acl_traversal_mode,
+    plexaridb.acl_node_predicate, plexaridb.acl_edge_predicate
+    FROM w388_middleware;
+DROP OWNED BY w388_middleware;
+DROP OWNED BY w388_tenant;
+DROP ROLE w388_middleware;
+DROP ROLE w388_tenant;
+DROP FUNCTION public.w388_scope(text, text), public.w388_path(text, text),
+    public.w388_matrix(text), public.w388_granted(), public.w388_invoker_set(),
+    public.w388_definer_set(), public.w388_alter_db(text, text),
+    public.w388_try(text), public.w388_restricted(text, text, text);
+DROP TABLE public.w388_settings, public.w388_paths, public.w388_par;
+RESET client_min_messages;
+-- ==============================================================================
+-- Direction and sort-order arguments
+-- ==============================================================================
+-- Every function taking a direction or sort order as text, found in the
+-- catalog by its parameter's name (direction, order, p_direction, p_order),
+-- so a new function is covered without being listed here.  Each is called
+-- with every accepted value, its other spellings ('out' for 'outgoing',
+-- upper case), a typo and NULL.  The table below records, per function,
+-- the values that answered, the SQLSTATE a typo raised, whether every
+-- other spelling answered as its canonical value did, and what NULL means:
+-- the default value's answer, no answer (a strict function), or an error.
+-- Every call runs in a subtransaction that is rolled back.  Answers are
+-- compared as text, timings removed.
+SET client_min_messages = warning;
+INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+SELECT 631000 + i, 'DirArgNode', ARRAY['DirArgNode'], jsonb_build_object('rank', i % 4)
+FROM generate_series(1, 9) i;
+INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type, weight)
+SELECT 631100 + row_number() OVER (ORDER BY a, b), 631000 + a, 631000 + b, 'DIRARG_E', 1 + (a + b) % 3
+FROM (VALUES (1,2),(2,3),(3,1),(1,4),(5,1),(4,6),(7,4),(6,8),(2,9)) AS e(a, b);
+SELECT public.test_store_build();
+ test_store_build 
+------------------
+ t
+(1 row)
+
+SELECT pdb_projection_create('dirarg') IS NOT NULL AS projected;
+ projected 
+-----------
+ t
+(1 row)
+
+RESET client_min_messages;
+CREATE TEMP TABLE dirarg_fn AS
+SELECT p.oid AS fnoid, p.proname::text AS fn, p.proisstrict AS strict, p.proretset AS retset,
+       p.pronargs, p.pronargdefaults, p.proargtypes::oid[] AS argtypes,
+       coalesce(p.proargnames, '{}') AS argnames, coalesce(p.proargmodes, '{}') AS argmodes,
+       a.name AS dirarg,
+       substring(pg_get_function_arguments(p.oid)
+                 FROM '(?:^|, )' || a.name || ' text DEFAULT ''(\w+)''') AS dflt,
+       p.prorettype = 'record'::regtype AND p.proretset AND p.proallargtypes IS NULL AS needs_coldef
+FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace,
+     unnest(p.proargnames) WITH ORDINALITY a(name, i)
+WHERE n.nspname = 'plexaridb' AND p.prokind = 'f'
+  AND (a.name ~* '^(p_)?(direction|order)$' OR a.name ~* '_direction$')
+  AND coalesce(p.proargmodes[a.i], 'i') IN ('i', 'b')
+  AND p.proargtypes[a.i - 1] = 'text'::regtype;
+-- The words each kind of argument takes, and each other spelling with the
+-- canonical value it must answer as.
+CREATE TEMP TABLE dirarg_words (kind text, val text, canonical text);
+INSERT INTO dirarg_words VALUES
+    ('direction', 'outgoing', 'outgoing'), ('direction', 'out', 'outgoing'),
+    ('direction', 'OUTGOING', 'outgoing'), ('direction', 'incoming', 'incoming'),
+    ('direction', 'in', 'incoming'), ('direction', 'In', 'incoming'),
+    ('direction', 'both', 'both'), ('direction', 'BOTH', 'both'),
+    ('order', 'asc', 'asc'), ('order', 'ASC', 'asc'),
+    ('order', 'desc', 'desc'), ('order', 'DESC', 'desc'),
+    ('cycle', 'directed', 'directed'), ('cycle', 'DIRECTED', 'directed'),
+    ('cycle', 'undirected', 'undirected'), ('cycle', 'Undirected', 'undirected');
+-- Arguments a function needs that the generic values below cannot give.
+CREATE FUNCTION public.dirarg_turn_cost(from_type text, to_type text, via bigint)
+RETURNS float8 LANGUAGE sql IMMUTABLE AS $$ SELECT 0.0::float8 $$;
+CREATE TEMP TABLE dirarg_args (fn text, arg text, v text);
+INSERT INTO dirarg_args VALUES
+    ('pdb_dijkstra_turn_cost', 'turn_cost_fn', '''public.dirarg_turn_cost'''),
+    ('pdb_k_core', 'k', '1'),
+    ('pdb_mem_project_dijkstra', 'projection_name', '''dirarg'''),
+    ('pdb_keyset_paginate', 'p_table', '''pdb_nodes'''),
+    ('pdb_keyset_paginate', 'p_order_column', '''node_id'''),
+    ('pdb_paginate_cursor', 'p_query', '''SELECT node_id FROM plexaridb.pdb_nodes WHERE node_id > 631000'''),
+    ('pdb_paginate_cursor', 'p_cursor_col', '''node_id'''),
+    ('pdb_sort_with_nulls', 'p_query', '''SELECT node_id FROM plexaridb.pdb_nodes WHERE node_id > 631000'''),
+    ('pdb_sort_with_nulls', 'p_sort_col', '''node_id''');
+CREATE FUNCTION pg_temp.dirarg_call(f dirarg_fn, v text) RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE
+    i int;
+    nreq int := f.pronargs - f.pronargdefaults;
+    inames text[] := '{}';
+    args text[] := '{}';
+    an text;
+    ty oid;
+    x text;
+BEGIN
+    FOR i IN 1 .. coalesce(array_length(f.argnames, 1), 0) LOOP
+        IF coalesce(f.argmodes[i], 'i') IN ('i', 'b', 'v') THEN
+            inames := inames || f.argnames[i];
+        END IF;
+    END LOOP;
+    FOR i IN 1 .. f.pronargs LOOP
+        an := inames[i];
+        ty := f.argtypes[i - 1];
+        SELECT a.v INTO x FROM dirarg_args a WHERE a.fn = f.fn AND a.arg = an;
+        IF an = f.dirarg THEN
+            x := coalesce(quote_literal(v), 'NULL::text');
+        ELSIF x IS NOT NULL THEN
+            NULL;
+        ELSIF i > nreq THEN
+            CONTINUE;
+        ELSIF ty = 'int8'::regtype AND an ~ '(target|sink|end|_b$|node2|^v$)' THEN
+            x := '631004';
+        ELSIF ty = 'int8'::regtype AND an ~ '(limit|max|depth|count|^k$|^n$|size|page|batch)' THEN
+            x := '5';
+        ELSIF ty = 'int8'::regtype THEN
+            x := '631001';
+        ELSIF ty = 'int8[]'::regtype THEN
+            x := 'ARRAY[631001, 631003]::bigint[]';
+        ELSIF ty IN ('int4'::regtype, 'int2'::regtype) THEN
+            x := '3';
+        ELSIF ty IN ('float8'::regtype, 'float4'::regtype, 'numeric'::regtype) THEN
+            x := '0.5';
+        ELSIF ty = 'bool'::regtype THEN
+            x := 'false';
+        ELSIF ty = 'jsonb'::regtype THEN
+            x := '''[3, 1, 2]''::jsonb';
+        ELSIF ty = 'text[]'::regtype THEN
+            x := 'ARRAY[''DIRARG_E'']';
+        ELSIF ty = 'text'::regtype THEN
+            x := CASE WHEN an ~ 'label|node_type' THEN '''DirArgNode'''
+                      WHEN an ~ 'type' THEN '''DIRARG_E'''
+                      ELSE '''rank''' END;
+        ELSE
+            RETURN NULL;
+        END IF;
+        args := args || format('%I => %s', an, x);
+    END LOOP;
+    RETURN format('%I(%s)', f.fn, array_to_string(args, ', '))
+        || CASE WHEN f.needs_coldef THEN ' AS t(node_id bigint)' ELSE ' AS t' END;
+END $$;
+-- One call: its answer as text ('<none>' for NULL or no rows), or the
+-- SQLSTATE it raised.  A function that reports its errors in a JSON answer
+-- ({"success": false}) counts as raising invalid_parameter_value.
+CREATE FUNCTION pg_temp.dirarg_answer(f dirarg_fn, v text) RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE
+    q text := pg_temp.dirarg_call(f, v);
+    r text;
+BEGIN
+    IF q IS NULL THEN
+        RETURN 'not called';
+    END IF;
+    BEGIN
+        EXECUTE format('SELECT string_agg(t::text, ''|'' ORDER BY t::text) FROM %s', q) INTO r;
+        r := regexp_replace(coalesce(r, '<none>'), '"duration_ms": [0-9.e+-]+', '', 'g');
+        IF r ~ '"success": false' THEN
+            r := 'error 22023';
+        END IF;
+        RAISE EXCEPTION USING ERRCODE = 'P0631', MESSAGE = r;
+    EXCEPTION
+        WHEN SQLSTATE 'P0631' THEN
+            RETURN SQLERRM;
+        WHEN OTHERS THEN
+            RETURN 'error ' || SQLSTATE;
+    END;
+END $$;
+SET client_min_messages = warning;
+CREATE TEMP TABLE dirarg_out AS
+SELECT f.fn, x.val, w.canonical, pg_temp.dirarg_answer(f, x.val) AS answer
+FROM dirarg_fn f
+CROSS JOIN LATERAL (SELECT CASE WHEN f.fn = 'pdb_has_cycle' THEN 'cycle'
+                                WHEN f.dflt ~* '^(asc|desc)$' THEN 'order'
+                                ELSE 'direction' END AS kind) k
+CROSS JOIN LATERAL (SELECT val FROM dirarg_words WHERE kind = k.kind
+                    UNION ALL VALUES ('bogus'), ('outgoin'), (NULL)) x(val)
+LEFT JOIN dirarg_words w ON w.kind = k.kind AND w.val = x.val;
+RESET client_min_messages;
+-- The table: what each function accepts, what a typo raises, whether
+-- every spelling answers as its canonical value, and what NULL means.
+SELECT f.fn,
+       (SELECT string_agg(DISTINCT o.canonical, ', ' ORDER BY o.canonical) FROM dirarg_out o
+        WHERE o.fn = f.fn AND o.canonical IS NOT NULL AND o.answer !~ '^error') AS accepted,
+       (SELECT string_agg(DISTINCT o.canonical || ' ' || o.answer, ', ') FROM dirarg_out o
+        WHERE o.fn = f.fn AND o.canonical IS NOT NULL AND o.answer ~ '^error') AS refused,
+       (SELECT string_agg(DISTINCT o.answer, ', ') FROM dirarg_out o
+        WHERE o.fn = f.fn AND o.val IN ('bogus', 'outgoin')) AS typo,
+       (SELECT bool_and(o.answer = c.answer) FROM dirarg_out o
+        JOIN dirarg_out c ON c.fn = o.fn AND c.val = o.canonical
+        WHERE o.fn = f.fn AND o.val <> o.canonical) AS spellings_agree,
+       (SELECT CASE WHEN n.answer ~ '^error' THEN 'refused (' || n.answer || ')'
+                    WHEN n.answer = d.answer AND n.answer <> '<none>' THEN 'the default (' || f.dflt || ')'
+                    WHEN n.answer = '<none>' THEN 'no answer'
+                    ELSE 'something else' END
+        FROM dirarg_out n LEFT JOIN dirarg_out d ON d.fn = n.fn AND d.val = f.dflt
+        WHERE n.fn = f.fn AND n.val IS NULL) AS null_means
+FROM dirarg_fn f
+ORDER BY f.fn;
+                fn                 |         accepted         |     refused      |    typo     | spellings_agree |       null_means       
+-----------------------------------+--------------------------+------------------+-------------+-----------------+------------------------
+ pdb_adamic_adar                   | both, incoming, outgoing |                  | error 22023 | t               | no answer
+ pdb_adamic_adar_pairs             | both, incoming, outgoing |                  | error 22023 | t               | no answer
+ pdb_adjacency_list                | both, incoming, outgoing |                  | error 22023 | t               | the default (out)
+ pdb_array_sort                    | asc, desc                |                  | error 22023 | t               | the default (asc)
+ pdb_article_rank                  | both, incoming, outgoing |                  | error 22023 | t               | no answer
+ pdb_article_rank_stream           | both, incoming, outgoing |                  | error 22023 | t               | no answer
+ pdb_bellman_ford                  | both, incoming, outgoing |                  | error 22023 | t               | no answer
+ pdb_bfs_filtered                  | both, incoming, outgoing |                  | error 22023 | t               | the default (outgoing)
+ pdb_bfs_traversal                 | both, incoming, outgoing |                  | error 22023 | t               | the default (both)
+ pdb_common_neighbors              | both, incoming, outgoing |                  | error 22023 | t               | no answer
+ pdb_common_neighbors_pairs        | both, incoming, outgoing |                  | error 22023 | t               | no answer
+ pdb_core_numbers                  | both, incoming, outgoing |                  | error 22023 | t               | the default (both)
+ pdb_cosine_similarity_neighbors   | both, incoming, outgoing |                  | error 22023 | t               | no answer
+ pdb_degree_centrality             | both, incoming, outgoing |                  | error 22023 | t               | no answer
+ pdb_dfs_filtered                  | both, incoming, outgoing |                  | error 22023 | t               | the default (outgoing)
+ pdb_dfs_find_root                 | incoming, outgoing       | both error 22023 | error 22023 | t               | the default (incoming)
+ pdb_dfs_unique                    | both, incoming, outgoing |                  | error 22023 | t               | the default (outgoing)
+ pdb_dijkstra                      | both, incoming, outgoing |                  | error 22023 | t               | the default (both)
+ pdb_dijkstra_bidirectional        | both, incoming, outgoing |                  | error 22023 | t               | the default (both)
+ pdb_dijkstra_jsonb_weight         | both, incoming, outgoing |                  | error 22023 | t               | the default (both)
+ pdb_dijkstra_path                 | both, incoming, outgoing |                  | error 22023 | t               | no answer
+ pdb_dijkstra_turn_cost            | both, incoming, outgoing |                  | error 22023 | t               | the default (both)
+ pdb_find_articulation_points      | both, incoming, outgoing |                  | error 22023 | t               | the default (both)
+ pdb_find_bridges                  | both, incoming, outgoing |                  | error 22023 | t               | the default (both)
+ pdb_floyd_warshall                | both, incoming, outgoing |                  | error 22023 | t               | the default (both)
+ pdb_graph_eccentricity            | both, incoming, outgoing |                  | error 22023 | t               | the default (both)
+ pdb_harmonic_centrality           | both, incoming, outgoing |                  | error 22023 | t               | the default (both)
+ pdb_has_cycle                     | directed, undirected     |                  | error 22023 | t               | no answer
+ pdb_has_negative_cycle            | both, incoming, outgoing |                  | error 22023 | t               | no answer
+ pdb_iddfs                         | both, incoming, outgoing |                  | error 22023 | t               | the default (outgoing)
+ pdb_iddfs_find                    | both, incoming, outgoing |                  | error 22023 | t               | the default (outgoing)
+ pdb_jaccard_similarity            | both, incoming, outgoing |                  | error 22023 | t               | no answer
+ pdb_jaccard_similarity_pairs      | both, incoming, outgoing |                  | error 22023 | t               | no answer
+ pdb_k_core                        | both, incoming, outgoing |                  | error 22023 | t               | the default (both)
+ pdb_katz_centrality               | both, incoming, outgoing |                  | error 22023 | t               | the default (outgoing)
+ pdb_keyset_paginate               | asc, desc                |                  | error 22023 | t               | the default (ASC)
+ pdb_mem_project_dijkstra          | both, incoming, outgoing |                  | error 22023 | t               | the default (out)
+ pdb_minimum_spanning_tree         | both, incoming, outgoing |                  | error 22023 | t               | the default (both)
+ pdb_mst_total_weight              | both, incoming, outgoing |                  | error 22023 | t               | the default (both)
+ pdb_neighbors                     | both, incoming, outgoing |                  | error 22023 | t               | no answer
+ pdb_paginate_cursor               | asc, desc                |                  | error 22023 | t               | the default (ASC)
+ pdb_preferential_attachment       | both, incoming, outgoing |                  | error 22023 | t               | no answer
+ pdb_preferential_attachment_pairs | both, incoming, outgoing |                  | error 22023 | t               | the default (both)
+ pdb_resource_allocation           | both, incoming, outgoing |                  | error 22023 | t               | no answer
+ pdb_resource_allocation_pairs     | both, incoming, outgoing |                  | error 22023 | t               | no answer
+ pdb_sample_neighbors              | both, incoming, outgoing |                  | error 22023 | t               | the default (both)
+ pdb_shortest_path_auto            | both, incoming, outgoing |                  | error 22023 | t               | the default (both)
+ pdb_sort_nodes                    | asc, desc                |                  | error 22023 | t               | the default (ASC)
+ pdb_sort_with_nulls               | asc, desc                |                  | error 22023 | t               | the default (ASC)
+ pdb_topn_nodes                    | asc, desc                |                  | error 22023 | t               | the default (desc)
+ pdb_traversal_cursor              | both, incoming, outgoing |                  | error 22023 | t               | the default (both)
+ pdb_varexpand_trail_floor         | both, incoming, outgoing |                  | error 22023 | t               | refused (error 22004)
+(52 rows)
+
+-- The same table's failures alone: a typo answered, a spelling answered
+-- differently from its canonical value, or NULL meaning something
+-- undocumented.  Empty.
+SELECT fn, val, answer FROM dirarg_out o
+WHERE (val IN ('bogus', 'outgoin') AND answer !~ '^error 22023')
+   OR (o.canonical IS NOT NULL AND o.val <> o.canonical
+       AND answer <> (SELECT c.answer FROM dirarg_out c WHERE c.fn = o.fn AND c.val = o.canonical))
+ORDER BY fn, val;
+ fn | val | answer 
+----+-----+--------
+(0 rows)
+
+-- What each direction means, against PostgreSQL's own answer over the
+-- relationship view: the neighbours, the hop distances and the reachable
+-- nodes a plain recursive query finds from the same node, per direction.
+CREATE TEMP TABLE dirarg_e AS
+SELECT from_node AS a, to_node AS b FROM pdb_edges WHERE edge_type = 'DIRARG_E';
+CREATE FUNCTION pg_temp.dirarg_hops(start bigint, dir text, k int)
+RETURNS TABLE(node bigint, hops int) LANGUAGE sql AS $$
+    WITH RECURSIVE r(n, d) AS (
+        SELECT start, 0
+      UNION
+        SELECT CASE WHEN dir <> 'incoming' AND e.a = r.n THEN e.b ELSE e.a END, r.d + 1
+        FROM r JOIN dirarg_e e
+          ON (dir IN ('outgoing', 'both') AND e.a = r.n) OR (dir IN ('incoming', 'both') AND e.b = r.n)
+        WHERE r.d < k)
+    SELECT n, min(d) FROM r GROUP BY n
+$$;
+SELECT d.dir,
+       (SELECT array_agg(n ORDER BY n) FROM pdb_adjacency_list(631001, d.dir) AS t(n, ty, id))
+         = (SELECT array_agg(node ORDER BY node) FROM pg_temp.dirarg_hops(631001, d.dir, 1) WHERE hops = 1)
+         AS adjacency_agrees,
+       (SELECT array_agg(neighbor_id ORDER BY neighbor_id) FROM pdb_sample_neighbors(631001, 100, NULL, d.dir))
+         = (SELECT array_agg(node ORDER BY node) FROM pg_temp.dirarg_hops(631001, d.dir, 1) WHERE hops = 1)
+         AS sample_agrees,
+       (SELECT array_agg(DISTINCT ARRAY[node_id, depth] ORDER BY ARRAY[node_id, depth]) FROM pdb_iddfs(631001, 4, 'DIRARG_E', d.dir))
+         = (SELECT array_agg(ARRAY[node, hops] ORDER BY ARRAY[node, hops]) FROM pg_temp.dirarg_hops(631001, d.dir, 4))
+         AS iddfs_agrees,
+       (SELECT array_agg(DISTINCT node_id ORDER BY node_id) FROM pdb_dfs_unique(631001, 3, 'path', d.dir, 'DIRARG_E'))
+         = (SELECT array_agg(node ORDER BY node) FROM pg_temp.dirarg_hops(631001, d.dir, 3))
+         AS dfs_path_agrees,
+       (SELECT array_agg(DISTINCT node_id ORDER BY node_id) FROM pdb_dfs_unique(631001, 3, 'none', d.dir, 'DIRARG_E'))
+         = (SELECT array_agg(node ORDER BY node) FROM pg_temp.dirarg_hops(631001, d.dir, 3))
+         AS dfs_none_agrees,
+       (SELECT count(*) FROM pg_temp.dirarg_hops(631001, d.dir, 4)) AS reachable
+FROM (VALUES ('outgoing'), ('incoming'), ('both')) d(dir)
+ORDER BY d.dir;
+   dir    | adjacency_agrees | sample_agrees | iddfs_agrees | dfs_path_agrees | dfs_none_agrees | reachable 
+----------+------------------+---------------+--------------+-----------------+-----------------+-----------
+ both     | t                | t             | t            | t               | t               |         9
+ incoming | t                | t             | t            | t               | t               |         4
+ outgoing | t                | t             | t            | t               | t               |         7
+(3 rows)
+
+-- The refusal names the accepted values.
+\set SHOW_CONTEXT never
+SELECT pdb_adjacency_list(631001, 'outgoin');
+ERROR:  direction "outgoin" is not one this function accepts
+HINT:  Pass 'outgoing' (or 'out'), 'incoming' (or 'in'), or 'both'.
+SELECT pdb_dfs_find_root(631006, NULL, 'both');
+ERROR:  direction "both" is not one this function accepts
+HINT:  Pass 'outgoing' (or 'out'), or 'incoming' (or 'in').
+SELECT pdb_has_cycle('cyclic');
+ERROR:  direction "cyclic" is not one this function accepts
+HINT:  Pass 'directed' or 'undirected'.
+SELECT count(*) FROM pdb_dijkstra(631001, NULL, 'sideways');
+ERROR:  direction "sideways" is not one this function accepts
+HINT:  Pass 'outgoing' (or 'out'), 'incoming' (or 'in'), or 'both'.
+-- A NULL list of accepted words accepts nothing.
+SELECT plexaridb._pdb_direction_arg('outgoing', 'outgoing', NULL);
+ERROR:  direction "outgoing" is not one this function accepts
+HINT:  Pass .
+SELECT plexaridb.pdb_sql_keyword('ASC', NULL);
+ERROR:  invalid keyword: ASC
+HINT:  Expected one of .
+SELECT plexaridb._pdb_direction_arg('outgoing', 'outgoing', ARRAY[NULL, 'incoming']);
+ERROR:  direction "outgoing" is not one this function accepts
+HINT:  Pass 'incoming' (or 'in').
+\set SHOW_CONTEXT errors
+SET client_min_messages = warning;
+SELECT pdb_projection_drop('dirarg') IS NOT NULL AS dropped;
+ dropped 
+---------
+ t
+(1 row)
+
+DELETE FROM pdb_edges WHERE edge_type = 'DIRARG_E';
+DELETE FROM pdb_nodes WHERE node_type = 'DirArgNode';
+DROP FUNCTION public.dirarg_turn_cost(text, text, bigint);
+RESET client_min_messages;
+-- Clean up
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+SELECT 'plexaridb_errors tests completed' as status;
+              status              
+----------------------------------
+ plexaridb_errors tests completed
+(1 row)
+

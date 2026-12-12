@@ -1,0 +1,411 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- ============================================================================
+-- Regression test: hybrid search and reranking for retrieval-augmented
+-- generation (RAG)
+-- Tests: pdb_hybrid_search, pdb_rerank
+-- ============================================================================
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+RESET client_min_messages;
+-- ============================================================================
+-- Setup: Create nodes with text-rich properties for search
+-- ============================================================================
+DELETE FROM pdb_edges WHERE graph_id = 1;
+DELETE FROM pdb_nodes WHERE graph_id = 1;
+SELECT pdb_create_node(4001, 'Document', '{"name": "ML Paper", "title": "Machine Learning Advances", "abstract": "Deep learning neural networks transform natural language processing and computer vision tasks."}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(4002, 'Document', '{"name": "DB Paper", "title": "Graph Database Performance", "abstract": "PostgreSQL extensions enable efficient graph traversal and pattern matching queries."}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(4003, 'Document', '{"name": "Fraud Report", "title": "Fraud Detection Systems", "abstract": "Machine learning algorithms detect anomalous transaction patterns in financial networks."}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(4004, 'Author', '{"name": "Alice Smith", "field": "machine learning"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(4005, 'Author', '{"name": "Bob Jones", "field": "databases"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(4004, 4001, 'AUTHORED', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(4004, 4003, 'AUTHORED', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(4005, 4002, 'AUTHORED', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(4001, 4003, 'CITES', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(4003, 4002, 'CITES', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+-- ============================================================================
+-- Section 1: pdb_hybrid_search
+-- ============================================================================
+SELECT 'hybrid_search: text search returns results' AS test;
+                    test                    
+--------------------------------------------
+ hybrid_search: text search returns results
+(1 row)
+
+SELECT count(*) > 0 AS has_results
+FROM pdb_hybrid_search('machine learning', NULL, 10, 1);
+ has_results 
+-------------
+ t
+(1 row)
+
+SELECT 'hybrid_search: returns all score columns' AS test;
+                   test                   
+------------------------------------------
+ hybrid_search: returns all score columns
+(1 row)
+
+SELECT round(graph_score::numeric, 4) AS graph_score,
+       round(vector_score::numeric, 4) AS vector_score,
+       round(text_score::numeric, 4) AS text_score,
+       combined_score > 0 AS valid_c
+FROM pdb_hybrid_search('machine learning', NULL, 5, 1) ORDER BY combined_score DESC LIMIT 1;
+ graph_score | vector_score | text_score | valid_c 
+-------------+--------------+------------+---------
+      0.6667 |       0.0000 |     0.1815 | t
+(1 row)
+
+SELECT 'hybrid_search: ML query ranks ML paper high' AS test;
+                    test                     
+---------------------------------------------
+ hybrid_search: ML query ranks ML paper high
+(1 row)
+
+SELECT node_name FROM pdb_hybrid_search('machine learning neural networks', NULL, 1, 1);
+ node_name 
+-----------
+ ML Paper
+(1 row)
+
+SELECT 'hybrid_search: graph query ranks DB paper' AS test;
+                   test                    
+-------------------------------------------
+ hybrid_search: graph query ranks DB paper
+(1 row)
+
+SELECT node_name FROM pdb_hybrid_search('graph database PostgreSQL', NULL, 1, 1);
+ node_name 
+-----------
+ DB Paper
+(1 row)
+
+SELECT 'hybrid_search: respects k limit' AS test;
+              test               
+---------------------------------
+ hybrid_search: respects k limit
+(1 row)
+
+SELECT count(*) <= 2 AS limited
+FROM pdb_hybrid_search('learning', NULL, 2, 1);
+ limited 
+---------
+ t
+(1 row)
+
+SELECT 'hybrid_search: k is bounded' AS test;
+            test             
+-----------------------------
+ hybrid_search: k is bounded
+(1 row)
+
+-- k sizes the candidate lists; a k beyond the bound is refused rather than
+-- sizing two sorted scans over the whole corpus for one call, and the
+-- largest accepted k still answers.
+SELECT count(*) <= 10000 AND count(*) > 0 AS largest_k_answers
+FROM pdb_hybrid_search('machine learning', NULL, 10000, 1);
+ largest_k_answers 
+-------------------
+ t
+(1 row)
+
+DO $$
+BEGIN
+    PERFORM count(*) FROM pdb_hybrid_search('machine learning', NULL, 10001, 1);
+    RAISE NOTICE 'ERROR: k above the bound was accepted';
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'OK: k above the bound refused: %', SQLERRM;
+END;
+$$;
+NOTICE:  OK: k above the bound refused: pdb_hybrid_search: k must be between 1 and 10000, got 10001
+DO $$
+BEGIN
+    PERFORM count(*) FROM pdb_hybrid_search('machine learning', NULL, 0, 1);
+    RAISE NOTICE 'ERROR: k of zero was accepted';
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'OK: k of zero refused: %', SQLERRM;
+END;
+$$;
+NOTICE:  OK: k of zero refused: pdb_hybrid_search: k must be between 1 and 10000, got 0
+SELECT 'hybrid_search: returns node metadata' AS test;
+                 test                 
+--------------------------------------
+ hybrid_search: returns node metadata
+(1 row)
+
+SELECT node_id IS NOT NULL AS has_id,
+       node_label IS NOT NULL AS has_label
+FROM pdb_hybrid_search('fraud', NULL, 1, 1);
+ has_id | has_label 
+--------+-----------
+ t      | t
+(1 row)
+
+-- ---------------------------------------------------------------------------
+-- The text signal through a registered full-text index: with an index over
+-- the property keys this file's nodes use, the same queries rank the same
+-- nodes first (the candidates come from the index's GIN instead of a
+-- tsvector built for every row), and a query that matches nothing returns
+-- nothing.
+-- ---------------------------------------------------------------------------
+SET client_min_messages = warning;
+SELECT pdb_fulltext_create_index('nodes', 'hybrid_fixture', ARRAY['name', 'title', 'abstract', 'field']);
+ pdb_fulltext_create_index 
+---------------------------
+ 
+(1 row)
+
+RESET client_min_messages;
+SELECT 'hybrid_search: indexed text ranks the same paper first' AS test;
+                          test                          
+--------------------------------------------------------
+ hybrid_search: indexed text ranks the same paper first
+(1 row)
+
+SELECT node_name FROM pdb_hybrid_search('machine learning neural networks', NULL, 1, 1);
+ node_name 
+-----------
+ ML Paper
+(1 row)
+
+SELECT node_name FROM pdb_hybrid_search('graph database PostgreSQL', NULL, 1, 1);
+ node_name 
+-----------
+ DB Paper
+(1 row)
+
+SELECT count(*) AS nothing_matches FROM pdb_hybrid_search('zyxwvut', NULL, 5, 1);
+ nothing_matches 
+-----------------
+               0
+(1 row)
+
+SELECT 'hybrid_search: the graph score is the candidate''s degree over the largest' AS test;
+                                   test                                    
+---------------------------------------------------------------------------
+ hybrid_search: the graph score is the candidate's degree over the largest
+(1 row)
+
+SELECT node_name, graph_score FROM pdb_hybrid_search('machine learning', NULL, 10, 1) ORDER BY graph_score DESC, node_name LIMIT 2;
+  node_name   |    graph_score     
+--------------+--------------------
+ Fraud Report |                  1
+ Alice Smith  | 0.6666666666666666
+(2 rows)
+
+SET client_min_messages = warning;
+SELECT pdb_fulltext_drop_index('hybrid_fixture');
+ pdb_fulltext_drop_index 
+-------------------------
+ 
+(1 row)
+
+RESET client_min_messages;
+-- ---------------------------------------------------------------------------
+-- The vector signal, through the array column and then through pgvector's
+-- column.  pgvector is installed in public, outside the functions' search
+-- path (SET search_path = plexaridb, pg_catalog, pg_temp): the candidate
+-- statement has to name the type and the distance operator through
+-- pgvector's schema, and this section fails ("operator does not exist:
+-- public.vector <=> public.vector") when it does not.  The calls pass a
+-- real query vector, since a NULL vector would never reach that
+-- statement.  Three-dimensional embeddings: the fraud report is nearest
+-- the query, the ML paper next.
+-- ---------------------------------------------------------------------------
+INSERT INTO pdb_node_embeddings (nid, embedding) VALUES
+    (4001, ARRAY[0.9, 0.1, 0.0]::REAL[]),
+    (4002, ARRAY[0.0, 0.0, 1.0]::REAL[]),
+    (4003, ARRAY[1.0, 0.0, 0.0]::REAL[])
+ON CONFLICT (nid) DO UPDATE SET embedding = EXCLUDED.embedding;
+SELECT 'hybrid_search: vector candidates from the array column' AS test;
+                          test                          
+--------------------------------------------------------
+ hybrid_search: vector candidates from the array column
+(1 row)
+
+SELECT node_name FROM pdb_hybrid_search(NULL, ARRAY[1.0, 0.0, 0.0]::REAL[], 2, 1);
+  node_name   
+--------------
+ Fraud Report
+ ML Paper
+(2 rows)
+
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS vector SCHEMA public;
+SELECT pdb_vector_setup(3) IS NOT NULL AS pgvector_column_added;
+ pgvector_column_added 
+-----------------------
+ t
+(1 row)
+
+RESET client_min_messages;
+SELECT pdb_pgvector_schema() <> 'plexaridb' AS pgvector_outside_the_functions_search_path;
+ pgvector_outside_the_functions_search_path 
+--------------------------------------------
+ t
+(1 row)
+
+SELECT 'hybrid_search: vector candidates from pgvector''s column, pgvector in public' AS test;
+                                    test                                     
+-----------------------------------------------------------------------------
+ hybrid_search: vector candidates from pgvector's column, pgvector in public
+(1 row)
+
+SELECT node_name FROM pdb_hybrid_search(NULL, ARRAY[1.0, 0.0, 0.0]::REAL[], 2, 1);
+  node_name   
+--------------
+ Fraud Report
+ ML Paper
+(2 rows)
+
+SELECT node_name FROM pdb_hybrid_search('fraud', ARRAY[1.0, 0.0, 0.0]::REAL[], 1, 1);
+  node_name   
+--------------
+ Fraud Report
+(1 row)
+
+-- Cleanup: drop the pgvector column and its sync trigger, and this
+-- file's embeddings.
+DROP TRIGGER IF EXISTS trg_pdb_vector_sync ON pdb_node_embeddings;
+ALTER TABLE pdb_node_embeddings DROP COLUMN IF EXISTS pgvector_embedding;
+DELETE FROM pdb_node_embeddings WHERE nid IN (4001, 4002, 4003);
+-- ============================================================================
+-- Section 2: pdb_rerank
+-- ============================================================================
+SELECT 'rerank: rrf method adds rerank_score' AS test;
+                 test                 
+--------------------------------------
+ rerank: rrf method adds rerank_score
+(1 row)
+
+SELECT (result->0) ? 'rerank_score' AS has_score
+FROM (
+    SELECT pdb_rerank(
+        '[{"node_id":1,"label":"A","score":0.9},{"node_id":2,"label":"B","score":0.5}]'::jsonb,
+        'test query',
+        'rrf'
+    ) AS result
+) t;
+ has_score 
+-----------
+ t
+(1 row)
+
+SELECT 'rerank: rrf preserves all items' AS test;
+              test               
+---------------------------------
+ rerank: rrf preserves all items
+(1 row)
+
+SELECT jsonb_array_length(result) = 3 AS all_preserved
+FROM (
+    SELECT pdb_rerank(
+        '[{"node_id":1,"score":0.9},{"node_id":2,"score":0.5},{"node_id":3,"score":0.1}]'::jsonb,
+        'test',
+        'rrf'
+    ) AS result
+) t;
+ all_preserved 
+---------------
+ t
+(1 row)
+
+SELECT 'rerank: diversity method works' AS test;
+              test              
+--------------------------------
+ rerank: diversity method works
+(1 row)
+
+SELECT jsonb_array_length(result) = 2 AS has_results
+FROM (
+    SELECT pdb_rerank(
+        '[{"node_id":1,"node_label":"A","score":0.9},{"node_id":2,"node_label":"B","score":0.5}]'::jsonb,
+        'test',
+        'diversity'
+    ) AS result
+) t;
+ has_results 
+-------------
+ t
+(1 row)
+
+SELECT 'rerank: empty array returns empty' AS test;
+               test                
+-----------------------------------
+ rerank: empty array returns empty
+(1 row)
+
+SELECT jsonb_array_length(pdb_rerank('[]'::jsonb, 'test', 'rrf')) = 0 AS empty;
+ empty 
+-------
+ t
+(1 row)
+
+SELECT 'rerank: unknown method raises error' AS test;
+                test                 
+-------------------------------------
+ rerank: unknown method raises error
+(1 row)
+
+DO $$
+BEGIN
+    PERFORM pdb_rerank('[{"a":1}]'::jsonb, 'q', 'nonexistent');
+    RAISE NOTICE 'ERROR: should have raised';
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'OK: caught expected error';
+END;
+$$;
+NOTICE:  OK: caught expected error

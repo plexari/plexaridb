@@ -1,0 +1,303 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- Test: Query consistency - multi-label filtering and VarExpand predicate correctness
+-- Pairs of queries that must produce the same results do
+-- ============================================================================
+-- Setup
+-- ============================================================================
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+ALTER SEQUENCE pdb_node_id_seq RESTART WITH 1;
+-- Build test graph:
+-- Alice(Person) -KNOWS-> Bob(Person) -WORKS_AT-> Acme(Company) -LOCATED_IN-> NYC(City)
+SELECT * FROM pdb_cypher('
+    CREATE (a:Person {name: "Alice", age: 30})-[:KNOWS]->(b:Person {name: "Bob", age: 25}),
+           (b)-[:WORKS_AT]->(c:Company {name: "Acme"}),
+           (c)-[:LOCATED_IN]->(d:City {name: "NYC"})
+    RETURN a._id, b._id, c._id, d._id
+');
+                    pdb_cypher                    
+--------------------------------------------------
+ {"a._id": 1, "b._id": 2, "c._id": 3, "d._id": 4}
+(1 row)
+
+-- ============================================================================
+-- Section 1: Multi-label on ScanNodes
+-- ============================================================================
+-- (n:Person:Company) checks every label, not only the first: a node must
+-- carry all of them, so no Person node is returned
+SELECT '--- 1a: Multi-label (impossible combo) ---';
+                  ?column?                  
+--------------------------------------------
+ --- 1a: Multi-label (impossible combo) ---
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Person:Company) RETURN n.name');
+ pdb_cypher 
+------------
+(0 rows)
+
+SELECT '--- 1b: Reversed label order ---';
+             ?column?             
+----------------------------------
+ --- 1b: Reversed label order ---
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Company:Person) RETURN n.name');
+ pdb_cypher 
+------------
+(0 rows)
+
+SELECT '--- 1c: Same label twice (valid, redundant) ---';
+                    ?column?                     
+-------------------------------------------------
+ --- 1c: Same label twice (valid, redundant) ---
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Person:Person) RETURN n.name ORDER BY n.name');
+     pdb_cypher      
+---------------------
+ {"n.name": "Alice"}
+ {"n.name": "Bob"}
+(2 rows)
+
+-- ============================================================================
+-- Section 2: Multi-label on Expand destination
+-- ============================================================================
+SELECT '--- 2a: Expand with multi-label dst ---';
+                ?column?                 
+-----------------------------------------
+ --- 2a: Expand with multi-label dst ---
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (a:Person)-[:WORKS_AT]->(b:Company:Person) RETURN a.name, b.name');
+ pdb_cypher 
+------------
+(0 rows)
+
+SELECT '--- 2b: Reversed ---';
+       ?column?       
+----------------------
+ --- 2b: Reversed ---
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (a:Person)-[:WORKS_AT]->(b:Person:Company) RETURN a.name, b.name');
+ pdb_cypher 
+------------
+(0 rows)
+
+SELECT '--- 2c: Single label (should work) ---';
+                ?column?                
+----------------------------------------
+ --- 2c: Single label (should work) ---
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (a:Person)-[:WORKS_AT]->(b:Company) RETURN a.name, b.name');
+             pdb_cypher              
+-------------------------------------
+ {"a.name": "Bob", "b.name": "Acme"}
+(1 row)
+
+-- ============================================================================
+-- Section 3: Multi-label on VarExpand destination
+-- ============================================================================
+SELECT '--- 3a: VarExpand with multi-label dst ---';
+                  ?column?                  
+--------------------------------------------
+ --- 3a: VarExpand with multi-label dst ---
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (a:Person)-[*1..3]->(b:Company:Person) RETURN a.name, b.name');
+ pdb_cypher 
+------------
+(0 rows)
+
+SELECT '--- 3b: Reversed ---';
+       ?column?       
+----------------------
+ --- 3b: Reversed ---
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (a:Person)-[*1..3]->(b:Person:Company) RETURN a.name, b.name');
+ pdb_cypher 
+------------
+(0 rows)
+
+-- ============================================================================
+-- Section 4: VarExpand WHERE does not filter intermediate nodes
+-- ============================================================================
+-- WHERE b.name = "Acme" and a label on b test only the nodes a path ends
+-- at, never the nodes it passes through: Alice reaches Acme through Bob,
+-- whose name is not "Acme".
+SELECT '--- 4a: VarExpand with WHERE (both should reach) ---';
+                       ?column?                       
+------------------------------------------------------
+ --- 4a: VarExpand with WHERE (both should reach) ---
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (a:Person)-[*1..3]->(b) WHERE b.name = "Acme" RETURN a.name, b.name ORDER BY a.name');
+              pdb_cypher               
+---------------------------------------
+ {"a.name": "Alice", "b.name": "Acme"}
+ {"a.name": "Bob", "b.name": "Acme"}
+(2 rows)
+
+SELECT '--- 4b: VarExpand with label (both should reach) ---';
+                       ?column?                       
+------------------------------------------------------
+ --- 4b: VarExpand with label (both should reach) ---
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (a:Person)-[*1..3]->(b:Company) RETURN a.name, b.name ORDER BY a.name');
+              pdb_cypher               
+---------------------------------------
+ {"a.name": "Alice", "b.name": "Acme"}
+ {"a.name": "Bob", "b.name": "Acme"}
+(2 rows)
+
+SELECT '--- 4c: VarExpand 3 hops to City ---';
+               ?column?               
+--------------------------------------
+ --- 4c: VarExpand 3 hops to City ---
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (a:Person)-[*1..4]->(b:City) RETURN a.name, b.name ORDER BY a.name');
+              pdb_cypher              
+--------------------------------------
+ {"a.name": "Alice", "b.name": "NYC"}
+ {"a.name": "Bob", "b.name": "NYC"}
+(2 rows)
+
+-- ============================================================================
+-- Section 5: Label-order consistency (same query, different label order)
+-- ============================================================================
+-- These pairs MUST produce identical results
+SELECT '--- 5a: (n:Person:Company) ---';
+            ?column?            
+--------------------------------
+ --- 5a: (n:Person:Company) ---
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Person:Company) RETURN count(n)');
+   pdb_cypher    
+-----------------
+ {"count(n)": 0}
+(1 row)
+
+SELECT '--- 5b: (n:Company:Person) ---';
+            ?column?            
+--------------------------------
+ --- 5b: (n:Company:Person) ---
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Company:Person) RETURN count(n)');
+   pdb_cypher    
+-----------------
+ {"count(n)": 0}
+(1 row)
+
+-- ============================================================================
+-- Section 6: Multi-MATCH consistency
+-- ============================================================================
+-- Single pattern vs split MATCH — should give same results
+SELECT '--- 6a: Single MATCH ---';
+         ?column?         
+--------------------------
+ --- 6a: Single MATCH ---
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (a:Person)-[:KNOWS]->(b:Person)-[:WORKS_AT]->(c:Company) WHERE a.age > b.age RETURN a.name, b.name, c.name');
+                       pdb_cypher                       
+--------------------------------------------------------
+ {"a.name": "Alice", "b.name": "Bob", "c.name": "Acme"}
+(1 row)
+
+SELECT '--- 6b: Two MATCHes ---';
+        ?column?         
+-------------------------
+ --- 6b: Two MATCHes ---
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (a:Person)-[:KNOWS]->(b:Person) MATCH (b)-[:WORKS_AT]->(c:Company) WHERE a.age > b.age RETURN a.name, b.name, c.name');
+                       pdb_cypher                       
+--------------------------------------------------------
+ {"a.name": "Alice", "b.name": "Bob", "c.name": "Acme"}
+(1 row)
+
+SELECT '--- 6c: WHERE on first MATCH ---';
+             ?column?             
+----------------------------------
+ --- 6c: WHERE on first MATCH ---
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (a:Person)-[:KNOWS]->(b:Person) WHERE a.age > b.age MATCH (b)-[:WORKS_AT]->(c:Company) RETURN a.name, b.name, c.name');
+                       pdb_cypher                       
+--------------------------------------------------------
+ {"a.name": "Alice", "b.name": "Bob", "c.name": "Acme"}
+(1 row)
+
+-- ============================================================================
+-- Section 7: Multi-label in EXISTS/COUNT subqueries
+-- ============================================================================
+SELECT '--- 7a: EXISTS with multi-label ---';
+              ?column?               
+-------------------------------------
+ --- 7a: EXISTS with multi-label ---
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (a:Person) WHERE EXISTS { MATCH (b:Person:Company) } RETURN a.name');
+ pdb_cypher 
+------------
+(0 rows)
+
+SELECT '--- 7b: COUNT with multi-label ---';
+              ?column?              
+------------------------------------
+ --- 7b: COUNT with multi-label ---
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (a:Person) RETURN a.name, COUNT { MATCH (b:Person:Company) } AS cnt ORDER BY a.name');
+          pdb_cypher           
+-------------------------------
+ {"cnt": 0, "a.name": "Alice"}
+ {"cnt": 0, "a.name": "Bob"}
+(2 rows)
+
+-- ============================================================================
+-- Section 8: VarExpand with WHERE and label combined
+-- ============================================================================
+SELECT '--- 8a: VarExpand with label + WHERE ---';
+                 ?column?                 
+------------------------------------------
+ --- 8a: VarExpand with label + WHERE ---
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (a:Person)-[*1..3]->(b:Company) WHERE b.name = "Acme" RETURN a.name, b.name ORDER BY a.name');
+              pdb_cypher               
+---------------------------------------
+ {"a.name": "Alice", "b.name": "Acme"}
+ {"a.name": "Bob", "b.name": "Acme"}
+(2 rows)
+
+SELECT '--- 8b: VarExpand without WHERE (for comparison) ---';
+                       ?column?                       
+------------------------------------------------------
+ --- 8b: VarExpand without WHERE (for comparison) ---
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (a:Person)-[*1..3]->(b:Company) RETURN a.name, b.name ORDER BY a.name');
+              pdb_cypher               
+---------------------------------------
+ {"a.name": "Alice", "b.name": "Acme"}
+ {"a.name": "Bob", "b.name": "Acme"}
+(2 rows)
+
+-- ============================================================================
+-- Cleanup
+-- ============================================================================
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;

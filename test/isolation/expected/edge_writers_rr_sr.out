@@ -1,0 +1,499 @@
+Parsed test spec with 3 sessions
+
+starting permutation: w1_rc w2_rc w1_same w2_same w1_commit w2_commit r_check r_fold
+step w1_rc: BEGIN ISOLATION LEVEL READ COMMITTED; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step w2_rc: BEGIN ISOLATION LEVEL READ COMMITTED; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step w1_same: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type) VALUES (922011, 922001, 922002, 'IsoEwT');
+step w2_same: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type) VALUES (922012, 922002, 922001, 'IsoEwT');
+step w1_commit: COMMIT;
+step w2_commit: COMMIT;
+step r_check: 
+    SELECT edge_type, count(*) AS edges
+      FROM pdb_edges WHERE edge_id BETWEEN 922000 AND 922099
+     GROUP BY edge_type ORDER BY edge_type;
+    SELECT edge_type, count FROM pdb_edge_type_counts
+     WHERE edge_type LIKE 'IsoEw%' AND count > 0 ORDER BY edge_type;
+    SELECT rel_type, count FROM pdb_triple_counts
+     WHERE src_label = 'IsoEw' AND dst_label = 'IsoEw' ORDER BY rel_type;
+    SELECT count(DISTINCT type_id) = count(*) AS ids_distinct
+      FROM pdb_edge_type_counts WHERE edge_type LIKE 'IsoEw%';
+
+edge_type|edges
+---------+-----
+IsoEwT   |    3
+(1 row)
+
+edge_type|count
+---------+-----
+IsoEwT   |    3
+(1 row)
+
+rel_type|count
+--------+-----
+IsoEwT  |    3
+(1 row)
+
+ids_distinct
+------------
+t           
+(1 row)
+
+step r_fold: 
+    SELECT pdb_count_store_compact() >= 0 AS folded;  -- always-true: run for its effect, which deltas_left and the counts below assert
+    SELECT (SELECT count(*) FROM pdb_edge_type_count_deltas)
+         + (SELECT count(*) FROM pdb_triple_count_deltas) AS deltas_left;
+    SELECT edge_type, count FROM pdb_edge_type_counts
+     WHERE edge_type LIKE 'IsoEw%' AND count > 0 ORDER BY edge_type;
+    SELECT rel_type, count FROM pdb_triple_counts
+     WHERE src_label = 'IsoEw' AND dst_label = 'IsoEw' ORDER BY rel_type;
+
+folded
+------
+t     
+(1 row)
+
+deltas_left
+-----------
+          0
+(1 row)
+
+edge_type|count
+---------+-----
+IsoEwT   |    3
+(1 row)
+
+rel_type|count
+--------+-----
+IsoEwT  |    3
+(1 row)
+
+
+starting permutation: w1_rc w2_rc w1_same w2_same w2_commit w1_commit r_check r_fold
+step w1_rc: BEGIN ISOLATION LEVEL READ COMMITTED; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step w2_rc: BEGIN ISOLATION LEVEL READ COMMITTED; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step w1_same: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type) VALUES (922011, 922001, 922002, 'IsoEwT');
+step w2_same: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type) VALUES (922012, 922002, 922001, 'IsoEwT');
+step w2_commit: COMMIT;
+step w1_commit: COMMIT;
+step r_check: 
+    SELECT edge_type, count(*) AS edges
+      FROM pdb_edges WHERE edge_id BETWEEN 922000 AND 922099
+     GROUP BY edge_type ORDER BY edge_type;
+    SELECT edge_type, count FROM pdb_edge_type_counts
+     WHERE edge_type LIKE 'IsoEw%' AND count > 0 ORDER BY edge_type;
+    SELECT rel_type, count FROM pdb_triple_counts
+     WHERE src_label = 'IsoEw' AND dst_label = 'IsoEw' ORDER BY rel_type;
+    SELECT count(DISTINCT type_id) = count(*) AS ids_distinct
+      FROM pdb_edge_type_counts WHERE edge_type LIKE 'IsoEw%';
+
+edge_type|edges
+---------+-----
+IsoEwT   |    3
+(1 row)
+
+edge_type|count
+---------+-----
+IsoEwT   |    3
+(1 row)
+
+rel_type|count
+--------+-----
+IsoEwT  |    3
+(1 row)
+
+ids_distinct
+------------
+t           
+(1 row)
+
+step r_fold: 
+    SELECT pdb_count_store_compact() >= 0 AS folded;  -- always-true: run for its effect, which deltas_left and the counts below assert
+    SELECT (SELECT count(*) FROM pdb_edge_type_count_deltas)
+         + (SELECT count(*) FROM pdb_triple_count_deltas) AS deltas_left;
+    SELECT edge_type, count FROM pdb_edge_type_counts
+     WHERE edge_type LIKE 'IsoEw%' AND count > 0 ORDER BY edge_type;
+    SELECT rel_type, count FROM pdb_triple_counts
+     WHERE src_label = 'IsoEw' AND dst_label = 'IsoEw' ORDER BY rel_type;
+
+folded
+------
+t     
+(1 row)
+
+deltas_left
+-----------
+          0
+(1 row)
+
+edge_type|count
+---------+-----
+IsoEwT   |    3
+(1 row)
+
+rel_type|count
+--------+-----
+IsoEwT  |    3
+(1 row)
+
+
+starting permutation: w1_rr w2_rr w1_same w2_same w1_commit w2_commit r_check r_fold
+step w1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step w2_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step w1_same: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type) VALUES (922011, 922001, 922002, 'IsoEwT');
+step w2_same: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type) VALUES (922012, 922002, 922001, 'IsoEwT');
+step w1_commit: COMMIT;
+step w2_commit: COMMIT;
+step r_check: 
+    SELECT edge_type, count(*) AS edges
+      FROM pdb_edges WHERE edge_id BETWEEN 922000 AND 922099
+     GROUP BY edge_type ORDER BY edge_type;
+    SELECT edge_type, count FROM pdb_edge_type_counts
+     WHERE edge_type LIKE 'IsoEw%' AND count > 0 ORDER BY edge_type;
+    SELECT rel_type, count FROM pdb_triple_counts
+     WHERE src_label = 'IsoEw' AND dst_label = 'IsoEw' ORDER BY rel_type;
+    SELECT count(DISTINCT type_id) = count(*) AS ids_distinct
+      FROM pdb_edge_type_counts WHERE edge_type LIKE 'IsoEw%';
+
+edge_type|edges
+---------+-----
+IsoEwT   |    3
+(1 row)
+
+edge_type|count
+---------+-----
+IsoEwT   |    3
+(1 row)
+
+rel_type|count
+--------+-----
+IsoEwT  |    3
+(1 row)
+
+ids_distinct
+------------
+t           
+(1 row)
+
+step r_fold: 
+    SELECT pdb_count_store_compact() >= 0 AS folded;  -- always-true: run for its effect, which deltas_left and the counts below assert
+    SELECT (SELECT count(*) FROM pdb_edge_type_count_deltas)
+         + (SELECT count(*) FROM pdb_triple_count_deltas) AS deltas_left;
+    SELECT edge_type, count FROM pdb_edge_type_counts
+     WHERE edge_type LIKE 'IsoEw%' AND count > 0 ORDER BY edge_type;
+    SELECT rel_type, count FROM pdb_triple_counts
+     WHERE src_label = 'IsoEw' AND dst_label = 'IsoEw' ORDER BY rel_type;
+
+folded
+------
+t     
+(1 row)
+
+deltas_left
+-----------
+          0
+(1 row)
+
+edge_type|count
+---------+-----
+IsoEwT   |    3
+(1 row)
+
+rel_type|count
+--------+-----
+IsoEwT  |    3
+(1 row)
+
+
+starting permutation: w1_sr w2_sr w1_same w2_same w1_commit w2_commit r_check r_fold
+step w1_sr: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step w2_sr: BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step w1_same: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type) VALUES (922011, 922001, 922002, 'IsoEwT');
+step w2_same: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type) VALUES (922012, 922002, 922001, 'IsoEwT');
+step w1_commit: COMMIT;
+step w2_commit: COMMIT;
+step r_check: 
+    SELECT edge_type, count(*) AS edges
+      FROM pdb_edges WHERE edge_id BETWEEN 922000 AND 922099
+     GROUP BY edge_type ORDER BY edge_type;
+    SELECT edge_type, count FROM pdb_edge_type_counts
+     WHERE edge_type LIKE 'IsoEw%' AND count > 0 ORDER BY edge_type;
+    SELECT rel_type, count FROM pdb_triple_counts
+     WHERE src_label = 'IsoEw' AND dst_label = 'IsoEw' ORDER BY rel_type;
+    SELECT count(DISTINCT type_id) = count(*) AS ids_distinct
+      FROM pdb_edge_type_counts WHERE edge_type LIKE 'IsoEw%';
+
+edge_type|edges
+---------+-----
+IsoEwT   |    3
+(1 row)
+
+edge_type|count
+---------+-----
+IsoEwT   |    3
+(1 row)
+
+rel_type|count
+--------+-----
+IsoEwT  |    3
+(1 row)
+
+ids_distinct
+------------
+t           
+(1 row)
+
+step r_fold: 
+    SELECT pdb_count_store_compact() >= 0 AS folded;  -- always-true: run for its effect, which deltas_left and the counts below assert
+    SELECT (SELECT count(*) FROM pdb_edge_type_count_deltas)
+         + (SELECT count(*) FROM pdb_triple_count_deltas) AS deltas_left;
+    SELECT edge_type, count FROM pdb_edge_type_counts
+     WHERE edge_type LIKE 'IsoEw%' AND count > 0 ORDER BY edge_type;
+    SELECT rel_type, count FROM pdb_triple_counts
+     WHERE src_label = 'IsoEw' AND dst_label = 'IsoEw' ORDER BY rel_type;
+
+folded
+------
+t     
+(1 row)
+
+deltas_left
+-----------
+          0
+(1 row)
+
+edge_type|count
+---------+-----
+IsoEwT   |    3
+(1 row)
+
+rel_type|count
+--------+-----
+IsoEwT  |    3
+(1 row)
+
+
+starting permutation: w1_rr w2_rr w1_new_rr w2_new_rr w1_read w1_commit w2_read w2_commit r_check r_fold
+step w1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step w2_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step w1_new_rr: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type) VALUES (922021, 922001, 922002, 'IsoEwNewRrA');
+step w2_new_rr: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type) VALUES (922022, 922002, 922001, 'IsoEwNewRrB'); <waiting ...>
+step w1_read: SELECT edge_type FROM pdb_edges WHERE edge_id BETWEEN 922011 AND 922039 ORDER BY edge_id;
+edge_type  
+-----------
+IsoEwNewRrA
+(1 row)
+
+step w1_commit: COMMIT;
+step w2_new_rr: <... completed>
+step w2_read: SELECT edge_type FROM pdb_edges WHERE edge_id BETWEEN 922011 AND 922039 ORDER BY edge_id;
+edge_type  
+-----------
+IsoEwNewRrB
+(1 row)
+
+step w2_commit: COMMIT;
+step r_check: 
+    SELECT edge_type, count(*) AS edges
+      FROM pdb_edges WHERE edge_id BETWEEN 922000 AND 922099
+     GROUP BY edge_type ORDER BY edge_type;
+    SELECT edge_type, count FROM pdb_edge_type_counts
+     WHERE edge_type LIKE 'IsoEw%' AND count > 0 ORDER BY edge_type;
+    SELECT rel_type, count FROM pdb_triple_counts
+     WHERE src_label = 'IsoEw' AND dst_label = 'IsoEw' ORDER BY rel_type;
+    SELECT count(DISTINCT type_id) = count(*) AS ids_distinct
+      FROM pdb_edge_type_counts WHERE edge_type LIKE 'IsoEw%';
+
+edge_type  |edges
+-----------+-----
+IsoEwNewRrA|    1
+IsoEwNewRrB|    1
+IsoEwT     |    1
+(3 rows)
+
+edge_type  |count
+-----------+-----
+IsoEwNewRrA|    1
+IsoEwNewRrB|    1
+IsoEwT     |    1
+(3 rows)
+
+rel_type   |count
+-----------+-----
+IsoEwNewRrA|    1
+IsoEwNewRrB|    1
+IsoEwT     |    1
+(3 rows)
+
+ids_distinct
+------------
+t           
+(1 row)
+
+step r_fold: 
+    SELECT pdb_count_store_compact() >= 0 AS folded;  -- always-true: run for its effect, which deltas_left and the counts below assert
+    SELECT (SELECT count(*) FROM pdb_edge_type_count_deltas)
+         + (SELECT count(*) FROM pdb_triple_count_deltas) AS deltas_left;
+    SELECT edge_type, count FROM pdb_edge_type_counts
+     WHERE edge_type LIKE 'IsoEw%' AND count > 0 ORDER BY edge_type;
+    SELECT rel_type, count FROM pdb_triple_counts
+     WHERE src_label = 'IsoEw' AND dst_label = 'IsoEw' ORDER BY rel_type;
+
+folded
+------
+t     
+(1 row)
+
+deltas_left
+-----------
+          0
+(1 row)
+
+edge_type  |count
+-----------+-----
+IsoEwNewRrA|    1
+IsoEwNewRrB|    1
+IsoEwT     |    1
+(3 rows)
+
+rel_type   |count
+-----------+-----
+IsoEwNewRrA|    1
+IsoEwNewRrB|    1
+IsoEwT     |    1
+(3 rows)
+
+
+starting permutation: w1_rr w2_rr w1_dup w2_dup w1_commit w2_commit r_check r_fold
+step w1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step w2_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step w1_dup: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type) VALUES (922031, 922001, 922002, 'IsoEwDup');
+step w2_dup: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type) VALUES (922032, 922002, 922001, 'IsoEwDup'); <waiting ...>
+step w1_commit: COMMIT;
+step w2_dup: <... completed>
+ERROR:  could not serialize access: relationship type IsoEwDup was registered by a concurrent transaction
+step w2_commit: COMMIT;
+step r_check: 
+    SELECT edge_type, count(*) AS edges
+      FROM pdb_edges WHERE edge_id BETWEEN 922000 AND 922099
+     GROUP BY edge_type ORDER BY edge_type;
+    SELECT edge_type, count FROM pdb_edge_type_counts
+     WHERE edge_type LIKE 'IsoEw%' AND count > 0 ORDER BY edge_type;
+    SELECT rel_type, count FROM pdb_triple_counts
+     WHERE src_label = 'IsoEw' AND dst_label = 'IsoEw' ORDER BY rel_type;
+    SELECT count(DISTINCT type_id) = count(*) AS ids_distinct
+      FROM pdb_edge_type_counts WHERE edge_type LIKE 'IsoEw%';
+
+edge_type|edges
+---------+-----
+IsoEwDup |    1
+IsoEwT   |    1
+(2 rows)
+
+edge_type|count
+---------+-----
+IsoEwDup |    1
+IsoEwT   |    1
+(2 rows)
+
+rel_type|count
+--------+-----
+IsoEwDup|    1
+IsoEwT  |    1
+(2 rows)
+
+ids_distinct
+------------
+t           
+(1 row)
+
+step r_fold: 
+    SELECT pdb_count_store_compact() >= 0 AS folded;  -- always-true: run for its effect, which deltas_left and the counts below assert
+    SELECT (SELECT count(*) FROM pdb_edge_type_count_deltas)
+         + (SELECT count(*) FROM pdb_triple_count_deltas) AS deltas_left;
+    SELECT edge_type, count FROM pdb_edge_type_counts
+     WHERE edge_type LIKE 'IsoEw%' AND count > 0 ORDER BY edge_type;
+    SELECT rel_type, count FROM pdb_triple_counts
+     WHERE src_label = 'IsoEw' AND dst_label = 'IsoEw' ORDER BY rel_type;
+
+folded
+------
+t     
+(1 row)
+
+deltas_left
+-----------
+          0
+(1 row)
+
+edge_type|count
+---------+-----
+IsoEwDup |    1
+IsoEwT   |    1
+(2 rows)
+
+rel_type|count
+--------+-----
+IsoEwDup|    1
+IsoEwT  |    1
+(2 rows)
+

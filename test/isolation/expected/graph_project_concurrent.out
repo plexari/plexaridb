@@ -1,0 +1,162 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_project s2_query s1_drop_project
+pdb_graph_project_drop                        
+----------------------------------------------
+{"dropped": "iso_proj_test", "existed": false}
+(1 row)
+
+s1: NOTICE:  table "pdb_proj_iso_proj_test_nodes" does not exist, skipping
+s1: NOTICE:  table "pdb_proj_iso_proj_test_edges" does not exist, skipping
+step s1_project: 
+    SELECT (pdb_graph_project('iso_proj_test',
+        jsonb_build_object('node_types', jsonb_build_array('IsoProj'), 'edge_types', jsonb_build_array('PROJ_LINK'))
+    ))->>'node_count' AS nodes;
+
+nodes
+-----
+   20
+(1 row)
+
+step s2_query: 
+    SELECT count(*) AS cnt FROM pdb_nodes WHERE node_type = 'IsoProj';
+
+cnt
+---
+ 20
+(1 row)
+
+step s1_drop_project: 
+    SELECT pdb_graph_project_drop('iso_proj_test');
+
+pdb_graph_project_drop                       
+---------------------------------------------
+{"dropped": "iso_proj_test", "existed": true}
+(1 row)
+
+
+starting permutation: s2_add_node s1_project s2_query
+pdb_graph_project_drop                        
+----------------------------------------------
+{"dropped": "iso_proj_test", "existed": false}
+(1 row)
+
+step s2_add_node: 
+    INSERT INTO pdb_nodes (node_id, node_type, properties)
+    SELECT 9199, 'IsoProj', jsonb_build_object('name', 'extra')
+    WHERE NOT EXISTS (SELECT 1 FROM pdb_nodes WHERE node_id = 9199);
+
+s1: NOTICE:  table "pdb_proj_iso_proj_test_nodes" does not exist, skipping
+s1: NOTICE:  table "pdb_proj_iso_proj_test_edges" does not exist, skipping
+step s1_project: 
+    SELECT (pdb_graph_project('iso_proj_test',
+        jsonb_build_object('node_types', jsonb_build_array('IsoProj'), 'edge_types', jsonb_build_array('PROJ_LINK'))
+    ))->>'node_count' AS nodes;
+
+nodes
+-----
+   21
+(1 row)
+
+step s2_query: 
+    SELECT count(*) AS cnt FROM pdb_nodes WHERE node_type = 'IsoProj';
+
+cnt
+---
+ 21
+(1 row)
+
+
+starting permutation: s1_project s2_add_node s1_drop_project s2_query
+pdb_graph_project_drop                        
+----------------------------------------------
+{"dropped": "iso_proj_test", "existed": false}
+(1 row)
+
+s1: NOTICE:  table "pdb_proj_iso_proj_test_nodes" does not exist, skipping
+s1: NOTICE:  table "pdb_proj_iso_proj_test_edges" does not exist, skipping
+step s1_project: 
+    SELECT (pdb_graph_project('iso_proj_test',
+        jsonb_build_object('node_types', jsonb_build_array('IsoProj'), 'edge_types', jsonb_build_array('PROJ_LINK'))
+    ))->>'node_count' AS nodes;
+
+nodes
+-----
+   20
+(1 row)
+
+step s2_add_node: 
+    INSERT INTO pdb_nodes (node_id, node_type, properties)
+    SELECT 9199, 'IsoProj', jsonb_build_object('name', 'extra')
+    WHERE NOT EXISTS (SELECT 1 FROM pdb_nodes WHERE node_id = 9199);
+
+step s1_drop_project: 
+    SELECT pdb_graph_project_drop('iso_proj_test');
+
+pdb_graph_project_drop                       
+---------------------------------------------
+{"dropped": "iso_proj_test", "existed": true}
+(1 row)
+
+step s2_query: 
+    SELECT count(*) AS cnt FROM pdb_nodes WHERE node_type = 'IsoProj';
+
+cnt
+---
+ 21
+(1 row)
+
+
+starting permutation: s2_begin s2_add_node s1_project s2_query s2_commit s1_drop_project s1_project
+pdb_graph_project_drop                        
+----------------------------------------------
+{"dropped": "iso_proj_test", "existed": false}
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_add_node: 
+    INSERT INTO pdb_nodes (node_id, node_type, properties)
+    SELECT 9199, 'IsoProj', jsonb_build_object('name', 'extra')
+    WHERE NOT EXISTS (SELECT 1 FROM pdb_nodes WHERE node_id = 9199);
+
+s1: NOTICE:  table "pdb_proj_iso_proj_test_nodes" does not exist, skipping
+s1: NOTICE:  table "pdb_proj_iso_proj_test_edges" does not exist, skipping
+step s1_project: 
+    SELECT (pdb_graph_project('iso_proj_test',
+        jsonb_build_object('node_types', jsonb_build_array('IsoProj'), 'edge_types', jsonb_build_array('PROJ_LINK'))
+    ))->>'node_count' AS nodes;
+
+nodes
+-----
+   20
+(1 row)
+
+step s2_query: 
+    SELECT count(*) AS cnt FROM pdb_nodes WHERE node_type = 'IsoProj';
+
+cnt
+---
+ 21
+(1 row)
+
+step s2_commit: COMMIT;
+step s1_drop_project: 
+    SELECT pdb_graph_project_drop('iso_proj_test');
+
+pdb_graph_project_drop                       
+---------------------------------------------
+{"dropped": "iso_proj_test", "existed": true}
+(1 row)
+
+s1: NOTICE:  table "pdb_proj_iso_proj_test_nodes" does not exist, skipping
+s1: NOTICE:  table "pdb_proj_iso_proj_test_edges" does not exist, skipping
+step s1_project: 
+    SELECT (pdb_graph_project('iso_proj_test',
+        jsonb_build_object('node_types', jsonb_build_array('IsoProj'), 'edge_types', jsonb_build_array('PROJ_LINK'))
+    ))->>'node_count' AS nodes;
+
+nodes
+-----
+   21
+(1 row)
+

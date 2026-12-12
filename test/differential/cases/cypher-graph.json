@@ -1,0 +1,171 @@
+{
+  "category": "cypher-graph",
+  "seed": [
+    "CREATE (a:DiffTP {name: 'Alice', age: 30, city: 'Berlin'}), (b:DiffTP {name: 'Bob', age: 25, city: 'Berlin'}), (c:DiffTP {name: 'Carol', age: 35, city: 'Paris'}), (d:DiffTP {name: 'Dave', age: 28, city: 'Paris'}), (e:DiffTP {name: 'Eve', age: 40, city: 'London'})",
+    "MATCH (a:DiffTP {name:'Alice'}), (b:DiffTP {name:'Bob'}) CREATE (a)-[:DIFFT_KNOWS {since: 2020}]->(b)",
+    "MATCH (a:DiffTP {name:'Alice'}), (c:DiffTP {name:'Carol'}) CREATE (a)-[:DIFFT_KNOWS {since: 2021}]->(c)",
+    "MATCH (b:DiffTP {name:'Bob'}), (d:DiffTP {name:'Dave'}) CREATE (b)-[:DIFFT_KNOWS {since: 2019}]->(d)",
+    "MATCH (c:DiffTP {name:'Carol'}), (d:DiffTP {name:'Dave'}) CREATE (c)-[:DIFFT_KNOWS {since: 2022}]->(d)",
+    "MATCH (d:DiffTP {name:'Dave'}), (e:DiffTP {name:'Eve'}) CREATE (d)-[:DIFFT_KNOWS {since: 2023}]->(e)"
+  ],
+  "cleanup": [
+    "MATCH (n:DiffTP) DETACH DELETE n"
+  ],
+  "cases": [
+    {
+      "name": "match-by-label-count",
+      "query": "MATCH (n:DiffTP) RETURN count(n) AS c"
+    },
+    {
+      "name": "match-prop-filter",
+      "query": "MATCH (n:DiffTP) WHERE n.city = 'Berlin' RETURN n.name AS name ORDER BY name",
+      "ordered": true
+    },
+    {
+      "name": "match-inline-prop",
+      "query": "MATCH (n:DiffTP {city: 'Paris'}) RETURN n.name AS name ORDER BY name",
+      "ordered": true
+    },
+    {
+      "name": "expand-one-hop",
+      "query": "MATCH (a:DiffTP {name:'Alice'})-[:DIFFT_KNOWS]->(b) RETURN b.name AS name ORDER BY name",
+      "ordered": true
+    },
+    {
+      "name": "expand-incoming",
+      "query": "MATCH (a:DiffTP {name:'Dave'})<-[:DIFFT_KNOWS]-(b) RETURN b.name AS name ORDER BY name",
+      "ordered": true
+    },
+    {
+      "name": "expand-undirected",
+      "query": "MATCH (a:DiffTP {name:'Dave'})-[:DIFFT_KNOWS]-(b) RETURN b.name AS name ORDER BY name",
+      "ordered": true
+    },
+    {
+      "name": "rel-property",
+      "query": "MATCH (:DiffTP {name:'Alice'})-[r:DIFFT_KNOWS]->(b) RETURN b.name AS name, r.since AS since ORDER BY name",
+      "ordered": true
+    },
+    {
+      "name": "varlen-trail-multiplicity",
+      "query": "MATCH (a:DiffTP {name:'Alice'})-[:DIFFT_KNOWS*3..3]->(e:DiffTP {name:'Eve'}) RETURN a.name AS a, e.name AS e"
+    },
+    {
+      "name": "varlen-named-path-routes",
+      "query": "MATCH p = (a:DiffTP {name:'Alice'})-[:DIFFT_KNOWS*3..3]->(e:DiffTP {name:'Eve'}) RETURN [n IN nodes(p) | n.name] AS route"
+    },
+    {
+      "name": "varlen-range",
+      "query": "MATCH (a:DiffTP {name:'Alice'})-[:DIFFT_KNOWS*1..2]->(b) RETURN b.name AS name"
+    },
+    {
+      "name": "not-pattern-both-bound",
+      "query": "MATCH (x:DiffTP), (y:DiffTP) WHERE x.name < y.name AND NOT (x)-[:DIFFT_KNOWS]->(y) RETURN x.name AS x, y.name AS y"
+    },
+    {
+      "name": "not-exists-subquery",
+      "query": "MATCH (x:DiffTP) WHERE NOT EXISTS { (x)-[:DIFFT_KNOWS]->() } RETURN x.name AS name"
+    },
+    {
+      "name": "exists-subquery",
+      "query": "MATCH (x:DiffTP) WHERE EXISTS { (x)-[:DIFFT_KNOWS]->(:DiffTP {city:'Paris'}) } RETURN x.name AS name"
+    },
+    {
+      "name": "count-subquery",
+      "query": "MATCH (x:DiffTP) RETURN x.name AS name, COUNT { (x)-[:DIFFT_KNOWS]->() } AS deg"
+    },
+    {
+      "name": "optional-match-null",
+      "query": "MATCH (x:DiffTP {name:'Eve'}) OPTIONAL MATCH (x)-[:DIFFT_KNOWS]->(y) RETURN x.name AS x, y.name AS y"
+    },
+    {
+      "name": "aggregation-by-city",
+      "query": "MATCH (n:DiffTP) RETURN n.city AS city, count(*) AS c, sum(n.age) AS total, avg(n.age) AS mean ORDER BY city",
+      "ordered": true,
+      "float_tol": 1e-09
+    },
+    {
+      "name": "collect-sorted",
+      "query": "MATCH (n:DiffTP) WITH n ORDER BY n.name RETURN collect(n.name) AS names",
+      "ordered": true
+    },
+    {
+      "name": "min-max-agg",
+      "query": "MATCH (n:DiffTP) RETURN min(n.age) AS lo, max(n.age) AS hi"
+    },
+    {
+      "name": "percentile-cont",
+      "query": "MATCH (n:DiffTP) RETURN percentileCont(n.age, 0.5) AS v",
+      "float_tol": 1e-09
+    },
+    {
+      "name": "order-skip-limit",
+      "query": "MATCH (n:DiffTP) RETURN n.name AS name ORDER BY n.age DESC SKIP 1 LIMIT 2",
+      "ordered": true
+    },
+    {
+      "name": "distinct",
+      "query": "MATCH (n:DiffTP) RETURN DISTINCT n.city AS city ORDER BY city",
+      "ordered": true
+    },
+    {
+      "name": "with-where-chain",
+      "query": "MATCH (n:DiffTP) WITH n.city AS city, count(*) AS c WHERE c > 1 RETURN city, c ORDER BY city",
+      "ordered": true
+    },
+    {
+      "name": "unwind",
+      "query": "UNWIND [3,1,2] AS x RETURN x ORDER BY x",
+      "ordered": true
+    },
+    {
+      "name": "unwind-collect-roundtrip",
+      "query": "MATCH (n:DiffTP) WITH collect(n.age) AS ages UNWIND ages AS a RETURN sum(a) AS total"
+    },
+    {
+      "name": "shortest-path-length",
+      "query": "MATCH p = shortestPath((a:DiffTP {name:'Alice'})-[:DIFFT_KNOWS*..6]->(e:DiffTP {name:'Eve'})) RETURN length(p) AS len"
+    },
+    {
+      "name": "path-functions",
+      "query": "MATCH p = (a:DiffTP {name:'Alice'})-[:DIFFT_KNOWS]->(b) RETURN length(p) AS len, size(nodes(p)) AS n, size(relationships(p)) AS r, [x IN nodes(p) | x.name] AS names ORDER BY names[1]",
+      "ordered": true
+    },
+    {
+      "name": "node-properties-map",
+      "query": "MATCH (n:DiffTP {name:'Alice'}) RETURN properties(n) AS props"
+    },
+    {
+      "name": "labels-function",
+      "query": "MATCH (n:DiffTP {name:'Alice'}) RETURN labels(n) AS l"
+    },
+    {
+      "name": "type-function",
+      "query": "MATCH (:DiffTP {name:'Alice'})-[r]->(:DiffTP {name:'Bob'}) RETURN type(r) AS t"
+    },
+    {
+      "name": "return-whole-node",
+      "query": "MATCH (n:DiffTP {name:'Eve'}) RETURN n"
+    },
+    {
+      "name": "return-whole-rel",
+      "query": "MATCH (:DiffTP {name:'Dave'})-[r:DIFFT_KNOWS]->(:DiffTP {name:'Eve'}) RETURN r"
+    },
+    {
+      "name": "union-distinct",
+      "query": "MATCH (n:DiffTP {city:'Berlin'}) RETURN n.name AS name UNION MATCH (n:DiffTP {city:'Paris'}) RETURN n.name AS name"
+    },
+    {
+      "name": "union-all",
+      "query": "MATCH (n:DiffTP {city:'Berlin'}) RETURN n.city AS city UNION ALL MATCH (n:DiffTP {city:'Berlin'}) RETURN n.city AS city"
+    },
+    {
+      "name": "parameterized",
+      "query": "MATCH (n:DiffTP) WHERE n.age > $minAge RETURN n.name AS name ORDER BY name",
+      "params": {
+        "minAge": 29
+      },
+      "ordered": true
+    }
+  ]
+}

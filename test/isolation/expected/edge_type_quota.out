@@ -1,0 +1,35 @@
+Parsed test spec with 3 sessions
+
+starting permutation: s1_rr s2_rr s1_reg s2_reg s1_commit s2_commit r_check
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step s2_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step s1_reg: SELECT pdb_edge_type_id('IsoEtqA') IS NOT NULL AS registered;
+registered
+----------
+t         
+(1 row)
+
+step s2_reg: SELECT pdb_edge_type_id('IsoEtqB') IS NOT NULL AS registered; <waiting ...>
+step s1_commit: COMMIT;
+step s2_reg: <... completed>
+ERROR:  pdb_edge_type_id: cannot register relationship type IsoEtqB, tenant:iso_etq has registered its quota of 1 types
+step s2_commit: COMMIT;
+step r_check: 
+    SELECT edge_type, registered_tenant, registered_role FROM pdb_edge_types
+     WHERE edge_type LIKE 'IsoEtq%' ORDER BY edge_type;
+
+edge_type|registered_tenant|registered_role
+---------+-----------------+---------------
+IsoEtqA  |iso_etq          |               
+(1 row)
+

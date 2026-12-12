@@ -1,0 +1,94 @@
+services:
+  plexaridb-dev:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    # A second stack beside this one (a fresh-volume check, a worktree) sets
+    # PDB_CONTAINER, PDB_PORT, PDB_BOLT_PORT and COMPOSE_PROJECT_NAME.
+    container_name: ${PDB_CONTAINER:-plexaridb-dev}
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: plexaridb
+      # Optional SQL modules to load at start, e.g. `PDB_OPTIONAL_MODULES=cdc
+      # docker compose up` for change capture (the pdb_cdc_* functions), which a
+      # default install leaves out.
+      PDB_OPTIONAL_MODULES: ${PDB_OPTIONAL_MODULES:-}
+    ports:
+      - "${PDB_PORT:-5434}:5432"
+      - "${PDB_BOLT_PORT:-7687}:7687"
+    volumes:
+      - .:/plexaridb
+      - postgres_data:/var/lib/postgresql/data
+    cap_add:
+      - SYS_PTRACE
+    # maintenance_work_mem below is up to 2GB and a parallel index build (pgvector
+    # HNSW) sizes its dynamic shared memory segment from it; Docker's default
+    # /dev/shm is 64MB, so without this the vector-index regress dies with
+    # "could not resize shared memory segment ... No space left on device".
+    shm_size: "4gb"
+    command:
+      - bash
+      - -c
+      # The defaults suit a first look on a laptop: the janitor on (it
+      # rebuilds the graph store behind writes), the delta at its default
+      # size, memory settings a small machine can hold.  The development
+      # host sets these in .env (gitignored):
+      #   PDB_JANITOR=off: the regress and isolation suites drive their own
+      #     rebuilds and assert stale stores that stay stale; an unasked
+      #     rebuild between two steps makes them flaky
+      #     (test/tap/t/021_janitor_follows_store.pl proves the janitor on a
+      #     cluster of its own);
+      #   PDB_DELTA_CAPACITY=250000: the overflow tests fill the delta,
+      #     whatever its size, and their time follows it;
+      #   PDB_DELTA_MAX_DBS=64: the gate's steps run side by side, each
+      #     database they make holding a delta slot while it lives, more
+      #     than the default 16 (each slot is PDB_DELTA_CAPACITY entries of
+      #     48 bytes of shared memory);
+      #   PDB_MAX_CONNECTIONS=300: those steps side by side hold more
+      #     sessions at once than the default 100;
+      #   PDB_SHARED_BUFFERS, PDB_WORK_MEM, PDB_MAINTENANCE_WORK_MEM,
+      #   PDB_EFFECTIVE_CACHE_SIZE: sized to that host.
+      # max_prepared_transactions is above 0 for the isolation specs that
+      # prepare transactions (store_fold_prepared); run_isolation refuses
+      # to start without it.
+      # output_plugin_libraries below REQUIRES a server that has that GUC:
+      # an unrecognized parameter is FATAL at startup (verified on 16.14).
+      # Backported in 14.24 / 15.19 / 16.15 / 17.11 / 18.6.  pdb_logical must
+      # be on the list or a replication connection cannot load it as an
+      # output plugin.
+      - |
+        docker-entrypoint.sh postgres \
+          -c shared_preload_libraries=plexaridb \
+          -c output_plugin_libraries=pgoutput,test_decoding,pdb_logical \
+          -c plexaridb.csr_janitor_enabled=${PDB_JANITOR:-on} \
+          -c plexaridb.delta_capacity=${PDB_DELTA_CAPACITY:-1000000} \
+          -c plexaridb.delta_max_dbs=${PDB_DELTA_MAX_DBS:-16} \
+          -c max_prepared_transactions=8 \
+          -c max_connections=${PDB_MAX_CONNECTIONS:-100} \
+          -c shared_buffers=${PDB_SHARED_BUFFERS:-1GB} \
+          -c work_mem=${PDB_WORK_MEM:-64MB} \
+          -c maintenance_work_mem=${PDB_MAINTENANCE_WORK_MEM:-1GB} \
+          -c effective_cache_size=${PDB_EFFECTIVE_CACHE_SIZE:-4GB} \
+          -c random_page_cost=1.1 \
+          -c max_parallel_workers_per_gather=4 \
+          -c max_parallel_workers=8 &
+        PG_PID=$!
+        # Over TCP: on a fresh volume the entrypoint's temporary server for
+        # initdb listens on the socket only, and a socket check passes while
+        # that server is about to stop.
+        until pg_isready -h 127.0.0.1 -U postgres -q 2>/dev/null; do sleep 0.5; done
+        # The database, the extensions, the search_path (the Bolt server
+        # calls pdb_cypher_bolt unqualified here), the audit log and the
+        # optional modules PDB_OPTIONAL_MODULES names.  CREATE EXTENSION IF NOT EXISTS
+        # is a no-op once the extension exists, so a database created from an
+        # older bundle stays stale; scripts/ci/verify-instruments.sh checks
+        # for exactly that and names the repair.
+        bash /plexaridb/scripts/init_database.sh plexaridb \
+          || echo "plexaridb: database initialisation failed; see above" >&2
+        if [ -x /usr/local/bin/plexaridb-bolt ]; then
+          /usr/local/bin/plexaridb-bolt --port 7687 --metrics-port 8080 --metrics-bind-address 0.0.0.0 --pg-connstr 'dbname=plexaridb host=/var/run/postgresql user=postgres' --log-level info --insecure-open-access &
+        fi
+        wait $PG_PID
+
+volumes:
+  postgres_data:

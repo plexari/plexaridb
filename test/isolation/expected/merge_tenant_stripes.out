@@ -1,0 +1,156 @@
+Parsed test spec with 4 sessions
+
+starting permutation: a1_begin b_begin a1_m1 b_m1 b_commit a1_commit u_check
+step a1_begin: BEGIN;
+step b_begin: BEGIN;
+step a1_m1: SELECT * FROM pdb_cypher('MERGE (n:IsoMt1) RETURN labels(n) AS l');
+pdb_cypher       
+-----------------
+{"l": ["IsoMt1"]}
+(1 row)
+
+step b_m1: SELECT * FROM pdb_cypher('MERGE (n:IsoMt1) RETURN labels(n) AS l');
+pdb_cypher       
+-----------------
+{"l": ["IsoMt1"]}
+(1 row)
+
+step b_commit: COMMIT;
+step a1_commit: COMMIT;
+step u_check: 
+    SELECT node_type, coalesce(properties->>'tenant_id', '-') AS tenant, count(*) AS nodes
+      FROM pdb_nodes WHERE node_type LIKE 'IsoMt%'
+     GROUP BY 1, 2 ORDER BY 1, 2;
+
+node_type|tenant|nodes
+---------+------+-----
+IsoMt1   |mt_a  |    1
+IsoMt1   |mt_b  |    1
+(2 rows)
+
+
+starting permutation: a1_begin u_begin a1_m2 u_m2 a1_commit u_commit u_check
+step a1_begin: BEGIN;
+step u_begin: BEGIN;
+step a1_m2: SELECT * FROM pdb_cypher('MERGE (n:IsoMt2) RETURN labels(n) AS l');
+pdb_cypher       
+-----------------
+{"l": ["IsoMt2"]}
+(1 row)
+
+step u_m2: SELECT * FROM pdb_cypher('MERGE (n:IsoMt2) RETURN labels(n) AS l'); <waiting ...>
+step a1_commit: COMMIT;
+step u_m2: <... completed>
+pdb_cypher       
+-----------------
+{"l": ["IsoMt2"]}
+(1 row)
+
+step u_commit: COMMIT;
+step u_check: 
+    SELECT node_type, coalesce(properties->>'tenant_id', '-') AS tenant, count(*) AS nodes
+      FROM pdb_nodes WHERE node_type LIKE 'IsoMt%'
+     GROUP BY 1, 2 ORDER BY 1, 2;
+
+node_type|tenant|nodes
+---------+------+-----
+IsoMt2   |mt_a  |    1
+(1 row)
+
+
+starting permutation: a1_begin a2_begin a1_m3 a2_m3 a1_commit a2_commit u_check
+step a1_begin: BEGIN;
+step a2_begin: BEGIN;
+step a1_m3: SELECT * FROM pdb_cypher('MERGE (n:IsoMt3) RETURN labels(n) AS l');
+pdb_cypher       
+-----------------
+{"l": ["IsoMt3"]}
+(1 row)
+
+step a2_m3: SELECT * FROM pdb_cypher('MERGE (n:IsoMt3) RETURN labels(n) AS l'); <waiting ...>
+step a1_commit: COMMIT;
+step a2_m3: <... completed>
+pdb_cypher       
+-----------------
+{"l": ["IsoMt3"]}
+(1 row)
+
+step a2_commit: COMMIT;
+step u_check: 
+    SELECT node_type, coalesce(properties->>'tenant_id', '-') AS tenant, count(*) AS nodes
+      FROM pdb_nodes WHERE node_type LIKE 'IsoMt%'
+     GROUP BY 1, 2 ORDER BY 1, 2;
+
+node_type|tenant|nodes
+---------+------+-----
+IsoMt3   |mt_a  |    1
+(1 row)
+
+
+starting permutation: a2_rr b_rr a1_m4 a2_m4 a2_commit b_m4 b_commit u_check
+step a2_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step b_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step a1_m4: SELECT * FROM pdb_cypher('MERGE (n:IsoMt4) RETURN labels(n) AS l');
+pdb_cypher       
+-----------------
+{"l": ["IsoMt4"]}
+(1 row)
+
+step a2_m4: SELECT * FROM pdb_cypher('MERGE (n:IsoMt4) RETURN labels(n) AS l');
+ERROR:  could not serialize access due to a concurrent MERGE
+step a2_commit: COMMIT;
+step b_m4: SELECT * FROM pdb_cypher('MERGE (n:IsoMt4) RETURN labels(n) AS l');
+pdb_cypher       
+-----------------
+{"l": ["IsoMt4"]}
+(1 row)
+
+step b_commit: COMMIT;
+step u_check: 
+    SELECT node_type, coalesce(properties->>'tenant_id', '-') AS tenant, count(*) AS nodes
+      FROM pdb_nodes WHERE node_type LIKE 'IsoMt%'
+     GROUP BY 1, 2 ORDER BY 1, 2;
+
+node_type|tenant|nodes
+---------+------+-----
+IsoMt4   |mt_a  |    1
+IsoMt4   |mt_b  |    1
+(2 rows)
+
+
+starting permutation: u_rr a1_m5 u_m5 u_commit u_check
+step u_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step a1_m5: SELECT * FROM pdb_cypher('MERGE (n:IsoMt5) RETURN labels(n) AS l');
+pdb_cypher       
+-----------------
+{"l": ["IsoMt5"]}
+(1 row)
+
+step u_m5: SELECT * FROM pdb_cypher('MERGE (n:IsoMt5) RETURN labels(n) AS l');
+ERROR:  could not serialize access due to a concurrent MERGE
+step u_commit: COMMIT;
+step u_check: 
+    SELECT node_type, coalesce(properties->>'tenant_id', '-') AS tenant, count(*) AS nodes
+      FROM pdb_nodes WHERE node_type LIKE 'IsoMt%'
+     GROUP BY 1, 2 ORDER BY 1, 2;
+
+node_type|tenant|nodes
+---------+------+-----
+IsoMt5   |mt_a  |    1
+(1 row)
+

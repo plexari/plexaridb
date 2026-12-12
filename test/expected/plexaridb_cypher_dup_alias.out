@@ -1,0 +1,161 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- Load extension
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+NOTICE:  extension "plexaridb" already exists, skipping
+-- ==============================================================================
+-- PlexariDB Cypher Duplicate Alias Detection Test
+-- ==============================================================================
+-- Checks that two explicit aliases with one name in a RETURN or WITH are
+-- refused.  The projection keeps one slot per output name, so a second
+-- column under the same name would silently replace the first one's value.
+-- ==============================================================================
+SET client_min_messages TO warning;
+-- Clean slate
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+SELECT pdb_create_node(1, 'Person', '{"name": "Alice", "age": 30}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(2, 'Person', '{"name": "Bob", "age": 25}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(1, 2, 'KNOWS', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+RESET client_min_messages;
+-- ==============================================================================
+-- Test 1: Duplicate alias in RETURN → error
+-- ==============================================================================
+SELECT 'Test 1: RETURN duplicate alias → error' AS test;
+                  test                  
+----------------------------------------
+ Test 1: RETURN duplicate alias → error
+(1 row)
+
+SELECT * FROM pdb_cypher('RETURN 1 AS a, 2 AS a');
+ERROR:  Cypher plan error: Duplicate column alias 'a' in RETURN clause at line 1, column 16
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+-- ==============================================================================
+-- Test 2: Triple duplicate alias in RETURN → error
+-- ==============================================================================
+SELECT 'Test 2: RETURN triple duplicate → error' AS test;
+                  test                   
+-----------------------------------------
+ Test 2: RETURN triple duplicate → error
+(1 row)
+
+SELECT * FROM pdb_cypher('RETURN 1 AS x, 2 AS x, 3 AS x');
+ERROR:  Cypher plan error: Duplicate column alias 'x' in RETURN clause at line 1, column 16
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+-- ==============================================================================
+-- Test 3: Duplicate alias in WITH → error
+-- ==============================================================================
+SELECT 'Test 3: WITH duplicate alias → error' AS test;
+                 test                 
+--------------------------------------
+ Test 3: WITH duplicate alias → error
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Person) WITH n.name AS x, n.age AS x RETURN x');
+ERROR:  Cypher plan error: Duplicate column alias 'x' in WITH clause at line 1, column 36
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+-- ==============================================================================
+-- Test 4: Distinct explicit aliases → OK
+-- ==============================================================================
+SELECT 'Test 4: distinct aliases' AS test;
+           test           
+--------------------------
+ Test 4: distinct aliases
+(1 row)
+
+SELECT * FROM pdb_cypher('RETURN 1 AS a, 2 AS b, 3 AS c');
+        pdb_cypher        
+--------------------------
+ {"a": 1, "b": 2, "c": 3}
+(1 row)
+
+-- ==============================================================================
+-- Test 5: Prefix aliases (a, ab, abc) → OK (no false positive)
+-- ==============================================================================
+SELECT 'Test 5: prefix aliases no collision' AS test;
+                test                 
+-------------------------------------
+ Test 5: prefix aliases no collision
+(1 row)
+
+SELECT * FROM pdb_cypher('RETURN 1 AS a, 2 AS ab, 3 AS abc');
+         pdb_cypher          
+-----------------------------
+ {"a": 1, "ab": 2, "abc": 3}
+(1 row)
+
+-- ==============================================================================
+-- Test 6: Two properties with the same key and no alias → OK
+-- (RETURN a.name, b.name names its columns "a.name" and "b.name")
+-- ==============================================================================
+SELECT 'Test 6: implicit property aliases OK' AS test;
+                 test                 
+--------------------------------------
+ Test 6: implicit property aliases OK
+(1 row)
+
+SELECT * FROM pdb_cypher('
+    MATCH (a:Person {name: "Alice"})-[:KNOWS]->(b:Person)
+    RETURN a.name, b.name
+');
+              pdb_cypher              
+--------------------------------------
+ {"a.name": "Alice", "b.name": "Bob"}
+(1 row)
+
+-- ==============================================================================
+-- Test 7: Two explicit aliases with one name over different expressions → error
+-- ==============================================================================
+SELECT 'Test 7: explicit dup with different expr → error' AS test;
+                       test                       
+--------------------------------------------------
+ Test 7: explicit dup with different expr → error
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Person) RETURN n.name AS val, n.age AS val');
+ERROR:  Cypher plan error: Duplicate column alias 'val' in RETURN clause at line 1, column 40
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+-- ==============================================================================
+-- Test 8: Same var different props with explicit aliases → OK
+-- ==============================================================================
+SELECT 'Test 8: same var different props explicit aliases' AS test;
+                       test                        
+---------------------------------------------------
+ Test 8: same var different props explicit aliases
+(1 row)
+
+SELECT * FROM pdb_cypher('
+    MATCH (n:Person {name: "Alice"})
+    RETURN n.name AS name, n.age AS age
+');
+          pdb_cypher          
+------------------------------
+ {"age": 30, "name": "Alice"}
+(1 row)
+
+-- ==============================================================================
+-- Cleanup
+-- ==============================================================================
+SET client_min_messages TO warning;
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+RESET client_min_messages;

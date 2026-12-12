@@ -1,0 +1,104 @@
+---
+title: PlexariDB
+description: Cypher, 100+ graph algorithms, vector search, and full-text search inside PostgreSQL — one engine, one MVCC snapshot.
+template: splash
+hero:
+  tagline: Cypher and the Bolt wire protocol, graph algorithms, vector and full-text search, all inside PostgreSQL and all reading one MVCC snapshot. No second database and no sync pipeline; your existing tables can be the graph.
+  actions:
+    - text: Get Started
+      link: /getting-started/quickstart/
+      icon: right-arrow
+      variant: primary
+    - text: View on GitHub
+      link: https://github.com/plexari/plexaridb
+      icon: external
+---
+
+import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+import stats from '../../data/stats.json';
+
+## Why PlexariDB?
+
+<CardGrid>
+  <Card title="One snapshot across graph, vector, and SQL" icon="approve-check">
+    A single statement can mix a Cypher traversal, a pgvector similarity
+    search, a full-text match and a SQL filter, all read under one MVCC
+    snapshot. Separate graph and vector databases each answer from their own
+    moment, so a change can be in one answer and missing from the other.
+  </Card>
+  <Card title="Neo4j drivers over Bolt" icon="rocket">
+    A built-in Bolt protocol server accepts Neo4j drivers, with Cypher
+    queries, parameters and transactions. The official Python driver is
+    tested; the JavaScript, Java, Go and .NET drivers speak the same
+    protocol but are not tested yet.
+  </Card>
+  <Card title="Adopt without migrating" icon="setting">
+    Mapped Graph registers your existing tables and foreign keys as a
+    graph. In topology mode every value is read from your tables as they
+    are now; a new row or foreign key joins the graph at the next refresh.
+  </Card>
+  <Card title={`${stats.code.algorithmsApprox} graph algorithms`} icon="list-format">
+    PageRank, Dijkstra, A*, Leiden, Louvain, betweenness, label propagation,
+    link prediction, max-flow, and more — exposed as ordinary SQL functions
+    you can join, filter, and aggregate.
+  </Card>
+  <Card title="Row security on the graph" icon="seti:lock">
+    PostgreSQL row-level security applies to Cypher reads and writes.
+    `pdb_enable_rls()` scopes what a role sees by label, relationship type
+    and tenant. The enterprise extension (BSL 1.1) adds policies built from
+    role grants, role-based access control and audit logging. The
+    [benchmarks page](/performance/benchmarks/) times reads with it on.
+  </Card>
+</CardGrid>
+
+## Quick example
+
+```sql
+-- Cypher, from psql or any PostgreSQL client
+SELECT * FROM pdb_cypher('CREATE (:Person {name: "Alice"})-[:KNOWS]->(:Person {name: "Bob"})');
+SELECT * FROM pdb_cypher('MATCH (a:Person)-[:KNOWS]->(b) RETURN a.name AS person, b.name AS friend');
+-- {"friend": "Bob", "person": "Alice"}
+
+-- Graph algorithms are SQL functions, so they join like tables
+SELECT n.properties->>'name' AS name, p.pagerank_score
+FROM pdb_pagerank(top_k => 10) p JOIN pdb_nodes n USING (node_id);
+
+-- SQL inside Cypher, read under the same snapshot as the walk:
+-- here an ACL table of your own
+CREATE TABLE public.acl (user_id int, node_id bigint);
+INSERT INTO public.acl SELECT 42, node_id FROM pdb_nodes WHERE properties->>'name' = 'Bob';
+SELECT * FROM pdb_cypher('
+  MATCH (a:Person)-[:KNOWS]->(b)
+  WHERE id(b) IN pdb_sql("SELECT node_id FROM public.acl WHERE user_id = 42")
+  RETURN b.name AS friend');
+-- {"friend": "Bob"}
+```
+
+The [Quickstart](/getting-started/quickstart/) runs these step by step.
+
+## Performance, measured and reproducible
+
+A workload derived from the LDBC Social Network Benchmark, on the real SF100
+dataset (282.6M nodes, 1.76B edges), against Neo4j 5.26 Community on one host,
+reproducible with `bench/run_ldbc.sh`. These are self-run, unaudited figures, not
+official LDBC Benchmark Results (details on the
+[benchmarks page](/performance/benchmarks/)):
+
+| SQL path vs Neo4j | Bolt path vs Neo4j | SQL wins |
+|-------------------|--------------------|----------|
+| %%bench.real_sf100.sql_geomean%% geomean | %%bench.real_sf100.bolt_geomean%% geomean | %%bench.real_sf100.sql_wins%% |
+
+Speed is not the main advantage, though. The main advantage is that graph,
+vector and SQL reads share one snapshot, which separate graph and vector
+databases do not share with each other or with your tables.
+
+## Explore
+
+<CardGrid>
+  <LinkCard title="Quickstart" description="Your first graph in five minutes: create, query, run PageRank" href="/getting-started/quickstart/" />
+  <LinkCard title="Cypher support" description="What works today: MATCH, MERGE, variable-length paths, aggregation, APOC" href="/cypher/overview/" />
+  <LinkCard title="Mapped Graph" description="Query your existing tables as a graph with zero data migration" href="/concepts/mapped-graph/" />
+  <LinkCard title="Hybrid search" description="Fuse graph traversal, vector ANN, and full-text with Reciprocal Rank Fusion" href="/hybrid/hybrid-search/" />
+  <LinkCard title="Bolt protocol" description="Connect Neo4j drivers: Python tested, JavaScript, Java and Go untested" href="/protocols/bolt/" />
+  <LinkCard title="API reference" description="Every pdb_* function, generated from the extension SQL" href="/reference/core/" />
+</CardGrid>

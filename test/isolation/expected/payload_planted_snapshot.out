@@ -1,0 +1,90 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_rc s2_create s2_delete s1_plant s1_commit s2_read
+step s1_rc: BEGIN;
+step s2_create: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type, properties)
+                  VALUES (93596001, 9359603, 9359604, 'ISO359P_REL', jsonb_build_object());
+step s2_delete: DELETE FROM pdb_edges WHERE edge_id = 93596001;
+step s1_plant: INSERT INTO pdb_edge_payload (edge_id, properties)
+                  VALUES (93596001, jsonb_build_object('planted', true));
+step s1_commit: COMMIT;
+ERROR:  edge 93596001 does not exist
+step s2_read: SELECT edge_id, properties FROM pdb_edge_payload WHERE edge_id = 93596001;
+edge_id|properties
+-------+----------
+(0 rows)
+
+
+starting permutation: s1_rc s2_create s1_plant s2_delete s1_commit s2_read
+step s1_rc: BEGIN;
+step s2_create: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type, properties)
+                  VALUES (93596001, 9359603, 9359604, 'ISO359P_REL', jsonb_build_object());
+step s1_plant: INSERT INTO pdb_edge_payload (edge_id, properties)
+                  VALUES (93596001, jsonb_build_object('planted', true));
+ERROR:  new row violates row-level security policy "pdb_edge_payload_follows_insert" for table "pdb_edge_payload"
+step s2_delete: DELETE FROM pdb_edges WHERE edge_id = 93596001;
+step s1_commit: COMMIT;
+step s2_read: SELECT edge_id, properties FROM pdb_edge_payload WHERE edge_id = 93596001;
+edge_id|properties
+-------+----------
+(0 rows)
+
+
+starting permutation: s1_rr s2_create s2_delete s1_plant s1_commit s2_read
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS snapshot_taken;
+snapshot_taken
+--------------
+             1
+(1 row)
+
+step s2_create: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type, properties)
+                  VALUES (93596001, 9359603, 9359604, 'ISO359P_REL', jsonb_build_object());
+step s2_delete: DELETE FROM pdb_edges WHERE edge_id = 93596001;
+step s1_plant: INSERT INTO pdb_edge_payload (edge_id, properties)
+                  VALUES (93596001, jsonb_build_object('planted', true));
+step s1_commit: COMMIT;
+ERROR:  edge 93596001 does not exist
+step s2_read: SELECT edge_id, properties FROM pdb_edge_payload WHERE edge_id = 93596001;
+edge_id|properties
+-------+----------
+(0 rows)
+
+
+starting permutation: s2_create s1_rr s2_delete s1_plant s1_commit s2_read
+step s2_create: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type, properties)
+                  VALUES (93596001, 9359603, 9359604, 'ISO359P_REL', jsonb_build_object());
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS snapshot_taken;
+snapshot_taken
+--------------
+             1
+(1 row)
+
+step s2_delete: DELETE FROM pdb_edges WHERE edge_id = 93596001;
+step s1_plant: INSERT INTO pdb_edge_payload (edge_id, properties)
+                  VALUES (93596001, jsonb_build_object('planted', true));
+ERROR:  new row violates row-level security policy "pdb_edge_payload_follows_insert" for table "pdb_edge_payload"
+step s1_commit: COMMIT;
+step s2_read: SELECT edge_id, properties FROM pdb_edge_payload WHERE edge_id = 93596001;
+edge_id|properties
+-------+----------
+(0 rows)
+
+
+starting permutation: s1_rr s2_create s1_plant s1_commit s2_read
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS snapshot_taken;
+snapshot_taken
+--------------
+             1
+(1 row)
+
+step s2_create: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type, properties)
+                  VALUES (93596001, 9359603, 9359604, 'ISO359P_REL', jsonb_build_object());
+step s1_plant: INSERT INTO pdb_edge_payload (edge_id, properties)
+                  VALUES (93596001, jsonb_build_object('planted', true));
+step s1_commit: COMMIT;
+ERROR:  edge 93596001 does not exist
+step s2_read: SELECT edge_id, properties FROM pdb_edge_payload WHERE edge_id = 93596001;
+edge_id|properties
+-------+----------
+(0 rows)
+

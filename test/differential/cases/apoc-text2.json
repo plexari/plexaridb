@@ -1,0 +1,289 @@
+{
+  "category": "apoc-text2",
+  "cases": [
+    {
+      "name": "base64Encode-padding",
+      "query": "RETURN apoc.text.base64Encode('a') AS v, apoc.text.base64Encode('ab') AS w, apoc.text.base64Encode('abc') AS x"
+    },
+    {
+      "name": "base64Encode-unicode",
+      "query": "RETURN apoc.text.base64Encode('héllo €') AS v"
+    },
+    {
+      "name": "base64Decode-unicode",
+      "query": "RETURN apoc.text.base64Decode('aMOpbGxvIOKCrA==') AS v"
+    },
+    {
+      "name": "base64Decode-unpadded",
+      "query": "RETURN apoc.text.base64Decode('YQ') AS v"
+    },
+    {
+      "name": "base64UrlEncode-alphabet-and-padding",
+      "query": "RETURN apoc.text.base64UrlEncode('https://example.com/?a=b&c d') AS v"
+    },
+    {
+      "name": "base64UrlDecode",
+      "query": "RETURN apoc.text.base64UrlDecode('aMOpbGxvPj4_') AS v"
+    },
+    {
+      "name": "byteCount-utf8",
+      "query": "RETURN apoc.text.byteCount('héllo €') AS v, apoc.text.byteCount('') AS w"
+    },
+    {
+      "name": "byteCount-utf16-bom",
+      "query": "RETURN apoc.text.byteCount('héllo','UTF-16') AS v, apoc.text.byteCount('a😀','UTF-16') AS w"
+    },
+    {
+      "name": "capitalizeAll",
+      "query": "RETURN apoc.text.capitalizeAll('hello wORLD  foo-bar baz') AS v"
+    },
+    {
+      "name": "capitalizeAll-trim",
+      "query": "RETURN apoc.text.capitalizeAll('  hello') AS v, apoc.text.capitalizeAll('') AS w"
+    },
+    {
+      "name": "decapitalize",
+      "query": "RETURN apoc.text.decapitalize('HELLO') AS v, apoc.text.decapitalize('') AS w"
+    },
+    {
+      "name": "decapitalizeAll",
+      "query": "RETURN apoc.text.decapitalizeAll('  HI  THERE ') AS v"
+    },
+    {
+      "name": "code-bmp",
+      "query": "RETURN apoc.text.code(97) AS v, apoc.text.code(8364) AS w"
+    },
+    {
+      "name": "code-astral-null",
+      "query": "RETURN apoc.text.code(128512) AS v"
+    },
+    {
+      "name": "hexCharAt",
+      "query": "RETURN apoc.text.hexCharAt('abc€', 0) AS v, apoc.text.hexCharAt('abc€', 3) AS w"
+    },
+    {
+      "name": "hexCharAt-surrogates",
+      "query": "RETURN apoc.text.hexCharAt('a😀', 1) AS v, apoc.text.hexCharAt('a😀', 2) AS w"
+    },
+    {
+      "name": "hexCharAt-out-of-range",
+      "query": "RETURN apoc.text.hexCharAt('abc', 9) AS v"
+    },
+    {
+      "name": "hexValue-widths",
+      "query": "RETURN apoc.text.hexValue(0) AS v, apoc.text.hexValue(15) AS w, apoc.text.hexValue(255) AS x, apoc.text.hexValue(65536) AS y, apoc.text.hexValue(4294967296) AS z"
+    },
+    {
+      "name": "hexValue-negative-int-truncation",
+      "query": "RETURN apoc.text.hexValue(-1) AS v"
+    },
+    {
+      "name": "indexesOf",
+      "query": "RETURN apoc.text.indexesOf('aabbaab','a') AS v, apoc.text.indexesOf('abc','z') AS w"
+    },
+    {
+      "name": "indexesOf-from-to",
+      "query": "RETURN apoc.text.indexesOf('aabbaab','a',1,5) AS v"
+    },
+    {
+      "name": "indexesOf-unicode",
+      "query": "RETURN apoc.text.indexesOf('héé','é') AS v"
+    },
+    {
+      "name": "levenshteinDistance",
+      "query": "RETURN apoc.text.levenshteinDistance('kitten','sitting') AS v, apoc.text.levenshteinDistance('','abc') AS w"
+    },
+    {
+      "name": "levenshteinDistance-unicode",
+      "query": "RETURN apoc.text.levenshteinDistance('héllo','hello') AS v"
+    },
+    {
+      "name": "levenshteinSimilarity",
+      "query": "RETURN apoc.text.levenshteinSimilarity('kitten','sitting') AS v, apoc.text.levenshteinSimilarity('abc','xyz') AS w",
+      "float_tol": 1e-9
+    },
+    {
+      "name": "levenshteinSimilarity-equal-and-empty",
+      "query": "RETURN apoc.text.levenshteinSimilarity('abc','abc') AS v, apoc.text.levenshteinSimilarity('','') AS w",
+      "float_tol": 1e-9
+    },
+    {
+      "name": "hammingDistance",
+      "query": "RETURN apoc.text.hammingDistance('abc','abd') AS v, apoc.text.hammingDistance('','') AS w, apoc.text.hammingDistance('héllo','hello') AS x"
+    },
+    {
+      "name": "hammingDistance-unequal-length-errors",
+      "query": "RETURN apoc.text.hammingDistance('abc','abcde') AS v"
+    },
+    {
+      "name": "jaroWinklerDistance",
+      "query": "RETURN apoc.text.jaroWinklerDistance('kitten','sitting') AS v, apoc.text.jaroWinklerDistance('MARTHA','MARHTA') AS w",
+      "float_tol": 1e-9
+    },
+    {
+      "name": "jaroWinklerDistance-prefix-boost",
+      "query": "RETURN apoc.text.jaroWinklerDistance('DIXON','DICKSONX') AS v",
+      "float_tol": 1e-9
+    },
+    {
+      "name": "jaroWinklerDistance-edges",
+      "query": "RETURN apoc.text.jaroWinklerDistance('abc','abc') AS v, apoc.text.jaroWinklerDistance('abc','') AS w, apoc.text.jaroWinklerDistance('','') AS x",
+      "float_tol": 1e-9
+    },
+    {
+      "name": "sorensenDiceSimilarity",
+      "query": "RETURN apoc.text.sorensenDiceSimilarity('hello','hella') AS v, apoc.text.sorensenDiceSimilarity('night','nacht') AS w",
+      "float_tol": 1e-9
+    },
+    {
+      "name": "sorensenDiceSimilarity-words",
+      "query": "RETURN apoc.text.sorensenDiceSimilarity('quick brown fox','quick brawn fix') AS v, apoc.text.sorensenDiceSimilarity('ab ba','ab') AS w",
+      "float_tol": 1e-9
+    },
+    {
+      "name": "sorensenDiceSimilarity-case-and-equal",
+      "query": "RETURN apoc.text.sorensenDiceSimilarity('Hello World','hello world') AS v, apoc.text.sorensenDiceSimilarity('a','a') AS w, apoc.text.sorensenDiceSimilarity('a','ab') AS x",
+      "float_tol": 1e-9
+    },
+    {
+      "name": "fuzzyMatch-length-thresholds",
+      "query": "RETURN apoc.text.fuzzyMatch('The','the') AS v, apoc.text.fuzzyMatch('Th','th') AS w, apoc.text.fuzzyMatch('hello','hxlxo') AS x"
+    },
+    {
+      "name": "fuzzyMatch-asymmetric",
+      "query": "RETURN apoc.text.fuzzyMatch('abcdef','abcd') AS v, apoc.text.fuzzyMatch('abcd','abcdef') AS w, apoc.text.fuzzyMatch('Hello','HELLO') AS x"
+    },
+    {
+      "name": "phonetic-soundex-per-word",
+      "query": "RETURN apoc.text.phonetic('Hello World') AS v, apoc.text.phonetic('Robert Tymczak') AS w"
+    },
+    {
+      "name": "phonetic-hw-rule",
+      "query": "RETURN apoc.text.phonetic('Ashcraft Pfister Honeyman') AS v"
+    },
+    {
+      "name": "phonetic-non-letters",
+      "query": "RETURN apoc.text.phonetic('a1b') AS v, apoc.text.phonetic('123') AS w, apoc.text.phonetic('') AS x"
+    },
+    {
+      "name": "doubleMetaphone",
+      "query": "RETURN apoc.text.doubleMetaphone('Smith') AS v, apoc.text.doubleMetaphone('Schmidt') AS w, apoc.text.doubleMetaphone('Apoc') AS x"
+    },
+    {
+      "name": "doubleMetaphone-per-word",
+      "query": "RETURN apoc.text.doubleMetaphone('hello world') AS v, apoc.text.doubleMetaphone('foo-bar1x') AS w, apoc.text.doubleMetaphone('') AS x"
+    },
+    {
+      "name": "regreplace",
+      "query": "RETURN apoc.text.regreplace('Hello World','[oe]','X') AS v"
+    },
+    {
+      "name": "regreplace-group-ref",
+      "query": "RETURN apoc.text.regreplace('abc','(b)','[$1]') AS v"
+    },
+    {
+      "name": "swapCase",
+      "query": "RETURN apoc.text.swapCase('Hello World 123 héLLo') AS v"
+    },
+    {
+      "name": "toUpperCase-snake",
+      "query": "RETURN apoc.text.toUpperCase('hello wOrld-foo') AS v, apoc.text.toUpperCase('HTTPRequest') AS w, apoc.text.toUpperCase('abc123def') AS x"
+    },
+    {
+      "name": "toUpperCase-separators",
+      "query": "RETURN apoc.text.toUpperCase('FOO_BAR') AS v, apoc.text.toUpperCase('-hello-') AS w, apoc.text.toUpperCase('héllo') AS x"
+    },
+    {
+      "name": "toCypher-scalars",
+      "query": "RETURN apoc.text.toCypher('plain') AS v, apoc.text.toCypher(42) AS w, apoc.text.toCypher(3.5) AS x, apoc.text.toCypher(true) AS y, apoc.text.toCypher(null) AS z"
+    },
+    {
+      "name": "toCypher-list",
+      "query": "RETURN apoc.text.toCypher([1,'a',null]) AS v, apoc.text.toCypher([1,[2,{a:'b'}]]) AS w"
+    },
+    {
+      "name": "toCypher-map-keys",
+      "query": "RETURN apoc.text.toCypher({a:1, b:'x y', `c d`:2}) AS v, apoc.text.toCypher({b:1, a:2, Z:3}) AS w"
+    },
+    {
+      "name": "toCypher-empty-containers",
+      "query": "RETURN apoc.text.toCypher([]) AS v, apoc.text.toCypher({}) AS w"
+    },
+    {
+      "name": "urlencode-java-semantics",
+      "query": "RETURN apoc.text.urlencode('a b/c?&=+é~.-_*') AS v, apoc.text.urlencode('%') AS w"
+    },
+    {
+      "name": "urldecode",
+      "query": "RETURN apoc.text.urldecode('a+b%2Fc%3F%C3%A9') AS v, apoc.text.urldecode('a%20b') AS w"
+    },
+    {
+      "name": "urldecode-invalid-escape-errors",
+      "query": "RETURN apoc.text.urldecode('%zz') AS v"
+    },
+    {
+      "name": "util-sha1",
+      "query": "RETURN apoc.util.sha1(['hello']) AS v, apoc.util.sha1(['a','b']) AS w"
+    },
+    {
+      "name": "util-sha1-mixed-types",
+      "query": "RETURN apoc.util.sha1([1,2]) AS v, apoc.util.sha1([null]) AS w, apoc.util.sha1([true]) AS x"
+    },
+    {
+      "name": "util-sha256",
+      "query": "RETURN apoc.util.sha256(['hello']) AS v, apoc.util.sha256([3.14]) AS w"
+    },
+    {
+      "name": "util-sha256-containers",
+      "query": "RETURN apoc.util.sha256([[1,2]]) AS v, apoc.util.sha256([{a:1}]) AS w, apoc.util.sha256(['a',[1,'x'],{b:2}]) AS x"
+    },
+    {
+      "name": "util-sha256-unicode",
+      "query": "RETURN apoc.util.sha256(['héllo €']) AS v"
+    },
+    {
+      "name": "util-sha384-sha512",
+      "query": "RETURN apoc.util.sha384(['hello']) AS v, apoc.util.sha512(['hello']) AS w"
+    },
+    {
+      "name": "validatePredicate-false-returns-true",
+      "query": "RETURN apoc.util.validatePredicate(false,'boom %d',[42]) AS v"
+    },
+    {
+      "name": "validatePredicate-true-errors",
+      "query": "RETURN apoc.util.validatePredicate(true,'boom %d',[42]) AS v"
+    },
+    {
+      "name": "validatePredicate-null-errors",
+      "query": "RETURN apoc.util.validatePredicate(null,'boom',[]) AS v"
+    },
+    {
+      "name": "fingerprint-scalars",
+      "query": "RETURN apoc.hashing.fingerprint('hello') AS v, apoc.hashing.fingerprint(42) AS w, apoc.hashing.fingerprint(3.14) AS x, apoc.hashing.fingerprint(true) AS y"
+    },
+    {
+      "name": "fingerprint-null",
+      "query": "RETURN apoc.hashing.fingerprint(null) AS v"
+    },
+    {
+      "name": "fingerprint-map-sorted-keys",
+      "query": "RETURN apoc.hashing.fingerprint({a:1,b:'x'}) AS v, apoc.hashing.fingerprint({b:'x',a:1}) AS w"
+    },
+    {
+      "name": "fingerprint-list-flattens",
+      "query": "RETURN apoc.hashing.fingerprint([1,2,'a']) AS v, apoc.hashing.fingerprint([[1,2],'a']) AS w"
+    },
+    {
+      "name": "fingerprint-nested",
+      "query": "RETURN apoc.hashing.fingerprint({a:[1,2],b:{c:'x'}}) AS v"
+    },
+    {
+      "name": "fingerprint-excluded-keys",
+      "query": "RETURN apoc.hashing.fingerprint({a:1,b:2},['b']) AS v"
+    },
+    {
+      "name": "fingerprint-empty-containers",
+      "query": "RETURN apoc.hashing.fingerprint([]) AS v, apoc.hashing.fingerprint({}) AS w"
+    }
+  ]
+}

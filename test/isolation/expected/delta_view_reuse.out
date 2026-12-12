@@ -1,0 +1,70 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_begin s1_read s2_write s1_read_again s1_commit s1_read_new
+built
+-----
+t    
+(1 row)
+
+step s1_begin: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step s1_read: 
+    SELECT string_agg(r->>'name', ',' ORDER BY r->>'name') AS names
+    FROM pdb_cypher('MATCH (n:IsoViewReuse) RETURN n.name AS name') r;
+    SELECT pdb_delta_index_builds() AS builds;
+
+names         
+--------------
+n1,n2,n3,n4,n5
+(1 row)
+
+builds
+------
+     1
+(1 row)
+
+step s2_write: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+    VALUES (922206, 'IsoViewReuse', ARRAY['IsoViewReuse'],
+            jsonb_build_object('id', 922206, 'name', 'n6'));
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    VALUES (922203, 922203, 922206, 'iso_view_reuse');
+
+step s1_read_again: 
+    SELECT string_agg(r->>'name', ',' ORDER BY r->>'name') AS names
+    FROM pdb_cypher('MATCH (n:IsoViewReuse) RETURN n.name AS name') r;
+    SELECT pdb_delta_index_builds() AS builds, pdb_delta_index_reuses() > 0 AS reused;
+
+names         
+--------------
+n1,n2,n3,n4,n5
+(1 row)
+
+builds|reused
+------+------
+     1|t     
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_read_new: 
+    SELECT string_agg(r->>'name', ',' ORDER BY r->>'name') AS names
+    FROM pdb_cypher('MATCH (n:IsoViewReuse) RETURN n.name AS name') r;
+    -- A new snapshot after the commit gets a fresh view: a build, or the
+    -- cached one extended over the new entries; which depends on what the
+    -- earlier index filtered.
+    SELECT pdb_delta_index_builds() + pdb_delta_index_extends() AS builds_or_extends;
+
+names            
+-----------------
+n1,n2,n3,n4,n5,n6
+(1 row)
+
+builds_or_extends
+-----------------
+                2
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+

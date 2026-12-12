@@ -1,0 +1,33 @@
+# Copyright (c) The PlexariDB Authors
+#
+# This file is part of PlexariDB and is licensed under
+# the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Bolt server.  Its direct dependencies are the ones bolt/deps-approved.list
+# lists (scripts/check-bolt-deps.sh): adding one needs the owner's approval.
+
+[package]
+name = "plexaridb-bolt"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[[bin]]
+name = "plexaridb-bolt"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "macros", "signal"] }
+tokio-postgres = { version = "0.7", default-features = false, features = ["runtime"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+bytes = "1"
+jsonwebtoken = { version = "9", default-features = false }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+

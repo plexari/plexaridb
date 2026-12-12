@@ -1,0 +1,181 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_create s2_create s1_sort_asc s2_sort_desc
+step s1_create: 
+    SELECT * FROM pdb_cypher('CREATE (n:SortIso) SET n.name = "A1"');
+    SELECT * FROM pdb_cypher('CREATE (n:SortIso) SET n.name = "A2"');
+    SELECT * FROM pdb_cypher('CREATE (n:SortIso) SET n.name = "A3"');
+
+pdb_cypher
+----------
+(0 rows)
+
+pdb_cypher
+----------
+(0 rows)
+
+pdb_cypher
+----------
+(0 rows)
+
+step s2_create: 
+    SELECT * FROM pdb_cypher('CREATE (n:SortIso) SET n.name = "B3"');
+    SELECT * FROM pdb_cypher('CREATE (n:SortIso) SET n.name = "B2"');
+    SELECT * FROM pdb_cypher('CREATE (n:SortIso) SET n.name = "B1"');
+
+pdb_cypher
+----------
+(0 rows)
+
+pdb_cypher
+----------
+(0 rows)
+
+pdb_cypher
+----------
+(0 rows)
+
+step s1_sort_asc: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (n:SortIso) WHERE n.name STARTS WITH "A" RETURN n.name AS name ORDER BY name ASC'
+    );
+
+pdb_cypher    
+--------------
+{"name": "A1"}
+{"name": "A2"}
+{"name": "A3"}
+(3 rows)
+
+step s2_sort_desc: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (n:SortIso) WHERE n.name STARTS WITH "B" RETURN n.name AS name ORDER BY name DESC'
+    );
+
+pdb_cypher    
+--------------
+{"name": "B3"}
+{"name": "B2"}
+{"name": "B1"}
+(3 rows)
+
+
+starting permutation: s1_create s1_sort_asc s2_create s2_sort_desc
+step s1_create: 
+    SELECT * FROM pdb_cypher('CREATE (n:SortIso) SET n.name = "A1"');
+    SELECT * FROM pdb_cypher('CREATE (n:SortIso) SET n.name = "A2"');
+    SELECT * FROM pdb_cypher('CREATE (n:SortIso) SET n.name = "A3"');
+
+pdb_cypher
+----------
+(0 rows)
+
+pdb_cypher
+----------
+(0 rows)
+
+pdb_cypher
+----------
+(0 rows)
+
+step s1_sort_asc: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (n:SortIso) WHERE n.name STARTS WITH "A" RETURN n.name AS name ORDER BY name ASC'
+    );
+
+pdb_cypher    
+--------------
+{"name": "A1"}
+{"name": "A2"}
+{"name": "A3"}
+(3 rows)
+
+step s2_create: 
+    SELECT * FROM pdb_cypher('CREATE (n:SortIso) SET n.name = "B3"');
+    SELECT * FROM pdb_cypher('CREATE (n:SortIso) SET n.name = "B2"');
+    SELECT * FROM pdb_cypher('CREATE (n:SortIso) SET n.name = "B1"');
+
+pdb_cypher
+----------
+(0 rows)
+
+pdb_cypher
+----------
+(0 rows)
+
+pdb_cypher
+----------
+(0 rows)
+
+step s2_sort_desc: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (n:SortIso) WHERE n.name STARTS WITH "B" RETURN n.name AS name ORDER BY name DESC'
+    );
+
+pdb_cypher    
+--------------
+{"name": "B3"}
+{"name": "B2"}
+{"name": "B1"}
+(3 rows)
+
+
+starting permutation: s1_create s2_create s2_sort_desc s1_sort_asc
+step s1_create: 
+    SELECT * FROM pdb_cypher('CREATE (n:SortIso) SET n.name = "A1"');
+    SELECT * FROM pdb_cypher('CREATE (n:SortIso) SET n.name = "A2"');
+    SELECT * FROM pdb_cypher('CREATE (n:SortIso) SET n.name = "A3"');
+
+pdb_cypher
+----------
+(0 rows)
+
+pdb_cypher
+----------
+(0 rows)
+
+pdb_cypher
+----------
+(0 rows)
+
+step s2_create: 
+    SELECT * FROM pdb_cypher('CREATE (n:SortIso) SET n.name = "B3"');
+    SELECT * FROM pdb_cypher('CREATE (n:SortIso) SET n.name = "B2"');
+    SELECT * FROM pdb_cypher('CREATE (n:SortIso) SET n.name = "B1"');
+
+pdb_cypher
+----------
+(0 rows)
+
+pdb_cypher
+----------
+(0 rows)
+
+pdb_cypher
+----------
+(0 rows)
+
+step s2_sort_desc: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (n:SortIso) WHERE n.name STARTS WITH "B" RETURN n.name AS name ORDER BY name DESC'
+    );
+
+pdb_cypher    
+--------------
+{"name": "B3"}
+{"name": "B2"}
+{"name": "B1"}
+(3 rows)
+
+step s1_sort_asc: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (n:SortIso) WHERE n.name STARTS WITH "A" RETURN n.name AS name ORDER BY name ASC'
+    );
+
+pdb_cypher    
+--------------
+{"name": "A1"}
+{"name": "A2"}
+{"name": "A3"}
+(3 rows)
+

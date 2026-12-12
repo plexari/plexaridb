@@ -1,0 +1,201 @@
+---
+title: Installation
+description: Install PlexariDB with Docker or build it from source against your PostgreSQL.
+---
+
+<!-- examples: bare -->
+
+PlexariDB is a PostgreSQL extension. There is no separate server to operate: the graph engine loads into the Postgres process you already run, and the optional Bolt server is a single binary that connects to it. PostgreSQL %%tests.pgRange%% are supported (the versions `scripts/ci/build-matrix.sh` builds and tests).
+
+## Docker (recommended for evaluation)
+
+The repository ships a Docker environment with PostgreSQL 16, the extension preloaded, and the Bolt server already listening.
+
+```bash
+git clone https://github.com/plexari/plexaridb.git
+cd plexaridb
+docker compose up -d --build
+```
+
+This builds the image (a few minutes the first time), starts the container, and creates the `plexaridb` database, ready to use: the `plexaridb` and `vector` extensions, the `search_path`, and the audit log (`scripts/init_database.sh`). Two ports are published on the host:
+
+| Service | Container port | Host port |
+|---|---|---|
+| PostgreSQL | 5432 | **5434** |
+| Bolt protocol | 7687 | 7687 |
+
+Connect with `psql` from the host:
+
+```bash
+PGPASSWORD=postgres psql -h localhost -p 5434 -U postgres -d plexaridb
+```
+
+or through the helper script, which runs `psql` inside the container:
+
+```bash
+./docker-dev.sh connect        # psql into the database
+./docker-dev.sh logs           # container logs
+./docker-dev.sh stop           # stop the environment
+```
+
+Neo4j drivers connect to `bolt://localhost:7687` with no code changes. The container's Bolt server runs without authentication, so any credentials work. See [Migrating from Neo4j](/getting-started/neo4j-migration/).
+
+### Settings
+
+`docker-compose.yml` reads these variables from the environment or from a `.env` file beside it. The memory defaults fit a machine with about 8 GB of RAM; raise them on a bigger one.
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `PDB_PORT` | `5434` | Host port for PostgreSQL |
+| `PDB_BOLT_PORT` | `7687` | Host port for Bolt |
+| `PDB_SHARED_BUFFERS` | `1GB` | `shared_buffers` |
+| `PDB_WORK_MEM` | `64MB` | `work_mem` |
+| `PDB_MAINTENANCE_WORK_MEM` | `1GB` | `maintenance_work_mem` |
+| `PDB_EFFECTIVE_CACHE_SIZE` | `4GB` | `effective_cache_size` |
+| `PDB_OPTIONAL_MODULES` | empty | SQL modules to load at start, such as `cdc` (see [Deployment](/operations/deployment/)) |
+| `PDB_JANITOR` | `on` | Whether the janitor rebuilds the graph store after writes; leave it on |
+| `PDB_DELTA_CAPACITY` | `1000000` | Writes the graph store holds between rebuilds (see below) |
+| `PDB_DELTA_MAX_DBS` | `16` | Databases that can hold a graph store's pending writes at once |
+| `PDB_MAX_CONNECTIONS` | `100` | `max_connections` |
+| `PDB_CONTAINER` | `plexaridb-dev` | Container name, for running a second stack beside the first |
+
+`PDB_DELTA_CAPACITY`: past it, graph reads slow down until the janitor rebuilds. It is
+reserved in shared memory for each of `PDB_DELTA_MAX_DBS` databases, about 770 MB in all
+at the defaults, so lower it on a small machine.
+
+For example, on a machine with 64 GB of RAM:
+
+```bash
+# .env, next to docker-compose.yml
+PDB_SHARED_BUFFERS=16GB
+PDB_WORK_MEM=256MB
+PDB_MAINTENANCE_WORK_MEM=2GB
+PDB_EFFECTIVE_CACHE_SIZE=48GB
+```
+
+Run `docker compose up -d` again to apply a change. A second stack also needs its own `PDB_PORT`, `PDB_BOLT_PORT` and `COMPOSE_PROJECT_NAME`.
+
+Rebuilding the extension after a change, running the tests and the other development commands are in [Development](/contributing/development/).
+
+## From source
+
+### Prerequisites
+
+- PostgreSQL %%tests.pgRange%% with its development headers, and a C toolchain.
+- [pgvector](https://github.com/pgvector/pgvector), for the setup script and hybrid search. The engine itself does not need it.
+- On x86_64, a CPU with AVX2 (Intel since Haswell, AMD since Excavator).
+- For the Bolt server only, the Rust toolchain that `bolt/rust-toolchain.toml` pins: `scripts/install-rust.sh` installs it (rustup checked against pinned hashes). The server needs neither libpq nor OpenSSL headers.
+
+```bash
+# Ubuntu/Debian (replace 16 with your server version)
+sudo apt install postgresql-server-dev-16 postgresql-16-pgvector build-essential
+```
+
+### Build and install
+
+The build uses PGXS, so it targets whichever Postgres `pg_config` on your `PATH` points at:
+
+```bash
+git clone https://github.com/plexari/plexaridb.git
+cd plexaridb
+make
+sudo make install
+```
+
+`make` compiles for the CPU of the machine it runs on. To build for other machines, name a baseline instead: `make MARCH=x86-64-v3` (any x86_64 CPU with AVX2) or `make MARCH=armv8-a`.
+
+OpenMP is used when the compiler supports it, and `make` prints whether it found it; without it, the parallel algorithms run on one thread.
+
+### Preload the library
+
+Add the library to `postgresql.conf` (append it if the line already lists others) and restart PostgreSQL:
+
+```ini
+shared_preload_libraries = 'plexaridb'
+```
+
+`CREATE EXTENSION plexaridb` also works without this line, but these start only when the server starts with the library loaded:
+
+- the in-memory graph store, which the fast traversals and most algorithms read;
+- the janitor, the background worker that rebuilds the graph store after writes;
+- saved [projections](/concepts/projections/);
+- the multi-tenant functions (`pdb_enable_rls()`, `pdb_enable_user_isolation()`), which refuse to run otherwise.
+
+[Deployment](/operations/deployment/#shared_preload_libraries) has the full list.
+
+### Set up a database
+
+One script does this whole step. It creates the database if it is missing, creates the `plexaridb` and `vector` extensions, sets the database's `search_path`, and creates the audit log. Run it from the repository checkout on the database server's host. It connects with `psql -U postgres`, so run it as an OS user who can do that (on Debian and Ubuntu, `sudo -u postgres`):
+
+```bash
+scripts/init_database.sh mydb
+```
+
+To do the same by hand, connect to the database you want the graph in and create the extensions:
+
+```sql
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+CREATE EXTENSION IF NOT EXISTS vector;
+SET search_path = plexaridb, public;
+```
+
+The extension's functions live in the `plexaridb` schema; the `SET` makes them callable by their plain names in this session. To make that the default for every new session in the database:
+
+<!-- example: not-runnable a template: <database> is your database's name -->
+```sql
+ALTER DATABASE <database> SET search_path = plexaridb, public;
+```
+
+`CREATE EXTENSION plexaridb` is the whole install: it creates every function and table of a default install, `pdb_hybrid_search`, `pdb_upsert_node` and the rest included. The audit log is not among them. It is created when auditing is first enabled (`pdb_enable_audit()`), or directly with `pdb_audit_log_create()`.
+
+The optional modules (change capture) are not part of the extension. `scripts/load_runtime_modules.sh` loads the ones `PDB_OPTIONAL_MODULES` names. Its first argument is where to run `psql`: `local` runs it on this host, and a container name runs it inside that container:
+
+```bash
+PDB_OPTIONAL_MODULES=cdc scripts/load_runtime_modules.sh local mydb
+```
+
+### Verify
+
+```sql
+SELECT extname, extversion FROM pg_extension WHERE extname = 'plexaridb';
+SELECT pdb_version();
+```
+
+```
+  extname  | extversion
+-----------+------------
+ plexaridb | 0.1.0
+
+ pdb_version
+-------------
+ 0.1.0
+```
+
+## The enterprise extension
+
+A separately licensed enterprise extension, with compliance and multi-tenant additions, is available on request; it is not in the public repository. Everything this site documents is in the Apache 2.0 core, except where a page says it needs the enterprise extension.
+
+## The Bolt server
+
+The Bolt server is a standalone daemon written in Rust, built separately with cargo:
+
+```bash
+sudo sh scripts/install-rust.sh   # once; installs to /usr/local/cargo, put its bin on PATH
+make bolt                         # cargo build --release --locked
+./plexaridb-bolt --port 7687 --pg-connstr "host=localhost dbname=mydb user=postgres"
+```
+
+The default listen port is 7687, the same as Neo4j. The Docker environment starts it automatically.
+
+With no authentication configured, as here, every Bolt client runs as the `--pg-connstr` login (here the superuser `postgres`), so the server listens on localhost only. Before other machines connect, set up API keys or JWTs and an unprivileged login: see [Bolt authentication](/protocols/bolt/#authentication). TLS and the other options are on the same page.
+
+## Kubernetes
+
+Manifests and a Helm chart are in `deploy/k8s/` and `deploy/helm/` in the repository. A PostgreSQL operator that runs a custom image and lets you set `shared_preload_libraries` (CloudNativePG, for one) can run PlexariDB too; no operator is tested. See [Deployment](/operations/deployment/).
+
+## Next steps
+
+- [Quickstart](/getting-started/quickstart/): create a graph and run Cypher and algorithms in five minutes.
+- [Migrating from Neo4j](/getting-started/neo4j-migration/): point existing Neo4j drivers at PlexariDB.
+- [Architecture](/concepts/architecture/): how the engine fits inside PostgreSQL.
+- [Updating PlexariDB](/operations/updating/): move an install to a newer release.

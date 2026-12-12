@@ -1,0 +1,438 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- Tests mixed-type aggregation, CASE over aggregates, and DETACH DELETE.
+-- Aggregates over values of different types return each value in its own
+-- type rather than raising a type error.
+-- Covers min and max on strings, several aggregates in one query, CASE WHEN
+-- with a different aggregate in each branch, and DETACH DELETE across edge
+-- types.
+-- ============================================================================
+-- Section 1: test data
+-- ============================================================================
+SELECT pdb_cypher('CREATE (i:AggItem {name: "apple", price: 10, category: "fruit"}) RETURN i.name AS n');
+   pdb_cypher   
+----------------
+ {"n": "apple"}
+(1 row)
+
+SELECT pdb_cypher('CREATE (i:AggItem {name: "banana", price: 5, category: "fruit"}) RETURN i.name AS n');
+   pdb_cypher    
+-----------------
+ {"n": "banana"}
+(1 row)
+
+SELECT pdb_cypher('CREATE (i:AggItem {name: "cherry", price: 8, category: "fruit"}) RETURN i.name AS n');
+   pdb_cypher    
+-----------------
+ {"n": "cherry"}
+(1 row)
+
+SELECT pdb_cypher('CREATE (i:AggItem {name: "chair", price: 100, category: "furniture"}) RETURN i.name AS n');
+   pdb_cypher   
+----------------
+ {"n": "chair"}
+(1 row)
+
+SELECT pdb_cypher('CREATE (i:AggItem {name: "desk", price: 200, category: "furniture"}) RETURN i.name AS n');
+  pdb_cypher   
+---------------
+ {"n": "desk"}
+(1 row)
+
+SELECT pdb_cypher('CREATE (i:AggItem {name: "sofa", price: 300, category: "furniture"}) RETURN i.name AS n');
+  pdb_cypher   
+---------------
+ {"n": "sofa"}
+(1 row)
+
+-- ============================================================================
+-- Section 2: max and min on strings return the string, not a number
+-- ============================================================================
+-- max and min over string values, with no grouping.
+SELECT pdb_cypher('MATCH (i:AggItem) RETURN max(i.name) AS mx, min(i.name) AS mn');
+          pdb_cypher           
+-------------------------------
+ {"mn": "apple", "mx": "sofa"}
+(1 row)
+
+-- max and min over strings, grouped.
+SELECT pdb_cypher('MATCH (i:AggItem) RETURN i.category AS cat, max(i.name) AS mx, min(i.name) AS mn ORDER BY i.category');
+                    pdb_cypher                     
+---------------------------------------------------
+ {"mn": "apple", "mx": "cherry", "cat": "fruit"}
+ {"mn": "chair", "mx": "sofa", "cat": "furniture"}
+(2 rows)
+
+-- max over a string and max over a number in the same query.
+SELECT pdb_cypher('MATCH (i:AggItem) RETURN i.category AS cat, max(i.name) AS mx_name, max(i.price) AS mx_price ORDER BY i.category');
+                        pdb_cypher                        
+----------------------------------------------------------
+ {"cat": "fruit", "mx_name": "cherry", "mx_price": 10}
+ {"cat": "furniture", "mx_name": "sofa", "mx_price": 300}
+(2 rows)
+
+-- ============================================================================
+-- Section 3: several aggregates in one query each keep their own result
+-- ============================================================================
+-- sum, max, min and count, grouped.
+SELECT pdb_cypher('MATCH (i:AggItem) RETURN i.category AS cat, sum(i.price) AS total, max(i.price) AS hi, min(i.price) AS lo, count(i) AS cnt ORDER BY i.category');
+                             pdb_cypher                             
+--------------------------------------------------------------------
+ {"hi": 10, "lo": 5, "cat": "fruit", "cnt": 3, "total": 23}
+ {"hi": 300, "lo": 100, "cat": "furniture", "cnt": 3, "total": 600}
+(2 rows)
+
+-- sum and avg together.
+SELECT pdb_cypher('MATCH (i:AggItem) RETURN i.category AS cat, sum(i.price) AS total, avg(i.price) AS average ORDER BY i.category');
+                         pdb_cypher                          
+-------------------------------------------------------------
+ {"cat": "fruit", "total": 23, "average": 7.666666666666667}
+ {"cat": "furniture", "total": 600, "average": 200.0}
+(2 rows)
+
+-- sum, max, min and count without grouping.
+SELECT pdb_cypher('MATCH (i:AggItem) RETURN sum(i.price) AS total, max(i.price) AS hi, min(i.price) AS lo, count(i) AS cnt');
+                  pdb_cypher                  
+----------------------------------------------
+ {"hi": 300, "lo": 5, "cnt": 6, "total": 623}
+(1 row)
+
+-- Several aggregates in a WITH clause.
+SELECT pdb_cypher('MATCH (i:AggItem) WITH i.category AS cat, sum(i.price) AS total, max(i.price) AS mx RETURN cat, total, mx ORDER BY cat');
+                  pdb_cypher                   
+-----------------------------------------------
+ {"mx": 10, "cat": "fruit", "total": 23}
+ {"mx": 300, "cat": "furniture", "total": 600}
+(2 rows)
+
+-- ============================================================================
+-- Section 4: CASE WHEN with aggregate functions
+-- ============================================================================
+-- CASE around a single aggregate.
+SELECT pdb_cypher('MATCH (i:AggItem) RETURN CASE WHEN true THEN sum(i.price) ELSE 0 END AS total');
+   pdb_cypher   
+----------------
+ {"total": 623}
+(1 row)
+
+-- CASE with a different aggregate, of a different type, in each branch.
+SELECT pdb_cypher('
+  MATCH (i:AggItem)
+  RETURN i.category AS cat,
+         CASE WHEN i.category = "fruit" THEN sum(i.price) ELSE max(i.name) END AS result
+  ORDER BY i.category
+');
+               pdb_cypher               
+----------------------------------------
+ {"cat": "fruit", "result": 23}
+ {"cat": "furniture", "result": "sofa"}
+(2 rows)
+
+-- CASE choosing between count and sum.
+SELECT pdb_cypher('
+  MATCH (i:AggItem)
+  RETURN i.category AS cat,
+         CASE WHEN i.category = "furniture" THEN count(i) ELSE sum(i.price) END AS result
+  ORDER BY i.category
+');
+            pdb_cypher             
+-----------------------------------
+ {"cat": "fruit", "result": 23}
+ {"cat": "furniture", "result": 3}
+(2 rows)
+
+-- CASE WHEN without grouping: every item is in one group.
+SELECT pdb_cypher('MATCH (i:AggItem) RETURN CASE WHEN 1 = 1 THEN count(i) ELSE sum(i.price) END AS result');
+  pdb_cypher   
+---------------
+ {"result": 6}
+(1 row)
+
+-- ============================================================================
+-- Section 5: DETACH DELETE across edge types
+-- ============================================================================
+-- Create three nodes joined by edges of three types.
+SELECT pdb_cypher('
+  CREATE (a:DPerson {name: "Alice"}), (b:DPerson {name: "Bob"}), (c:DPerson {name: "Carol"})
+  RETURN a.name AS a, b.name AS b, c.name AS c
+');
+                pdb_cypher                
+------------------------------------------
+ {"a": "Alice", "b": "Bob", "c": "Carol"}
+(1 row)
+
+SELECT pdb_cypher('MATCH (a:DPerson {name: "Alice"}), (b:DPerson {name: "Bob"}) CREATE (a)-[:FRIEND]->(b) RETURN 1 AS ok');
+ pdb_cypher 
+------------
+ {"ok": 1}
+(1 row)
+
+SELECT pdb_cypher('MATCH (a:DPerson {name: "Alice"}), (c:DPerson {name: "Carol"}) CREATE (a)-[:COLLEAGUE]->(c) RETURN 1 AS ok');
+ pdb_cypher 
+------------
+ {"ok": 1}
+(1 row)
+
+SELECT pdb_cypher('MATCH (b:DPerson {name: "Bob"}), (c:DPerson {name: "Carol"}) CREATE (b)-[:MENTOR]->(c) RETURN 1 AS ok');
+ pdb_cypher 
+------------
+ {"ok": 1}
+(1 row)
+
+-- All three edges exist.
+SELECT pdb_cypher('MATCH (p:DPerson)-[e]->(q:DPerson) RETURN p.name AS src, type(e) AS rel, q.name AS dst ORDER BY p.name, type(e)');
+                      pdb_cypher                      
+------------------------------------------------------
+ {"dst": "Carol", "rel": "COLLEAGUE", "src": "Alice"}
+ {"dst": "Bob", "rel": "FRIEND", "src": "Alice"}
+ {"dst": "Carol", "rel": "MENTOR", "src": "Bob"}
+(3 rows)
+
+-- DETACH DELETE Alice removes Alice and her FRIEND and COLLEAGUE edges, but
+-- not Bob's MENTOR edge.
+SELECT pdb_cypher('MATCH (a:DPerson {name: "Alice"}) DETACH DELETE a RETURN 1 AS ok');
+ pdb_cypher 
+------------
+ {"ok": 1}
+(1 row)
+
+-- Only the MENTOR edge remains.
+SELECT pdb_cypher('MATCH (p:DPerson)-[e]->(q:DPerson) RETURN p.name AS src, type(e) AS rel, q.name AS dst');
+                   pdb_cypher                    
+-------------------------------------------------
+ {"dst": "Carol", "rel": "MENTOR", "src": "Bob"}
+(1 row)
+
+-- DELETE an edge matched without a type.
+SELECT pdb_cypher('MATCH (p:DPerson)-[e]->(q:DPerson) DELETE e RETURN count(e) AS deleted');
+   pdb_cypher   
+----------------
+ {"deleted": 1}
+(1 row)
+
+-- No edges remain.
+SELECT pdb_cypher('MATCH (p:DPerson)-[e]->(q:DPerson) RETURN count(e) AS cnt');
+ pdb_cypher 
+------------
+ {"cnt": 0}
+(1 row)
+
+-- Clean up.
+SELECT pdb_cypher('MATCH (p:DPerson) DELETE p RETURN count(p) AS deleted');
+   pdb_cypher   
+----------------
+ {"deleted": 2}
+(1 row)
+
+-- ============================================================================
+-- Section 6: edge cases
+-- ============================================================================
+-- max over no rows returns null.
+SELECT pdb_cypher('MATCH (i:AggItem {category: "nonexistent"}) RETURN max(i.name) AS mx');
+  pdb_cypher  
+--------------
+ {"mx": null}
+(1 row)
+
+-- max over a property no node has returns null.
+SELECT pdb_cypher('MATCH (i:AggItem) RETURN max(i.nonexistent_prop) AS mx');
+  pdb_cypher  
+--------------
+ {"mx": null}
+(1 row)
+
+-- collect alongside other aggregates returns the same values as alone.
+-- WITH ... ORDER BY i.name before the RETURN fixes collect()'s array order:
+-- collect keeps its input order, and unordered input varies between runs.
+SELECT pdb_cypher('MATCH (i:AggItem) WITH i ORDER BY i.name RETURN i.category AS cat, collect(i.name) AS names, sum(i.price) AS total ORDER BY i.category');
+                               pdb_cypher                               
+------------------------------------------------------------------------
+ {"cat": "fruit", "names": ["apple", "banana", "cherry"], "total": 23}
+ {"cat": "furniture", "names": ["chair", "desk", "sofa"], "total": 600}
+(2 rows)
+
+-- An aggregate after a WITH alias returns the alias column, not null: an
+-- aggregate's output slot must not collide with the group key's
+-- variable-table slot.  exec_aggregate lays out each output row in two
+-- parts (variable-table slots in [0, var_count), output slots in
+-- [var_count, var_count + total_cols)) so neither write clobbers the
+-- other.
+SELECT pdb_cypher('CREATE (:AggT {grp: "x", v: 1}), (:AggT {grp: "x", v: 2}), (:AggT {grp: "y", v: 3})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 3, "nodes_created": 3, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 6, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:AggT) WITH n.grp AS g RETURN g, count(*) AS cnt ORDER BY g');
+      pdb_cypher      
+----------------------
+ {"g": "x", "cnt": 2}
+ {"g": "y", "cnt": 1}
+(2 rows)
+
+SELECT pdb_cypher('MATCH (n:AggT) WITH n.v > 1 AS big RETURN big, count(*) AS cnt ORDER BY big');
+        pdb_cypher        
+--------------------------
+ {"big": false, "cnt": 1}
+ {"big": true, "cnt": 2}
+(2 rows)
+
+SELECT pdb_cypher('MATCH (n:AggT) WITH n.grp AS g, n.v AS v RETURN g, count(v) AS cnt, sum(v) AS sm ORDER BY g');
+          pdb_cypher           
+-------------------------------
+ {"g": "x", "sm": 3, "cnt": 2}
+ {"g": "y", "sm": 3, "cnt": 1}
+(2 rows)
+
+SELECT pdb_cypher('MATCH (n:AggT) DETACH DELETE n');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 3, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+-- Aggregating with a group key that references the Expand's relationship
+-- or end-node variable.  A group key must be evaluated on a row where the
+-- Expand has bound those variables; an aggregate pushed below the Expand
+-- does not, so the executor aggregates row by row (exec_aggregate) when a
+-- group key references either variable anywhere in its expression.
+SELECT pdb_cypher('CREATE (a:AggE {n: "a"}), (b:AggE {n: "b"}), (c:AggE {n: "c"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 3, "nodes_created": 3, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 3, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (a:AggE {n:"a"}), (b:AggE {n:"b"}), (c:AggE {n:"c"}) CREATE (a)-[:R]->(b), (a)-[:R]->(c), (b)-[:R]->(c), (a)-[:LIKES]->(c)');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 4, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (a:AggE)-[r:R|LIKES]->(b) RETURN type(r) AS t, count(*) AS c ORDER BY t');
+       pdb_cypher       
+------------------------
+ {"c": 1, "t": "LIKES"}
+ {"c": 3, "t": "R"}
+(2 rows)
+
+SELECT pdb_cypher('MATCH (a:AggE)-[r]->(b:AggE) RETURN b.n AS dst, count(*) AS c ORDER BY dst');
+      pdb_cypher      
+----------------------
+ {"c": 1, "dst": "b"}
+ {"c": 3, "dst": "c"}
+(2 rows)
+
+SELECT pdb_cypher('MATCH (n:AggE) DETACH DELETE n');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 3, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 4}
+(1 row)
+
+-- ============================================================================
+-- An aggregate alias that rebinds a variable in scope.  Each column answers
+-- its own expression: the alias's variable slot is not another column's.
+-- ============================================================================
+SELECT pdb_cypher('UNWIND [1.5, 2.5] AS x RETURN avg(x) AS c0, collect(x) AS x');
+          pdb_cypher          
+------------------------------
+ {"x": [1.5, 2.5], "c0": 2.0}
+(1 row)
+
+SELECT pdb_cypher('UNWIND [10, 20] AS x MATCH (i:AggItem) WHERE i.price = x RETURN count(i) AS c0, collect(i.name) AS x');
+        pdb_cypher         
+---------------------------
+ {"x": ["apple"], "c0": 1}
+(1 row)
+
+SELECT pdb_cypher('UNWIND [1.5, 2.5] AS x RETURN collect(x) AS c0, sum(x) AS x');
+          pdb_cypher          
+------------------------------
+ {"x": 4.0, "c0": [1.5, 2.5]}
+(1 row)
+
+SELECT pdb_cypher('WITH 10 AS x MATCH (i:AggItem {price: x}) RETURN avg(i.price) AS c0, collect(i.name) AS x');
+          pdb_cypher          
+------------------------------
+ {"x": ["apple"], "c0": 10.0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (i:AggItem) RETURN count(i) AS c0, min(i.name) AS i');
+       pdb_cypher        
+-------------------------
+ {"i": "apple", "c0": 6}
+(1 row)
+
+SELECT pdb_cypher('MATCH (i:AggItem) RETURN sum(i.price) AS s, max(i.price) AS i');
+      pdb_cypher      
+----------------------
+ {"i": 300, "s": 623}
+(1 row)
+
+-- The rebound column is carried on by WITH, filtered, and ordered by.
+SELECT pdb_cypher('UNWIND [1.5, 2.5] AS x WITH avg(x) AS c0, collect(x) AS x WHERE c0 > 1 RETURN c0, size(x) AS n');
+     pdb_cypher      
+---------------------
+ {"n": 2, "c0": 2.0}
+(1 row)
+
+SELECT pdb_cypher('UNWIND [1.5, 2.5] AS x RETURN avg(x) AS c0, count(*) AS x ORDER BY x');
+     pdb_cypher      
+---------------------
+ {"x": 2, "c0": 2.0}
+(1 row)
+
+-- With a grouping key, and with a grouping key that rebinds the variable.
+SELECT pdb_cypher('UNWIND [1, 1, 2] AS x RETURN x % 2 AS k, sum(x) AS s, collect(x) AS x ORDER BY k');
+          pdb_cypher           
+-------------------------------
+ {"k": 0, "s": 2, "x": [2]}
+ {"k": 1, "s": 2, "x": [1, 1]}
+(2 rows)
+
+SELECT pdb_cypher('UNWIND [1, 1, 2] AS x RETURN x % 2 AS x, count(*) AS c ORDER BY x');
+    pdb_cypher    
+------------------
+ {"c": 1, "x": 0}
+ {"c": 2, "x": 1}
+(2 rows)
+
+SELECT pdb_cypher('UNWIND [1, 3, 2] AS x WITH x, x * 10 AS y RETURN x % 2 AS x, sum(y) AS y ORDER BY x');
+    pdb_cypher     
+-------------------
+ {"x": 0, "y": 20}
+ {"x": 1, "y": 40}
+(2 rows)
+
+-- Inside a correlated subquery, and with DISTINCT.
+SELECT pdb_cypher('MATCH (i:AggItem {category: "fruit"}) CALL { WITH i UNWIND [i.price, 1] AS x RETURN avg(x) AS c0, collect(x) AS x } RETURN i.name AS n, c0, x ORDER BY n');
+               pdb_cypher                
+-----------------------------------------
+ {"n": "apple", "x": [10, 1], "c0": 5.5}
+ {"n": "banana", "x": [5, 1], "c0": 3.0}
+ {"n": "cherry", "x": [8, 1], "c0": 4.5}
+(3 rows)
+
+SELECT pdb_cypher('UNWIND [1, 1, 2] AS x RETURN count(DISTINCT x) AS c0, collect(DISTINCT x) AS x');
+       pdb_cypher       
+------------------------
+ {"x": [1, 2], "c0": 2}
+(1 row)
+
+-- Without aggregation the projection is unchanged.
+SELECT pdb_cypher('UNWIND [1.5, 2.5] AS x RETURN x * 2 AS c0, x + 1 AS x');
+      pdb_cypher       
+-----------------------
+ {"x": 2.5, "c0": 3.0}
+ {"x": 3.5, "c0": 5.0}
+(2 rows)
+
+-- Clean up the test data.
+SELECT pdb_cypher('MATCH (i:AggItem) DELETE i RETURN count(i) AS deleted');
+   pdb_cypher   
+----------------
+ {"deleted": 6}
+(1 row)
+

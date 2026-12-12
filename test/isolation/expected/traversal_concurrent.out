@@ -1,0 +1,99 @@
+Parsed test spec with 3 sessions
+
+starting permutation: s1_rr s1_path s1_bfs s2_cut s1_path s1_bfs s1_commit s1_path s1_bfs
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step s1_path: 
+    SELECT array_length(pdb_find_shortest_path(7000, 7019), 1) AS path_nodes;
+
+path_nodes
+----------
+        11
+(1 row)
+
+step s1_bfs: 
+    SELECT 7010 = ANY(pdb_bfs_traversal(7000, 1)) AS reaches_7010;
+
+reaches_7010
+------------
+t           
+(1 row)
+
+step s2_cut: DELETE FROM pdb_edges WHERE edge_id IN (70020, 70021);
+step s1_path: 
+    SELECT array_length(pdb_find_shortest_path(7000, 7019), 1) AS path_nodes;
+
+path_nodes
+----------
+        11
+(1 row)
+
+step s1_bfs: 
+    SELECT 7010 = ANY(pdb_bfs_traversal(7000, 1)) AS reaches_7010;
+
+reaches_7010
+------------
+t           
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_path: 
+    SELECT array_length(pdb_find_shortest_path(7000, 7019), 1) AS path_nodes;
+
+path_nodes
+----------
+        20
+(1 row)
+
+step s1_bfs: 
+    SELECT 7010 = ANY(pdb_bfs_traversal(7000, 1)) AS reaches_7010;
+
+reaches_7010
+------------
+f           
+(1 row)
+
+
+starting permutation: s2_begin s2_cut s2_path s1_path s3_dfs s2_commit s1_path s3_dfs
+step s2_begin: BEGIN;
+step s2_cut: DELETE FROM pdb_edges WHERE edge_id IN (70020, 70021);
+step s2_path: 
+    SELECT array_length(pdb_find_shortest_path(7000, 7019), 1) AS path_nodes;
+
+path_nodes
+----------
+        20
+(1 row)
+
+step s1_path: 
+    SELECT array_length(pdb_find_shortest_path(7000, 7019), 1) AS path_nodes;
+
+path_nodes
+----------
+        11
+(1 row)
+
+step s3_dfs: 
+    SELECT 7010 = ANY(pdb_dfs_traversal(7000, 1)) AS reaches_7010;
+
+reaches_7010
+------------
+t           
+(1 row)
+
+step s2_commit: COMMIT;
+step s1_path: 
+    SELECT array_length(pdb_find_shortest_path(7000, 7019), 1) AS path_nodes;
+
+path_nodes
+----------
+        20
+(1 row)
+
+step s3_dfs: 
+    SELECT 7010 = ANY(pdb_dfs_traversal(7000, 1)) AS reaches_7010;
+
+reaches_7010
+------------
+f           
+(1 row)
+

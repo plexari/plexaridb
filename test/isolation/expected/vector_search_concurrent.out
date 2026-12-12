@@ -1,0 +1,81 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_rr s1_search s2_insert s1_search s1_commit s1_search
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step s1_search: 
+    SELECT count(*) AS found
+    FROM pdb_vector_search(ARRAY[0.5, 0.5, 0.5]::real[], 100, 'cosine')
+    WHERE node_id BETWEEN 5501 AND 5605;
+
+found
+-----
+   10
+(1 row)
+
+step s2_insert: 
+    INSERT INTO pdb_nodes (node_id, node_type, properties, node_labels)
+    SELECT 5600 + i, 'IsoVec',
+           jsonb_build_object('name', 'vec_new_' || i), ARRAY['IsoVec']
+    FROM generate_series(1, 5) i;
+    INSERT INTO pdb_node_embeddings (nid, embedding)
+    SELECT 5600 + i, ARRAY[0.1 * i, 0.2 * i, 0.3]::real[]
+    FROM generate_series(1, 5) i;
+
+step s1_search: 
+    SELECT count(*) AS found
+    FROM pdb_vector_search(ARRAY[0.5, 0.5, 0.5]::real[], 100, 'cosine')
+    WHERE node_id BETWEEN 5501 AND 5605;
+
+found
+-----
+   10
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_search: 
+    SELECT count(*) AS found
+    FROM pdb_vector_search(ARRAY[0.5, 0.5, 0.5]::real[], 100, 'cosine')
+    WHERE node_id BETWEEN 5501 AND 5605;
+
+found
+-----
+   15
+(1 row)
+
+
+starting permutation: s2_begin s2_delete s2_search s1_search s2_commit s1_search
+step s2_begin: BEGIN;
+step s2_delete: 
+    DELETE FROM pdb_nodes WHERE node_id BETWEEN 5501 AND 5505;
+
+step s2_search: 
+    SELECT count(*) AS found
+    FROM pdb_vector_search(ARRAY[0.5, 0.5, 0.5]::real[], 100, 'cosine')
+    WHERE node_id BETWEEN 5501 AND 5605;
+
+found
+-----
+    5
+(1 row)
+
+step s1_search: 
+    SELECT count(*) AS found
+    FROM pdb_vector_search(ARRAY[0.5, 0.5, 0.5]::real[], 100, 'cosine')
+    WHERE node_id BETWEEN 5501 AND 5605;
+
+found
+-----
+   10
+(1 row)
+
+step s2_commit: COMMIT;
+step s1_search: 
+    SELECT count(*) AS found
+    FROM pdb_vector_search(ARRAY[0.5, 0.5, 0.5]::real[], 100, 'cosine')
+    WHERE node_id BETWEEN 5501 AND 5605;
+
+found
+-----
+    5
+(1 row)
+

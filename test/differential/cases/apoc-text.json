@@ -1,0 +1,87 @@
+{
+  "category": "apoc-text",
+  "cases": [
+    {
+      "name": "camelCase",
+      "query": "RETURN apoc.text.camelCase('hello world test') AS v"
+    },
+    {
+      "name": "upperCamelCase",
+      "query": "RETURN apoc.text.upperCamelCase('hello world test') AS v"
+    },
+    {
+      "name": "snakeCase",
+      "query": "RETURN apoc.text.snakeCase('helloWorld test') AS v"
+    },
+    {
+      "name": "capitalize",
+      "query": "RETURN apoc.text.capitalize('hello world') AS v"
+    },
+    {
+      "name": "join",
+      "query": "RETURN apoc.text.join(['a','b','c'], '-') AS v"
+    },
+    {
+      "name": "split",
+      "query": "RETURN apoc.text.split('a;b;c', ';') AS v"
+    },
+    {
+      "name": "replace",
+      "query": "RETURN apoc.text.replace('hello world', 'o', '0') AS v"
+    },
+    {
+      "name": "lpad",
+      "query": "RETURN apoc.text.lpad('7', 3, '0') AS v"
+    },
+    {
+      "name": "rpad",
+      "query": "RETURN apoc.text.rpad('7', 3, '0') AS v"
+    },
+    {
+      "name": "slug",
+      "query": "RETURN apoc.text.slug('Hello, World!') AS v"
+    },
+    {
+      "name": "indexOf",
+      "query": "RETURN apoc.text.indexOf('hello', 'l') AS v"
+    },
+    {
+      "name": "indexOf-missing",
+      "query": "RETURN apoc.text.indexOf('hello', 'z') AS v"
+    },
+    {
+      "name": "clean",
+      "query": "RETURN apoc.text.clean('Hello, World!') AS v"
+    },
+    {
+      "name": "compareCleaned",
+      "query": "RETURN apoc.text.compareCleaned('Hello-World', 'hello world') AS v"
+    },
+    {
+      "name": "charAt",
+      "query": "RETURN apoc.text.charAt('abc', 1) AS v"
+    },
+    {
+      "name": "bytes",
+      "query": "RETURN apoc.text.bytes('h\u00e9llo') AS v"
+    },
+    {
+      "name": "isEmpty-empty",
+      "query": "RETURN apoc.text.isEmpty('') AS v",
+      "xfail": "PDB extension: apoc.text.isEmpty absent in APOC 5.15"
+    },
+    {
+      "name": "isEmpty-blank",
+      "query": "RETURN apoc.text.isEmpty('  ') AS v",
+      "xfail": "PDB extension: apoc.text.isEmpty absent in APOC 5.15"
+    },
+    {
+      "name": "regexGroups",
+      "query": "RETURN apoc.text.regexGroups('a1 b2', '([a-z])([0-9])') AS v"
+    },
+    {
+      "name": "format",
+      "query": "RETURN apoc.text.format('%s=%s', ['k','v']) AS v"
+    }
+  ]
+}

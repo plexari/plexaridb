@@ -1,0 +1,92 @@
+# PlexariDB Helm chart default values
+
+replicaCount: 1
+
+# The runtime target of docker/Dockerfile:
+#   docker build -f docker/Dockerfile --target runtime -t plexaridb:latest .
+image:
+  repository: plexaridb
+  tag: "latest"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# PostgreSQL configuration
+postgresql:
+  database: "plexaridb"
+  user: "postgres"
+  # password is required — set via --set or values override
+  password: ""
+  port: 5432
+  # Libraries loaded via shared_preload_libraries. plexaridb MUST be preloaded
+  # for projections and the WAL-apply pipeline to work. Rendered as a `-c` arg
+  # on the postgres server. Set to "" to disable (not recommended).
+  sharedPreloadLibraries: "plexaridb"
+  # Extra postgresql.conf settings, one "key=value" per list entry. Each is
+  # rendered as a `-c key=value` arg on the postgres server.
+  # e.g. ["shared_buffers=2GB", "work_mem=64MB"]
+  extraConfig: []
+  # Optional SQL modules loaded when the database is first initialised,
+  # space-separated (sql/modules/optional/). "cdc" turns on change capture:
+  # the change log that pdb_cdc_poll() reads, which
+  # costs every graph write and is off by default.
+  optionalModules: ""
+
+# Bolt protocol server
+bolt:
+  enabled: true
+  port: 7687
+  maxConnections: 100
+  logLevel: "info"
+  # Off by default: with no credential configured the server binds only
+  # loopback, so it is unreachable rather than open.  Configure an
+  # authenticator login and --api-key-map or --jwt-secret
+  # (docs/security/multi-tenant.md).  Setting this true lets every client
+  # in as the pool login, beyond loopback: for development only.
+  insecureOpenAccess: false
+
+# Resource allocation
+resources:
+  postgresql:
+    requests:
+      memory: "512Mi"
+      cpu: "250m"
+    limits:
+      memory: "2Gi"
+      cpu: "2000m"
+  bolt:
+    requests:
+      memory: "128Mi"
+      cpu: "100m"
+    limits:
+      memory: "512Mi"
+      cpu: "1000m"
+
+# Persistent storage
+persistence:
+  enabled: true
+  size: 10Gi
+  # storageClass: ""
+  accessMode: ReadWriteOnce
+
+# Service configuration
+service:
+  type: ClusterIP
+  annotations: {}
+
+# Pod-level settings
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# The metrics port: GET /health (the liveness and readiness probes) and
+# GET /metrics (Prometheus).  It checks no credential; the server binds it
+# to loopback unless bindAddress is given, and the kubelet and scrapers
+# reach the pod address.  Keep it off the Ingress and behind a
+# NetworkPolicy, or require a scraper certificate (--metrics-tls-ca).
+metrics:
+  enabled: true
+  port: 8080
+  bindAddress: "0.0.0.0"

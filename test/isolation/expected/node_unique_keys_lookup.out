@@ -1,0 +1,116 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_rr s2_constraint s1_read_a2 s1_commit s1_read_a2
+iso_keys_cypher
+---------------
+              1
+(1 row)
+
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT count(*) > 0 AS seen FROM pdb_declared_constraints;
+seen
+----
+t   
+(1 row)
+
+step s2_constraint: SELECT public.iso_keys_cypher('CREATE CONSTRAINT iso_keys_a FOR (n:IsoKeysA) REQUIRE n.id IS UNIQUE');
+iso_keys_cypher
+---------------
+              1
+(1 row)
+
+step s1_read_a2: SELECT public.iso_keys_read('MATCH (n:IsoKeysA <id: 2>) RETURN n.v AS v');
+iso_keys_read
+-------------
+2 (scan)     
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_read_a2: SELECT public.iso_keys_read('MATCH (n:IsoKeysA <id: 2>) RETURN n.v AS v');
+iso_keys_read
+-------------
+2 (keys)     
+(1 row)
+
+
+starting permutation: s1_rr s2_set_key s1_read_b2 s1_read_b20 s1_commit s1_read_b2 s1_read_b20
+iso_keys_cypher
+---------------
+              1
+(1 row)
+
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT count(*) > 0 AS seen FROM pdb_declared_constraints;
+seen
+----
+t   
+(1 row)
+
+step s2_set_key: SELECT public.iso_keys_cypher('MATCH (n:IsoKeysB <id: 2>) SET n.id = 20');
+iso_keys_cypher
+---------------
+              1
+(1 row)
+
+step s1_read_b2: SELECT public.iso_keys_read('MATCH (n:IsoKeysB <id: 2>) RETURN n.v AS v');
+iso_keys_read
+-------------
+2 (keys)     
+(1 row)
+
+step s1_read_b20: SELECT public.iso_keys_read('MATCH (n:IsoKeysB <id: 20>) RETURN n.v AS v');
+iso_keys_read
+-------------
+- (keys)     
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_read_b2: SELECT public.iso_keys_read('MATCH (n:IsoKeysB <id: 2>) RETURN n.v AS v');
+iso_keys_read
+-------------
+- (keys)     
+(1 row)
+
+step s1_read_b20: SELECT public.iso_keys_read('MATCH (n:IsoKeysB <id: 20>) RETURN n.v AS v');
+iso_keys_read
+-------------
+2 (keys)     
+(1 row)
+
+
+starting permutation: s2_begin s2_set_key s1_read_b2 s1_read_b20 s2_commit s1_read_b2 s1_read_b20
+iso_keys_cypher
+---------------
+              1
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_set_key: SELECT public.iso_keys_cypher('MATCH (n:IsoKeysB <id: 2>) SET n.id = 20');
+iso_keys_cypher
+---------------
+              1
+(1 row)
+
+step s1_read_b2: SELECT public.iso_keys_read('MATCH (n:IsoKeysB <id: 2>) RETURN n.v AS v');
+iso_keys_read
+-------------
+2 (keys)     
+(1 row)
+
+step s1_read_b20: SELECT public.iso_keys_read('MATCH (n:IsoKeysB <id: 20>) RETURN n.v AS v');
+iso_keys_read
+-------------
+- (keys)     
+(1 row)
+
+step s2_commit: COMMIT;
+step s1_read_b2: SELECT public.iso_keys_read('MATCH (n:IsoKeysB <id: 2>) RETURN n.v AS v');
+iso_keys_read
+-------------
+- (keys)     
+(1 row)
+
+step s1_read_b20: SELECT public.iso_keys_read('MATCH (n:IsoKeysB <id: 20>) RETURN n.v AS v');
+iso_keys_read
+-------------
+2 (keys)     
+(1 row)
+

@@ -1,0 +1,688 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- Cypher writes to a topology graph's nodes.
+--
+-- A topology graph keeps a node's values in its source table, so a property
+-- write is a write to the node's source row, in the caller's transaction: what
+-- the source holds afterwards is what the statement returns and what a later
+-- read sees.  Every Cypher property form is here, each refusal, a rollback,
+-- and the rights a write needs: the caller's and the running role's grants,
+-- with the statement itself run as the table's owner.  CREATE inserts a source
+-- row and DELETE deletes one, and the graph follows in the same transaction
+-- (section 6).
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+NOTICE:  extension "plexaridb" already exists, skipping
+SET search_path = plexaridb, public;
+SET client_min_messages = warning;
+CREATE SCHEMA tw;
+CREATE TABLE tw.cust (
+    id    int PRIMARY KEY,
+    name  text,
+    age   int,
+    tags  text[],
+    doc   jsonb,
+    twice int GENERATED ALWAYS AS (age * 2) STORED,
+    born  text NOT NULL DEFAULT 'here'
+);
+INSERT INTO tw.cust VALUES (1, 'ann', 30, '{a}', NULL), (2, 'bob', 40, NULL, NULL);
+-- A source trigger: it rewrites a name, and records who ran it.
+CREATE TABLE tw.audit (who text, what text);
+CREATE FUNCTION tw.touch() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.name = 'shout' THEN
+        NEW.name := 'SHOUT';
+    END IF;
+    INSERT INTO tw.audit VALUES (current_user, NEW.name);
+    RETURN NEW;
+END $$;
+CREATE TRIGGER tw_touch BEFORE UPDATE ON tw.cust FOR EACH ROW EXECUTE FUNCTION tw.touch();
+SELECT nodes_synced FROM pdb_mapped_graph_create_topology('tw_g', 'tw.cust', ARRAY['id'], 'TwCust');
+ nodes_synced 
+--------------
+            2
+(1 row)
+
+SET plexaridb.current_graph = 'tw_g';
+-- ----------------------------------------------------------------------------
+-- 1. Each form reaches the source row
+-- ----------------------------------------------------------------------------
+SELECT * FROM pdb_cypher('MATCH (n:TwCust {name: ''ann''}) SET n.name = ''anne'' RETURN n.name AS name, n.age AS age');
+         pdb_cypher          
+-----------------------------
+ {"age": 30, "name": "anne"}
+(1 row)
+
+SELECT id, name FROM tw.cust ORDER BY id;
+ id | name 
+----+------
+  1 | anne
+  2 | bob
+(2 rows)
+
+-- SET n += map, a null clearing its column
+SELECT * FROM pdb_cypher('MATCH (n:TwCust {name: ''bob''}) SET n += {age: 41, tags: [''b''], name: ''rob''} RETURN properties(n) AS p');
+                                  pdb_cypher                                   
+-------------------------------------------------------------------------------
+ {"p": {"age": 41, "born": "here", "name": "rob", "tags": ["b"], "twice": 82}}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:TwCust {name: ''rob''}) SET n += {tags: null} RETURN n.tags IS NULL AS cleared');
+    pdb_cypher     
+-------------------
+ {"cleared": true}
+(1 row)
+
+-- REMOVE n.p clears the column; the generated column follows it
+SELECT * FROM pdb_cypher('MATCH (n:TwCust {name: ''anne''}) REMOVE n.age RETURN properties(n) AS p');
+                       pdb_cypher                       
+--------------------------------------------------------
+ {"p": {"born": "here", "name": "anne", "tags": ["a"]}}
+(1 row)
+
+SELECT id, age, twice FROM tw.cust ORDER BY id;
+ id | age | twice 
+----+-----+-------
+  1 |     |      
+  2 |  41 |    82
+(2 rows)
+
+-- SET n.p = null is a REMOVE
+SELECT * FROM pdb_cypher('MATCH (n:TwCust {name: ''anne''}) SET n.tags = null RETURN keys(n) AS k');
+       pdb_cypher        
+-------------------------
+ {"k": ["born", "name"]}
+(1 row)
+
+-- A list into an array column, a map into a jsonb column
+SELECT * FROM pdb_cypher('MATCH (n:TwCust {name: ''anne''}) SET n.tags = [''x'', ''y''], n.doc = {a: 1} RETURN n.tags AS t, n.doc AS d');
+            pdb_cypher            
+----------------------------------
+ {"d": {"a": 1}, "t": ["x", "y"]}
+(1 row)
+
+-- SET n = map clears the property columns it does not name, and leaves the generated one
+SELECT * FROM pdb_cypher('MATCH (n:TwCust {name: ''anne''}) SET n = {name: ''anna'', born: ''there''} RETURN properties(n) AS p');
+                pdb_cypher                
+------------------------------------------
+ {"p": {"born": "there", "name": "anna"}}
+(1 row)
+
+SELECT * FROM tw.cust WHERE id = 1;
+ id | name | age | tags | doc | twice | born  
+----+------+-----+------+-----+-------+-------
+  1 | anna |     |      |     |       | there
+(1 row)
+
+-- A value that depends on the row, over every node
+SELECT * FROM pdb_cypher('MATCH (n:TwCust) SET n.age = coalesce(n.age, 0) + 1 RETURN n.name AS name, n.age AS age ORDER BY name');
+         pdb_cypher         
+----------------------------
+ {"age": 1, "name": "anna"}
+ {"age": 42, "name": "rob"}
+(2 rows)
+
+SELECT id, age, twice FROM tw.cust ORDER BY id;
+ id | age | twice 
+----+-----+-------
+  1 |   1 |     2
+  2 |  42 |    84
+(2 rows)
+
+-- The same value for every node: the shape an ordinary graph writes as
+-- one batched update, which a topology graph writes to the source rows
+SELECT * FROM pdb_cypher('MATCH (n:TwCust) SET n.age = 7 RETURN count(*) AS set');
+ pdb_cypher 
+------------
+ {"set": 2}
+(1 row)
+
+-- A later MATCH in the same statement reads what the source holds
+SELECT * FROM pdb_cypher('MATCH (n:TwCust {name: ''anna''}) SET n.age = 5 WITH n MATCH (m:TwCust {name: ''anna''}) RETURN m.age AS age, m.twice AS twice');
+       pdb_cypher        
+-------------------------
+ {"age": 5, "twice": 10}
+(1 row)
+
+-- A source trigger's rewrite is what the statement returns
+SELECT * FROM pdb_cypher('MATCH (n:TwCust {name: ''rob''}) SET n.name = ''shout'' RETURN n.name AS name');
+    pdb_cypher     
+-------------------
+ {"name": "SHOUT"}
+(1 row)
+
+-- The counters count what the same write to an ordinary graph counts
+SELECT * FROM pdb_cypher('MATCH (n:TwCust {name: ''anna''}) SET n += {age: 6, tags: null, doc: null}');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:TwCust {name: ''anna''}) REMOVE n.age');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+-- The source trigger ran as the table's owner, not the writer.
+SELECT DISTINCT who = (SELECT r.rolname FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner
+                        WHERE c.oid = 'tw.cust'::regclass) AS ran_as_owner
+FROM tw.audit;
+ ran_as_owner 
+--------------
+ t
+(1 row)
+
+-- The sync flag, which lets the sync's own writes past the SQL-level
+-- write guard trigger, is off after a write.
+SELECT current_setting('plexaridb.mapped_sync_in_progress') AS sync_flag;
+ sync_flag 
+-----------
+ off
+(1 row)
+
+-- ----------------------------------------------------------------------------
+-- 2. Refusals
+-- ----------------------------------------------------------------------------
+\set VERBOSITY terse
+SELECT * FROM pdb_cypher('MATCH (n:TwCust {name: ''anna''}) SET n.nope = 1');
+ERROR:  graph 2 keeps its values in "cust", and it has no property column "nope"
+SELECT * FROM pdb_cypher('MATCH (n:TwCust {name: ''anna''}) SET n.id = 9');
+ERROR:  "id" is a key of "cust", and a node's key is its identity
+SELECT * FROM pdb_cypher('MATCH (n:TwCust {name: ''anna''}) SET n.twice = 9');
+ERROR:  column "twice" of "cust" is generated, and cannot be written
+SELECT * FROM pdb_cypher('MATCH (n:TwCust {name: ''anna''}) SET n.name = [1, 2]');
+ERROR:  column "name" of "cust" is text, and cannot hold a list or a map
+SELECT * FROM pdb_cypher('MATCH (n:TwCust {name: ''anna''}) SET n = {name: ''z''}');
+ERROR:  SET n = map would clear column "born" of "cust", which is NOT NULL
+SELECT * FROM pdb_cypher('MATCH (n:TwCust {name: ''anna''}) SET n.doc.a = 2');
+ERROR:  a topology graph's properties are its source table's columns, and a path inside one is not written
+SELECT * FROM pdb_cypher('MATCH (n:TwCust {name: ''anna''}) REMOVE n.doc.a');
+ERROR:  a topology graph's properties are its source table's columns, and a path inside one is not written
+SELECT * FROM pdb_cypher('MATCH (n:TwCust {name: ''anna''}) SET n.age = ''old''');
+ERROR:  invalid input syntax for type integer: "old"
+SELECT * FROM pdb_cypher('MATCH (n:TwCust {name: ''anna''}) SET n:Other');
+ERROR:  cannot set labels on node 1: graph "tw_g" keeps it in tw.cust
+SELECT * FROM pdb_cypher('MATCH (n:TwCust {name: ''anna''}) REMOVE n:TwCust');
+ERROR:  cannot remove labels from node 1: graph "tw_g" keeps it in tw.cust
+SELECT * FROM pdb_cypher('MERGE (n:TwCust {name: ''anna''}) ON MATCH SET n.age = 1');
+ERROR:  cannot set properties on node 1: graph "tw_g" keeps it in tw.cust
+SELECT * FROM pdb_cypher('MATCH (a:TwCust {name: ''anna''}) CREATE (a)-[:KNOWS]->(a)');
+ERROR:  graph 2 reads its rows from its source tables, and this write has no source row
+-- A node whose source row is gone is not matched, so nothing is written for it.
+BEGIN;
+ALTER TABLE tw.cust DISABLE TRIGGER USER;
+DELETE FROM tw.cust WHERE id = 2;
+SELECT * FROM pdb_cypher('MATCH (n:TwCust) SET n.age = 1');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+ROLLBACK;
+-- A READ ONLY transaction cannot write the source.
+BEGIN READ ONLY;
+SELECT * FROM pdb_cypher('MATCH (n:TwCust {name: ''anna''}) SET n.age = 1');
+ERROR:  cannot execute UPDATE in a read-only transaction
+ROLLBACK;
+\set VERBOSITY default
+-- ----------------------------------------------------------------------------
+-- 3. A rollback leaves the source and the graph as they were
+-- ----------------------------------------------------------------------------
+SELECT jsonb_agg(to_jsonb(c) ORDER BY id) AS before FROM tw.cust c \gset
+BEGIN;
+SELECT * FROM pdb_cypher('MATCH (n:TwCust) SET n += {age: 99, name: ''gone''} RETURN count(*) AS written');
+   pdb_cypher   
+----------------
+ {"written": 2}
+(1 row)
+
+ROLLBACK;
+SELECT jsonb_agg(to_jsonb(c) ORDER BY id) = :'before'::jsonb AS source_unchanged FROM tw.cust c;
+ source_unchanged 
+------------------
+ t
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:TwCust) RETURN n.name AS name, n.age AS age ORDER BY name');
+          pdb_cypher           
+-------------------------------
+ {"age": 7, "name": "SHOUT"}
+ {"age": null, "name": "anna"}
+(2 rows)
+
+-- ----------------------------------------------------------------------------
+-- 4. Rights: the caller and the running role both need the grants
+-- ----------------------------------------------------------------------------
+SET client_min_messages = warning;
+DROP ROLE IF EXISTS tw_writer;
+CREATE ROLE tw_writer NOLOGIN;
+SELECT pdb_grant_tenant_access('tw_writer') IS NOT NULL AS granted;
+ granted 
+---------
+ t
+(1 row)
+
+RESET client_min_messages;
+GRANT USAGE ON SCHEMA tw TO tw_writer;
+GRANT SELECT ON tw.cust TO tw_writer;
+\set VERBOSITY terse
+-- No UPDATE grant
+SET ROLE tw_writer;
+SELECT * FROM pdb_cypher('MATCH (n:TwCust {name: ''anna''}) SET n.age = 10');
+ERROR:  permission denied to write column "age" of "cust"
+RESET ROLE;
+-- UPDATE on one column writes that column and no other
+GRANT UPDATE (age) ON tw.cust TO tw_writer;
+SET ROLE tw_writer;
+SELECT * FROM pdb_cypher('MATCH (n:TwCust {name: ''anna''}) SET n.age = 10 RETURN n.age AS age');
+ pdb_cypher  
+-------------
+ {"age": 10}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:TwCust {name: ''anna''}) SET n.name = ''x''');
+ERROR:  permission denied to write column "name" of "cust"
+RESET ROLE;
+-- A writer who may not read the values back is refused
+REVOKE SELECT ON tw.cust FROM tw_writer;
+GRANT SELECT (id, age) ON tw.cust TO tw_writer;
+SET ROLE tw_writer;
+SELECT * FROM pdb_cypher('MATCH (n:TwCust) WHERE id(n) > 0 SET n.age = 11');
+ERROR:  permission denied for table cust
+RESET ROLE;
+GRANT SELECT ON tw.cust TO tw_writer;
+-- A definer whose owner holds the grant does not lift a caller who does not
+REVOKE UPDATE (age) ON tw.cust FROM tw_writer;
+CREATE FUNCTION tw.lift() RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE v bigint;
+BEGIN
+    SELECT count(*) INTO v FROM pdb_cypher('MATCH (n:TwCust {name: ''anna''}) SET n.age = 12 RETURN n.age AS a') t;
+    RETURN v;
+END $$;
+GRANT EXECUTE ON FUNCTION tw.lift() TO tw_writer;
+SET ROLE tw_writer;
+SELECT tw.lift();
+ERROR:  permission denied to write column "age" of "cust"
+RESET ROLE;
+-- A caller who holds the grant does not lift a definer who does not
+GRANT UPDATE (age) ON tw.cust TO tw_writer;
+GRANT CREATE ON SCHEMA tw TO tw_writer;
+SET ROLE tw_writer;
+CREATE FUNCTION tw.keep() RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE v bigint;
+BEGIN
+    SELECT count(*) INTO v FROM pdb_cypher('MATCH (n:TwCust {name: ''anna''}) SET n.age = 13 RETURN n.age AS a') t;
+    RETURN v;
+END $$;
+RESET ROLE;
+REVOKE UPDATE (age) ON tw.cust FROM tw_writer;
+GRANT UPDATE (age) ON tw.cust TO current_user;
+SELECT tw.keep();
+ERROR:  permission denied to write column "age" of "cust"
+-- Row security on the source refuses the write, as it refuses the read
+GRANT UPDATE (age) ON tw.cust TO tw_writer;
+ALTER TABLE tw.cust ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tw_all ON tw.cust TO tw_writer USING (true);
+SET ROLE tw_writer;
+SELECT * FROM pdb_cypher('MATCH (n:TwCust {name: ''anna''}) SET n.age = 14');
+ERROR:  row security is on for "cust", and a topology graph does not write it through Cypher
+RESET ROLE;
+DROP POLICY tw_all ON tw.cust;
+ALTER TABLE tw.cust DISABLE ROW LEVEL SECURITY;
+\set VERBOSITY default
+SELECT id, name, age FROM tw.cust ORDER BY id;
+ id | name  | age 
+----+-------+-----
+  1 | anna  |  10
+  2 | SHOUT |   7
+(2 rows)
+
+-- ----------------------------------------------------------------------------
+-- 5. A graph that copies its source rows (not a topology graph) still
+--    refuses a write to a synced node
+-- ----------------------------------------------------------------------------
+CREATE TABLE tw.copied (id int PRIMARY KEY, name text);
+INSERT INTO tw.copied VALUES (1, 'kept');
+SELECT nodes_synced FROM pdb_mapped_graph_create('tw_copy', 'tw.copied', ARRAY['id'], 'TwCopied');
+ nodes_synced 
+--------------
+            1
+(1 row)
+
+SET plexaridb.current_graph = 'tw_copy';
+\set VERBOSITY terse
+SELECT * FROM pdb_cypher('MATCH (n:TwCopied) SET n.name = ''lost''');
+ERROR:  cannot set properties on node 3: it is synced from tw.copied by mapped graph "tw_copy"
+\set VERBOSITY default
+SELECT name FROM tw.copied;
+ name 
+------
+ kept
+(1 row)
+
+RESET plexaridb.current_graph;
+-- ----------------------------------------------------------------------------
+-- 6. CREATE inserts a source row, DELETE deletes one, and the graph follows
+-- ----------------------------------------------------------------------------
+-- Customers keyed by a serial, orders naming a customer by a foreign key that
+-- restricts its delete, and a join table of who knows whom that cascades.
+CREATE SCHEMA tc;
+CREATE TABLE tc.cust (id serial PRIMARY KEY, name text, born text NOT NULL DEFAULT 'here');
+CREATE TABLE tc.ord (oid int PRIMARY KEY, cust_id int REFERENCES tc.cust(id), amt int);
+CREATE TABLE tc.knows (a int REFERENCES tc.cust(id) ON DELETE CASCADE,
+                       b int REFERENCES tc.cust(id) ON DELETE CASCADE);
+INSERT INTO tc.cust (name) VALUES ('ann'), ('bob'), ('cy');
+INSERT INTO tc.ord VALUES (10, 1, 5), (11, 2, 6);
+INSERT INTO tc.knows VALUES (1, 2), (2, 3);
+SELECT nodes_synced FROM pdb_mapped_graph_create_topology('tc_g', 'tc.cust', ARRAY['id'], 'TcCust');
+ nodes_synced 
+--------------
+            3
+(1 row)
+
+SELECT nodes_synced FROM pdb_mapped_graph_create_topology('tc_g', 'tc.ord', ARRAY['oid'], 'TcOrd');
+ nodes_synced 
+--------------
+            2
+(1 row)
+
+SELECT pdb_mapped_graph_add_relation('tc_g', 'tc.ord', ARRAY['cust_id'], 'tc.cust', 'PLACED_BY') AS relations;
+ relations 
+-----------
+         2
+(1 row)
+
+SELECT pdb_mapped_graph_add_join_table('tc_g', 'tc.knows', ARRAY['a'], 'tc.cust', ARRAY['b'], 'tc.cust', 'KNOWS') AS relations;
+ relations 
+-----------
+         2
+(1 row)
+
+SET plexaridb.current_graph = 'tc_g';
+-- Every relationship, by its ends' values: a key column is not a property,
+-- so an order shows its amount.
+CREATE FUNCTION tc.edges() RETURNS SETOF jsonb LANGUAGE sql AS $$
+    SELECT * FROM plexaridb.pdb_cypher('MATCH (a)-[r]->(b) RETURN coalesce(a.name, toString(a.amt)) AS a, type(r) AS t, b.name AS b ORDER BY a, t, b')
+$$;
+SELECT count(*) AS mapped FROM pdb_mapped_node_map m
+ WHERE m.source_schema = 'tc' AND m.deleted_at IS NULL \gset
+SELECT jsonb_agg(e) AS edges_before FROM tc.edges() e \gset
+BEGIN;
+-- CREATE with the key left to its default: the row's defaults come back
+SELECT * FROM pdb_cypher('CREATE (n:TcCust {name: ''dee''}) RETURN n.name AS name, n.born AS born, n.id IS NULL AS key_not_a_property');
+                         pdb_cypher                          
+-------------------------------------------------------------
+ {"born": "here", "name": "dee", "key_not_a_property": true}
+(1 row)
+
+SELECT id, name, born FROM tc.cust WHERE name = 'dee';
+ id | name | born 
+----+------+------
+  4 | dee  | here
+(1 row)
+
+-- A later MATCH in the same statement finds it, and so does the next statement
+SELECT * FROM pdb_cypher('CREATE (n:TcCust {name: ''eve''}) WITH n MATCH (m:TcCust {name: ''eve''}) RETURN id(m) = id(n) AS same');
+   pdb_cypher   
+----------------
+ {"same": true}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:TcCust) RETURN n.name AS name ORDER BY name');
+   pdb_cypher    
+-----------------
+ {"name": "ann"}
+ {"name": "bob"}
+ {"name": "cy"}
+ {"name": "dee"}
+ {"name": "eve"}
+(5 rows)
+
+-- An order created naming a customer has its relationship at once
+SELECT * FROM pdb_cypher('CREATE (o:TcOrd {oid: 12, cust_id: 3, amt: 7}) WITH o MATCH (o)-[:PLACED_BY]->(c) RETURN c.name AS name');
+   pdb_cypher   
+----------------
+ {"name": "cy"}
+(1 row)
+
+-- Several rows, one statement each
+SELECT * FROM pdb_cypher('UNWIND [''f1'', ''f2''] AS nm CREATE (n:TcCust {name: nm}) RETURN count(*) AS created');
+   pdb_cypher   
+----------------
+ {"created": 2}
+(1 row)
+
+-- The counters count what the same write to an ordinary graph counts
+SELECT * FROM pdb_cypher('CREATE (n:TcCust {name: ''gus'', born: ''there''})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+-- A plain DELETE of a node with a relationship raises, as for any node
+\set VERBOSITY terse
+SAVEPOINT s;
+SELECT * FROM pdb_cypher('MATCH (o:TcOrd {amt: 6}) DELETE o');
+ERROR:  ConstraintVerificationFailed: DeleteConnectedNode — cannot delete node 8 because it still has relationships; use DETACH DELETE
+ROLLBACK TO s;
+\set VERBOSITY default
+-- DETACH DELETE deletes the row; the graph drops the node and its relationship
+SELECT * FROM pdb_cypher('MATCH (o:TcOrd {amt: 6}) DETACH DELETE o');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 1, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 1}
+(1 row)
+
+SELECT oid FROM tc.ord ORDER BY oid;
+ oid 
+-----
+  10
+  12
+(2 rows)
+
+-- A customer's join rows cascade at the source; the graph drops its relationships
+SELECT * FROM pdb_cypher('MATCH (c:TcCust {name: ''bob''}) DETACH DELETE c');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 1, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 2}
+(1 row)
+
+SELECT * FROM tc.knows;
+ a | b 
+---+---
+(0 rows)
+
+SELECT * FROM tc.edges();
+                  edges                   
+------------------------------------------
+ {"a": "5", "b": "ann", "t": "PLACED_BY"}
+ {"a": "7", "b": "cy", "t": "PLACED_BY"}
+(2 rows)
+
+-- What a deleted node's variable reads afterwards, as for any node
+\set VERBOSITY terse
+SAVEPOINT s;
+SELECT * FROM pdb_cypher('MATCH (c:TcCust {name: ''dee''}) DETACH DELETE c RETURN c.name');
+ERROR:  EntityNotFound: DeletedEntityAccess — node was deleted in this query; cannot access property 'name'
+ROLLBACK TO s;
+-- A foreign key that restricts raises the source's own error
+SAVEPOINT s;
+SELECT * FROM pdb_cypher('MATCH (c:TcCust {name: ''ann''}) DETACH DELETE c');
+ERROR:  update or delete on table "cust" violates foreign key constraint "ord_cust_id_fkey" on table "ord"
+ROLLBACK TO s;
+\set VERBOSITY default
+-- A node with no relationship, of a table no foreign key names, is deleted
+-- by a plain DELETE
+SELECT * FROM pdb_cypher('CREATE (o:TcOrd {oid: 13, amt: 9})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (o:TcOrd {amt: 9}) DELETE o');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 1, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT count(*) AS left FROM tc.ord WHERE oid = 13;
+ left 
+------
+    0
+(1 row)
+
+-- The sync flag the write guard trigger reads is off after the graph
+-- follows.
+SELECT current_setting('plexaridb.mapped_sync_in_progress') AS sync_flag;
+ sync_flag 
+-----------
+ off
+(1 row)
+
+ROLLBACK;
+-- A rollback leaves the source, the map and the relationships as they were.
+SELECT count(*) = :mapped AS map_unchanged FROM pdb_mapped_node_map m
+ WHERE m.source_schema = 'tc' AND m.deleted_at IS NULL;
+ map_unchanged 
+---------------
+ t
+(1 row)
+
+SELECT jsonb_agg(e) = :'edges_before'::jsonb AS edges_unchanged FROM tc.edges() e;
+ edges_unchanged 
+-----------------
+ t
+(1 row)
+
+SELECT id, name FROM tc.cust ORDER BY id;
+ id | name 
+----+------
+  1 | ann
+  2 | bob
+  3 | cy
+(3 rows)
+
+\set VERBOSITY terse
+-- A plain DELETE refuses while a foreign key would change other rows: the
+-- join table's cascade, though this customer has no row there.  DETACH
+-- DELETE is the form that lets it act.
+SELECT * FROM pdb_cypher('CREATE (c:TcCust {name: ''hal''}) WITH c DELETE c');
+ERROR:  DELETE would let foreign key "knows_a_fkey" of tc.knows change other rows
+-- A label no table holds, and more than one label
+SELECT * FROM pdb_cypher('CREATE (n:TcNope {name: ''x''})');
+ERROR:  cannot create a node labelled TcNope, which names no table in graph 4: a topology graph's node has one label, the table that holds it
+SELECT * FROM pdb_cypher('CREATE (n:TcCust:TcOrd {name: ''x''})');
+ERROR:  cannot create a node with more than one label in graph 4: a topology graph's node has one label, the table that holds it
+-- A property the table has no column for
+SELECT * FROM pdb_cypher('CREATE (n:TcCust {nope: 1})');
+ERROR:  graph 4 keeps its values in "cust", and it has no property column "nope"
+-- MERGE stays refused
+SELECT * FROM pdb_cypher('MERGE (n:TcCust {name: ''hal''})');
+ERROR:  graph 4 reads its rows from its source tables, and this write has no source row
+-- A key the source cannot hold
+SELECT * FROM pdb_cypher('CREATE (o:TcOrd {amt: 1})');
+ERROR:  null value in column "oid" of relation "ord" violates not-null constraint
+-- Rights: INSERT on the columns given, DELETE on the table.
+SET client_min_messages = warning;
+DROP ROLE IF EXISTS tc_writer;
+CREATE ROLE tc_writer NOLOGIN;
+SELECT pdb_grant_tenant_access('tc_writer') IS NOT NULL AS granted;
+ granted 
+---------
+ t
+(1 row)
+
+RESET client_min_messages;
+GRANT USAGE ON SCHEMA tc TO tc_writer;
+GRANT SELECT ON tc.cust, tc.ord, tc.knows TO tc_writer;
+SET ROLE tc_writer;
+SELECT * FROM pdb_cypher('CREATE (n:TcCust {name: ''ida''})');
+ERROR:  permission denied to write column "name" of "cust"
+SELECT * FROM pdb_cypher('CREATE (n:TcCust)');
+ERROR:  permission denied to insert rows of "cust"
+SELECT * FROM pdb_cypher('MATCH (c:TcCust {name: ''cy''}) DETACH DELETE c');
+ERROR:  permission denied to delete rows of "cust"
+RESET ROLE;
+GRANT INSERT (born) ON tc.cust TO tc_writer;
+GRANT USAGE ON SEQUENCE tc.cust_id_seq TO tc_writer;
+SET ROLE tc_writer;
+SELECT * FROM pdb_cypher('CREATE (n:TcCust {name: ''ida''})');
+ERROR:  permission denied to write column "name" of "cust"
+BEGIN;
+SELECT * FROM pdb_cypher('CREATE (n:TcCust {born: ''far''}) RETURN n.born AS born');
+   pdb_cypher    
+-----------------
+ {"born": "far"}
+(1 row)
+
+ROLLBACK;
+RESET ROLE;
+-- A tenant session does not run the graph's sync, so it cannot create or
+-- delete a node: a node it made would carry no tenant stamp.
+BEGIN;
+SET LOCAL plexaridb.tenant_id = 'tc_tenant';
+SELECT * FROM pdb_cypher('CREATE (n:TcCust {name: ''ida''})');
+ERROR:  a node write to a topology graph does not run under plexaridb.tenant_id
+ROLLBACK;
+-- A source renamed since registration, with another table under its old name:
+-- the create reaches the renamed table and syncs from it, and the other table
+-- is neither written nor read.
+BEGIN;
+ALTER TABLE tc.cust RENAME TO cust_was;
+CREATE TABLE tc.cust (id int PRIMARY KEY, name text);
+SELECT * FROM pdb_cypher('CREATE (n:TcCust {name: ''ida''})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT count(*) AS in_renamed FROM tc.cust_was WHERE name = 'ida';
+ in_renamed 
+------------
+          1
+(1 row)
+
+SELECT count(*) AS in_other FROM tc.cust;
+ in_other 
+----------
+        0
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:TcCust {name: ''ida''}) RETURN count(n) AS ida');
+ pdb_cypher 
+------------
+ {"ida": 1}
+(1 row)
+
+ROLLBACK;
+\set VERBOSITY default
+RESET plexaridb.current_graph;
+SET client_min_messages = warning;
+SELECT pdb_mapped_graph_drop('tw_g') IS NOT NULL AS dropped;
+ dropped 
+---------
+ t
+(1 row)
+
+SELECT pdb_mapped_graph_drop('tw_copy') IS NOT NULL AS dropped;
+ dropped 
+---------
+ t
+(1 row)
+
+SELECT pdb_mapped_graph_drop('tc_g') IS NOT NULL AS dropped;
+ dropped 
+---------
+ t
+(1 row)
+
+DROP SCHEMA tw CASCADE;
+DROP SCHEMA tc CASCADE;
+REVOKE ALL ON SCHEMA plexaridb FROM tw_writer, tc_writer;
+DROP OWNED BY tw_writer, tc_writer;
+DROP ROLE tw_writer;
+DROP ROLE tc_writer;

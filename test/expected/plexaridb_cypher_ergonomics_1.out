@@ -1,0 +1,329 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- ============================================================================
+-- Regression tests: Cypher Ergonomics Improvements
+--
+-- Tests trailing commas, toString precision, temporal conversion aliases,
+-- STARTS WITH / ENDS WITH, and comment handling.
+-- ============================================================================
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+-- ============================================================================
+-- 1. Trailing commas in map literals
+-- ============================================================================
+-- Basic trailing comma in map
+SELECT * FROM pdb_cypher('RETURN {a: 1, b: 2,} AS m');
+       pdb_cypher        
+-------------------------
+ {"m": {"a": 1, "b": 2}}
+(1 row)
+
+-- Single-entry map with trailing comma
+SELECT * FROM pdb_cypher('RETURN {x: 42,} AS m');
+    pdb_cypher    
+------------------
+ {"m": {"x": 42}}
+(1 row)
+
+-- Nested map with trailing comma
+SELECT * FROM pdb_cypher('RETURN {outer: {inner: 1,},} AS m');
+           pdb_cypher           
+--------------------------------
+ {"m": {"outer": {"inner": 1}}}
+(1 row)
+
+-- Map without trailing comma (ensure no regression)
+SELECT * FROM pdb_cypher('RETURN {a: 1, b: 2} AS m');
+       pdb_cypher        
+-------------------------
+ {"m": {"a": 1, "b": 2}}
+(1 row)
+
+-- ============================================================================
+-- 2. Trailing commas in list literals
+-- ============================================================================
+-- Basic trailing comma in list
+SELECT * FROM pdb_cypher('RETURN [1, 2, 3,] AS lst');
+     pdb_cypher     
+--------------------
+ {"lst": [1, 2, 3]}
+(1 row)
+
+-- Single-element list with trailing comma
+SELECT * FROM pdb_cypher('RETURN [42,] AS lst');
+  pdb_cypher   
+---------------
+ {"lst": [42]}
+(1 row)
+
+-- Nested list with trailing comma
+SELECT * FROM pdb_cypher('RETURN [[1, 2,], [3,],] AS lst');
+       pdb_cypher       
+------------------------
+ {"lst": [[1, 2], [3]]}
+(1 row)
+
+-- List without trailing comma (ensure no regression)
+SELECT * FROM pdb_cypher('RETURN [1, 2, 3] AS lst');
+     pdb_cypher     
+--------------------
+ {"lst": [1, 2, 3]}
+(1 row)
+
+-- ============================================================================
+-- 3. Trailing commas in node pattern properties
+-- ============================================================================
+-- CREATE with trailing comma in properties
+SELECT * FROM pdb_cypher('CREATE (n:TrailingTest {name: "tc1", val: 10,}) RETURN n.name AS name, n.val AS val');
+         pdb_cypher         
+----------------------------
+ {"val": 10, "name": "tc1"}
+(1 row)
+
+-- MATCH with trailing comma in inline properties
+SELECT * FROM pdb_cypher('MATCH (n:TrailingTest {name: "tc1",}) RETURN n.val AS val');
+ pdb_cypher  
+-------------
+ {"val": 10}
+(1 row)
+
+-- ============================================================================
+-- 4. toString with precision
+-- ============================================================================
+-- Basic precision formatting
+SELECT * FROM pdb_cypher('RETURN toString(3.14159, 2) AS r');
+  pdb_cypher   
+---------------
+ {"r": "3.14"}
+(1 row)
+
+-- Zero decimal places
+SELECT * FROM pdb_cypher('RETURN toString(3.14159, 0) AS r');
+ pdb_cypher 
+------------
+ {"r": "3"}
+(1 row)
+
+-- High precision
+SELECT * FROM pdb_cypher('RETURN toString(1.0/3.0, 6) AS r');
+    pdb_cypher     
+-------------------
+ {"r": "0.333333"}
+(1 row)
+
+-- toString without precision (no regression)
+SELECT * FROM pdb_cypher('RETURN toString(42) AS r');
+ pdb_cypher  
+-------------
+ {"r": "42"}
+(1 row)
+
+-- toString on string (no regression)
+SELECT * FROM pdb_cypher('RETURN toString("hello") AS r');
+   pdb_cypher   
+----------------
+ {"r": "hello"}
+(1 row)
+
+-- ============================================================================
+-- 5. toDate / toDateTime / toDuration aliases
+-- ============================================================================
+-- toDate() alias
+SELECT * FROM pdb_cypher('RETURN toDate("2024-06-15") AS d');
+                  pdb_cypher                  
+----------------------------------------------
+ {"d": {"day": 15, "year": 2024, "month": 6}}
+(1 row)
+
+-- toDateTime() alias
+SELECT * FROM pdb_cypher('RETURN toDateTime("2024-06-15T14:30:00") AS dt');
+                                      pdb_cypher                                      
+--------------------------------------------------------------------------------------
+ {"dt": {"day": 15, "hour": 14, "year": 2024, "month": 6, "minute": 30, "second": 0}}
+(1 row)
+
+-- date() still works (no regression)
+SELECT * FROM pdb_cypher('RETURN date("2024-06-15") AS d');
+                  pdb_cypher                  
+----------------------------------------------
+ {"d": {"day": 15, "year": 2024, "month": 6}}
+(1 row)
+
+-- datetime() still works (no regression)
+SELECT * FROM pdb_cypher('RETURN datetime("2024-06-15T14:30:00") AS dt');
+                                      pdb_cypher                                      
+--------------------------------------------------------------------------------------
+ {"dt": {"day": 15, "hour": 14, "year": 2024, "month": 6, "minute": 30, "second": 0}}
+(1 row)
+
+-- ============================================================================
+-- 6. STARTS WITH / ENDS WITH
+-- ============================================================================
+-- Basic STARTS WITH
+SELECT * FROM pdb_cypher('RETURN "PostgreSQL" STARTS WITH "Post" AS r');
+ pdb_cypher  
+-------------
+ {"r": true}
+(1 row)
+
+-- STARTS WITH false case
+SELECT * FROM pdb_cypher('RETURN "PostgreSQL" STARTS WITH "SQL" AS r');
+  pdb_cypher  
+--------------
+ {"r": false}
+(1 row)
+
+-- Basic ENDS WITH
+SELECT * FROM pdb_cypher('RETURN "PostgreSQL" ENDS WITH "SQL" AS r');
+ pdb_cypher  
+-------------
+ {"r": true}
+(1 row)
+
+-- ENDS WITH false case
+SELECT * FROM pdb_cypher('RETURN "PostgreSQL" ENDS WITH "Post" AS r');
+  pdb_cypher  
+--------------
+ {"r": false}
+(1 row)
+
+-- STARTS WITH in WHERE clause
+SELECT * FROM pdb_cypher('
+  CREATE (a:SW {name: "Alice"}), (b:SW {name: "Bob"}), (c:SW {name: "Alicia"})
+  RETURN count(*) AS created
+');
+   pdb_cypher   
+----------------
+ {"created": 1}
+(1 row)
+
+SELECT * FROM pdb_cypher('
+  MATCH (n:SW) WHERE n.name STARTS WITH "Ali"
+  RETURN n.name AS name ORDER BY name
+');
+     pdb_cypher     
+--------------------
+ {"name": "Alice"}
+ {"name": "Alicia"}
+(2 rows)
+
+-- ENDS WITH in WHERE clause
+SELECT * FROM pdb_cypher('
+  MATCH (n:SW) WHERE n.name ENDS WITH "ce"
+  RETURN n.name AS name ORDER BY name
+');
+    pdb_cypher     
+-------------------
+ {"name": "Alice"}
+(1 row)
+
+-- ============================================================================
+-- 7. Cypher single-line comments (//)
+-- ============================================================================
+-- Comment at start of query
+SELECT * FROM pdb_cypher('
+// This query returns 1
+RETURN 1 AS x
+');
+ pdb_cypher 
+------------
+ {"x": 1}
+(1 row)
+
+-- Comment after RETURN
+SELECT * FROM pdb_cypher('
+RETURN 42 AS x // the answer
+');
+ pdb_cypher 
+------------
+ {"x": 42}
+(1 row)
+
+-- Multiple comment lines
+SELECT * FROM pdb_cypher('
+// Line 1
+// Line 2
+RETURN "ok" AS status // done
+');
+    pdb_cypher    
+------------------
+ {"status": "ok"}
+(1 row)
+
+-- ============================================================================
+-- 8. Verify MERGE ON CREATE SET / ON MATCH SET
+-- ============================================================================
+-- MERGE with ON CREATE SET
+SELECT * FROM pdb_cypher('
+  MERGE (n:MergeTest {name: "Dave"})
+  ON CREATE SET n.created = true
+  ON MATCH SET n.updated = true
+  RETURN n.name AS name, n.created AS created
+');
+            pdb_cypher             
+-----------------------------------
+ {"name": "Dave", "created": true}
+(1 row)
+
+-- Re-merge triggers ON MATCH SET
+SELECT * FROM pdb_cypher('
+  MERGE (n:MergeTest {name: "Dave"})
+  ON CREATE SET n.created = true
+  ON MATCH SET n.updated = true
+  RETURN n.name AS name, n.updated AS updated
+');
+            pdb_cypher             
+-----------------------------------
+ {"name": "Dave", "updated": true}
+(1 row)
+
+-- ============================================================================
+-- 9. Multiple labels
+-- ============================================================================
+-- CREATE with multiple labels
+SELECT * FROM pdb_cypher('CREATE (n:Person:Employee {name: "Multi"}) RETURN labels(n) AS lbls');
+            pdb_cypher            
+----------------------------------
+ {"lbls": ["Person", "Employee"]}
+(1 row)
+
+-- MATCH with multiple labels
+SELECT * FROM pdb_cypher('
+  MATCH (n:Person:Employee {name: "Multi"})
+  RETURN n.name AS name
+');
+    pdb_cypher     
+-------------------
+ {"name": "Multi"}
+(1 row)
+
+-- ============================================================================
+-- 10. Cleanup
+-- ============================================================================
+SELECT * FROM pdb_cypher('MATCH (n:TrailingTest) DELETE n RETURN count(*) AS deleted');
+   pdb_cypher   
+----------------
+ {"deleted": 1}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:SW) DELETE n RETURN count(*) AS deleted');
+   pdb_cypher   
+----------------
+ {"deleted": 3}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:MergeTest) DELETE n RETURN count(*) AS deleted');
+   pdb_cypher   
+----------------
+ {"deleted": 1}
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:Person:Employee {name: "Multi"}) DELETE n RETURN count(*) AS deleted');
+   pdb_cypher   
+----------------
+ {"deleted": 1}
+(1 row)
+

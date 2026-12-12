@@ -1,0 +1,394 @@
+unused step name: s2_bulk
+unused step name: s2_bulk_ref
+Parsed test spec with 7 sessions
+
+starting permutation: s1_begin s1_journal s1_bulk u_upd u_del s1_ins_x s1_commit r_read
+step s1_begin: BEGIN;
+step s1_journal: SET LOCAL plexaridb.debug_claim_path = 'journal';
+step s1_bulk: INSERT INTO pdb_edge_payload (edge_id, properties)
+                     SELECT g, jsonb_build_object('b', 1) FROM generate_series(9466700, 9466999) g;
+step u_upd: UPDATE pdb_edge_payload SET properties = jsonb_build_object('s', 'U')
+                      WHERE edge_id = 9466600;
+step u_del: DELETE FROM pdb_edge_payload WHERE edge_id = 9466600;
+step s1_ins_x: INSERT INTO pdb_edge_payload (edge_id, properties)
+                     VALUES (9466600, jsonb_build_object('s', 'T'));
+step s1_commit: COMMIT;
+step r_read: 
+    SELECT edge_id, properties FROM pdb_edge_payload
+     WHERE edge_id BETWEEN 9466600 AND 9466601 ORDER BY edge_id;
+
+edge_id|properties
+-------+----------
+9466600|{"s": "T"}
+(1 row)
+
+
+starting permutation: s1_begin s1_bulk_ref u_upd_ref u_del_ref s1_ins_x_ref s1_commit r_ref
+step s1_begin: BEGIN;
+step s1_bulk_ref: INSERT INTO iso_pc_ref (edge_id, properties)
+                     SELECT g, jsonb_build_object('b', 1) FROM generate_series(9466700, 9466999) g;
+step u_upd_ref: UPDATE iso_pc_ref SET properties = jsonb_build_object('s', 'U')
+                      WHERE edge_id = 9466600;
+step u_del_ref: DELETE FROM iso_pc_ref WHERE edge_id = 9466600;
+step s1_ins_x_ref: INSERT INTO iso_pc_ref (edge_id, properties)
+                     VALUES (9466600, jsonb_build_object('s', 'T'));
+step s1_commit: COMMIT;
+step r_ref: 
+    SELECT edge_id, properties FROM iso_pc_ref
+     WHERE edge_id BETWEEN 9466600 AND 9466601 ORDER BY edge_id;
+
+edge_id|properties
+-------+----------
+9466600|{"s": "T"}
+(1 row)
+
+
+starting permutation: s1_begin s1_bulk u_upd u_del s1_ins_x s1_commit r_read
+step s1_begin: BEGIN;
+step s1_bulk: INSERT INTO pdb_edge_payload (edge_id, properties)
+                     SELECT g, jsonb_build_object('b', 1) FROM generate_series(9466700, 9466999) g;
+step u_upd: UPDATE pdb_edge_payload SET properties = jsonb_build_object('s', 'U')
+                      WHERE edge_id = 9466600;
+step u_del: DELETE FROM pdb_edge_payload WHERE edge_id = 9466600;
+step s1_ins_x: INSERT INTO pdb_edge_payload (edge_id, properties)
+                     VALUES (9466600, jsonb_build_object('s', 'T'));
+step s1_commit: COMMIT;
+step r_read: 
+    SELECT edge_id, properties FROM pdb_edge_payload
+     WHERE edge_id BETWEEN 9466600 AND 9466601 ORDER BY edge_id;
+
+edge_id|properties
+-------+----------
+9466600|{"s": "T"}
+(1 row)
+
+
+starting permutation: s1_begin s1_journal s1_bulk u_upd s1_ins_x s1_commit r_read
+step s1_begin: BEGIN;
+step s1_journal: SET LOCAL plexaridb.debug_claim_path = 'journal';
+step s1_bulk: INSERT INTO pdb_edge_payload (edge_id, properties)
+                     SELECT g, jsonb_build_object('b', 1) FROM generate_series(9466700, 9466999) g;
+step u_upd: UPDATE pdb_edge_payload SET properties = jsonb_build_object('s', 'U')
+                      WHERE edge_id = 9466600;
+step s1_ins_x: INSERT INTO pdb_edge_payload (edge_id, properties)
+                     VALUES (9466600, jsonb_build_object('s', 'T'));
+ERROR:  duplicate key value violates unique constraint "pdb_edge_payload_pkey"
+step s1_commit: COMMIT;
+step r_read: 
+    SELECT edge_id, properties FROM pdb_edge_payload
+     WHERE edge_id BETWEEN 9466600 AND 9466601 ORDER BY edge_id;
+
+edge_id|properties
+-------+----------
+9466600|{"s": "U"}
+(1 row)
+
+
+starting permutation: s1_begin s1_bulk_ref u_upd_ref s1_ins_x_ref s1_commit r_ref
+step s1_begin: BEGIN;
+step s1_bulk_ref: INSERT INTO iso_pc_ref (edge_id, properties)
+                     SELECT g, jsonb_build_object('b', 1) FROM generate_series(9466700, 9466999) g;
+step u_upd_ref: UPDATE iso_pc_ref SET properties = jsonb_build_object('s', 'U')
+                      WHERE edge_id = 9466600;
+step s1_ins_x_ref: INSERT INTO iso_pc_ref (edge_id, properties)
+                     VALUES (9466600, jsonb_build_object('s', 'T'));
+ERROR:  duplicate key value violates unique constraint "iso_pc_ref_pkey"
+step s1_commit: COMMIT;
+step r_ref: 
+    SELECT edge_id, properties FROM iso_pc_ref
+     WHERE edge_id BETWEEN 9466600 AND 9466601 ORDER BY edge_id;
+
+edge_id|properties
+-------+----------
+9466600|{"s": "U"}
+(1 row)
+
+
+starting permutation: s1_begin s1_journal s1_bulk u_upd_unknown u_del s1_ins_x s1_commit r_read
+step s1_begin: BEGIN;
+step s1_journal: SET LOCAL plexaridb.debug_claim_path = 'journal';
+step s1_bulk: INSERT INTO pdb_edge_payload (edge_id, properties)
+                     SELECT g, jsonb_build_object('b', 1) FROM generate_series(9466700, 9466999) g;
+step u_upd_unknown: 
+    BEGIN;
+    SET LOCAL plexaridb.debug_claim_path = 'unknown_kind';
+    UPDATE pdb_edge_payload SET properties = jsonb_build_object('s', 'U') WHERE edge_id = 9466600;
+    COMMIT;
+
+step u_del: DELETE FROM pdb_edge_payload WHERE edge_id = 9466600;
+step s1_ins_x: INSERT INTO pdb_edge_payload (edge_id, properties)
+                     VALUES (9466600, jsonb_build_object('s', 'T'));
+step s1_commit: COMMIT;
+ERROR:  duplicate key value violates unique constraint "pdb_edge_payload_pkey"
+step r_read: 
+    SELECT edge_id, properties FROM pdb_edge_payload
+     WHERE edge_id BETWEEN 9466600 AND 9466601 ORDER BY edge_id;
+
+edge_id|properties
+-------+----------
+(0 rows)
+
+
+starting permutation: s1_begin s1_hold s1_spent s1_ins_y s2_begin s2_hold s2_spent s2_ins_y h_lock s1_commit s2_commit h_unlock r_read
+step s1_begin: BEGIN;
+step s1_hold: SET LOCAL plexaridb.debug_claim_path = 'group_hold';
+step s1_spent: 
+    SAVEPOINT spent;
+    INSERT INTO pdb_edge_payload (edge_id, properties)
+    SELECT g, jsonb_build_object('b', 1) FROM generate_series(9466700, 9466999) g;
+    ROLLBACK TO SAVEPOINT spent;
+
+step s1_ins_y: INSERT INTO pdb_edge_payload (edge_id, properties)
+                     VALUES (9466601, jsonb_build_object('s', 'A'));
+step s2_begin: BEGIN;
+step s2_hold: SET LOCAL plexaridb.debug_claim_path = 'group_hold';
+step s2_spent: 
+    SAVEPOINT spent;
+    INSERT INTO pdb_edge_payload (edge_id, properties)
+    SELECT g, jsonb_build_object('b', 2) FROM generate_series(9467000, 9467299) g;
+    ROLLBACK TO SAVEPOINT spent;
+
+step s2_ins_y: INSERT INTO pdb_edge_payload (edge_id, properties)
+                     VALUES (9466601, jsonb_build_object('s', 'B'));
+step h_lock: SELECT pg_advisory_lock(x'504442434C41494D'::bigint);
+pg_advisory_lock
+----------------
+                
+(1 row)
+
+step s1_commit: COMMIT; <waiting ...>
+step s2_commit: COMMIT; <waiting ...>
+step h_unlock: SELECT pg_advisory_unlock(x'504442434C41494D'::bigint);
+pg_advisory_unlock
+------------------
+t                 
+(1 row)
+
+step s1_commit: <... completed>
+step s2_commit: <... completed>
+ERROR:  duplicate key value violates unique constraint "pdb_edge_payload_pkey"
+step r_read: 
+    SELECT edge_id, properties FROM pdb_edge_payload
+     WHERE edge_id BETWEEN 9466600 AND 9466601 ORDER BY edge_id;
+
+edge_id|properties  
+-------+------------
+9466600|{"s": "old"}
+9466601|{"s": "A"}  
+(2 rows)
+
+
+starting permutation: s1_begin s1_spent_ref s1_ins_y_ref s2_begin s2_spent_ref s2_ins_y_ref s1_commit s2_commit r_ref
+step s1_begin: BEGIN;
+step s1_spent_ref: 
+    SAVEPOINT spent;
+    INSERT INTO iso_pc_ref (edge_id, properties)
+    SELECT g, jsonb_build_object('b', 1) FROM generate_series(9466700, 9466999) g;
+    ROLLBACK TO SAVEPOINT spent;
+
+step s1_ins_y_ref: INSERT INTO iso_pc_ref (edge_id, properties)
+                     VALUES (9466601, jsonb_build_object('s', 'A'));
+step s2_begin: BEGIN;
+step s2_spent_ref: 
+    SAVEPOINT spent;
+    INSERT INTO iso_pc_ref (edge_id, properties)
+    SELECT g, jsonb_build_object('b', 2) FROM generate_series(9467000, 9467299) g;
+    ROLLBACK TO SAVEPOINT spent;
+
+step s2_ins_y_ref: INSERT INTO iso_pc_ref (edge_id, properties)
+                     VALUES (9466601, jsonb_build_object('s', 'B')); <waiting ...>
+step s1_commit: COMMIT;
+step s2_ins_y_ref: <... completed>
+ERROR:  duplicate key value violates unique constraint "iso_pc_ref_pkey"
+step s2_commit: COMMIT;
+step r_ref: 
+    SELECT edge_id, properties FROM iso_pc_ref
+     WHERE edge_id BETWEEN 9466600 AND 9466601 ORDER BY edge_id;
+
+edge_id|properties  
+-------+------------
+9466600|{"s": "old"}
+9466601|{"s": "A"}  
+(2 rows)
+
+
+starting permutation: s1_begin s1_spent s1_ins_y s2_begin s2_spent s2_ins_y s1_commit s2_commit r_read
+step s1_begin: BEGIN;
+step s1_spent: 
+    SAVEPOINT spent;
+    INSERT INTO pdb_edge_payload (edge_id, properties)
+    SELECT g, jsonb_build_object('b', 1) FROM generate_series(9466700, 9466999) g;
+    ROLLBACK TO SAVEPOINT spent;
+
+step s1_ins_y: INSERT INTO pdb_edge_payload (edge_id, properties)
+                     VALUES (9466601, jsonb_build_object('s', 'A'));
+step s2_begin: BEGIN;
+step s2_spent: 
+    SAVEPOINT spent;
+    INSERT INTO pdb_edge_payload (edge_id, properties)
+    SELECT g, jsonb_build_object('b', 2) FROM generate_series(9467000, 9467299) g;
+    ROLLBACK TO SAVEPOINT spent;
+
+step s2_ins_y: INSERT INTO pdb_edge_payload (edge_id, properties)
+                     VALUES (9466601, jsonb_build_object('s', 'B'));
+step s1_commit: COMMIT;
+step s2_commit: COMMIT;
+ERROR:  duplicate key value violates unique constraint "pdb_edge_payload_pkey"
+step r_read: 
+    SELECT edge_id, properties FROM pdb_edge_payload
+     WHERE edge_id BETWEEN 9466600 AND 9466601 ORDER BY edge_id;
+
+edge_id|properties  
+-------+------------
+9466600|{"s": "old"}
+9466601|{"s": "A"}  
+(2 rows)
+
+
+starting permutation: p1_begin p1_write s2_begin s2_ins_y p1_commit s2_commit r_read
+step p1_begin: BEGIN;
+step p1_write: SELECT plexaridb.pdb_edge_props_write(9466601, jsonb_build_object('s', 'P1'));
+pdb_edge_props_write
+--------------------
+                    
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_ins_y: INSERT INTO pdb_edge_payload (edge_id, properties)
+                     VALUES (9466601, jsonb_build_object('s', 'B')); <waiting ...>
+step p1_commit: COMMIT;
+step s2_ins_y: <... completed>
+ERROR:  duplicate key value violates unique constraint "pdb_edge_payload_pkey"
+step s2_commit: COMMIT;
+step r_read: 
+    SELECT edge_id, properties FROM pdb_edge_payload
+     WHERE edge_id BETWEEN 9466600 AND 9466601 ORDER BY edge_id;
+
+edge_id|properties  
+-------+------------
+9466600|{"s": "old"}
+9466601|{"s": "P1"} 
+(2 rows)
+
+
+starting permutation: p1_begin p1_write_ref s2_begin s2_ins_y_ref p1_commit s2_commit r_ref
+step p1_begin: BEGIN;
+step p1_write_ref: INSERT INTO iso_pc_ref (edge_id, properties)
+                     VALUES (9466601, jsonb_build_object('s', 'P1'))
+                     ON CONFLICT (edge_id) DO UPDATE SET properties = excluded.properties;
+step s2_begin: BEGIN;
+step s2_ins_y_ref: INSERT INTO iso_pc_ref (edge_id, properties)
+                     VALUES (9466601, jsonb_build_object('s', 'B')); <waiting ...>
+step p1_commit: COMMIT;
+step s2_ins_y_ref: <... completed>
+ERROR:  duplicate key value violates unique constraint "iso_pc_ref_pkey"
+step s2_commit: COMMIT;
+step r_ref: 
+    SELECT edge_id, properties FROM iso_pc_ref
+     WHERE edge_id BETWEEN 9466600 AND 9466601 ORDER BY edge_id;
+
+edge_id|properties  
+-------+------------
+9466600|{"s": "old"}
+9466601|{"s": "P1"} 
+(2 rows)
+
+
+starting permutation: s2_begin s2_ins_y p1_begin p1_write s2_commit p1_commit r_read
+step s2_begin: BEGIN;
+step s2_ins_y: INSERT INTO pdb_edge_payload (edge_id, properties)
+                     VALUES (9466601, jsonb_build_object('s', 'B'));
+step p1_begin: BEGIN;
+step p1_write: SELECT plexaridb.pdb_edge_props_write(9466601, jsonb_build_object('s', 'P1')); <waiting ...>
+step s2_commit: COMMIT;
+step p1_write: <... completed>
+pdb_edge_props_write
+--------------------
+                    
+(1 row)
+
+step p1_commit: COMMIT;
+step r_read: 
+    SELECT edge_id, properties FROM pdb_edge_payload
+     WHERE edge_id BETWEEN 9466600 AND 9466601 ORDER BY edge_id;
+
+edge_id|properties  
+-------+------------
+9466600|{"s": "old"}
+9466601|{"s": "P1"} 
+(2 rows)
+
+
+starting permutation: s2_begin s2_ins_y_ref p1_begin p1_write_ref s2_commit p1_commit r_ref
+step s2_begin: BEGIN;
+step s2_ins_y_ref: INSERT INTO iso_pc_ref (edge_id, properties)
+                     VALUES (9466601, jsonb_build_object('s', 'B'));
+step p1_begin: BEGIN;
+step p1_write_ref: INSERT INTO iso_pc_ref (edge_id, properties)
+                     VALUES (9466601, jsonb_build_object('s', 'P1'))
+                     ON CONFLICT (edge_id) DO UPDATE SET properties = excluded.properties; <waiting ...>
+step s2_commit: COMMIT;
+step p1_write_ref: <... completed>
+step p1_commit: COMMIT;
+step r_ref: 
+    SELECT edge_id, properties FROM iso_pc_ref
+     WHERE edge_id BETWEEN 9466600 AND 9466601 ORDER BY edge_id;
+
+edge_id|properties  
+-------+------------
+9466600|{"s": "old"}
+9466601|{"s": "P1"} 
+(2 rows)
+
+
+starting permutation: p1_begin p1_write p2_begin p2_write p1_commit p2_commit r_read
+step p1_begin: BEGIN;
+step p1_write: SELECT plexaridb.pdb_edge_props_write(9466601, jsonb_build_object('s', 'P1'));
+pdb_edge_props_write
+--------------------
+                    
+(1 row)
+
+step p2_begin: BEGIN;
+step p2_write: SELECT plexaridb.pdb_edge_props_write(9466601, jsonb_build_object('s', 'P2')); <waiting ...>
+step p1_commit: COMMIT;
+step p2_write: <... completed>
+pdb_edge_props_write
+--------------------
+                    
+(1 row)
+
+step p2_commit: COMMIT;
+step r_read: 
+    SELECT edge_id, properties FROM pdb_edge_payload
+     WHERE edge_id BETWEEN 9466600 AND 9466601 ORDER BY edge_id;
+
+edge_id|properties  
+-------+------------
+9466600|{"s": "old"}
+9466601|{"s": "P2"} 
+(2 rows)
+
+
+starting permutation: p1_begin p1_write_ref p2_begin p2_write_ref p1_commit p2_commit r_ref
+step p1_begin: BEGIN;
+step p1_write_ref: INSERT INTO iso_pc_ref (edge_id, properties)
+                     VALUES (9466601, jsonb_build_object('s', 'P1'))
+                     ON CONFLICT (edge_id) DO UPDATE SET properties = excluded.properties;
+step p2_begin: BEGIN;
+step p2_write_ref: INSERT INTO iso_pc_ref (edge_id, properties)
+                     VALUES (9466601, jsonb_build_object('s', 'P2'))
+                     ON CONFLICT (edge_id) DO UPDATE SET properties = excluded.properties; <waiting ...>
+step p1_commit: COMMIT;
+step p2_write_ref: <... completed>
+step p2_commit: COMMIT;
+step r_ref: 
+    SELECT edge_id, properties FROM iso_pc_ref
+     WHERE edge_id BETWEEN 9466600 AND 9466601 ORDER BY edge_id;
+
+edge_id|properties  
+-------+------------
+9466600|{"s": "old"}
+9466601|{"s": "P2"} 
+(2 rows)
+

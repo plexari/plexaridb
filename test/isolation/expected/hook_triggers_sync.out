@@ -1,0 +1,194 @@
+Parsed test spec with 5 sessions
+
+starting permutation: s1_begin s1_reg s2_begin s2_unreg s1_commit s2_commit s3_check
+registered
+----------
+t         
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_reg: SELECT pdb_register_hook('after_edge_create', 'IsoHookA', 'iso_hook_noop') > 0 AS registered;
+registered
+----------
+t         
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_unreg: SELECT pdb_unregister_hook(hook_id) AS unregistered
+                    FROM plexaridb.pdb_graph_hooks WHERE label_or_type = 'IsoHookB'; <waiting ...>
+step s1_commit: COMMIT;
+step s2_unreg: <... completed>
+unregistered
+------------
+t           
+(1 row)
+
+step s2_commit: COMMIT;
+step s3_check: 
+  SELECT (SELECT string_agg(DISTINCT event_type, ', ')
+            FROM plexaridb.pdb_graph_hooks
+           WHERE enabled AND callback_fn = 'iso_hook_noop') AS hooks,
+         (SELECT concat_ws(' OR ', CASE WHEN tgtype & 4 = 4 THEN 'INSERT' END,
+                                   CASE WHEN tgtype & 8 = 8 THEN 'DELETE' END)
+            FROM pg_trigger WHERE tgname = 'aab_pdb_edge_after_hook') AS edge_after_trigger;
+
+hooks            |edge_after_trigger
+-----------------+------------------
+after_edge_create|INSERT            
+(1 row)
+
+
+starting permutation: s2_begin s2_unreg s1_begin s1_reg s2_commit s1_commit s3_check
+registered
+----------
+t         
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_unreg: SELECT pdb_unregister_hook(hook_id) AS unregistered
+                    FROM plexaridb.pdb_graph_hooks WHERE label_or_type = 'IsoHookB';
+unregistered
+------------
+t           
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_reg: SELECT pdb_register_hook('after_edge_create', 'IsoHookA', 'iso_hook_noop') > 0 AS registered; <waiting ...>
+step s2_commit: COMMIT;
+step s1_reg: <... completed>
+registered
+----------
+t         
+(1 row)
+
+step s1_commit: COMMIT;
+step s3_check: 
+  SELECT (SELECT string_agg(DISTINCT event_type, ', ')
+            FROM plexaridb.pdb_graph_hooks
+           WHERE enabled AND callback_fn = 'iso_hook_noop') AS hooks,
+         (SELECT concat_ws(' OR ', CASE WHEN tgtype & 4 = 4 THEN 'INSERT' END,
+                                   CASE WHEN tgtype & 8 = 8 THEN 'DELETE' END)
+            FROM pg_trigger WHERE tgname = 'aab_pdb_edge_after_hook') AS edge_after_trigger;
+
+hooks            |edge_after_trigger
+-----------------+------------------
+after_edge_create|INSERT            
+(1 row)
+
+
+starting permutation: s1_begin s1_reg s2_begin s2_reg_del s1_commit s2_commit s3_check
+registered
+----------
+t         
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_reg: SELECT pdb_register_hook('after_edge_create', 'IsoHookA', 'iso_hook_noop') > 0 AS registered;
+registered
+----------
+t         
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_reg_del: SELECT pdb_register_hook('after_edge_delete', 'IsoHookC', 'iso_hook_noop') > 0 AS registered; <waiting ...>
+step s1_commit: COMMIT;
+step s2_reg_del: <... completed>
+registered
+----------
+t         
+(1 row)
+
+step s2_commit: COMMIT;
+step s3_check: 
+  SELECT (SELECT string_agg(DISTINCT event_type, ', ')
+            FROM plexaridb.pdb_graph_hooks
+           WHERE enabled AND callback_fn = 'iso_hook_noop') AS hooks,
+         (SELECT concat_ws(' OR ', CASE WHEN tgtype & 4 = 4 THEN 'INSERT' END,
+                                   CASE WHEN tgtype & 8 = 8 THEN 'DELETE' END)
+            FROM pg_trigger WHERE tgname = 'aab_pdb_edge_after_hook') AS edge_after_trigger;
+
+hooks                               |edge_after_trigger
+------------------------------------+------------------
+after_edge_create, after_edge_delete|INSERT OR DELETE  
+(1 row)
+
+
+starting permutation: s2_begin s2_reg_del s2_commit s4_begin s4_snap s2_begin s2_unreg_all s2_commit s4_reg s4_commit s3_check
+registered
+----------
+t         
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_reg_del: SELECT pdb_register_hook('after_edge_delete', 'IsoHookC', 'iso_hook_noop') > 0 AS registered;
+registered
+----------
+t         
+(1 row)
+
+step s2_commit: COMMIT;
+step s4_begin: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step s4_snap: SELECT count(*) AS edge_after_triggers FROM pg_trigger
+                  WHERE tgname = 'aab_pdb_edge_after_hook';
+edge_after_triggers
+-------------------
+                  1
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_unreg_all: SELECT count(*) AS unregistered
+                      FROM (SELECT pdb_unregister_hook(hook_id)
+                              FROM plexaridb.pdb_graph_hooks
+                             WHERE callback_fn = 'iso_hook_noop') u;
+unregistered
+------------
+           2
+(1 row)
+
+step s2_commit: COMMIT;
+step s4_reg: SELECT pdb_register_hook('after_edge_create', 'IsoHookD', 'iso_hook_noop') > 0 AS registered;
+registered
+----------
+t         
+(1 row)
+
+step s4_commit: COMMIT;
+step s3_check: 
+  SELECT (SELECT string_agg(DISTINCT event_type, ', ')
+            FROM plexaridb.pdb_graph_hooks
+           WHERE enabled AND callback_fn = 'iso_hook_noop') AS hooks,
+         (SELECT concat_ws(' OR ', CASE WHEN tgtype & 4 = 4 THEN 'INSERT' END,
+                                   CASE WHEN tgtype & 8 = 8 THEN 'DELETE' END)
+            FROM pg_trigger WHERE tgname = 'aab_pdb_edge_after_hook') AS edge_after_trigger;
+
+hooks            |edge_after_trigger
+-----------------+------------------
+after_edge_create|INSERT OR DELETE  
+(1 row)
+
+
+starting permutation: s5_begin s5_write s1_begin s1_reg_node s1_rollback s5_commit s3_node_check
+registered
+----------
+t         
+(1 row)
+
+step s5_begin: BEGIN;
+step s5_write: UPDATE plexaridb.pdb_nodes SET properties = properties WHERE node_id = -1;
+step s1_begin: BEGIN;
+step s1_reg_node: SELECT pdb_register_hook('before_node_create', 'IsoHookN', 'iso_hook_noop') > 0 AS registered; <waiting ...>
+step s1_reg_node: <... completed>
+ERROR:  the hook triggers on pdb_nodes could not be changed: the table is in use
+step s1_rollback: ROLLBACK;
+step s5_commit: COMMIT;
+step s3_node_check: 
+  SELECT (SELECT count(*) FROM plexaridb.pdb_graph_hooks
+           WHERE label_or_type = 'IsoHookN') AS node_hooks,
+         (SELECT count(*) FROM pg_trigger
+           WHERE tgname = 'aaa_pdb_node_before_hook') AS node_before_triggers;
+
+node_hooks|node_before_triggers
+----------+--------------------
+         0|                   0
+(1 row)
+

@@ -1,0 +1,531 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_begin s1_load s1_commit s1_read
+created
+-------
+created
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_load: SELECT public.iso_mbo('s1') AS operator;
+operator
+--------
+t       
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_read: SELECT properties ->> 'k' AS k, properties ->> 'name' AS name, properties ->> 'other' AS other FROM pdb_nodes WHERE node_type = 'IsoMbo' ORDER BY (properties ->> 'k')::int, node_id;
+k|name|other
+-+----+-----
+1|s1-1|     
+2|s1-2|     
+3|s1-3|     
+(3 rows)
+
+
+starting permutation: s1_off s1_begin s1_load s1_commit s1_read
+created
+-------
+created
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_off: SET plexaridb.merge_batch_operator = off;
+step s1_begin: BEGIN;
+step s1_load: SELECT public.iso_mbo('s1') AS operator;
+operator
+--------
+f       
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_read: SELECT properties ->> 'k' AS k, properties ->> 'name' AS name, properties ->> 'other' AS other FROM pdb_nodes WHERE node_type = 'IsoMbo' ORDER BY (properties ->> 'k')::int, node_id;
+k|name|other
+-+----+-----
+1|s1-1|     
+2|s1-2|     
+3|s1-3|     
+(3 rows)
+
+
+starting permutation: s2_begin s2_other s1_begin s1_load s2_commit s1_commit s1_read
+created
+-------
+created
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_other: SELECT public.iso_mbo_cypher('MATCH (n:IsoMbo <k: 2>) SET n.other = 21');
+iso_mbo_cypher
+--------------
+             1
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_load: SELECT public.iso_mbo('s1') AS operator; <waiting ...>
+step s2_commit: COMMIT;
+step s1_load: <... completed>
+operator
+--------
+f       
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_read: SELECT properties ->> 'k' AS k, properties ->> 'name' AS name, properties ->> 'other' AS other FROM pdb_nodes WHERE node_type = 'IsoMbo' ORDER BY (properties ->> 'k')::int, node_id;
+k|name|other
+-+----+-----
+1|s1-1|     
+2|s1-2|   21
+3|s1-3|     
+(3 rows)
+
+
+starting permutation: s1_off s2_begin s2_other s1_begin s1_load s2_commit s1_commit s1_read
+created
+-------
+created
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_off: SET plexaridb.merge_batch_operator = off;
+step s2_begin: BEGIN;
+step s2_other: SELECT public.iso_mbo_cypher('MATCH (n:IsoMbo <k: 2>) SET n.other = 21');
+iso_mbo_cypher
+--------------
+             1
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_load: SELECT public.iso_mbo('s1') AS operator; <waiting ...>
+step s2_commit: COMMIT;
+step s1_load: <... completed>
+operator
+--------
+f       
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_read: SELECT properties ->> 'k' AS k, properties ->> 'name' AS name, properties ->> 'other' AS other FROM pdb_nodes WHERE node_type = 'IsoMbo' ORDER BY (properties ->> 'k')::int, node_id;
+k|name|other
+-+----+-----
+1|s1-1|     
+2|s1-2|   21
+3|s1-3|     
+(3 rows)
+
+
+starting permutation: s2_begin s2_delete s1_begin s1_load s2_commit s1_commit s1_read
+created
+-------
+created
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_delete: SELECT public.iso_mbo_cypher('MATCH (n:IsoMbo <k: 2>) DETACH DELETE n');
+iso_mbo_cypher
+--------------
+             1
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_load: SELECT public.iso_mbo('s1') AS operator; <waiting ...>
+step s2_commit: COMMIT;
+step s1_load: <... completed>
+operator
+--------
+f       
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_read: SELECT properties ->> 'k' AS k, properties ->> 'name' AS name, properties ->> 'other' AS other FROM pdb_nodes WHERE node_type = 'IsoMbo' ORDER BY (properties ->> 'k')::int, node_id;
+k|name|other
+-+----+-----
+1|s1-1|     
+2|s1-2|     
+3|s1-3|     
+(3 rows)
+
+
+starting permutation: s1_off s2_begin s2_delete s1_begin s1_load s2_commit s1_commit s1_read
+created
+-------
+created
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_off: SET plexaridb.merge_batch_operator = off;
+step s2_begin: BEGIN;
+step s2_delete: SELECT public.iso_mbo_cypher('MATCH (n:IsoMbo <k: 2>) DETACH DELETE n');
+iso_mbo_cypher
+--------------
+             1
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_load: SELECT public.iso_mbo('s1') AS operator; <waiting ...>
+step s2_commit: COMMIT;
+step s1_load: <... completed>
+operator
+--------
+f       
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_read: SELECT properties ->> 'k' AS k, properties ->> 'name' AS name, properties ->> 'other' AS other FROM pdb_nodes WHERE node_type = 'IsoMbo' ORDER BY (properties ->> 'k')::int, node_id;
+k|name|other
+-+----+-----
+1|s1-1|     
+2|s1-2|     
+3|s1-3|     
+(3 rows)
+
+
+starting permutation: s1_rr s2_other s1_load s1_commit
+created
+-------
+created
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT count(*) > 0 AS seen FROM pdb_nodes WHERE node_type = 'IsoMbo';
+seen
+----
+t   
+(1 row)
+
+step s2_other: SELECT public.iso_mbo_cypher('MATCH (n:IsoMbo <k: 2>) SET n.other = 21');
+iso_mbo_cypher
+--------------
+             1
+(1 row)
+
+step s1_load: SELECT public.iso_mbo('s1') AS operator;
+ERROR:  could not serialize access due to concurrent update
+step s1_commit: COMMIT;
+
+starting permutation: s1_off s1_rr s2_other s1_load s1_commit
+created
+-------
+created
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_off: SET plexaridb.merge_batch_operator = off;
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT count(*) > 0 AS seen FROM pdb_nodes WHERE node_type = 'IsoMbo';
+seen
+----
+t   
+(1 row)
+
+step s2_other: SELECT public.iso_mbo_cypher('MATCH (n:IsoMbo <k: 2>) SET n.other = 21');
+iso_mbo_cypher
+--------------
+             1
+(1 row)
+
+step s1_load: SELECT public.iso_mbo('s1') AS operator;
+ERROR:  could not serialize access due to concurrent update
+step s1_commit: COMMIT;
+
+starting permutation: s1_begin s1_load s2_begin s2_load s1_commit s2_commit s1_read
+created
+-------
+created
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_load: SELECT public.iso_mbo('s1') AS operator;
+operator
+--------
+t       
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_load: SELECT public.iso_mbo('s2') AS operator; <waiting ...>
+step s1_commit: COMMIT;
+step s2_load: <... completed>
+operator
+--------
+t       
+(1 row)
+
+step s2_commit: COMMIT;
+step s1_read: SELECT properties ->> 'k' AS k, properties ->> 'name' AS name, properties ->> 'other' AS other FROM pdb_nodes WHERE node_type = 'IsoMbo' ORDER BY (properties ->> 'k')::int, node_id;
+k|name|other
+-+----+-----
+1|s2-1|     
+2|s2-2|     
+3|s2-3|     
+(3 rows)
+
+
+starting permutation: s1_begin s1_new s2_begin s2_new s1_commit s2_commit s1_read
+created
+-------
+created
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_new: SELECT public.iso_mbo_new('s1') AS operator;
+operator
+--------
+t       
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_new: SELECT public.iso_mbo_new('s2') AS operator; <waiting ...>
+step s1_commit: COMMIT;
+step s2_new: <... completed>
+operator
+--------
+f       
+(1 row)
+
+step s2_commit: COMMIT;
+step s1_read: SELECT properties ->> 'k' AS k, properties ->> 'name' AS name, properties ->> 'other' AS other FROM pdb_nodes WHERE node_type = 'IsoMbo' ORDER BY (properties ->> 'k')::int, node_id;
+k|name|other
+-+----+-----
+1|s2-1|     
+2|    |     
+3|    |     
+4|s2-4|     
+5|s2-5|     
+(5 rows)
+
+
+starting permutation: s1_off s1_begin s1_new s2_begin s2_new s1_commit s2_commit s1_read
+created
+-------
+created
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_off: SET plexaridb.merge_batch_operator = off;
+step s1_begin: BEGIN;
+step s1_new: SELECT public.iso_mbo_new('s1') AS operator;
+operator
+--------
+f       
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_new: SELECT public.iso_mbo_new('s2') AS operator; <waiting ...>
+step s1_commit: COMMIT;
+step s2_new: <... completed>
+operator
+--------
+f       
+(1 row)
+
+step s2_commit: COMMIT;
+step s1_read: SELECT properties ->> 'k' AS k, properties ->> 'name' AS name, properties ->> 'other' AS other FROM pdb_nodes WHERE node_type = 'IsoMbo' ORDER BY (properties ->> 'k')::int, node_id;
+k|name|other
+-+----+-----
+1|s2-1|     
+2|    |     
+3|    |     
+4|s2-4|     
+5|s2-5|     
+(5 rows)
+
+
+starting permutation: s2_begin s2_one s1_begin s1_new s2_commit s1_commit s1_read
+created
+-------
+created
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_one: SELECT public.iso_mbo_cypher('MERGE (n:IsoMbo <k: 4>) SET n.name = ''s2-one''');
+iso_mbo_cypher
+--------------
+             1
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_new: SELECT public.iso_mbo_new('s1') AS operator; <waiting ...>
+step s2_commit: COMMIT;
+step s1_new: <... completed>
+operator
+--------
+f       
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_read: SELECT properties ->> 'k' AS k, properties ->> 'name' AS name, properties ->> 'other' AS other FROM pdb_nodes WHERE node_type = 'IsoMbo' ORDER BY (properties ->> 'k')::int, node_id;
+k|name|other
+-+----+-----
+1|s1-1|     
+2|    |     
+3|    |     
+4|s1-4|     
+5|s1-5|     
+(5 rows)
+
+
+starting permutation: s1_off s2_begin s2_one s1_begin s1_new s2_commit s1_commit s1_read
+created
+-------
+created
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_off: SET plexaridb.merge_batch_operator = off;
+step s2_begin: BEGIN;
+step s2_one: SELECT public.iso_mbo_cypher('MERGE (n:IsoMbo <k: 4>) SET n.name = ''s2-one''');
+iso_mbo_cypher
+--------------
+             1
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_new: SELECT public.iso_mbo_new('s1') AS operator; <waiting ...>
+step s2_commit: COMMIT;
+step s1_new: <... completed>
+operator
+--------
+f       
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_read: SELECT properties ->> 'k' AS k, properties ->> 'name' AS name, properties ->> 'other' AS other FROM pdb_nodes WHERE node_type = 'IsoMbo' ORDER BY (properties ->> 'k')::int, node_id;
+k|name|other
+-+----+-----
+1|s1-1|     
+2|    |     
+3|    |     
+4|s1-4|     
+5|s1-5|     
+(5 rows)
+
+
+starting permutation: s1_rr s2_one s1_new s1_commit s1_read
+created
+-------
+created
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT count(*) > 0 AS seen FROM pdb_nodes WHERE node_type = 'IsoMbo';
+seen
+----
+t   
+(1 row)
+
+step s2_one: SELECT public.iso_mbo_cypher('MERGE (n:IsoMbo <k: 4>) SET n.name = ''s2-one''');
+iso_mbo_cypher
+--------------
+             1
+(1 row)
+
+step s1_new: SELECT public.iso_mbo_new('s1') AS operator;
+ERROR:  could not serialize access due to a concurrent MERGE
+step s1_commit: COMMIT;
+step s1_read: SELECT properties ->> 'k' AS k, properties ->> 'name' AS name, properties ->> 'other' AS other FROM pdb_nodes WHERE node_type = 'IsoMbo' ORDER BY (properties ->> 'k')::int, node_id;
+k|name  |other
+-+------+-----
+1|      |     
+2|      |     
+3|      |     
+4|s2-one|     
+(4 rows)
+
+
+starting permutation: s1_off s1_rr s2_one s1_new s1_commit s1_read
+created
+-------
+created
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_off: SET plexaridb.merge_batch_operator = off;
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT count(*) > 0 AS seen FROM pdb_nodes WHERE node_type = 'IsoMbo';
+seen
+----
+t   
+(1 row)
+
+step s2_one: SELECT public.iso_mbo_cypher('MERGE (n:IsoMbo <k: 4>) SET n.name = ''s2-one''');
+iso_mbo_cypher
+--------------
+             1
+(1 row)
+
+step s1_new: SELECT public.iso_mbo_new('s1') AS operator;
+ERROR:  could not serialize access due to a concurrent MERGE
+step s1_commit: COMMIT;
+step s1_read: SELECT properties ->> 'k' AS k, properties ->> 'name' AS name, properties ->> 'other' AS other FROM pdb_nodes WHERE node_type = 'IsoMbo' ORDER BY (properties ->> 'k')::int, node_id;
+k|name  |other
+-+------+-----
+1|      |     
+2|      |     
+3|      |     
+4|s2-one|     
+(4 rows)
+

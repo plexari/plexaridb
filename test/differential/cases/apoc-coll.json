@@ -1,0 +1,123 @@
+{
+  "category": "apoc-coll",
+  "cases": [
+    {
+      "name": "sum",
+      "query": "RETURN apoc.coll.sum([1,2,3,4]) AS v",
+      "float_tol": 1e-09
+    },
+    {
+      "name": "avg",
+      "query": "RETURN apoc.coll.avg([3,6,8,9]) AS v",
+      "float_tol": 1e-09
+    },
+    {
+      "name": "min",
+      "query": "RETURN apoc.coll.min([5,1,9]) AS v"
+    },
+    {
+      "name": "max",
+      "query": "RETURN apoc.coll.max([5,1,9]) AS v"
+    },
+    {
+      "name": "contains",
+      "query": "RETURN apoc.coll.contains([1,2,3], 2) AS v"
+    },
+    {
+      "name": "containsAll",
+      "query": "RETURN apoc.coll.containsAll([1,2,3], [1,3]) AS v"
+    },
+    {
+      "name": "containsSorted",
+      "query": "RETURN apoc.coll.containsSorted([1,2,3,7,9], 7) AS v"
+    },
+    {
+      "name": "sort",
+      "query": "RETURN apoc.coll.sort([3,1,2]) AS v"
+    },
+    {
+      "name": "sortText",
+      "query": "RETURN apoc.coll.sort(['b','a','c']) AS v"
+    },
+    {
+      "name": "toSet",
+      "query": "RETURN apoc.coll.toSet([1,2,2,3,1]) AS v"
+    },
+    {
+      "name": "union",
+      "query": "RETURN apoc.coll.union([1,2],[2,3]) AS v"
+    },
+    {
+      "name": "intersection",
+      "query": "RETURN apoc.coll.intersection([1,2,3],[2,3,4]) AS v"
+    },
+    {
+      "name": "disjunction",
+      "query": "RETURN apoc.coll.disjunction([1,2,3],[2,3,4]) AS v"
+    },
+    {
+      "name": "subtract",
+      "query": "RETURN apoc.coll.subtract([1,2,3],[2]) AS v"
+    },
+    {
+      "name": "removeAll",
+      "query": "RETURN apoc.coll.removeAll([1,2,1,3],[1]) AS v"
+    },
+    {
+      "name": "flatten",
+      "query": "RETURN apoc.coll.flatten([[1,2],[3,[4]]]) AS v"
+    },
+    {
+      "name": "frequencies",
+      "query": "RETURN apoc.coll.frequencies(['a','b','a']) AS v"
+    },
+    {
+      "name": "indexOf",
+      "query": "RETURN apoc.coll.indexOf([10,20,30], 20) AS v"
+    },
+    {
+      "name": "pairs",
+      "query": "RETURN apoc.coll.pairs([1,2,3]) AS v"
+    },
+    {
+      "name": "pairWithOffset",
+      "query": "RETURN apoc.coll.pairWithOffset([1,2,3], 1) AS v"
+    },
+    {
+      "name": "zip",
+      "query": "RETURN apoc.coll.zip([1,2],[3,4]) AS v"
+    },
+    {
+      "name": "partition-fn",
+      "query": "RETURN apoc.coll.partition([1,2,3,4,5], 2) AS v"
+    },
+    {
+      "name": "reverse",
+      "query": "RETURN apoc.coll.reverse([1,2,3]) AS v",
+      "xfail": "PDB extension: apoc.coll.reverse absent in APOC 5.15"
+    },
+    {
+      "name": "occurrences",
+      "query": "RETURN apoc.coll.occurrences([1,2,1,1], 1) AS v"
+    },
+    {
+      "name": "stdev",
+      "query": "RETURN apoc.coll.stdev([2,4,4,4,5,5,7,9]) AS v",
+      "float_tol": 1e-06
+    },
+    {
+      "name": "duplicates",
+      "query": "RETURN apoc.coll.duplicates([1,2,1,3,2]) AS v"
+    },
+    {
+      "name": "shuffle",
+      "query": "RETURN apoc.coll.shuffle([1,2,3]) AS v",
+      "skip": "nondeterministic"
+    },
+    {
+      "name": "randomItem",
+      "query": "RETURN apoc.coll.randomItem([1,2,3]) AS v",
+      "skip": "nondeterministic"
+    }
+  ]
+}

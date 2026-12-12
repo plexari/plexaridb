@@ -1,0 +1,123 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s2_marker s2_hold s1_pause s1_delete s2_inval s2_release s1_reset s2_rows s2_marker
+step s2_marker: 
+    SELECT count(*) AS marker FROM pdb_default_graph_partial;
+    SELECT default_graph_partial FROM pdb_graph_store_health();
+
+marker
+------
+     0
+(1 row)
+
+default_graph_partial
+---------------------
+f                    
+(1 row)
+
+step s2_hold: SELECT pg_advisory_lock(x'5044425041555345'::bigint + 9) IS NOT NULL AS held;
+held
+----
+t   
+(1 row)
+
+step s1_pause: SET plexaridb.debug_store_pause = 'delete_row';
+step s1_delete: SELECT count(*) AS deleted FROM pdb_cypher('MATCH (n:IsoDelInval) DETACH DELETE n'); <waiting ...>
+step s2_inval: UPDATE pdb_graphs SET graph_name = graph_name WHERE graph_id = 1;
+step s2_release: SELECT pg_advisory_unlock(x'5044425041555345'::bigint + 9) AS released;
+released
+--------
+t       
+(1 row)
+
+step s1_delete: <... completed>
+deleted
+-------
+      1
+(1 row)
+
+step s1_reset: RESET plexaridb.debug_store_pause;
+step s2_rows: 
+    SELECT node_id, in_default,
+           pdb_node_in_graph_id(node_id, (SELECT graph_id FROM pdb_graphs WHERE graph_name = 'iso_del_inval')) AS in_named
+      FROM pdb_nodes WHERE node_type = 'IsoDelInval' ORDER BY node_id;
+
+node_id|in_default|in_named
+-------+----------+--------
+(0 rows)
+
+step s2_marker: 
+    SELECT count(*) AS marker FROM pdb_default_graph_partial;
+    SELECT default_graph_partial FROM pdb_graph_store_health();
+
+marker
+------
+     0
+(1 row)
+
+default_graph_partial
+---------------------
+f                    
+(1 row)
+
+
+starting permutation: s2_hold s1_pause s1_delete s2_named s2_release s1_reset s2_rows s2_marker
+step s2_hold: SELECT pg_advisory_lock(x'5044425041555345'::bigint + 9) IS NOT NULL AS held;
+held
+----
+t   
+(1 row)
+
+step s1_pause: SET plexaridb.debug_store_pause = 'delete_row';
+step s1_delete: SELECT count(*) AS deleted FROM pdb_cypher('MATCH (n:IsoDelInval) DETACH DELETE n'); <waiting ...>
+step s2_named: 
+    SELECT pdb_create_graph('iso_del_inval') > 1 AS created;
+    SELECT pdb_add_node_to_graph(961834, 'iso_del_inval') IS NOT NULL AS added;
+
+created
+-------
+t      
+(1 row)
+
+added
+-----
+t    
+(1 row)
+
+step s2_release: SELECT pg_advisory_unlock(x'5044425041555345'::bigint + 9) AS released;
+released
+--------
+t       
+(1 row)
+
+step s1_delete: <... completed>
+deleted
+-------
+      1
+(1 row)
+
+step s1_reset: RESET plexaridb.debug_store_pause;
+step s2_rows: 
+    SELECT node_id, in_default,
+           pdb_node_in_graph_id(node_id, (SELECT graph_id FROM pdb_graphs WHERE graph_name = 'iso_del_inval')) AS in_named
+      FROM pdb_nodes WHERE node_type = 'IsoDelInval' ORDER BY node_id;
+
+node_id|in_default|in_named
+-------+----------+--------
+ 961834|f         |t       
+(1 row)
+
+step s2_marker: 
+    SELECT count(*) AS marker FROM pdb_default_graph_partial;
+    SELECT default_graph_partial FROM pdb_graph_store_health();
+
+marker
+------
+     1
+(1 row)
+
+default_graph_partial
+---------------------
+t                    
+(1 row)
+

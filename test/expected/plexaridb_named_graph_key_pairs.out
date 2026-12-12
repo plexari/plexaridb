@@ -1,0 +1,1186 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+NOTICE:  extension "plexaridb" already exists, skipping
+SET client_min_messages = warning;
+\getenv abs_srcdir PG_ABS_SRCDIR
+\set test_store_build_file :abs_srcdir '/include/test_store_build.sql'
+\i :test_store_build_file
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- The store built as pdb_graph_store_build() builds it, by this session.
+-- The janitor builds the store in every database on its own schedule, and
+-- a build that finds another in progress is skipped: it returns false and
+-- reports the skip in a notice, and the test loses its own build.  So this
+-- waits, up to a minute, until no janitor is connected to the database,
+-- then builds.  A false result is tried again when a janitor build came in
+-- meanwhile: one is connected, or the build count moved over a graph with
+-- nodes (a build over no node publishes an empty store, moves the count and
+-- still returns false).  Otherwise false means what it means alone.  It is
+-- in public, so a reconnect keeps it.  A regress file includes this file
+-- after CREATE EXTENSION, by the path pg_regress passes in PG_ABS_SRCDIR,
+-- and scripts/check-bare-store-builds.sh refuses a build call made
+-- without it.
+CREATE OR REPLACE FUNCTION public.test_store_build() RETURNS boolean LANGUAGE plpgsql AS $$
+DECLARE
+    builds_before bigint;
+    built boolean;
+BEGIN
+    FOR i IN 1..600 LOOP
+        CONTINUE WHEN EXISTS (SELECT 1 FROM pg_stat_activity
+                               WHERE backend_type = 'pdb_csr_janitor'
+                                 AND datname = current_database())
+                      AND pg_sleep(0.1) IS NOT NULL;
+        builds_before := (SELECT s.built FROM plexaridb.pdb_store_node_stamp s);
+        built := plexaridb.pdb_graph_store_build();  -- bare-build: the helper's own call
+        IF built
+           OR (NOT EXISTS (SELECT 1 FROM pg_stat_activity
+                            WHERE backend_type = 'pdb_csr_janitor'
+                              AND datname = current_database())
+               AND ((SELECT s.built FROM plexaridb.pdb_store_node_stamp s)
+                        IS NOT DISTINCT FROM builds_before
+                    OR NOT EXISTS (SELECT 1 FROM plexaridb.pdb_nodes))) THEN
+            RETURN built;
+        END IF;
+        PERFORM pg_sleep(0.1);
+    END LOOP;
+    RETURN plexaridb.pdb_graph_store_build();  -- bare-build: the helper's own call
+END $$;
+RESET client_min_messages;
+-- ==============================================================================
+-- An equality on a key in the default graph, with a named graph in the catalog
+-- ==============================================================================
+-- A scan or a MERGE that looks a node up by a property value asks the store
+-- which nodes hold the value and keeps its own conditions as the check.  The
+-- default graph of a catalog that also holds a named graph is asked the same
+-- way: the statement's SQL still decides which graph a node belongs to.  Every
+-- case runs with the lookup on and off (plexaridb.scan_key_pairs and
+-- plexaridb.merge_key_pairs), and the rows must agree; the off form is plain
+-- SQL over the node table, PostgreSQL's own answer.
+-- ==============================================================================
+SET client_min_messages TO warning;
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+RESET client_min_messages;
+SELECT pdb_create_graph('ngk_other') IS NOT NULL AS named_graph;
+ named_graph 
+-------------
+ t
+(1 row)
+
+-- The key is declared, so a build gives it value-sorted pairs.
+SELECT r::text AS declared FROM pdb_cypher('CREATE INDEX FOR (n:NgkA) ON (n.k)') r;
+NOTICE:  index "index_a670893c" is used from the next store build, which the janitor runs after this commits
+                                        declared                                         
+-----------------------------------------------------------------------------------------
+ {"label": "NgkA", "status": "created", "property": "k", "index_name": "index_a670893c"}
+(1 row)
+
+-- The rows of a read with the lookup on, and whether the rows with it off are
+-- the same.
+CREATE FUNCTION pg_temp.ngk_rows(q text) RETURNS jsonb
+LANGUAGE sql AS $$
+  SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text), '[]'::jsonb)
+    FROM pdb_cypher(q) r
+$$;
+CREATE FUNCTION pg_temp.ngk_read(q text, OUT rows_on jsonb, OUT same boolean)
+LANGUAGE plpgsql AS $$
+DECLARE
+  off_rows jsonb;
+BEGIN
+  SET LOCAL plexaridb.scan_key_pairs = on;
+  rows_on := pg_temp.ngk_rows(q);
+  SET LOCAL plexaridb.scan_key_pairs = off;
+  off_rows := pg_temp.ngk_rows(q);
+  SET LOCAL plexaridb.scan_key_pairs = on;
+  same := rows_on = off_rows;
+END $$;
+-- Five nodes in the default graph, and one of the same label and value that
+-- only the named graph holds.
+SELECT pdb_cypher('UNWIND range(1, 5) AS i CREATE (:NgkA {k: i, home: ''default''})');
+                                                                                       pdb_cypher                                                                                        
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 5, "nodes_created": 5, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 10, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SET plexaridb.current_graph = 'ngk_other';
+SELECT pdb_cypher('CREATE (:NgkA {k: 3, home: ''other''})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('CREATE (:NgkA {k: 9, home: ''other''})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+RESET plexaridb.current_graph;
+SELECT public.test_store_build() IS NOT NULL AS built;
+NOTICE:  graph_store_build: node payload staged: 7 rows, 0 covered by the typed columns, 7 records planned
+ built 
+-------
+ t
+(1 row)
+
+-- Straight after the build nothing is written since it: the base answers.
+SELECT q, r.rows_on, r.same
+  FROM unnest(ARRAY[
+    'MATCH (n:NgkA {k: 3}) RETURN n.home AS home',
+    'MATCH (n:NgkA) WHERE n.k = 3 RETURN n.home AS home',
+    'MATCH (n:NgkA {k: 9}) RETURN n.home AS home',
+    'UNWIND [1, 3, 9] AS i MATCH (n:NgkA {k: i}) RETURN i, n.home AS home'
+  ]) AS q, LATERAL pg_temp.ngk_read(q) AS r;
+                                  q                                   |                          rows_on                           | same 
+----------------------------------------------------------------------+------------------------------------------------------------+------
+ MATCH (n:NgkA {k: 3}) RETURN n.home AS home                          | [{"home": "default"}]                                      | t
+ MATCH (n:NgkA) WHERE n.k = 3 RETURN n.home AS home                   | [{"home": "default"}]                                      | t
+ MATCH (n:NgkA {k: 9}) RETURN n.home AS home                          | []                                                         | t
+ UNWIND [1, 3, 9] AS i MATCH (n:NgkA {k: i}) RETURN i, n.home AS home | [{"i": 1, "home": "default"}, {"i": 3, "home": "default"}] | t
+(4 rows)
+
+-- The named graph's own read sees its nodes.
+SET plexaridb.current_graph = 'ngk_other';
+SELECT r.rows_on, r.same
+  FROM pg_temp.ngk_read('MATCH (n:NgkA {k: 3}) RETURN n.home AS home') r;
+       rows_on       | same 
+---------------------+------
+ [{"home": "other"}] | t
+(1 row)
+
+RESET plexaridb.current_graph;
+-- A node that joins the default graph after the build is found there.
+SELECT pdb_add_node_to_graph_id(node_id, 1) IS NOT NULL AS joined
+  FROM pdb_nodes WHERE node_type = 'NgkA' AND properties @> '{"k": 9}';
+ joined 
+--------
+ t
+(1 row)
+
+SELECT r.rows_on, r.same
+  FROM pg_temp.ngk_read('MATCH (n:NgkA {k: 9}) RETURN n.home AS home') r;
+       rows_on       | same 
+---------------------+------
+ [{"home": "other"}] | t
+(1 row)
+
+-- A node that leaves the default graph after the build is not.
+SELECT pdb_remove_node_from_graph_id(node_id, 1) IS NOT NULL AS left_default
+  FROM pdb_nodes WHERE node_type = 'NgkA' AND properties @> '{"k": 2}';
+ left_default 
+--------------
+ t
+(1 row)
+
+SELECT r.rows_on, r.same
+  FROM pg_temp.ngk_read('MATCH (n:NgkA {k: 2}) RETURN n.home AS home') r;
+ rows_on | same 
+---------+------
+ []      | t
+(1 row)
+
+-- Out and back in within one transaction, read between and after.
+BEGIN;
+SELECT pdb_remove_node_from_graph_id(node_id, 1) IS NOT NULL AS out_again
+  FROM pdb_nodes WHERE node_type = 'NgkA' AND properties @> '{"k": 4}';
+ out_again 
+-----------
+ t
+(1 row)
+
+SELECT r.rows_on AS while_out, r.same
+  FROM pg_temp.ngk_read('MATCH (n:NgkA {k: 4}) RETURN n.home AS home') r;
+ while_out | same 
+-----------+------
+ []        | t
+(1 row)
+
+SELECT pdb_add_node_to_graph_id(node_id, 1) IS NOT NULL AS back_in
+  FROM pdb_nodes WHERE node_type = 'NgkA' AND properties @> '{"k": 4}';
+ back_in 
+---------
+ t
+(1 row)
+
+SELECT r.rows_on AS back, r.same
+  FROM pg_temp.ngk_read('MATCH (n:NgkA {k: 4}) RETURN n.home AS home') r;
+         back          | same 
+-----------------------+------
+ [{"home": "default"}] | t
+(1 row)
+
+COMMIT;
+-- The same after a build that folds the moves in.
+SELECT public.test_store_build() IS NOT NULL AS built;
+NOTICE:  graph_store_build: node payload staged: 7 rows, 0 covered by the typed columns, 7 records planned
+ built 
+-------
+ t
+(1 row)
+
+SELECT q, r.rows_on, r.same
+  FROM unnest(ARRAY[
+    'MATCH (n:NgkA {k: 2}) RETURN n.home AS home',
+    'MATCH (n:NgkA {k: 3}) RETURN n.home AS home',
+    'MATCH (n:NgkA {k: 9}) RETURN n.home AS home'
+  ]) AS q, LATERAL pg_temp.ngk_read(q) AS r;
+                      q                      |        rows_on        | same 
+---------------------------------------------+-----------------------+------
+ MATCH (n:NgkA {k: 2}) RETURN n.home AS home | []                    | t
+ MATCH (n:NgkA {k: 3}) RETURN n.home AS home | [{"home": "default"}] | t
+ MATCH (n:NgkA {k: 9}) RETURN n.home AS home | [{"home": "other"}]   | t
+(3 rows)
+
+-- An expansion's source found by a WHERE on its key.
+SELECT pdb_cypher('MATCH (a:NgkA {k: 1}), (b:NgkA {k: 5}) CREATE (a)-[:NGK_R]->(b)');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 1, "relationships_deleted": 0}
+(1 row)
+
+SELECT r.rows_on, r.same
+  FROM pg_temp.ngk_read('MATCH (a:NgkA)-[:NGK_R]->(b) WHERE a.k = 1 RETURN b.k AS k') r;
+  rows_on   | same 
+------------+------
+ [{"k": 5}] | t
+(1 row)
+
+-- MERGE: a value the default graph holds matches there; a value only the
+-- named graph holds is created in the default graph, and the named graph's
+-- node is left as it was.  Each runs with the MERGE's lookup on and off in a
+-- transaction rolled back, and once more for real.
+CREATE FUNCTION pg_temp.ngk_merge(q text, OUT rows_on jsonb, OUT same boolean)
+LANGUAGE plpgsql AS $$
+DECLARE
+  off_rows jsonb;
+BEGIN
+  BEGIN
+    SET LOCAL plexaridb.merge_key_pairs = on;
+    rows_on := pg_temp.ngk_rows(q);
+    RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'ngk undo';
+  EXCEPTION WHEN SQLSTATE 'P0001' THEN NULL;
+  END;
+  BEGIN
+    SET LOCAL plexaridb.merge_key_pairs = off;
+    off_rows := pg_temp.ngk_rows(q);
+    RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'ngk undo';
+  EXCEPTION WHEN SQLSTATE 'P0001' THEN NULL;
+  END;
+  same := rows_on = off_rows;
+END $$;
+SELECT q, r.rows_on, r.same
+  FROM unnest(ARRAY[
+    'MERGE (n:NgkA {k: 3}) ON CREATE SET n.made = true RETURN n.home AS home, n.made AS made',
+    'MERGE (n:NgkA {k: 2}) ON CREATE SET n.made = true RETURN n.home AS home, n.made AS made',
+    'UNWIND range(1, 12) AS i MERGE (n:NgkA {k: i}) ON CREATE SET n.made = true RETURN count(n.made) AS made',
+    'UNWIND range(1, 12) AS i MERGE (a:NgkA {k: i})-[:NGK_P]->(b:NgkB {k: i}) RETURN count(*) AS paths'
+  ]) AS q, LATERAL pg_temp.ngk_merge(q) AS r;
+                                                    q                                                    |               rows_on               | same 
+---------------------------------------------------------------------------------------------------------+-------------------------------------+------
+ MERGE (n:NgkA {k: 3}) ON CREATE SET n.made = true RETURN n.home AS home, n.made AS made                 | [{"home": "default", "made": null}] | t
+ MERGE (n:NgkA {k: 2}) ON CREATE SET n.made = true RETURN n.home AS home, n.made AS made                 | [{"home": null, "made": true}]      | t
+ UNWIND range(1, 12) AS i MERGE (n:NgkA {k: i}) ON CREATE SET n.made = true RETURN count(n.made) AS made | [{"made": 7}]                       | t
+ UNWIND range(1, 12) AS i MERGE (a:NgkA {k: i})-[:NGK_P]->(b:NgkB {k: i}) RETURN count(*) AS paths       | [{"paths": 12}]                     | t
+(4 rows)
+
+SELECT pdb_cypher('MERGE (n:NgkA {k: 2}) ON CREATE SET n.made = true RETURN n.made AS made');
+   pdb_cypher   
+----------------
+ {"made": true}
+(1 row)
+
+SELECT node_type, properties->>'k' AS k, properties->>'home' AS home, in_default
+  FROM pdb_nodes WHERE node_type = 'NgkA' AND properties @> '{"k": 2}' ORDER BY node_id;
+ node_type | k |  home   | in_default 
+-----------+---+---------+------------
+ NgkA      | 2 | default | f
+ NgkA      | 2 |         | t
+(2 rows)
+
+-- Whether the store was asked shows in the engine's log line for the lookup
+-- (plexaridb.log_expand_sql): it is in the default graph and in the named
+-- graph, where it names the nodes of both graphs holding the value, and it is
+-- not under a label scope or for a role row security binds.
+-- The rows are the same each time.
+SELECT pdb_cypher('CREATE (:NgkA {k: 20, home: ''default''})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SET plexaridb.log_expand_sql = on;
+SET client_min_messages = log;
+SELECT pdb_cypher('MATCH (n:NgkA {k: 20}) RETURN n.home AS asked_in_default_graph');
+LOG:  pdb_scan_sql[pairs/k]: 1 ids
+              pdb_cypher               
+---------------------------------------
+ {"asked_in_default_graph": "default"}
+(1 row)
+
+SELECT pdb_cypher('MERGE (n:NgkA {k: 20}) RETURN n.home AS asked_by_merge');
+LOG:  pdb_scan_sql[pairs/k]: 1 ids
+          pdb_cypher           
+-------------------------------
+ {"asked_by_merge": "default"}
+(1 row)
+
+SET plexaridb.current_graph = 'ngk_other';
+SELECT pdb_cypher('MATCH (n:NgkA {k: 3}) RETURN n.home AS asked_in_named_graph_for_both');
+LOG:  pdb_scan_sql[pairs/k]: 2 ids
+                 pdb_cypher                 
+--------------------------------------------
+ {"asked_in_named_graph_for_both": "other"}
+(1 row)
+
+RESET plexaridb.current_graph;
+SET plexaridb.allowed_labels = 'NgkA';
+SELECT pdb_cypher('MATCH (n:NgkA {k: 20}) RETURN n.home AS not_asked_under_label_scope');
+                 pdb_cypher                 
+--------------------------------------------
+ {"not_asked_under_label_scope": "default"}
+(1 row)
+
+RESET plexaridb.allowed_labels;
+-- Row security on the node table does not bind its owner, who is still asked;
+-- a role it binds is not.
+ALTER TABLE plexaridb.pdb_nodes ENABLE ROW LEVEL SECURITY;
+CREATE POLICY ngk_all ON plexaridb.pdb_nodes USING (true);
+SELECT pdb_cypher('MATCH (n:NgkA {k: 20}) RETURN n.home AS asked_as_owner_of_rls_table');
+LOG:  pdb_scan_sql[pairs/k]: 1 ids
+                 pdb_cypher                 
+--------------------------------------------
+ {"asked_as_owner_of_rls_table": "default"}
+(1 row)
+
+SET client_min_messages = warning;
+DROP ROLE IF EXISTS ngk_login;
+CREATE ROLE ngk_login;
+SELECT pdb_grant_tenant_access('ngk_login') IS NOT NULL AS granted;
+ granted 
+---------
+ t
+(1 row)
+
+SET client_min_messages = log;
+SET ROLE ngk_login;
+SELECT pdb_cypher('MATCH (n:NgkA {k: 20}) RETURN n.home AS not_asked_under_row_security');
+                 pdb_cypher                  
+---------------------------------------------
+ {"not_asked_under_row_security": "default"}
+(1 row)
+
+RESET ROLE;
+DROP POLICY ngk_all ON plexaridb.pdb_nodes;
+ALTER TABLE plexaridb.pdb_nodes DISABLE ROW LEVEL SECURITY;
+SET plexaridb.scan_key_pairs = off;
+SELECT pdb_cypher('MATCH (n:NgkA {k: 20}) RETURN n.home AS not_asked_with_switch_off');
+                pdb_cypher                
+------------------------------------------
+ {"not_asked_with_switch_off": "default"}
+(1 row)
+
+RESET plexaridb.scan_key_pairs;
+RESET client_min_messages;
+RESET plexaridb.log_expand_sql;
+SET client_min_messages = warning;
+DROP OWNED BY ngk_login;
+DROP ROLE ngk_login;
+RESET client_min_messages;
+-- ==============================================================================
+-- A node MERGE's kept plan and a lookup by an `id` property, beside a named graph
+-- ==============================================================================
+-- A node MERGE hands the nodes the store names to a plan it keeps; the plan's
+-- text carries the graph condition, so a node that left the default graph since
+-- the build, which the store still names, is not matched there: the MERGE
+-- creates its own.  With the MERGE's lookup off the answer is plain SQL's.
+SELECT pdb_cypher('CREATE (:NgkA {k: 30, home: ''default''})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT public.test_store_build() IS NOT NULL AS built;
+NOTICE:  graph_store_build: node payload staged: 10 rows, 0 covered by the typed columns, 10 records planned
+ built 
+-------
+ t
+(1 row)
+
+SELECT pdb_remove_node_from_graph_id(node_id, 1) IS NOT NULL AS left_default
+  FROM pdb_nodes WHERE node_type = 'NgkA' AND properties @> '{"k": 30}';
+ left_default 
+--------------
+ t
+(1 row)
+
+SELECT r.rows_on, r.same
+  FROM pg_temp.ngk_merge('MERGE (n:NgkA {k: 30}) ON CREATE SET n.home = ''made'' RETURN n.home AS home') r;
+      rows_on       | same 
+--------------------+------
+ [{"home": "made"}] | t
+(1 row)
+
+SELECT r.rows_on, r.same
+  FROM pg_temp.ngk_merge('UNWIND [1, 3, 5, 30, 31] AS i MERGE (n:NgkA {k: i}) ON CREATE SET n.home = ''made'' RETURN i, n.home AS home') r;
+                                                                    rows_on                                                                    | same 
+-----------------------------------------------------------------------------------------------------------------------------------------------+------
+ [{"i": 1, "home": "default"}, {"i": 3, "home": "default"}, {"i": 30, "home": "made"}, {"i": 31, "home": "made"}, {"i": 5, "home": "default"}] | t
+(1 row)
+
+-- The nodes holding an `id` property are kept in a column of the store once the
+-- property is registered for the node type.  The default graph is asked for
+-- them beside a named graph as well, and the statement's SQL still decides
+-- membership: an id only the named graph holds is not found in the default
+-- graph, and one that left it is not either.  Each read runs with the probe on
+-- and off (plexaridb.scan_hot_id_probe); off is plain SQL.
+CREATE FUNCTION pg_temp.ngk_id_read(q text, OUT rows_on jsonb, OUT same boolean)
+LANGUAGE plpgsql AS $$
+DECLARE
+  off_rows jsonb;
+BEGIN
+  SET LOCAL plexaridb.scan_hot_id_probe = on;
+  rows_on := pg_temp.ngk_rows(q);
+  SET LOCAL plexaridb.scan_hot_id_probe = off;
+  off_rows := pg_temp.ngk_rows(q);
+  SET LOCAL plexaridb.scan_hot_id_probe = on;
+  same := rows_on = off_rows;
+END $$;
+SELECT pdb_cypher('UNWIND range(1, 4) AS i CREATE (:NgkI {id: i, home: ''default''})-[:NGK_I]->(:NgkJ {id: i})');
+                                                                                       pdb_cypher                                                                                        
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 8, "nodes_created": 8, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 12, "_mutation_stats": true, "relationships_created": 4, "relationships_deleted": 0}
+(1 row)
+
+SET plexaridb.current_graph = 'ngk_other';
+SELECT pdb_cypher('CREATE (:NgkS {id: 1})-[:NGK_I]->(:NgkI {id: 50, home: ''other''})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 2, "nodes_created": 2, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 3, "_mutation_stats": true, "relationships_created": 1, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('CREATE (:NgkI {id: 2, home: ''other''})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+RESET plexaridb.current_graph;
+SELECT pdb_store_register_hot_property('id', 'NgkI');
+ pdb_store_register_hot_property 
+---------------------------------
+ 
+(1 row)
+
+SELECT public.test_store_build() IS NOT NULL AS built;
+NOTICE:  graph_store_build: node payload staged: 21 rows, 0 covered by the typed columns, 21 records planned
+ built 
+-------
+ t
+(1 row)
+
+SELECT pdb_remove_node_from_graph_id(node_id, 1) IS NOT NULL AS left_default
+  FROM pdb_nodes WHERE node_type = 'NgkI' AND properties @> '{"id": 4, "home": "default"}';
+ left_default 
+--------------
+ t
+(1 row)
+
+SELECT q, r.rows_on, r.same
+  FROM unnest(ARRAY[
+    'MATCH (n:NgkI {id: 2}) RETURN n.home AS home',
+    'MATCH (n:NgkI {id: 50}) RETURN n.home AS home',
+    'MATCH (n:NgkI {id: 4}) RETURN n.home AS home',
+    'MATCH (n:NgkI {id: 3})-[:NGK_I]->(m) RETURN m.id AS id'
+  ]) AS q, LATERAL pg_temp.ngk_id_read(q) AS r;
+                           q                            |        rows_on        | same 
+--------------------------------------------------------+-----------------------+------
+ MATCH (n:NgkI {id: 2}) RETURN n.home AS home           | [{"home": "default"}] | t
+ MATCH (n:NgkI {id: 50}) RETURN n.home AS home          | []                    | t
+ MATCH (n:NgkI {id: 4}) RETURN n.home AS home           | []                    | t
+ MATCH (n:NgkI {id: 3})-[:NGK_I]->(m) RETURN m.id AS id | [{"id": 3}]           | t
+(4 rows)
+
+-- In the named graph a scan, and a shortest path's target written with an id,
+-- ask for the nodes of every graph holding the id; the query's membership test
+-- keeps the named graph's.  Asked for the default graph's nodes, the store
+-- would answer "none" for a node only the named graph holds (id 50), and the
+-- default graph's node holding id 3 is named by the store and not found.
+SET plexaridb.current_graph = 'ngk_other';
+SELECT q, r.rows_on, r.same
+  FROM unnest(ARRAY[
+    'MATCH (n:NgkI {id: 50}) RETURN n.home AS home',
+    'MATCH (n:NgkI {id: 2}) RETURN n.home AS home',
+    'MATCH p = shortestPath((a:NgkS)-[*..3]->(b:NgkI {id: 50})) RETURN length(p) AS hops',
+    'MATCH p = shortestPath((a:NgkS)-[*..3]->(b:NgkI {id: 2})) RETURN length(p) AS hops',
+    'MATCH p = shortestPath((a:NgkS)-[*..3]->(b:NgkI {id: 3})) RETURN length(p) AS hops'
+  ]) AS q, LATERAL pg_temp.ngk_id_read(q) AS r;
+                                          q                                          |       rows_on       | same 
+-------------------------------------------------------------------------------------+---------------------+------
+ MATCH (n:NgkI {id: 50}) RETURN n.home AS home                                       | [{"home": "other"}] | t
+ MATCH (n:NgkI {id: 2}) RETURN n.home AS home                                        | [{"home": "other"}] | t
+ MATCH p = shortestPath((a:NgkS)-[*..3]->(b:NgkI {id: 50})) RETURN length(p) AS hops | [{"hops": 1}]       | t
+ MATCH p = shortestPath((a:NgkS)-[*..3]->(b:NgkI {id: 2})) RETURN length(p) AS hops  | []                  | t
+ MATCH p = shortestPath((a:NgkS)-[*..3]->(b:NgkI {id: 3})) RETURN length(p) AS hops  | []                  | t
+(5 rows)
+
+RESET plexaridb.current_graph;
+-- Asked in the default graph and in the named one, by the engine's log line.
+SET plexaridb.log_expand_sql = on;
+SET client_min_messages = log;
+SELECT pdb_cypher('MATCH (n:NgkI {id: 2}) RETURN n.home AS id_asked_in_default_graph');
+LOG:  pdb_store_column_scan[NgkI.id]: 11 values, 1 ids
+LOG:  pdb_hot_id_probe[NgkI.id]: 1 ids
+                pdb_cypher                
+------------------------------------------
+ {"id_asked_in_default_graph": "default"}
+(1 row)
+
+SET plexaridb.current_graph = 'ngk_other';
+SELECT pdb_cypher('MATCH (n:NgkI {id: 2}) RETURN n.home AS id_asked_in_named_graph_for_both');
+LOG:  pdb_store_column_scan[NgkI.id]: 11 values, 2 ids
+LOG:  pdb_hot_id_probe[NgkI.id]: 2 ids
+                  pdb_cypher                   
+-----------------------------------------------
+ {"id_asked_in_named_graph_for_both": "other"}
+(1 row)
+
+SELECT pdb_cypher('MATCH p = shortestPath((a:NgkS)-[*..3]->(b:NgkI {id: 50})) RETURN length(p) AS target_asked_in_named_graph');
+LOG:  pdb_store_column_scan[NgkI.id]: 11 values, 1 ids
+LOG:  pdb_hot_id_probe[NgkI.id]: 1 ids
+LOG:  pdb_expand_sql[shortest_resolve_targets]: SELECT node_id FROM pdb_nodes WHERE true AND EXISTS (SELECT 1 FROM pdb_node_graphs _pdb_ng WHERE _pdb_ng.node_id = pdb_nodes.node_id AND _pdb_ng.graph_id = 2) AND node_labels @> ARRAY['NgkI']::text[] AND node_id IN (90) ORDER BY node_id LIMIT 65
+LOG:  pdb_expand_sql[expand]: SELECT DISTINCT ON (n.node_id) n.node_id, array_to_string(n.node_labels, ','), n.properties, e.edge_id, e.edge_type, e.properties AS edge_props, e.from_node AS parent_id FROM pdb_edges e JOIN pdb_nodes n ON n.node_id = e.to_node AND EXISTS (SELECT 1 FROM pdb_node_graphs _pdb_ng WHERE _pdb_ng.node_id = n.node_id AND _pdb_ng.graph_id = 2) WHERE e.from_node IN (89) AND (NOT (SELECT plexaridb._pdb_scope_ends_unenforced('postgres'::pg_catalog.regrole, 'f')) OR (plexaridb._pdb_scope_end_visible(e.from_node) AND plexaridb._pdb_scope_end_visible(e.to_node))) AND EXISTS (SELECT 1 FROM pdb_edge_scope _pdb_es WHERE _pdb_es.edge_id = e.edge_id AND _pdb_es.graph_id = 2) ORDER BY n.node_id
+             pdb_cypher             
+------------------------------------
+ {"target_asked_in_named_graph": 1}
+(1 row)
+
+RESET plexaridb.current_graph;
+RESET client_min_messages;
+RESET plexaridb.log_expand_sql;
+-- A node that joins the default graph after the build was outside it when the
+-- build read it: the store names it all the same, for the id lookup, the value
+-- lookup and the MERGE, which matches it and creates nothing.
+SET plexaridb.current_graph = 'ngk_other';
+SELECT pdb_cypher('CREATE (:NgkI {id: 77, home: ''joined''}), (:NgkA {k: 77, home: ''joined''})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 2, "nodes_created": 2, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 4, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+RESET plexaridb.current_graph;
+SELECT public.test_store_build() IS NOT NULL AS built;
+NOTICE:  graph_store_build: node payload staged: 23 rows, 0 covered by the typed columns, 23 records planned
+ built 
+-------
+ t
+(1 row)
+
+SELECT count(pdb_add_node_to_graph_id(node_id, 1)) AS joined
+  FROM pdb_nodes WHERE properties @> '{"home": "joined"}';
+ joined 
+--------
+      2
+(1 row)
+
+SELECT r.rows_on, r.same
+  FROM pg_temp.ngk_id_read('MATCH (n:NgkI {id: 77}) RETURN n.home AS home') r;
+       rows_on        | same 
+----------------------+------
+ [{"home": "joined"}] | t
+(1 row)
+
+SELECT r.rows_on, r.same
+  FROM pg_temp.ngk_read('MATCH (n:NgkA {k: 77}) RETURN n.home AS home') r;
+       rows_on        | same 
+----------------------+------
+ [{"home": "joined"}] | t
+(1 row)
+
+SELECT r.rows_on, r.same
+  FROM pg_temp.ngk_merge('MERGE (n:NgkA {k: 77}) ON CREATE SET n.home = ''made'' RETURN n.home AS home') r;
+       rows_on        | same 
+----------------------+------
+ [{"home": "joined"}] | t
+(1 row)
+
+SELECT pdb_cypher('MERGE (n:NgkA {k: 77}) ON CREATE SET n.home = ''made'' RETURN n.home AS home');
+     pdb_cypher     
+--------------------
+ {"home": "joined"}
+(1 row)
+
+SELECT count(*) AS holding_77 FROM pdb_nodes WHERE node_type = 'NgkA' AND properties @> '{"k": 77}';
+ holding_77 
+------------
+          1
+(1 row)
+
+-- ==============================================================================
+-- A lookup inside a named graph
+-- ==============================================================================
+-- The store keeps the nodes of every graph and no named graph's membership.
+-- Inside a named graph it is asked which nodes hold the value in any graph, and
+-- the statement's SQL, which tests the graph's membership rows, decides which
+-- of them belong.  So a node that only the default graph holds is named by the
+-- store and still not found, and one that leaves the named graph after a build
+-- is not found either.  Every read runs with the lookup on and off; off is
+-- plain SQL over the node table.
+SELECT pdb_create_graph('ngk_in') IS NOT NULL AS named_graph;
+ named_graph 
+-------------
+ t
+(1 row)
+
+SELECT graph_id AS ngk_in FROM pdb_graphs WHERE graph_name = 'ngk_in' \gset
+SELECT r::text AS declared FROM pdb_cypher('CREATE INDEX FOR (n:NgkN) ON (n.k)') r;
+NOTICE:  index "index_cfa013fa" is used from the next store build, which the janitor runs after this commits
+                                        declared                                         
+-----------------------------------------------------------------------------------------
+ {"label": "NgkN", "status": "created", "property": "k", "index_name": "index_cfa013fa"}
+(1 row)
+
+-- k 1..4 in the default graph alone; 3 and 4 then join the named graph as
+-- well; 5..8 are created in the named graph; k 1 again, there only.
+SELECT pdb_cypher('UNWIND range(1, 4) AS i CREATE (:NgkN {k: i, home: ''default''})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 4, "nodes_created": 4, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 8, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT count(pdb_add_node_to_graph_id(node_id, :ngk_in)) AS in_both
+  FROM pdb_nodes WHERE node_type = 'NgkN' AND (properties->>'k')::int IN (3, 4);
+ in_both 
+---------
+       2
+(1 row)
+
+SET plexaridb.current_graph = 'ngk_in';
+SELECT pdb_cypher('UNWIND range(5, 8) AS i CREATE (:NgkN {k: i, home: ''named''})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 4, "nodes_created": 4, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 8, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('CREATE (:NgkN {k: 1, home: ''named''})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+RESET plexaridb.current_graph;
+SELECT public.test_store_build() IS NOT NULL AS built;
+NOTICE:  graph_store_build: node payload staged: 32 rows, 0 covered by the typed columns, 32 records planned
+ built 
+-------
+ t
+(1 row)
+
+SET plexaridb.current_graph = 'ngk_in';
+-- 1: the named graph's own node, not the default graph's.  2: nothing.  3: the
+-- node in both.  5: a node only there.
+SELECT q, r.rows_on, r.same
+  FROM unnest(ARRAY[
+    'MATCH (n:NgkN {k: 1}) RETURN n.home AS home',
+    'MATCH (n:NgkN {k: 2}) RETURN n.home AS home',
+    'MATCH (n:NgkN {k: 3}) RETURN n.home AS home',
+    'MATCH (n:NgkN) WHERE n.k = 5 RETURN n.home AS home',
+    'UNWIND range(1, 9) AS i MATCH (n:NgkN {k: i}) RETURN i, n.home AS home'
+  ]) AS q, LATERAL pg_temp.ngk_read(q) AS r;
+                                   q                                    |                                                                                              rows_on                                                                                              | same 
+------------------------------------------------------------------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+------
+ MATCH (n:NgkN {k: 1}) RETURN n.home AS home                            | [{"home": "named"}]                                                                                                                                                                               | t
+ MATCH (n:NgkN {k: 2}) RETURN n.home AS home                            | []                                                                                                                                                                                                | t
+ MATCH (n:NgkN {k: 3}) RETURN n.home AS home                            | [{"home": "default"}]                                                                                                                                                                             | t
+ MATCH (n:NgkN) WHERE n.k = 5 RETURN n.home AS home                     | [{"home": "named"}]                                                                                                                                                                               | t
+ UNWIND range(1, 9) AS i MATCH (n:NgkN {k: i}) RETURN i, n.home AS home | [{"i": 1, "home": "named"}, {"i": 3, "home": "default"}, {"i": 4, "home": "default"}, {"i": 5, "home": "named"}, {"i": 6, "home": "named"}, {"i": 7, "home": "named"}, {"i": 8, "home": "named"}] | t
+(5 rows)
+
+-- After the build: 4 leaves the named graph, 2 joins it, 6 changes its value,
+-- 7 is deleted, and 9 is created in a transaction and read inside it.
+SELECT pdb_remove_node_from_graph_id(node_id, :ngk_in) IS NOT NULL AS left_named
+  FROM pdb_nodes WHERE node_type = 'NgkN' AND properties @> '{"k": 4}';
+ left_named 
+------------
+ t
+(1 row)
+
+SELECT pdb_add_node_to_graph_id(node_id, :ngk_in) IS NOT NULL AS joined_named
+  FROM pdb_nodes WHERE node_type = 'NgkN' AND properties @> '{"k": 2}';
+ joined_named 
+--------------
+ t
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:NgkN {k: 6}) SET n.k = 60');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:NgkN {k: 7}) DELETE n');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 1, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+BEGIN;
+SELECT pdb_cypher('CREATE (:NgkN {k: 9, home: ''in transaction''})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT q, r.rows_on, r.same
+  FROM unnest(ARRAY[
+    'MATCH (n:NgkN {k: 4}) RETURN n.home AS home',
+    'MATCH (n:NgkN {k: 2}) RETURN n.home AS home',
+    'MATCH (n:NgkN {k: 6}) RETURN n.home AS home',
+    'MATCH (n:NgkN {k: 60}) RETURN n.home AS home',
+    'MATCH (n:NgkN {k: 7}) RETURN n.home AS home',
+    'MATCH (n:NgkN {k: 9}) RETURN n.home AS home'
+  ]) AS q, LATERAL pg_temp.ngk_read(q) AS r;
+                      q                       |           rows_on            | same 
+----------------------------------------------+------------------------------+------
+ MATCH (n:NgkN {k: 4}) RETURN n.home AS home  | []                           | t
+ MATCH (n:NgkN {k: 2}) RETURN n.home AS home  | [{"home": "default"}]        | t
+ MATCH (n:NgkN {k: 6}) RETURN n.home AS home  | []                           | t
+ MATCH (n:NgkN {k: 60}) RETURN n.home AS home | [{"home": "named"}]          | t
+ MATCH (n:NgkN {k: 7}) RETURN n.home AS home  | []                           | t
+ MATCH (n:NgkN {k: 9}) RETURN n.home AS home  | [{"home": "in transaction"}] | t
+(6 rows)
+
+ROLLBACK;
+-- MERGE inside the named graph.  3 is there (in both): matched.  The value 4
+-- is held by a node that left: created.  10 is held nowhere: created.  The
+-- last statement matches five and creates seven.
+SELECT q, r.rows_on, r.same
+  FROM unnest(ARRAY[
+    'MERGE (n:NgkN {k: 3}) ON CREATE SET n.home = ''made'' RETURN n.home AS home',
+    'MERGE (n:NgkN {k: 4}) ON CREATE SET n.home = ''made'' RETURN n.home AS home',
+    'MERGE (n:NgkN {k: 10}) ON CREATE SET n.home = ''made'' RETURN n.home AS home',
+    'UNWIND range(1, 12) AS i MERGE (n:NgkN {k: i}) ON CREATE SET n.home = ''made'' RETURN n.home AS home, count(*) AS n'
+  ]) AS q, LATERAL pg_temp.ngk_merge(q) AS r;
+                                                         q                                                         |                                      rows_on                                       | same 
+-------------------------------------------------------------------------------------------------------------------+------------------------------------------------------------------------------------+------
+ MERGE (n:NgkN {k: 3}) ON CREATE SET n.home = 'made' RETURN n.home AS home                                         | [{"home": "default"}]                                                              | t
+ MERGE (n:NgkN {k: 4}) ON CREATE SET n.home = 'made' RETURN n.home AS home                                         | [{"home": "made"}]                                                                 | t
+ MERGE (n:NgkN {k: 10}) ON CREATE SET n.home = 'made' RETURN n.home AS home                                        | [{"home": "made"}]                                                                 | t
+ UNWIND range(1, 12) AS i MERGE (n:NgkN {k: i}) ON CREATE SET n.home = 'made' RETURN n.home AS home, count(*) AS n | [{"n": 2, "home": "default"}, {"n": 3, "home": "named"}, {"n": 7, "home": "made"}] | t
+(4 rows)
+
+-- A value repeated within one statement is created once and matched after;
+-- so is a node the transaction created itself.
+BEGIN;
+SELECT pdb_cypher('UNWIND [21, 21, 3, 21] AS i MERGE (n:NgkN {k: i}) ON CREATE SET n.home = ''made'' RETURN count(DISTINCT id(n)) AS nodes, count(*) AS matched_or_made');
+             pdb_cypher             
+------------------------------------
+ {"nodes": 2, "matched_or_made": 4}
+(1 row)
+
+SELECT pdb_cypher('CREATE (:NgkN {k: 22, home: ''in transaction''})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MERGE (n:NgkN {k: 22}) ON CREATE SET n.home = ''made'' RETURN n.home AS home');
+         pdb_cypher         
+----------------------------
+ {"home": "in transaction"}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:NgkN) WHERE n.k IN [21, 22] RETURN n.k AS k, count(*) AS c ORDER BY k');
+    pdb_cypher     
+-------------------
+ {"c": 1, "k": 21}
+ {"c": 1, "k": 22}
+(2 rows)
+
+ROLLBACK;
+-- For real: the node that left stays as it was, in the default graph alone,
+-- and the named graph gets a node of its own; a second MERGE matches that one.
+SELECT pdb_cypher('MERGE (n:NgkN {k: 4}) ON CREATE SET n.home = ''made'' RETURN n.home AS home');
+    pdb_cypher    
+------------------
+ {"home": "made"}
+(1 row)
+
+SELECT pdb_cypher('MERGE (n:NgkN {k: 4}) ON CREATE SET n.home = ''made again'' RETURN n.home AS home');
+    pdb_cypher    
+------------------
+ {"home": "made"}
+(1 row)
+
+RESET plexaridb.current_graph;
+SELECT n.properties->>'home' AS home, n.in_default,
+       EXISTS (SELECT 1 FROM pdb_node_graphs g
+                WHERE g.node_id = n.node_id AND g.graph_id = :ngk_in) AS in_named
+  FROM pdb_nodes n WHERE n.node_type = 'NgkN' AND n.properties @> '{"k": 4}' ORDER BY n.node_id;
+  home   | in_default | in_named 
+---------+------------+----------
+ default | t          | f
+ made    | f          | t
+(2 rows)
+
+-- Where the store declines inside a named graph the statement runs its scoped
+-- SQL alone.  A uniqueness constraint's keys are the default graph's, and
+-- narrowing a named graph's read by them would lose the graph's own nodes, or
+-- have a MERGE create a second node for a value the graph holds.  The store
+-- declines here twice over: its lookup is switched off, and the key's column
+-- holds a value that is not an integer.
+SELECT r::text AS constrained
+  FROM pdb_cypher('CREATE CONSTRAINT ngk_u FOR (n:NgkU) REQUIRE n.k IS UNIQUE') r;
+                                                                       constrained                                                                        
+----------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"kind": "UNIQUE", "type": null, "label": "NgkU", "entity": "node", "status": "created", "graph_id": 1, "properties": ["k"], "constraint_name": "ngk_u"}
+(1 row)
+
+SELECT pdb_cypher('CREATE (:NgkU {k: 1, home: ''default''})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SET plexaridb.current_graph = 'ngk_in';
+SELECT pdb_cypher('CREATE (:NgkU {k: 2, home: ''named''}), (:NgkU {k: ''two'', home: ''named''})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 2, "nodes_created": 2, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 4, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+RESET plexaridb.current_graph;
+SELECT public.test_store_build() IS NOT NULL AS built;
+NOTICE:  graph_store_build: node payload staged: 35 rows, 0 covered by the typed columns, 35 records planned
+ built 
+-------
+ t
+(1 row)
+
+SET plexaridb.current_graph = 'ngk_in';
+SELECT q, r.rows_on, r.same
+  FROM unnest(ARRAY[
+    'MATCH (n:NgkU {k: 2}) RETURN n.home AS home',
+    'MATCH (n:NgkU) WHERE n.k = 2 RETURN n.home AS home',
+    'MATCH (n:NgkU {k: 1}) RETURN n.home AS home'
+  ]) AS q, LATERAL pg_temp.ngk_read(q) AS r;
+                         q                          |       rows_on       | same 
+----------------------------------------------------+---------------------+------
+ MATCH (n:NgkU {k: 2}) RETURN n.home AS home        | [{"home": "named"}] | t
+ MATCH (n:NgkU) WHERE n.k = 2 RETURN n.home AS home | [{"home": "named"}] | t
+ MATCH (n:NgkU {k: 1}) RETURN n.home AS home        | []                  | t
+(3 rows)
+
+SELECT r.rows_on, r.same
+  FROM pg_temp.ngk_merge('MERGE (n:NgkU {k: 2}) ON CREATE SET n.home = ''made'' RETURN n.home AS home') r;
+       rows_on       | same 
+---------------------+------
+ [{"home": "named"}] | t
+(1 row)
+
+SET plexaridb.scan_key_pairs = off;
+SELECT pdb_cypher('MATCH (n:NgkU {k: 2}) RETURN n.home AS home_with_the_lookup_off');
+              pdb_cypher               
+---------------------------------------
+ {"home_with_the_lookup_off": "named"}
+(1 row)
+
+SELECT pdb_cypher('MERGE (n:NgkU {k: 2}) ON CREATE SET n.home = ''made'' RETURN n.home AS merged_with_the_lookup_off');
+               pdb_cypher                
+-----------------------------------------
+ {"merged_with_the_lookup_off": "named"}
+(1 row)
+
+RESET plexaridb.scan_key_pairs;
+SELECT pdb_cypher('MERGE (n:NgkU {k: 2}) ON CREATE SET n.home = ''made'' RETURN n.home AS merged');
+     pdb_cypher      
+---------------------
+ {"merged": "named"}
+(1 row)
+
+-- Neither statement logs a lookup: the store declined, and the keys were not
+-- asked in its place.
+SET plexaridb.log_expand_sql = on;
+SET client_min_messages = log;
+SELECT pdb_cypher('MATCH (n:NgkU {k: 2}) RETURN n.home AS no_lookup_logged');
+          pdb_cypher           
+-------------------------------
+ {"no_lookup_logged": "named"}
+(1 row)
+
+SELECT pdb_cypher('MERGE (n:NgkU {k: 2}) RETURN n.home AS no_lookup_logged_by_merge');
+               pdb_cypher               
+----------------------------------------
+ {"no_lookup_logged_by_merge": "named"}
+(1 row)
+
+RESET client_min_messages;
+RESET plexaridb.log_expand_sql;
+RESET plexaridb.current_graph;
+SELECT count(*) AS holding_2 FROM pdb_nodes WHERE node_type = 'NgkU' AND properties @> '{"k": 2}';
+ holding_2 
+-----------
+         1
+(1 row)
+
+-- The nodes holding an `id` property, inside the named graph.  The store's
+-- answer replaces the test of the property in the SQL, so it has to be exact
+-- for a node written since the build: one whose id changed, one that lost the
+-- label, one that was deleted.  Ids 1..3 are in the default graph alone and
+-- 11..16 in the named graph, each with one relationship; id 2 is in both
+-- graphs as two nodes.
+SELECT pdb_cypher('UNWIND range(1, 3) AS i CREATE (:NgkM {id: i, home: ''default''})-[:NGK_M]->(:NgkT {id: i})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 6, "nodes_created": 6, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 9, "_mutation_stats": true, "relationships_created": 3, "relationships_deleted": 0}
+(1 row)
+
+SET plexaridb.current_graph = 'ngk_in';
+SELECT pdb_cypher('UNWIND range(11, 16) AS i CREATE (:NgkM {id: i, home: ''named''})-[:NGK_M]->(:NgkT {id: i})');
+                                                                                        pdb_cypher                                                                                         
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 12, "nodes_created": 12, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 18, "_mutation_stats": true, "relationships_created": 6, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('CREATE (:NgkM {id: 2, home: ''named''})-[:NGK_M]->(:NgkT {id: 2})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 2, "nodes_created": 2, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 3, "_mutation_stats": true, "relationships_created": 1, "relationships_deleted": 0}
+(1 row)
+
+RESET plexaridb.current_graph;
+SELECT pdb_store_register_hot_property('id', 'NgkM');
+ pdb_store_register_hot_property 
+---------------------------------
+ 
+(1 row)
+
+SELECT public.test_store_build() IS NOT NULL AS built;
+NOTICE:  graph_store_build: node payload staged: 55 rows, 0 covered by the typed columns, 55 records planned
+ built 
+-------
+ t
+(1 row)
+
+SET plexaridb.current_graph = 'ngk_in';
+SELECT pdb_cypher('MATCH (n:NgkM {id: 12}) SET n.id = 120');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:NgkM {id: 13}) REMOVE n:NgkM SET n:NgkGone');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 1, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:NgkM {id: 14}) DETACH DELETE n');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 1, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 1}
+(1 row)
+
+SELECT q, r.rows_on, r.same
+  FROM unnest(ARRAY[
+    'MATCH (n:NgkM {id: 11}) RETURN n.home AS home',
+    'MATCH (n:NgkM {id: 2}) RETURN n.home AS home',
+    'MATCH (n:NgkM {id: 1}) RETURN n.home AS home',
+    'MATCH (n:NgkM {id: 12}) RETURN n.home AS home',
+    'MATCH (n:NgkM {id: 120}) RETURN n.home AS home',
+    'MATCH (n:NgkM {id: 13}) RETURN n.home AS home',
+    'MATCH (n:NgkM {id: 14}) RETURN n.home AS home',
+    'MATCH (n:NgkM {id: 15})-[:NGK_M]->(m) RETURN m.id AS id',
+    'MATCH (n:NgkM {id: 3})-[:NGK_M]->(m) RETURN m.id AS id'
+  ]) AS q, LATERAL pg_temp.ngk_id_read(q) AS r;
+                            q                            |       rows_on       | same 
+---------------------------------------------------------+---------------------+------
+ MATCH (n:NgkM {id: 11}) RETURN n.home AS home           | [{"home": "named"}] | t
+ MATCH (n:NgkM {id: 2}) RETURN n.home AS home            | [{"home": "named"}] | t
+ MATCH (n:NgkM {id: 1}) RETURN n.home AS home            | []                  | t
+ MATCH (n:NgkM {id: 12}) RETURN n.home AS home           | []                  | t
+ MATCH (n:NgkM {id: 120}) RETURN n.home AS home          | [{"home": "named"}] | t
+ MATCH (n:NgkM {id: 13}) RETURN n.home AS home           | []                  | t
+ MATCH (n:NgkM {id: 14}) RETURN n.home AS home           | []                  | t
+ MATCH (n:NgkM {id: 15})-[:NGK_M]->(m) RETURN m.id AS id | [{"id": 15}]        | t
+ MATCH (n:NgkM {id: 3})-[:NGK_M]->(m) RETURN m.id AS id  | []                  | t
+(9 rows)
+
+-- An id that is not an integer makes the column unfit for the lookup, which
+-- then declines for every id of the label; the rows are the SQL's.
+BEGIN;
+SELECT pdb_cypher('CREATE (:NgkM {id: ''sixteen'', home: ''named''})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT q, r.rows_on, r.same
+  FROM unnest(ARRAY[
+    'MATCH (n:NgkM {id: ''sixteen''}) RETURN n.home AS home',
+    'MATCH (n:NgkM {id: 16}) RETURN n.home AS home'
+  ]) AS q, LATERAL pg_temp.ngk_id_read(q) AS r;
+                          q                           |       rows_on       | same 
+------------------------------------------------------+---------------------+------
+ MATCH (n:NgkM {id: 'sixteen'}) RETURN n.home AS home | [{"home": "named"}] | t
+ MATCH (n:NgkM {id: 16}) RETURN n.home AS home        | [{"home": "named"}] | t
+(2 rows)
+
+ROLLBACK;
+-- A hop whose source is found by a WHERE on its declared key: 5 is the named
+-- graph's node, 1 the named graph's and not the default graph's, 4 not there.
+SELECT pdb_cypher('MATCH (a:NgkN), (b:NgkN) WHERE a.home = ''named'' AND b.home = ''named'' AND a.k IN [1, 5] AND b.k = 8 CREATE (a)-[:NGK_H]->(b)');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 2, "relationships_deleted": 0}
+(1 row)
+
+RESET plexaridb.current_graph;
+SELECT pdb_cypher('MATCH (a:NgkN), (b:NgkN) WHERE a.home = ''default'' AND b.home = ''default'' AND a.k IN [1, 4] AND b.k = 3 CREATE (a)-[:NGK_H]->(b)');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 2, "relationships_deleted": 0}
+(1 row)
+
+SET plexaridb.current_graph = 'ngk_in';
+SELECT q, r.rows_on, r.same
+  FROM unnest(ARRAY[
+    'MATCH (a:NgkN)-[:NGK_H]->(b) WHERE a.k = 5 RETURN b.k AS k, b.home AS home',
+    'MATCH (a:NgkN)-[:NGK_H]->(b) WHERE a.k = 1 RETURN a.home AS a_home, b.k AS k',
+    'MATCH (a:NgkN)-[:NGK_H]->(b) WHERE a.k = 4 RETURN b.k AS k'
+  ]) AS q, LATERAL pg_temp.ngk_read(q) AS r;
+                                      q                                       |            rows_on            | same 
+------------------------------------------------------------------------------+-------------------------------+------
+ MATCH (a:NgkN)-[:NGK_H]->(b) WHERE a.k = 5 RETURN b.k AS k, b.home AS home   | [{"k": 8, "home": "named"}]   | t
+ MATCH (a:NgkN)-[:NGK_H]->(b) WHERE a.k = 1 RETURN a.home AS a_home, b.k AS k | [{"k": 8, "a_home": "named"}] | t
+ MATCH (a:NgkN)-[:NGK_H]->(b) WHERE a.k = 4 RETURN b.k AS k                   | []                            | t
+(3 rows)
+
+SET plexaridb.log_expand_sql = on;
+SET client_min_messages = log;
+SELECT pdb_cypher('MATCH (a:NgkN)-[:NGK_H]->(b) WHERE a.k = 5 RETURN b.k AS hop_source_asked_in_named_graph');
+LOG:  pdb_scan_sql[pairs/k]: 1 ids
+LOG:  pdb_expand_sql[try_scan_expand_fusion]: SELECT e.edge_id, e.from_node, e.to_node, e.edge_type, NULL::jsonb, n_dst.node_id, array_to_string(n_dst.node_labels, ','), n_dst.properties, n_src.node_id, array_to_string(n_src.node_labels, ','), NULL::jsonb FROM pdb_nodes n_src JOIN pdb_edges e ON e.from_node = n_src.node_id AND (NOT (SELECT plexaridb._pdb_scope_ends_unenforced('postgres'::pg_catalog.regrole, 'f')) OR (plexaridb._pdb_scope_end_visible(e.from_node) AND plexaridb._pdb_scope_end_visible(e.to_node))) AND EXISTS (SELECT 1 FROM pdb_edge_scope _pdb_es WHERE _pdb_es.edge_id = e.edge_id AND _pdb_es.graph_id = 3) JOIN pdb_nodes n_dst ON n_dst.node_id = e.to_node AND EXISTS (SELECT 1 FROM pdb_node_graphs _pdb_ng WHERE _pdb_ng.node_id = n_dst.node_id AND _pdb_ng.graph_id = 3) WHERE true AND EXISTS (SELECT 1 FROM pdb_node_graphs _pdb_ng WHERE _pdb_ng.node_id = n_src.node_id AND _pdb_ng.graph_id = 3) AND (true AND n_src.node_labels @> ARRAY['NgkN']::text[]) AND n_src.properties @> jsonb_build_object('k', 5::numeric) AND (n_src.properties->>'k')::numeric = 5 AND n_src.node_id IN (98) AND e.edge_type = 'NGK_H'
+               pdb_cypher               
+----------------------------------------
+ {"hop_source_asked_in_named_graph": 8}
+(1 row)
+
+RESET client_min_messages;
+RESET plexaridb.log_expand_sql;
+-- Readers that take the store's nodes as their answer do not run inside a
+-- named graph: a count over the relationships of the node with an id, and a
+-- property of it, see the named graph's node and not the default graph's.
+SELECT q, r.rows_on, r.same
+  FROM unnest(ARRAY[
+    'MATCH (n:NgkM {id: 2})-[:NGK_M]->(m) RETURN count(m) AS n',
+    'MATCH (n:NgkM {id: 1})-[:NGK_M]->(m) RETURN count(m) AS n',
+    'MATCH (n:NgkM {id: 2})-[:NGK_M]->(m) RETURN count(*) AS c, collect(n.home) AS homes',
+    'MATCH (n:NgkM {id: 1}) RETURN count(n) AS n',
+    'MATCH (n:NgkM {id: 2}) RETURN n.home AS home, count(*) AS c',
+    'MATCH (n:NgkM {id: 3})-[:NGK_M]->(m:NgkT) RETURN m.id AS id, count(*) AS c',
+    'MATCH (n:NgkM {id: 2})-->(m) RETURN n.home AS home, m.id AS id'
+  ]) AS q, LATERAL pg_temp.ngk_id_read(q) AS r;
+                                          q                                          |            rows_on             | same 
+-------------------------------------------------------------------------------------+--------------------------------+------
+ MATCH (n:NgkM {id: 2})-[:NGK_M]->(m) RETURN count(m) AS n                           | [{"n": 1}]                     | t
+ MATCH (n:NgkM {id: 1})-[:NGK_M]->(m) RETURN count(m) AS n                           | [{"n": 0}]                     | t
+ MATCH (n:NgkM {id: 2})-[:NGK_M]->(m) RETURN count(*) AS c, collect(n.home) AS homes | [{"c": 1, "homes": ["named"]}] | t
+ MATCH (n:NgkM {id: 1}) RETURN count(n) AS n                                         | [{"n": 0}]                     | t
+ MATCH (n:NgkM {id: 2}) RETURN n.home AS home, count(*) AS c                         | [{"c": 1, "home": "named"}]    | t
+ MATCH (n:NgkM {id: 3})-[:NGK_M]->(m:NgkT) RETURN m.id AS id, count(*) AS c          | []                             | t
+ MATCH (n:NgkM {id: 2})-->(m) RETURN n.home AS home, m.id AS id                      | [{"id": 2, "home": "named"}]   | t
+(7 rows)
+
+-- Whether the store was asked, by the engine's log line: it is inside the named
+-- graph, for a value and for an id; it is not under a label scope or for a role
+-- row security binds.
+SET plexaridb.log_expand_sql = on;
+SET client_min_messages = log;
+SELECT pdb_cypher('MATCH (n:NgkN {k: 5}) RETURN n.home AS asked_in_named_graph');
+LOG:  pdb_scan_sql[pairs/k]: 1 ids
+            pdb_cypher             
+-----------------------------------
+ {"asked_in_named_graph": "named"}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:NgkM {id: 11}) RETURN n.home AS id_asked_in_named_graph');
+LOG:  pdb_store_column_scan[NgkM.id]: 19 values, 1 ids
+LOG:  pdb_hot_id_probe[NgkM.id]: 1 ids
+              pdb_cypher              
+--------------------------------------
+ {"id_asked_in_named_graph": "named"}
+(1 row)
+
+SELECT pdb_cypher('MERGE (n:NgkN {k: 5}) RETURN n.home AS asked_by_merge_in_named_graph');
+LOG:  pdb_scan_sql[pairs/k]: 1 ids
+                 pdb_cypher                 
+--------------------------------------------
+ {"asked_by_merge_in_named_graph": "named"}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:NgkU {k: 2}) RETURN n.home AS store_declines_no_keys_asked');
+                pdb_cypher                 
+-------------------------------------------
+ {"store_declines_no_keys_asked": "named"}
+(1 row)
+
+SET plexaridb.allowed_labels = 'NgkN,NgkM';
+SELECT pdb_cypher('MATCH (n:NgkN {k: 5}) RETURN n.home AS not_asked_under_label_scope');
+                pdb_cypher                
+------------------------------------------
+ {"not_asked_under_label_scope": "named"}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:NgkM {id: 11}) RETURN n.home AS id_not_asked_under_label_scope');
+LOG:  pdb_scan_sql[id/label]: the id resolved nothing; the label stays indexable
+                 pdb_cypher                  
+---------------------------------------------
+ {"id_not_asked_under_label_scope": "named"}
+(1 row)
+
+RESET plexaridb.allowed_labels;
+ALTER TABLE plexaridb.pdb_nodes ENABLE ROW LEVEL SECURITY;
+CREATE POLICY ngk_all ON plexaridb.pdb_nodes USING (true);
+SET client_min_messages = warning;
+DROP ROLE IF EXISTS ngk_login;
+CREATE ROLE ngk_login;
+SELECT pdb_grant_tenant_access('ngk_login') IS NOT NULL AS granted;
+ granted 
+---------
+ t
+(1 row)
+
+SET client_min_messages = log;
+SET ROLE ngk_login;
+SELECT pdb_cypher('MATCH (n:NgkN {k: 5}) RETURN n.home AS not_asked_under_row_security');
+                pdb_cypher                 
+-------------------------------------------
+ {"not_asked_under_row_security": "named"}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:NgkM {id: 11}) RETURN n.home AS id_not_asked_under_row_security');
+LOG:  pdb_scan_sql[id/label]: the id resolved nothing; the label stays indexable
+                  pdb_cypher                  
+----------------------------------------------
+ {"id_not_asked_under_row_security": "named"}
+(1 row)
+
+RESET ROLE;
+DROP POLICY ngk_all ON plexaridb.pdb_nodes;
+ALTER TABLE plexaridb.pdb_nodes DISABLE ROW LEVEL SECURITY;
+RESET client_min_messages;
+RESET plexaridb.log_expand_sql;
+RESET plexaridb.current_graph;
+SET client_min_messages = warning;
+DROP OWNED BY ngk_login;
+DROP ROLE ngk_login;
+RESET client_min_messages;

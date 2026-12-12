@@ -1,0 +1,35 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_begin s1_plant s2_edge s1_commit s2_read
+step s1_begin: BEGIN;
+step s1_plant: INSERT INTO pdb_edge_payload (edge_id, properties) VALUES (93595001, jsonb_build_object('planted', true));
+step s2_edge: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type, properties)
+                  VALUES (93595001, 9359501, 9359502, 'ISO359_REL', jsonb_build_object());
+step s1_commit: COMMIT;
+ERROR:  edge 93595001 does not exist
+step s2_read: SELECT edge_id, properties FROM pdb_edges WHERE edge_id = 93595001;
+ edge_id|properties
+--------+----------
+93595001|{}        
+(1 row)
+
+
+starting permutation: s1_begin s1_plant s2_edge s2_build s1_commit s2_read
+step s1_begin: BEGIN;
+step s1_plant: INSERT INTO pdb_edge_payload (edge_id, properties) VALUES (93595001, jsonb_build_object('planted', true));
+step s2_edge: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type, properties)
+                  VALUES (93595001, 9359501, 9359502, 'ISO359_REL', jsonb_build_object());
+step s2_build: SET plexaridb.csr_neighbor_ids = on; SELECT pdb_graph_store_build() AS built;
+built
+-----
+t    
+(1 row)
+
+step s1_commit: COMMIT;
+ERROR:  edge 93595001 does not exist
+step s2_read: SELECT edge_id, properties FROM pdb_edges WHERE edge_id = 93595001;
+ edge_id|properties
+--------+----------
+93595001|{}        
+(1 row)
+

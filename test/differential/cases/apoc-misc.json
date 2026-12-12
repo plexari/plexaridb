@@ -1,0 +1,247 @@
+{
+  "category": "apoc-misc",
+  "seed": [
+    "CREATE (:DiffMiscA {name: 'a'})-[:DIFFMISC_R {w: 1}]->(:DiffMiscB {name: 'b'})"
+  ],
+  "cleanup": [
+    "MATCH (n:DiffMiscA) DETACH DELETE n",
+    "MATCH (n:DiffMiscB) DETACH DELETE n"
+  ],
+  "cases": [
+    {
+      "name": "math.hyperbolics",
+      "query": "RETURN apoc.math.cosh(1.5) AS a, apoc.math.sinh(1.5) AS b, apoc.math.tanh(1.5) AS c, apoc.math.coth(1.5) AS d, apoc.math.sech(1.5) AS e, apoc.math.csch(1.5) AS f",
+      "float_tol": 1e-12
+    },
+    {
+      "name": "math.coth-csch-at-zero",
+      "query": "RETURN apoc.math.coth(0.0) AS a, apoc.math.csch(0.0) AS b"
+    },
+    {
+      "name": "math.sigmoid",
+      "query": "RETURN apoc.math.sigmoid(0.0) AS a, apoc.math.sigmoid(2.5) AS b, apoc.math.sigmoid(-2.5) AS c",
+      "float_tol": 1e-12
+    },
+    {
+      "name": "math.sigmoidPrime",
+      "query": "RETURN apoc.math.sigmoidPrime(0.0) AS a, apoc.math.sigmoidPrime(2.5) AS b",
+      "float_tol": 1e-12
+    },
+    {
+      "name": "math.sigmoid-null",
+      "query": "RETURN apoc.math.sigmoid(null) AS a"
+    },
+    {
+      "name": "math.byte-int-limits",
+      "query": "RETURN apoc.math.maxByte() AS a, apoc.math.minByte() AS b, apoc.math.maxInt() AS c, apoc.math.minInt() AS d"
+    },
+    {
+      "name": "math.minDouble",
+      "query": "RETURN apoc.math.minDouble() AS v"
+    },
+    {
+      "name": "math.maxDouble",
+      "query": "RETURN apoc.math.maxDouble() AS v",
+      "xfail": "PlexariDB Bolt serializer renders integral doubles as INTEGER; Double.MAX_VALUE overflows to INT64_MAX (engine-level, function value is correct in SQL)"
+    },
+    {
+      "name": "number.arabicToRoman",
+      "query": "RETURN apoc.number.arabicToRoman(1994) AS a, apoc.number.arabicToRoman(4) AS b, apoc.number.arabicToRoman(3999) AS c, apoc.number.arabicToRoman(444) AS d"
+    },
+    {
+      "name": "number.arabicToRoman-edges",
+      "query": "RETURN apoc.number.arabicToRoman(0) AS a, apoc.number.arabicToRoman(-5) AS b, apoc.number.arabicToRoman(4000) AS c, apoc.number.arabicToRoman(2.7) AS d, apoc.number.arabicToRoman(null) AS e"
+    },
+    {
+      "name": "number.romanToArabic",
+      "query": "RETURN apoc.number.romanToArabic('MCMXCIV') AS a, apoc.number.romanToArabic('iv') AS b, apoc.number.romanToArabic('xliv') AS c, apoc.number.romanToArabic('MMMM') AS d"
+    },
+    {
+      "name": "number.romanToArabic-edges",
+      "query": "RETURN apoc.number.romanToArabic('') AS a, apoc.number.romanToArabic(null) AS b, apoc.number.romanToArabic('XYZ') AS c, apoc.number.romanToArabic('IL') AS d, apoc.number.romanToArabic('IIII') AS e"
+    },
+    {
+      "name": "number.exact.add-sub",
+      "query": "RETURN apoc.number.exact.add('1.5','2.25') AS a, apoc.number.exact.sub('1.5','2.25') AS b, apoc.number.exact.sub('2.50','1') AS c"
+    },
+    {
+      "name": "number.exact.add-bigdecimal",
+      "query": "RETURN apoc.number.exact.add('123456789012345678901234567890','1') AS a"
+    },
+    {
+      "name": "number.exact.mul-scale",
+      "query": "RETURN apoc.number.exact.mul('1.5','2.25') AS a, apoc.number.exact.mul('1.50','2.0') AS b"
+    },
+    {
+      "name": "number.exact.mul-precision",
+      "query": "RETURN apoc.number.exact.mul('1.5','2.5',2,'HALF_UP') AS a, apoc.number.exact.mul('1.5','2.5',1,'HALF_UP') AS b"
+    },
+    {
+      "name": "number.exact.div-exact",
+      "query": "RETURN apoc.number.exact.div('10','4') AS a, apoc.number.exact.div('10.00','2') AS b"
+    },
+    {
+      "name": "number.exact.div-nonterminating-errors",
+      "query": "RETURN apoc.number.exact.div('1','3') AS a"
+    },
+    {
+      "name": "number.exact.div-precision",
+      "query": "RETURN apoc.number.exact.div('1','3',5,'HALF_UP') AS a, apoc.number.exact.div('100','3',5,'HALF_UP') AS b"
+    },
+    {
+      "name": "number.exact.div-rounding-modes",
+      "query": "RETURN apoc.number.exact.div('-1','3',5,'FLOOR') AS a, apoc.number.exact.div('2','3',5,'FLOOR') AS b, apoc.number.exact.div('5','8',1,'HALF_EVEN') AS c, apoc.number.exact.div('7','8',1,'HALF_EVEN') AS d"
+    },
+    {
+      "name": "number.exact.toExact",
+      "query": "RETURN apoc.number.exact.toExact(1234567890123) AS a, apoc.number.exact.toExact(null) AS b"
+    },
+    {
+      "name": "number.exact.toFloat",
+      "query": "RETURN apoc.number.exact.toFloat('1.55555') AS a, apoc.number.exact.toFloat('1.55555',3,'HALF_UP') AS b, apoc.number.exact.toFloat('0.000155',2,'HALF_UP') AS c"
+    },
+    {
+      "name": "number.exact.toInteger",
+      "query": "RETURN apoc.number.exact.toInteger('123.456') AS a, apoc.number.exact.toInteger('123.6') AS b, apoc.number.exact.toInteger('-123.6') AS c, apoc.number.exact.toInteger('987.6',2,'HALF_UP') AS d, apoc.number.exact.toInteger('987.6',5,'CEILING') AS e"
+    },
+    {
+      "name": "number.exact.null-args",
+      "query": "RETURN apoc.number.exact.add(null,'1') AS a, apoc.number.exact.add('1',null) AS b, apoc.number.exact.toInteger(null) AS c"
+    },
+    {
+      "name": "bitwise.logic-ops",
+      "query": "RETURN apoc.bitwise.op(60,'&',13) AS a, apoc.bitwise.op(60,'|',13) AS b, apoc.bitwise.op(60,'^',13) AS c, apoc.bitwise.op(60,'~',0) AS d"
+    },
+    {
+      "name": "bitwise.shifts",
+      "query": "RETURN apoc.bitwise.op(60,'<<',2) AS a, apoc.bitwise.op(60,'>>',2) AS b, apoc.bitwise.op(-60,'>>',2) AS c"
+    },
+    {
+      "name": "bitwise.unsigned-shift",
+      "query": "RETURN apoc.bitwise.op(-60,'>>>',2) AS a, apoc.bitwise.op(-1,'>>>',32) AS b, apoc.bitwise.op(60,'>>>',0) AS c"
+    },
+    {
+      "name": "bitwise.invalid-operator-errors",
+      "query": "RETURN apoc.bitwise.op(60,'bogus',2) AS a"
+    },
+    {
+      "name": "bitwise.null",
+      "query": "RETURN apoc.bitwise.op(null,'&',2) AS a, apoc.bitwise.op(60,null,2) AS b"
+    },
+    {
+      "name": "json.path-scalar",
+      "query": "RETURN apoc.json.path('{\"a\":{\"b\":1}}','$.a.b') AS v"
+    },
+    {
+      "name": "json.path-index",
+      "query": "RETURN apoc.json.path('{\"a\":[1,2,3]}','$.a[1]') AS v, apoc.json.path('[1,2,3]','$[0]') AS w"
+    },
+    {
+      "name": "json.path-wildcard-list",
+      "query": "RETURN apoc.json.path('{\"a\":[1,2,3]}','$.a[*]') AS v"
+    },
+    {
+      "name": "json.path-map",
+      "query": "RETURN apoc.json.path('{\"a\":{\"b\":1}}','$.a') AS v"
+    },
+    {
+      "name": "json.path-missing-null",
+      "query": "RETURN apoc.json.path('{\"a\":1}','$.missing') AS v"
+    },
+    {
+      "name": "json.path-default-root",
+      "query": "RETURN apoc.json.path('{\"a\":1}') AS v"
+    },
+    {
+      "name": "json.path-null-input",
+      "query": "RETURN apoc.json.path(null,'$.a') AS v"
+    },
+    {
+      "name": "json.path-invalid-json-errors",
+      "query": "RETURN apoc.json.path('not json','$.a') AS v"
+    },
+    {
+      "name": "json.path-deep-scan",
+      "query": "RETURN apoc.json.path('{\"a\":{\"b\":{\"c\":5}}}','$..c') AS v",
+      "xfail": "JSONPath dialect: Jayway '$..' deep scan (with leaf-to-null -> [null,null,5]) has no PG jsonpath equivalent ('$.**.c'); PlexariDB rejects the path"
+    },
+    {
+      "name": "data.url-full",
+      "query": "RETURN apoc.data.url('https://user:pwd@www.example.com:8080/path/to?q=1&x=2#frag') AS v"
+    },
+    {
+      "name": "data.url-minimal",
+      "query": "RETURN apoc.data.url('http://example.com') AS v"
+    },
+    {
+      "name": "data.url-invalid-null",
+      "query": "RETURN apoc.data.url('not a url') AS v, apoc.data.url(null) AS w"
+    },
+    {
+      "name": "data.url-no-authority",
+      "query": "RETURN apoc.data.url('mailto:foo@bar.com') AS v",
+      "xfail": "scheme without '://' authority: Neo4j APOC throws NullPointerException, PlexariDB returns null"
+    },
+    {
+      "name": "label.exists",
+      "query": "MATCH (n:DiffMiscA) RETURN apoc.label.exists(n,'DiffMiscA') AS yes, apoc.label.exists(n,'Nope') AS no"
+    },
+    {
+      "name": "label.exists-null-node",
+      "query": "RETURN apoc.label.exists(null,'DiffMiscA') AS v"
+    },
+    {
+      "name": "node.id-identity",
+      "query": "MATCH (n:DiffMiscA) RETURN apoc.node.id(n) = id(n) AS ok"
+    },
+    {
+      "name": "rel.id-identity",
+      "query": "MATCH (:DiffMiscA)-[r:DIFFMISC_R]->(:DiffMiscB) RETURN apoc.rel.id(r) = id(r) AS ok"
+    },
+    {
+      "name": "rel.startNode-endNode-identity",
+      "query": "MATCH (:DiffMiscA)-[r:DIFFMISC_R]->(:DiffMiscB) RETURN apoc.node.id(apoc.rel.startNode(r)) = id(startNode(r)) AS sok, apoc.node.id(apoc.rel.endNode(r)) = id(endNode(r)) AS eok"
+    },
+    {
+      "name": "rel.startNode-object",
+      "query": "MATCH (:DiffMiscA)-[r:DIFFMISC_R]->(:DiffMiscB) RETURN apoc.rel.startNode(r) AS v",
+      "xfail": "returns id, Neo4j returns node object"
+    },
+    {
+      "name": "rel.endNode-object",
+      "query": "MATCH (:DiffMiscA)-[r:DIFFMISC_R]->(:DiffMiscB) RETURN apoc.rel.endNode(r) AS v",
+      "xfail": "returns id, Neo4j returns node object"
+    },
+    {
+      "name": "any.property",
+      "query": "RETURN apoc.any.property({a: 1, b: 'x'}, 'a') AS v, apoc.any.property({a: 1}, 'zz') AS w, apoc.any.property(null, 'a') AS z"
+    },
+    {
+      "name": "any.properties",
+      "query": "RETURN apoc.any.properties({a: 1, b: 'x'}) AS v, apoc.any.properties(null) AS w"
+    },
+    {
+      "name": "any.properties-keys",
+      "query": "RETURN apoc.any.properties({a: 1, b: 'x'}, ['a','zz']) AS v, apoc.any.properties({a: 1}, null) AS w"
+    },
+    {
+      "name": "scoring.existence",
+      "query": "RETURN apoc.scoring.existence(5, true) AS a, apoc.scoring.existence(5, false) AS b, apoc.scoring.existence(0, true) AS c",
+      "float_tol": 1e-9
+    },
+    {
+      "name": "scoring.pareto",
+      "query": "RETURN apoc.scoring.pareto(0, 10, 100, 5) AS a, apoc.scoring.pareto(0, 10, 100, 50) AS b, apoc.scoring.pareto(0, 10, 100, 100) AS c",
+      "float_tol": 1e-9
+    },
+    {
+      "name": "scoring.pareto-threshold",
+      "query": "RETURN apoc.scoring.pareto(10, 50, 100, 5) AS a, apoc.scoring.pareto(0, 10, 100, 0) AS b, apoc.scoring.pareto(5, 10, 100, 5) AS c",
+      "float_tol": 1e-9
+    },
+    {
+      "name": "version-exists",
+      "query": "RETURN apoc.version() IS NOT NULL AS ok"
+    }
+  ]
+}

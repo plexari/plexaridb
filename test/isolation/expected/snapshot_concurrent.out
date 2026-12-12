@@ -1,0 +1,139 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_rr s2_add_node s1_create_snap s1_commit s1_snap_nodes s2_count
+step s1_rr: 
+    BEGIN ISOLATION LEVEL REPEATABLE READ;
+    SELECT count(*) AS cnt FROM pdb_nodes WHERE node_type = 'IsoSnap';
+
+cnt
+---
+ 10
+(1 row)
+
+step s2_add_node: 
+    INSERT INTO pdb_nodes (node_id, node_type, properties, node_labels)
+    VALUES (4250, 'IsoSnap', jsonb_build_object('name', 'snap_extra'), ARRAY['IsoSnap']);
+
+step s1_create_snap: 
+    SELECT (pdb_create_snapshot('iso_snap_test') ->> 'nodes')::bigint > 0 AS snap_created;
+
+snap_created
+------------
+t           
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_snap_nodes: 
+    SELECT count(*) AS snap_nodes
+    FROM pdb_snapshot_nodes sn
+    JOIN pdb_graph_snapshots g ON g.id = sn.snapshot_id
+    WHERE g.snapshot_name = 'iso_snap_test' AND sn.node_type = 'IsoSnap';
+
+snap_nodes
+----------
+        10
+(1 row)
+
+step s2_count: 
+    SELECT count(*) AS cnt FROM pdb_nodes WHERE node_type = 'IsoSnap';
+
+cnt
+---
+ 11
+(1 row)
+
+
+starting permutation: s2_begin s2_add_node s1_create_snap s2_commit s1_snap_nodes s2_count
+step s2_begin: BEGIN;
+step s2_add_node: 
+    INSERT INTO pdb_nodes (node_id, node_type, properties, node_labels)
+    VALUES (4250, 'IsoSnap', jsonb_build_object('name', 'snap_extra'), ARRAY['IsoSnap']);
+
+step s1_create_snap: 
+    SELECT (pdb_create_snapshot('iso_snap_test') ->> 'nodes')::bigint > 0 AS snap_created;
+
+snap_created
+------------
+t           
+(1 row)
+
+step s2_commit: COMMIT;
+step s1_snap_nodes: 
+    SELECT count(*) AS snap_nodes
+    FROM pdb_snapshot_nodes sn
+    JOIN pdb_graph_snapshots g ON g.id = sn.snapshot_id
+    WHERE g.snapshot_name = 'iso_snap_test' AND sn.node_type = 'IsoSnap';
+
+snap_nodes
+----------
+        10
+(1 row)
+
+step s2_count: 
+    SELECT count(*) AS cnt FROM pdb_nodes WHERE node_type = 'IsoSnap';
+
+cnt
+---
+ 11
+(1 row)
+
+
+starting permutation: s1_begin s1_create_snap s2_create_snap s1_commit s1_snap_nodes
+step s1_begin: BEGIN;
+step s1_create_snap: 
+    SELECT (pdb_create_snapshot('iso_snap_test') ->> 'nodes')::bigint > 0 AS snap_created;
+
+snap_created
+------------
+t           
+(1 row)
+
+step s2_create_snap: 
+    SELECT (pdb_create_snapshot('iso_snap_test') ->> 'nodes')::bigint > 0 AS snap_created;
+ <waiting ...>
+step s1_commit: COMMIT;
+step s2_create_snap: <... completed>
+ERROR:  duplicate key value violates unique constraint "pdb_graph_snapshots_snapshot_name_key"
+step s1_snap_nodes: 
+    SELECT count(*) AS snap_nodes
+    FROM pdb_snapshot_nodes sn
+    JOIN pdb_graph_snapshots g ON g.id = sn.snapshot_id
+    WHERE g.snapshot_name = 'iso_snap_test' AND sn.node_type = 'IsoSnap';
+
+snap_nodes
+----------
+        10
+(1 row)
+
+
+starting permutation: s1_begin s1_create_snap s2_create_snap s1_rollback s1_snap_nodes
+step s1_begin: BEGIN;
+step s1_create_snap: 
+    SELECT (pdb_create_snapshot('iso_snap_test') ->> 'nodes')::bigint > 0 AS snap_created;
+
+snap_created
+------------
+t           
+(1 row)
+
+step s2_create_snap: 
+    SELECT (pdb_create_snapshot('iso_snap_test') ->> 'nodes')::bigint > 0 AS snap_created;
+ <waiting ...>
+step s1_rollback: ROLLBACK;
+step s2_create_snap: <... completed>
+snap_created
+------------
+t           
+(1 row)
+
+step s1_snap_nodes: 
+    SELECT count(*) AS snap_nodes
+    FROM pdb_snapshot_nodes sn
+    JOIN pdb_graph_snapshots g ON g.id = sn.snapshot_id
+    WHERE g.snapshot_name = 'iso_snap_test' AND sn.node_type = 'IsoSnap';
+
+snap_nodes
+----------
+        10
+(1 row)
+

@@ -1,0 +1,71 @@
+# Git
+.git
+.gitignore
+
+# Documentation (build into image but ignore for context)
+*.md
+docs/
+
+# Build artifacts
+*.o
+*.so
+*.bc
+regression.out
+regression.diffs
+results/
+
+# Local data volumes and benchmark datasets.  These are gitignored, so CI
+# never sees them and the images built there are small — but locally
+# `COPY . .` ingested a 14 GB data/ directory and produced a 17 GB
+# per-version image, which makes `make test-pg-all` impractical on a dev
+# machine.  A matrix nobody can afford to run locally is not the one
+# instrument it claims to be.
+data/
+scratch/
+# cargo's build output (hundreds of MB); the image builds its own
+bolt/target/
+*.tar.gz
+*.dump
+
+# Docker build files (the active Dockerfile lives in docker/ and is read
+# via the dockerfile: key / -f flag, not copied into the image)
+docker-compose.yml
+.dockerignore
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Sensitive files — never copy into images
+.env
+.env.*
+*.pem
+*.key
+.pgpass
+credentials*
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Backup files
+*.bak
+*.backup
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+
+# Logs
+*.log
+
+# Node modules (if any)
+node_modules/
+
+# Python cache (if any)
+__pycache__/
+*.pyc 

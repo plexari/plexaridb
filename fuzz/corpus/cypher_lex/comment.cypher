@@ -1,0 +1,1 @@
+// line comment\nRETURN 1

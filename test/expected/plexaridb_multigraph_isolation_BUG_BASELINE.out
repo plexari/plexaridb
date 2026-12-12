@@ -1,0 +1,212 @@
+SET
+CREATE EXTENSION
+SET
+DELETE 0
+DELETE 4
+DELETE 0
+DELETE 0
+DELETE 4
+DO
+SET
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+INSERT 0 3
+SET
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+INSERT 0 2
+            test             
+-----------------------------
+ Test 1: raw SQL edge counts
+(1 row)
+
+ a_edges 
+---------
+       3
+(1 row)
+
+ b_edges 
+---------
+       2
+(1 row)
+
+                     test                      
+-----------------------------------------------
+ Test 2: shared node 9000 properties preserved
+(1 row)
+
+ node_id |  node_type   | shared 
+---------+--------------+--------
+    9000 | mgiso_shared | true
+(1 row)
+
+SET
+                     test                     
+----------------------------------------------
+ Test 3: Dijkstra scoped to graph A from 9000
+(1 row)
+
+ node_id | distance 
+---------+----------
+    1001 |        5
+    1002 |       10
+    1003 |       15
+    2001 | Infinity
+    2002 | Infinity
+    2003 |        1
+    9000 |        0
+(7 rows)
+
+SET
+                     test                     
+----------------------------------------------
+ Test 4: Dijkstra scoped to graph B from 9000
+(1 row)
+
+ node_id | distance 
+---------+----------
+    1001 |        5
+    1002 |       10
+    1003 |       15
+    2001 | Infinity
+    2002 | Infinity
+    2003 |        1
+    9000 |        0
+(7 rows)
+
+psql:/plexaridb/test/sql/plexaridb_multigraph_isolation.sql:182: NOTICE:  table "mgiso_src_a" does not exist, skipping
+psql:/plexaridb/test/sql/plexaridb_multigraph_isolation.sql:183: NOTICE:  table "mgiso_src_b" does not exist, skipping
+ pdb_graph_store_build 
+-----------------------
+ t
+(1 row)
+
+                     test                     
+----------------------------------------------
+ Test 5: CSR BFS depth-2 from 9000 in graph A
+(1 row)
+
+SET
+ a_reachable_depth2 
+--------------------
+                  5
+(1 row)
+
+                       test                        
+---------------------------------------------------
+ Test 6a: BFS adjacency, graph A depth-1 from 9000
+(1 row)
+
+SET
+ a_depth1 
+----------
+        3
+(1 row)
+
+                       test                        
+---------------------------------------------------
+ Test 6b: BFS adjacency, graph B depth-1 from 9000
+(1 row)
+
+SET
+ b_depth1 
+----------
+        3
+(1 row)
+
+DROP TABLE
+DROP TABLE
+CREATE TABLE
+INSERT 0 3
+CREATE TABLE
+INSERT 0 2
+ vg_a_id | vg_a_nodes 
+---------+------------
+      14 |          3
+(1 row)
+
+ vg_a_edges 
+------------
+          2
+(1 row)
+
+ vg_b_id | vg_b_nodes 
+---------+------------
+      15 |          2
+(1 row)
+
+ vg_b_edges 
+------------
+          1
+(1 row)
+
+                       test                       
+--------------------------------------------------
+ Test 7: mapped graph edges isolated by graph_id
+(1 row)
+
+ graph_name | edge_count 
+------------+------------
+ mgiso_vg_a |          2
+ mgiso_vg_b |          1
+(2 rows)
+
+psql:/plexaridb/test/sql/plexaridb_multigraph_isolation.sql:212: NOTICE:  schema "pdb_graph_mgiso_vg_a" does not exist, skipping
+ pdb_mapped_graph_drop 
+------------------------
+ 
+(1 row)
+
+psql:/plexaridb/test/sql/plexaridb_multigraph_isolation.sql:213: NOTICE:  schema "pdb_graph_mgiso_vg_b" does not exist, skipping
+ pdb_mapped_graph_drop 
+------------------------
+ 
+(1 row)
+
+DROP TABLE
+DROP TABLE
+RESET
+DELETE 5
+DELETE 7
+DELETE 2
+               status                
+-------------------------------------
+ Multi-graph isolation test complete
+(1 row)
+

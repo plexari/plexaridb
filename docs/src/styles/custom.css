@@ -1,0 +1,17 @@
+/* PlexariDB docs theme accents */
+:root {
+  --sl-color-accent-low: #102a43;
+  --sl-color-accent: #2f80ed;
+  --sl-color-accent-high: #bcdcff;
+}
+
+:root[data-theme='light'] {
+  --sl-color-accent-low: #d6e9ff;
+  --sl-color-accent: #1c6fd6;
+  --sl-color-accent-high: #102a43;
+}
+
+/* Slightly tighter code blocks for SQL-heavy pages */
+.expressive-code .frame {
+  --ec-codeFontSize: 0.85rem;
+}

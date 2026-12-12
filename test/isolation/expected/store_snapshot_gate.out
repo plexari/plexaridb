@@ -1,0 +1,321 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_begin s1_read s2_write s2_build s1_read s1_commit s1_read
+built
+-----
+t    
+(1 row)
+
+step s1_begin: 
+    BEGIN ISOLATION LEVEL REPEATABLE READ;
+    -- The snapshot is taken by a read of the graph, which also fixes the
+    -- store mapping the transaction reads (the access method's pin).
+    SELECT count(*) AS nodes_at_snapshot FROM pdb_nodes WHERE node_id BETWEEN 925000 AND 925099;
+
+nodes_at_snapshot
+-----------------
+                3
+(1 row)
+
+step s1_read: 
+    SELECT (SELECT count(*) FROM pdb_pagerank(0.85, 20, 0) WHERE node_id BETWEEN 925000 AND 925099) AS pagerank_rows,
+           (SELECT count(*) FROM pdb_betweenness_centrality(0, 0) WHERE node_id BETWEEN 925000 AND 925099) AS betweenness_rows,
+           (SELECT count(*) FROM pdb_closeness_centrality(0) WHERE node_id BETWEEN 925000 AND 925099) AS closeness_rows,
+           (SELECT count(*) FROM pdb_node_triangle_count(true, 0) WHERE node_id BETWEEN 925000 AND 925099) AS triangle_rows,
+           (SELECT count(*) FROM pdb_clustering_coefficient(true, 0) WHERE node_id BETWEEN 925000 AND 925099) AS clustering_rows,
+           (SELECT count(*) FROM pdb_graph_store_pagerank(0.85, 20, 0) WHERE node_id BETWEEN 925000 AND 925099) AS store_pagerank_rows,
+           925004 = ANY (pdb_graph_store_bfs(925003, 2)) AS store_bfs_sees_925004;
+
+pagerank_rows|betweenness_rows|closeness_rows|triangle_rows|clustering_rows|store_pagerank_rows|store_bfs_sees_925004
+-------------+----------------+--------------+-------------+---------------+-------------------+---------------------
+            3|               3|             3|            3|              3|                  3|f                    
+(1 row)
+
+step s2_write: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels) VALUES (925004, 'IsoSnapGate', ARRAY['IsoSnapGate']);
+    INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (925003, 925004, 'ISO_SNAP_GATE');
+
+step s2_build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step s1_read: 
+    SELECT (SELECT count(*) FROM pdb_pagerank(0.85, 20, 0) WHERE node_id BETWEEN 925000 AND 925099) AS pagerank_rows,
+           (SELECT count(*) FROM pdb_betweenness_centrality(0, 0) WHERE node_id BETWEEN 925000 AND 925099) AS betweenness_rows,
+           (SELECT count(*) FROM pdb_closeness_centrality(0) WHERE node_id BETWEEN 925000 AND 925099) AS closeness_rows,
+           (SELECT count(*) FROM pdb_node_triangle_count(true, 0) WHERE node_id BETWEEN 925000 AND 925099) AS triangle_rows,
+           (SELECT count(*) FROM pdb_clustering_coefficient(true, 0) WHERE node_id BETWEEN 925000 AND 925099) AS clustering_rows,
+           (SELECT count(*) FROM pdb_graph_store_pagerank(0.85, 20, 0) WHERE node_id BETWEEN 925000 AND 925099) AS store_pagerank_rows,
+           925004 = ANY (pdb_graph_store_bfs(925003, 2)) AS store_bfs_sees_925004;
+
+pagerank_rows|betweenness_rows|closeness_rows|triangle_rows|clustering_rows|store_pagerank_rows|store_bfs_sees_925004
+-------------+----------------+--------------+-------------+---------------+-------------------+---------------------
+            3|               3|             3|            3|              3|                  3|f                    
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_read: 
+    SELECT (SELECT count(*) FROM pdb_pagerank(0.85, 20, 0) WHERE node_id BETWEEN 925000 AND 925099) AS pagerank_rows,
+           (SELECT count(*) FROM pdb_betweenness_centrality(0, 0) WHERE node_id BETWEEN 925000 AND 925099) AS betweenness_rows,
+           (SELECT count(*) FROM pdb_closeness_centrality(0) WHERE node_id BETWEEN 925000 AND 925099) AS closeness_rows,
+           (SELECT count(*) FROM pdb_node_triangle_count(true, 0) WHERE node_id BETWEEN 925000 AND 925099) AS triangle_rows,
+           (SELECT count(*) FROM pdb_clustering_coefficient(true, 0) WHERE node_id BETWEEN 925000 AND 925099) AS clustering_rows,
+           (SELECT count(*) FROM pdb_graph_store_pagerank(0.85, 20, 0) WHERE node_id BETWEEN 925000 AND 925099) AS store_pagerank_rows,
+           925004 = ANY (pdb_graph_store_bfs(925003, 2)) AS store_bfs_sees_925004;
+
+pagerank_rows|betweenness_rows|closeness_rows|triangle_rows|clustering_rows|store_pagerank_rows|store_bfs_sees_925004
+-------------+----------------+--------------+-------------+---------------+-------------------+---------------------
+            4|               4|             4|            4|              4|                  4|t                    
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: s1_begin_unpinned s2_write s2_build s1_read s1_commit s1_read
+built
+-----
+t    
+(1 row)
+
+step s1_begin_unpinned: 
+    BEGIN ISOLATION LEVEL REPEATABLE READ;
+    SELECT 1 AS snapshot_taken;
+
+snapshot_taken
+--------------
+             1
+(1 row)
+
+step s2_write: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels) VALUES (925004, 'IsoSnapGate', ARRAY['IsoSnapGate']);
+    INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (925003, 925004, 'ISO_SNAP_GATE');
+
+step s2_build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step s1_read: 
+    SELECT (SELECT count(*) FROM pdb_pagerank(0.85, 20, 0) WHERE node_id BETWEEN 925000 AND 925099) AS pagerank_rows,
+           (SELECT count(*) FROM pdb_betweenness_centrality(0, 0) WHERE node_id BETWEEN 925000 AND 925099) AS betweenness_rows,
+           (SELECT count(*) FROM pdb_closeness_centrality(0) WHERE node_id BETWEEN 925000 AND 925099) AS closeness_rows,
+           (SELECT count(*) FROM pdb_node_triangle_count(true, 0) WHERE node_id BETWEEN 925000 AND 925099) AS triangle_rows,
+           (SELECT count(*) FROM pdb_clustering_coefficient(true, 0) WHERE node_id BETWEEN 925000 AND 925099) AS clustering_rows,
+           (SELECT count(*) FROM pdb_graph_store_pagerank(0.85, 20, 0) WHERE node_id BETWEEN 925000 AND 925099) AS store_pagerank_rows,
+           925004 = ANY (pdb_graph_store_bfs(925003, 2)) AS store_bfs_sees_925004;
+
+pagerank_rows|betweenness_rows|closeness_rows|triangle_rows|clustering_rows|store_pagerank_rows|store_bfs_sees_925004
+-------------+----------------+--------------+-------------+---------------+-------------------+---------------------
+            3|               3|             3|            3|              3|                  3|f                    
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_read: 
+    SELECT (SELECT count(*) FROM pdb_pagerank(0.85, 20, 0) WHERE node_id BETWEEN 925000 AND 925099) AS pagerank_rows,
+           (SELECT count(*) FROM pdb_betweenness_centrality(0, 0) WHERE node_id BETWEEN 925000 AND 925099) AS betweenness_rows,
+           (SELECT count(*) FROM pdb_closeness_centrality(0) WHERE node_id BETWEEN 925000 AND 925099) AS closeness_rows,
+           (SELECT count(*) FROM pdb_node_triangle_count(true, 0) WHERE node_id BETWEEN 925000 AND 925099) AS triangle_rows,
+           (SELECT count(*) FROM pdb_clustering_coefficient(true, 0) WHERE node_id BETWEEN 925000 AND 925099) AS clustering_rows,
+           (SELECT count(*) FROM pdb_graph_store_pagerank(0.85, 20, 0) WHERE node_id BETWEEN 925000 AND 925099) AS store_pagerank_rows,
+           925004 = ANY (pdb_graph_store_bfs(925003, 2)) AS store_bfs_sees_925004;
+
+pagerank_rows|betweenness_rows|closeness_rows|triangle_rows|clustering_rows|store_pagerank_rows|store_bfs_sees_925004
+-------------+----------------+--------------+-------------+---------------+-------------------+---------------------
+            4|               4|             4|            4|              4|                  4|t                    
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: s1_begin s1_read s2_write s1_read s1_commit s1_read
+built
+-----
+t    
+(1 row)
+
+step s1_begin: 
+    BEGIN ISOLATION LEVEL REPEATABLE READ;
+    -- The snapshot is taken by a read of the graph, which also fixes the
+    -- store mapping the transaction reads (the access method's pin).
+    SELECT count(*) AS nodes_at_snapshot FROM pdb_nodes WHERE node_id BETWEEN 925000 AND 925099;
+
+nodes_at_snapshot
+-----------------
+                3
+(1 row)
+
+step s1_read: 
+    SELECT (SELECT count(*) FROM pdb_pagerank(0.85, 20, 0) WHERE node_id BETWEEN 925000 AND 925099) AS pagerank_rows,
+           (SELECT count(*) FROM pdb_betweenness_centrality(0, 0) WHERE node_id BETWEEN 925000 AND 925099) AS betweenness_rows,
+           (SELECT count(*) FROM pdb_closeness_centrality(0) WHERE node_id BETWEEN 925000 AND 925099) AS closeness_rows,
+           (SELECT count(*) FROM pdb_node_triangle_count(true, 0) WHERE node_id BETWEEN 925000 AND 925099) AS triangle_rows,
+           (SELECT count(*) FROM pdb_clustering_coefficient(true, 0) WHERE node_id BETWEEN 925000 AND 925099) AS clustering_rows,
+           (SELECT count(*) FROM pdb_graph_store_pagerank(0.85, 20, 0) WHERE node_id BETWEEN 925000 AND 925099) AS store_pagerank_rows,
+           925004 = ANY (pdb_graph_store_bfs(925003, 2)) AS store_bfs_sees_925004;
+
+pagerank_rows|betweenness_rows|closeness_rows|triangle_rows|clustering_rows|store_pagerank_rows|store_bfs_sees_925004
+-------------+----------------+--------------+-------------+---------------+-------------------+---------------------
+            3|               3|             3|            3|              3|                  3|f                    
+(1 row)
+
+step s2_write: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels) VALUES (925004, 'IsoSnapGate', ARRAY['IsoSnapGate']);
+    INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (925003, 925004, 'ISO_SNAP_GATE');
+
+step s1_read: 
+    SELECT (SELECT count(*) FROM pdb_pagerank(0.85, 20, 0) WHERE node_id BETWEEN 925000 AND 925099) AS pagerank_rows,
+           (SELECT count(*) FROM pdb_betweenness_centrality(0, 0) WHERE node_id BETWEEN 925000 AND 925099) AS betweenness_rows,
+           (SELECT count(*) FROM pdb_closeness_centrality(0) WHERE node_id BETWEEN 925000 AND 925099) AS closeness_rows,
+           (SELECT count(*) FROM pdb_node_triangle_count(true, 0) WHERE node_id BETWEEN 925000 AND 925099) AS triangle_rows,
+           (SELECT count(*) FROM pdb_clustering_coefficient(true, 0) WHERE node_id BETWEEN 925000 AND 925099) AS clustering_rows,
+           (SELECT count(*) FROM pdb_graph_store_pagerank(0.85, 20, 0) WHERE node_id BETWEEN 925000 AND 925099) AS store_pagerank_rows,
+           925004 = ANY (pdb_graph_store_bfs(925003, 2)) AS store_bfs_sees_925004;
+
+pagerank_rows|betweenness_rows|closeness_rows|triangle_rows|clustering_rows|store_pagerank_rows|store_bfs_sees_925004
+-------------+----------------+--------------+-------------+---------------+-------------------+---------------------
+            3|               3|             3|            3|              3|                  3|f                    
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_read: 
+    SELECT (SELECT count(*) FROM pdb_pagerank(0.85, 20, 0) WHERE node_id BETWEEN 925000 AND 925099) AS pagerank_rows,
+           (SELECT count(*) FROM pdb_betweenness_centrality(0, 0) WHERE node_id BETWEEN 925000 AND 925099) AS betweenness_rows,
+           (SELECT count(*) FROM pdb_closeness_centrality(0) WHERE node_id BETWEEN 925000 AND 925099) AS closeness_rows,
+           (SELECT count(*) FROM pdb_node_triangle_count(true, 0) WHERE node_id BETWEEN 925000 AND 925099) AS triangle_rows,
+           (SELECT count(*) FROM pdb_clustering_coefficient(true, 0) WHERE node_id BETWEEN 925000 AND 925099) AS clustering_rows,
+           (SELECT count(*) FROM pdb_graph_store_pagerank(0.85, 20, 0) WHERE node_id BETWEEN 925000 AND 925099) AS store_pagerank_rows,
+           925004 = ANY (pdb_graph_store_bfs(925003, 2)) AS store_bfs_sees_925004;
+
+pagerank_rows|betweenness_rows|closeness_rows|triangle_rows|clustering_rows|store_pagerank_rows|store_bfs_sees_925004
+-------------+----------------+--------------+-------------+---------------+-------------------+---------------------
+            4|               4|             4|            4|              4|                  4|t                    
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: s1_begin_unpinned s2_write s1_read s1_commit s1_read
+built
+-----
+t    
+(1 row)
+
+step s1_begin_unpinned: 
+    BEGIN ISOLATION LEVEL REPEATABLE READ;
+    SELECT 1 AS snapshot_taken;
+
+snapshot_taken
+--------------
+             1
+(1 row)
+
+step s2_write: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels) VALUES (925004, 'IsoSnapGate', ARRAY['IsoSnapGate']);
+    INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (925003, 925004, 'ISO_SNAP_GATE');
+
+step s1_read: 
+    SELECT (SELECT count(*) FROM pdb_pagerank(0.85, 20, 0) WHERE node_id BETWEEN 925000 AND 925099) AS pagerank_rows,
+           (SELECT count(*) FROM pdb_betweenness_centrality(0, 0) WHERE node_id BETWEEN 925000 AND 925099) AS betweenness_rows,
+           (SELECT count(*) FROM pdb_closeness_centrality(0) WHERE node_id BETWEEN 925000 AND 925099) AS closeness_rows,
+           (SELECT count(*) FROM pdb_node_triangle_count(true, 0) WHERE node_id BETWEEN 925000 AND 925099) AS triangle_rows,
+           (SELECT count(*) FROM pdb_clustering_coefficient(true, 0) WHERE node_id BETWEEN 925000 AND 925099) AS clustering_rows,
+           (SELECT count(*) FROM pdb_graph_store_pagerank(0.85, 20, 0) WHERE node_id BETWEEN 925000 AND 925099) AS store_pagerank_rows,
+           925004 = ANY (pdb_graph_store_bfs(925003, 2)) AS store_bfs_sees_925004;
+
+pagerank_rows|betweenness_rows|closeness_rows|triangle_rows|clustering_rows|store_pagerank_rows|store_bfs_sees_925004
+-------------+----------------+--------------+-------------+---------------+-------------------+---------------------
+            3|               3|             3|            3|              3|                  3|f                    
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_read: 
+    SELECT (SELECT count(*) FROM pdb_pagerank(0.85, 20, 0) WHERE node_id BETWEEN 925000 AND 925099) AS pagerank_rows,
+           (SELECT count(*) FROM pdb_betweenness_centrality(0, 0) WHERE node_id BETWEEN 925000 AND 925099) AS betweenness_rows,
+           (SELECT count(*) FROM pdb_closeness_centrality(0) WHERE node_id BETWEEN 925000 AND 925099) AS closeness_rows,
+           (SELECT count(*) FROM pdb_node_triangle_count(true, 0) WHERE node_id BETWEEN 925000 AND 925099) AS triangle_rows,
+           (SELECT count(*) FROM pdb_clustering_coefficient(true, 0) WHERE node_id BETWEEN 925000 AND 925099) AS clustering_rows,
+           (SELECT count(*) FROM pdb_graph_store_pagerank(0.85, 20, 0) WHERE node_id BETWEEN 925000 AND 925099) AS store_pagerank_rows,
+           925004 = ANY (pdb_graph_store_bfs(925003, 2)) AS store_bfs_sees_925004;
+
+pagerank_rows|betweenness_rows|closeness_rows|triangle_rows|clustering_rows|store_pagerank_rows|store_bfs_sees_925004
+-------------+----------------+--------------+-------------+---------------+-------------------+---------------------
+            4|               4|             4|            4|              4|                  4|t                    
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: s1_read s2_open s1_read s2_abort s1_read
+built
+-----
+t    
+(1 row)
+
+step s1_read: 
+    SELECT (SELECT count(*) FROM pdb_pagerank(0.85, 20, 0) WHERE node_id BETWEEN 925000 AND 925099) AS pagerank_rows,
+           (SELECT count(*) FROM pdb_betweenness_centrality(0, 0) WHERE node_id BETWEEN 925000 AND 925099) AS betweenness_rows,
+           (SELECT count(*) FROM pdb_closeness_centrality(0) WHERE node_id BETWEEN 925000 AND 925099) AS closeness_rows,
+           (SELECT count(*) FROM pdb_node_triangle_count(true, 0) WHERE node_id BETWEEN 925000 AND 925099) AS triangle_rows,
+           (SELECT count(*) FROM pdb_clustering_coefficient(true, 0) WHERE node_id BETWEEN 925000 AND 925099) AS clustering_rows,
+           (SELECT count(*) FROM pdb_graph_store_pagerank(0.85, 20, 0) WHERE node_id BETWEEN 925000 AND 925099) AS store_pagerank_rows,
+           925004 = ANY (pdb_graph_store_bfs(925003, 2)) AS store_bfs_sees_925004;
+
+pagerank_rows|betweenness_rows|closeness_rows|triangle_rows|clustering_rows|store_pagerank_rows|store_bfs_sees_925004
+-------------+----------------+--------------+-------------+---------------+-------------------+---------------------
+            3|               3|             3|            3|              3|                  3|f                    
+(1 row)
+
+step s2_open: 
+    BEGIN;
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels) VALUES (925004, 'IsoSnapGate', ARRAY['IsoSnapGate']);
+    INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (925003, 925004, 'ISO_SNAP_GATE');
+
+step s1_read: 
+    SELECT (SELECT count(*) FROM pdb_pagerank(0.85, 20, 0) WHERE node_id BETWEEN 925000 AND 925099) AS pagerank_rows,
+           (SELECT count(*) FROM pdb_betweenness_centrality(0, 0) WHERE node_id BETWEEN 925000 AND 925099) AS betweenness_rows,
+           (SELECT count(*) FROM pdb_closeness_centrality(0) WHERE node_id BETWEEN 925000 AND 925099) AS closeness_rows,
+           (SELECT count(*) FROM pdb_node_triangle_count(true, 0) WHERE node_id BETWEEN 925000 AND 925099) AS triangle_rows,
+           (SELECT count(*) FROM pdb_clustering_coefficient(true, 0) WHERE node_id BETWEEN 925000 AND 925099) AS clustering_rows,
+           (SELECT count(*) FROM pdb_graph_store_pagerank(0.85, 20, 0) WHERE node_id BETWEEN 925000 AND 925099) AS store_pagerank_rows,
+           925004 = ANY (pdb_graph_store_bfs(925003, 2)) AS store_bfs_sees_925004;
+
+pagerank_rows|betweenness_rows|closeness_rows|triangle_rows|clustering_rows|store_pagerank_rows|store_bfs_sees_925004
+-------------+----------------+--------------+-------------+---------------+-------------------+---------------------
+            3|               3|             3|            3|              3|                  3|f                    
+(1 row)
+
+step s2_abort: ROLLBACK;
+step s1_read: 
+    SELECT (SELECT count(*) FROM pdb_pagerank(0.85, 20, 0) WHERE node_id BETWEEN 925000 AND 925099) AS pagerank_rows,
+           (SELECT count(*) FROM pdb_betweenness_centrality(0, 0) WHERE node_id BETWEEN 925000 AND 925099) AS betweenness_rows,
+           (SELECT count(*) FROM pdb_closeness_centrality(0) WHERE node_id BETWEEN 925000 AND 925099) AS closeness_rows,
+           (SELECT count(*) FROM pdb_node_triangle_count(true, 0) WHERE node_id BETWEEN 925000 AND 925099) AS triangle_rows,
+           (SELECT count(*) FROM pdb_clustering_coefficient(true, 0) WHERE node_id BETWEEN 925000 AND 925099) AS clustering_rows,
+           (SELECT count(*) FROM pdb_graph_store_pagerank(0.85, 20, 0) WHERE node_id BETWEEN 925000 AND 925099) AS store_pagerank_rows,
+           925004 = ANY (pdb_graph_store_bfs(925003, 2)) AS store_bfs_sees_925004;
+
+pagerank_rows|betweenness_rows|closeness_rows|triangle_rows|clustering_rows|store_pagerank_rows|store_bfs_sees_925004
+-------------+----------------+--------------+-------------+---------------+-------------------+---------------------
+            3|               3|             3|            3|              3|                  3|f                    
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+

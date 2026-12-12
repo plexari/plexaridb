@@ -1,0 +1,22 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: plexaridb-config
+  namespace: plexaridb
+  labels:
+    app.kubernetes.io/name: plexaridb
+data:
+  POSTGRES_DB: "plexaridb"
+  PGUSER: "postgres"
+  PGDATABASE: "plexaridb"
+  PGPORT: "5432"
+  # Optional SQL modules loaded when the database is first initialised,
+  # space-separated (sql/modules/optional/). "cdc" turns on change capture
+  # (pdb_cdc_poll() and friends); it costs every graph write and is off
+  # by default.
+  PDB_OPTIONAL_MODULES: ""
+  # Bolt server configuration
+  BOLT_PORT: "7687"
+  METRICS_PORT: "8080"
+  BOLT_MAX_CONNECTIONS: "100"
+  BOLT_LOG_LEVEL: "info"

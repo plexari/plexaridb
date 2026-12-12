@@ -1,0 +1,133 @@
+# Cross-version PG compatibility check.
+#
+# Builds plexaridb against PG 15, 16, 17, 18 and runs the main
+# pg_regress schedule on each — a cold build, CREATE EXTENSION, then
+# the real suite. Not a smoke test: a version
+# that builds and loads but fails the suite fails its job.
+#
+# ONE INSTRUMENT. Every step below delegates to
+# `scripts/ci/build-matrix.sh`, which is what a developer runs locally.
+# A workflow that reimplements a weaker check (build + CREATE EXTENSION
+# only) while naming that script as the source of truth makes the local
+# command and the CI command prove different things under one name.
+# Whatever the matrix means, it means the same thing in both places.
+#
+# WHY PG 16 IS IN THE LIST. Every benchmark in bench/comparisons/ runs
+# on PG 16, so it is the one version whose numbers get published; a
+# matrix without it leaves the published version unverified.
+#
+# The matrix catches version-specific failures a single-version build
+# cannot, such as a CREATE EXTENSION crash on PG 17 from registering a
+# PGC_POSTMASTER GUC outside postmaster startup.
+#
+# Cost: there is no layer cache here (build-matrix.sh uses plain
+# `docker build`), so every leg rebuilds its apt layer from cold.
+# Versions run as parallel jobs, so wall-clock is roughly one leg, not
+# four. Timings live in the run records, not in this comment: a cost
+# figure typed into a comment is the same defect as a benchmark number
+# with no artifact behind it.
+
+name: Cross-Version PG Compatibility
+
+# `on:` is quoted because YAML 1.1 parsers interpret the bare word `on`
+# as the boolean true. GitHub Actions reads it correctly either way, but
+# quoting keeps the workflow round-tripping cleanly through generic YAML
+# linters and CI tooling.
+"on":
+  workflow_dispatch:
+  # Only when something that can plausibly break a version boundary moves.
+  # Docs-only commits do not need a four-version matrix.
+  #
+  # `test/**` is in the list and belongs there: this matrix's entire
+  # verdict is "the main pg_regress schedule passed", and that schedule
+  # plus the SQL it runs live under test/. Omitting it would leave the
+  # one directory that DEFINES green unable to trigger the check that
+  # reports it, and the check would silently stop covering what this
+  # header claims.
+  #
+  # GitHub Actions has no YAML anchors, so push: and pull_request: must
+  # repeat the list. Keep them identical; a filter that drifts between
+  # the two means a PR is gated differently from the merge.
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'sql/**'
+      - 'enterprise/**'
+      - 'test/**'
+      - 'Makefile'
+      - 'docker/Dockerfile.pg*'
+      - 'scripts/ci/build-matrix.sh'
+      - '.github/workflows/cross-version.yml'
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'sql/**'
+      - 'enterprise/**'
+      - 'test/**'
+      - 'Makefile'
+      - 'docker/Dockerfile.pg*'
+      - 'scripts/ci/build-matrix.sh'
+      - '.github/workflows/cross-version.yml'
+
+concurrency:
+  # Allow one matrix run at a time per ref; cancel in-flight on re-trigger.
+  group: cross-version-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  matrix-version:
+    name: PostgreSQL ${{ matrix.pg }}
+    runs-on: ubuntu-latest
+    strategy:
+      # Run all versions even if one fails — the matrix exists to surface
+      # version-specific breakage and we want every version's failure
+      # mode visible in one report, not just the first.
+      fail-fast: false
+      matrix:
+        pg: [15, 16, 17, 18]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify the Dockerfile for this version exists
+        # build-matrix.sh treats a missing Dockerfile as a failure
+        # (skip-no-dockerfile is counted in ANY_FAIL and exits 1), so
+        # this check is not load-bearing for correctness. It exists to
+        # name the cause on the job's first line rather than after a
+        # summary table: the Dockerfiles live under docker/, and a
+        # workflow whose path disagrees with build-matrix.sh fails every
+        # leg at step one.
+        run: |
+          f="docker/Dockerfile.pg${{ matrix.pg }}"
+          if [ ! -f "$f" ]; then
+            echo "::error::$f not found. Add the Dockerfile or remove"
+            echo "${{ matrix.pg }} from the matrix; do not leave a version"
+            echo "listed but unbuilt."
+            exit 1
+          fi
+
+      - name: Cold build + CREATE EXTENSION + main pg_regress schedule
+        # One version per job, so the matrix parallelizes what the local
+        # script runs sequentially. The script exits non-zero if this
+        # version reports anything other than pass, so its exit code is
+        # the job's verdict — no second run, no re-parsing of its output.
+        run: bash scripts/ci/build-matrix.sh ${{ matrix.pg }}
+
+  # Aggregator job: summarizes the matrix result in one place so a
+  # branch-protection rule can require a single check name instead of
+  # one per version.
+  summary:
+    name: Cross-version summary
+    if: always()
+    needs: matrix-version
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check matrix outcome
+        run: |
+          if [ "${{ needs.matrix-version.result }}" = "success" ]; then
+            echo "All matrix versions passed."
+          else
+            echo "One or more matrix versions failed (result: ${{ needs.matrix-version.result }})"
+            exit 1
+          fi

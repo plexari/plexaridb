@@ -1,0 +1,168 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- Test: COUNT aggregation with range predicates in WHERE after WITH
+-- Verifies correct evaluation of range predicates on aggregated COUNT values,
+-- including negative numbers, floats, grouped counts, and edge cases.
+-- The cases follow JanusGraph issues 3641 and 3642 on GitHub.
+-- Setup
+SELECT pdb_cypher('MATCH (n:CntV) DETACH DELETE n');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('CREATE (:CntV {name: "A", grp: "x"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('CREATE (:CntV {name: "B", grp: "x"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('CREATE (:CntV {name: "C", grp: "y"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+-- Section 1: Basic COUNT with range predicates
+SELECT pdb_cypher('MATCH (n:CntV) WITH COUNT(n) AS c WHERE c > 0 RETURN c');
+ pdb_cypher 
+------------
+ {"c": 3}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:CntV) WITH COUNT(n) AS c WHERE c = 3 RETURN c');
+ pdb_cypher 
+------------
+ {"c": 3}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:CntV) WITH COUNT(n) AS c WHERE c <> 0 RETURN c');
+ pdb_cypher 
+------------
+ {"c": 3}
+(1 row)
+
+-- Section 2: COUNT compared to negative numbers
+SELECT pdb_cypher('MATCH (n:CntV) WITH COUNT(n) AS c WHERE c > -1 RETURN c');
+ pdb_cypher 
+------------
+ {"c": 3}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:CntV) WITH COUNT(n) AS c WHERE c < -1 RETURN c');
+ pdb_cypher 
+------------
+(0 rows)
+
+SELECT pdb_cypher('MATCH (n:CntV) WITH COUNT(n) AS c WHERE c >= -999999 RETURN c');
+ pdb_cypher 
+------------
+ {"c": 3}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:CntV) WITH COUNT(n) AS c WHERE c = -3 RETURN c');
+ pdb_cypher 
+------------
+(0 rows)
+
+-- Section 3: COUNT compared to floats
+SELECT pdb_cypher('MATCH (n:CntV) WITH COUNT(n) AS c WHERE c > 2.5 RETURN c');
+ pdb_cypher 
+------------
+ {"c": 3}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:CntV) WITH COUNT(n) AS c WHERE c > 3.5 RETURN c');
+ pdb_cypher 
+------------
+(0 rows)
+
+-- Section 4: Grouped COUNT (HAVING pattern)
+SELECT pdb_cypher('MATCH (n:CntV) WITH n.grp AS g, COUNT(n) AS c WHERE c > 1 RETURN g, c ORDER BY g');
+     pdb_cypher     
+--------------------
+ {"c": 2, "g": "x"}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:CntV) WITH n.grp AS g, COUNT(n) AS c WHERE c <= 1 RETURN g, c');
+     pdb_cypher     
+--------------------
+ {"c": 1, "g": "y"}
+(1 row)
+
+-- Section 5: Boolean expressions on COUNT
+SELECT pdb_cypher('MATCH (n:CntV) WITH COUNT(n) AS c WHERE c > 0 AND c < 10 RETURN c');
+ pdb_cypher 
+------------
+ {"c": 3}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:CntV) WITH COUNT(n) AS c WHERE c < 0 OR c > 2 RETURN c');
+ pdb_cypher 
+------------
+ {"c": 3}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:CntV) WITH COUNT(n) AS c WHERE NOT c < 3 RETURN c');
+ pdb_cypher 
+------------
+ {"c": 3}
+(1 row)
+
+-- Section 6: COUNT compared to NULL (NULL propagation)
+SELECT pdb_cypher('MATCH (n:CntV) WITH COUNT(n) AS c WHERE c > NULL RETURN c');
+ pdb_cypher 
+------------
+(0 rows)
+
+-- Section 7: Chained WITH
+SELECT pdb_cypher('MATCH (n:CntV) WITH COUNT(n) AS c WITH c WHERE c > 2 RETURN c');
+ pdb_cypher 
+------------
+ {"c": 3}
+(1 row)
+
+-- Section 8: COUNT(DISTINCT) with range
+SELECT pdb_cypher('MATCH (n:CntV) WITH COUNT(DISTINCT n.grp) AS dg WHERE dg > 1 RETURN dg');
+ pdb_cypher 
+------------
+ {"dg": 2}
+(1 row)
+
+-- Section 9: Double-WITH aggregation (nested)
+SELECT pdb_cypher('MATCH (n:CntV) WITH n.grp AS g, COUNT(n) AS c WITH SUM(c) AS total WHERE total > 0 RETURN total');
+  pdb_cypher  
+--------------
+ {"total": 3}
+(1 row)
+
+-- Section 10: COUNT on empty result set
+SELECT pdb_cypher('MATCH (n:NoSuchLabel351) WITH COUNT(n) AS c WHERE c > -1 RETURN c');  -- label-absent: COUNT over a label no node carries is 0
+ pdb_cypher 
+------------
+ {"c": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:NoSuchLabel351) WITH COUNT(n) AS c WHERE c = 0 RETURN c');  -- label-absent: COUNT over a label no node carries is 0
+ pdb_cypher 
+------------
+ {"c": 0}
+(1 row)
+
+-- Cleanup
+SELECT pdb_cypher('MATCH (n:CntV) DETACH DELETE n');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 3, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+

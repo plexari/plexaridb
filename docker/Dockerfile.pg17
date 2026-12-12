@@ -1,0 +1,26 @@
+# PlexariDB Testing Environment - PostgreSQL 17
+FROM postgres:17
+
+# Install build dependencies (no dev tools — test-only image)
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
+    build-essential \
+    postgresql-server-dev-17 \
+    postgresql-17-pgvector \
+    make \
+    gcc \
+    clang \
+    libc6-dev \
+    libomp-dev \
+    libomp5 \
+    libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /plexaridb
+COPY . .
+
+# Build and install extension
+# Allow unused function warnings (some functions are for different PostgreSQL versions)
+RUN make clean && make DEBUG=1 CFLAGS="-Wno-error=unused-function" && make install
+
+ENV PGUSER=postgres
+ENV PGDATABASE=postgres

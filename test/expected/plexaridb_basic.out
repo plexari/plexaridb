@@ -1,0 +1,1088 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- Load extension
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+RESET client_min_messages;
+-- ==============================================================================
+-- PlexariDB Basic Functionality Regression Test
+-- ==============================================================================
+-- This test validates core PlexariDB functionality including extension loading,
+-- node/edge creation, neighbor queries, statistics, and basic operations.
+-- ==============================================================================
+-- Check extension is properly loaded
+SELECT extname, extversion FROM pg_extension WHERE extname = 'plexaridb';
+  extname  | extversion 
+-----------+------------
+ plexaridb | 0.1.0
+(1 row)
+
+-- Check version function
+SELECT pdb_version();
+ pdb_version 
+-------------
+ 0.1.0
+(1 row)
+
+-- ==============================================================================
+-- Node Creation Tests
+-- ==============================================================================
+-- Clean slate for testing
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+-- Test 1: Single node creation with simple properties
+SELECT 'Single node creation' as test_description;
+   test_description   
+----------------------
+ Single node creation
+(1 row)
+
+SELECT pdb_create_node(1, 'person', '{"name": "Alice", "age": 30}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT node_id, node_type, properties FROM pdb_nodes WHERE node_id = 1;
+ node_id | node_type |          properties          
+---------+-----------+------------------------------
+       1 | person    | {"age": 30, "name": "Alice"}
+(1 row)
+
+-- Test 2: Multiple node creation
+SELECT 'Multiple node creation' as test_description;
+    test_description    
+------------------------
+ Multiple node creation
+(1 row)
+
+SELECT pdb_create_node(2, 'person', '{"name": "Bob", "age": 25}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(3, 'person', '{"name": "Charlie", "age": 35}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(4, 'company', '{"name": "TechCorp", "employees": 100}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(5, 'company', '{"name": "DataCo", "employees": 50}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT COUNT(*) as total_nodes FROM pdb_nodes;
+ total_nodes 
+-------------
+           5
+(1 row)
+
+-- Test 3: Node creation with various property types
+SELECT 'Node with complex properties' as test_description;
+       test_description       
+------------------------------
+ Node with complex properties
+(1 row)
+
+SELECT pdb_create_node(6, 'product',
+    '{"name": "Widget", "price": 99.99, "in_stock": true, "tags": ["hardware", "tool"]}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT node_id, node_type, properties FROM pdb_nodes WHERE node_id = 6;
+ node_id | node_type |                                     properties                                     
+---------+-----------+------------------------------------------------------------------------------------
+       6 | product   | {"name": "Widget", "tags": ["hardware", "tool"], "price": 99.99, "in_stock": true}
+(1 row)
+
+-- Test 4: Node creation with nested JSON
+SELECT 'Node with nested properties' as test_description;
+      test_description       
+-----------------------------
+ Node with nested properties
+(1 row)
+
+SELECT pdb_create_node(7, 'location',
+    '{"city": "San Francisco", "coordinates": {"lat": 37.7749, "lon": -122.4194}}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT node_id, node_type, properties FROM pdb_nodes WHERE node_id = 7;
+ node_id | node_type |                                  properties                                  
+---------+-----------+------------------------------------------------------------------------------
+       7 | location  | {"city": "San Francisco", "coordinates": {"lat": 37.7749, "lon": -122.4194}}
+(1 row)
+
+-- Test 5: Node creation with empty properties
+SELECT 'Node with empty properties' as test_description;
+      test_description      
+----------------------------
+ Node with empty properties
+(1 row)
+
+SELECT pdb_create_node(8, 'empty_node', '{}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT node_id, node_type, properties FROM pdb_nodes WHERE node_id = 8;
+ node_id | node_type  | properties 
+---------+------------+------------
+       8 | empty_node | {}
+(1 row)
+
+-- Test 6: Node creation with NULL property values
+SELECT 'Node with NULL property values' as test_description;
+        test_description        
+--------------------------------
+ Node with NULL property values
+(1 row)
+
+SELECT pdb_create_node(9, 'partial', '{"name": "Test", "value": null}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT node_id, node_type, properties FROM pdb_nodes WHERE node_id = 9;
+ node_id | node_type |    properties    
+---------+-----------+------------------
+       9 | partial   | {"name": "Test"}
+(1 row)
+
+-- Test 7: Batch node creation (10 nodes)
+SELECT 'Batch node creation' as test_description;
+  test_description   
+---------------------
+ Batch node creation
+(1 row)
+
+SELECT pdb_create_node(10, 'user', '{"name": "User10", "score": 100}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(11, 'user', '{"name": "User11", "score": 110}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(12, 'user', '{"name": "User12", "score": 120}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(13, 'user', '{"name": "User13", "score": 130}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(14, 'user', '{"name": "User14", "score": 140}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(15, 'user', '{"name": "User15", "score": 150}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(16, 'user', '{"name": "User16", "score": 160}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(17, 'user', '{"name": "User17", "score": 170}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(18, 'user', '{"name": "User18", "score": 180}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(19, 'user', '{"name": "User19", "score": 190}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT COUNT(*) as batch_nodes FROM pdb_nodes WHERE node_type = 'user';
+ batch_nodes 
+-------------
+          10
+(1 row)
+
+-- ==============================================================================
+-- Edge Creation Tests
+-- ==============================================================================
+-- Test 8: Single edge creation
+SELECT 'Single edge creation' as test_description;
+   test_description   
+----------------------
+ Single edge creation
+(1 row)
+
+SELECT pdb_create_edge(1, 2, 'knows', '{"since": "2020"}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT from_node, to_node, edge_type, properties FROM pdb_edges WHERE from_node = 1 AND to_node = 2;
+ from_node | to_node | edge_type |    properties     
+-----------+---------+-----------+-------------------
+         1 |       2 | knows     | {"since": "2020"}
+(1 row)
+
+-- Test 9: Multiple edge creation
+SELECT 'Multiple edge creation' as test_description;
+    test_description    
+------------------------
+ Multiple edge creation
+(1 row)
+
+SELECT pdb_create_edge(1, 3, 'knows', '{"since": "2021"}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(2, 3, 'knows', '{"since": "2019"}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(1, 4, 'works_at', '{"role": "engineer", "since": "2018"}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(2, 4, 'works_at', '{"role": "manager", "since": "2017"}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(3, 5, 'works_at', '{"role": "developer", "since": "2022"}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT COUNT(*) as total_edges FROM pdb_edges;
+ total_edges 
+-------------
+           6
+(1 row)
+
+-- Test 10: Edge creation with various property types
+SELECT 'Edge with complex properties' as test_description;
+       test_description       
+------------------------------
+ Edge with complex properties
+(1 row)
+
+SELECT pdb_create_edge(1, 6, 'purchased',
+    '{"date": "2023-01-15", "price": 99.99, "quantity": 2, "shipped": true}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT from_node, to_node, edge_type, properties FROM pdb_edges WHERE from_node = 1 AND to_node = 6;
+ from_node | to_node | edge_type |                               properties                               
+-----------+---------+-----------+------------------------------------------------------------------------
+         1 |       6 | purchased | {"date": "2023-01-15", "price": 99.99, "shipped": true, "quantity": 2}
+(1 row)
+
+-- Test 11: Edge creation with empty properties
+SELECT 'Edge with empty properties' as test_description;
+      test_description      
+----------------------------
+ Edge with empty properties
+(1 row)
+
+SELECT pdb_create_edge(2, 6, 'viewed', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT from_node, to_node, edge_type, properties FROM pdb_edges WHERE from_node = 2 AND to_node = 6;
+ from_node | to_node | edge_type | properties 
+-----------+---------+-----------+------------
+         2 |       6 | viewed    | {}
+(1 row)
+
+-- Test 12: Self-loop edge
+SELECT 'Self-loop edge creation' as test_description;
+    test_description     
+-------------------------
+ Self-loop edge creation
+(1 row)
+
+SELECT pdb_create_edge(7, 7, 'contains', '{"type": "self-reference"}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT from_node, to_node, edge_type FROM pdb_edges WHERE from_node = 7 AND to_node = 7;
+ from_node | to_node | edge_type 
+-----------+---------+-----------
+         7 |       7 | contains
+(1 row)
+
+-- Test 13: Bidirectional edges
+SELECT 'Bidirectional edge creation' as test_description;
+      test_description       
+-----------------------------
+ Bidirectional edge creation
+(1 row)
+
+SELECT pdb_create_edge(10, 11, 'friends', '{"mutual": true}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(11, 10, 'friends', '{"mutual": true}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT COUNT(*) as bidirectional_edges FROM pdb_edges
+WHERE (from_node = 10 AND to_node = 11) OR (from_node = 11 AND to_node = 10);
+ bidirectional_edges 
+---------------------
+                   2
+(1 row)
+
+-- Test 14: Multiple edges between same nodes (different edge types)
+SELECT 'Multiple edges same nodes' as test_description;
+     test_description      
+---------------------------
+ Multiple edges same nodes
+(1 row)
+
+SELECT pdb_create_edge(12, 13, 'follows', '{}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(12, 13, 'mentioned', '{"context": "post"}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT COUNT(*) as same_node_edges FROM pdb_edges WHERE from_node = 12 AND to_node = 13;
+ same_node_edges 
+-----------------
+               2
+(1 row)
+
+-- ==============================================================================
+-- Neighbor Query Tests (using pdb_neighbors function)
+-- ==============================================================================
+-- Test 15: Outgoing neighbors
+SELECT 'Outgoing neighbors query' as test_description;
+     test_description     
+--------------------------
+ Outgoing neighbors query
+(1 row)
+
+SELECT ARRAY(SELECT node_id FROM pdb_neighbors(1, 'out') ORDER BY node_id) as neighbors_out;
+ neighbors_out 
+---------------
+ {2,3,4,6}
+(1 row)
+
+-- Test 16: Incoming neighbors
+SELECT 'Incoming neighbors query' as test_description;
+     test_description     
+--------------------------
+ Incoming neighbors query
+(1 row)
+
+SELECT ARRAY(SELECT node_id FROM pdb_neighbors(3, 'in') ORDER BY node_id) as neighbors_in;
+ neighbors_in 
+--------------
+ {1,2}
+(1 row)
+
+-- Test 17: Both direction neighbors
+SELECT 'Bidirectional neighbors query' as test_description;
+       test_description        
+-------------------------------
+ Bidirectional neighbors query
+(1 row)
+
+SELECT ARRAY(SELECT node_id FROM pdb_neighbors(4, 'both') ORDER BY node_id) as neighbors_both;
+ neighbors_both 
+----------------
+ {1,2}
+(1 row)
+
+-- Test 18: Neighbors of node with no edges
+SELECT 'Neighbors of isolated node' as test_description;
+      test_description      
+----------------------------
+ Neighbors of isolated node
+(1 row)
+
+SELECT ARRAY(SELECT node_id FROM pdb_neighbors(8, 'out') ORDER BY node_id) as neighbors_out;
+ neighbors_out 
+---------------
+ {}
+(1 row)
+
+-- Test 19: Neighbors of node with only self-loop
+SELECT 'Neighbors with self-loop' as test_description;
+     test_description     
+--------------------------
+ Neighbors with self-loop
+(1 row)
+
+SELECT ARRAY(SELECT node_id FROM pdb_neighbors(7, 'out') ORDER BY node_id) as neighbors_out;
+ neighbors_out 
+---------------
+ {7}
+(1 row)
+
+-- ==============================================================================
+-- Graph Statistics Tests
+-- ==============================================================================
+-- Test 20: Node count
+SELECT 'Node count' as test_description;
+ test_description 
+------------------
+ Node count
+(1 row)
+
+SELECT COUNT(*) as node_count FROM pdb_nodes;
+ node_count 
+------------
+         19
+(1 row)
+
+-- Test 21: Edge count
+SELECT 'Edge count' as test_description;
+ test_description 
+------------------
+ Edge count
+(1 row)
+
+SELECT COUNT(*) as edge_count FROM pdb_edges;
+ edge_count 
+------------
+         13
+(1 row)
+
+-- Test 22: Node degree statistics
+SELECT 'Node degree statistics' as test_description;
+    test_description    
+------------------------
+ Node degree statistics
+(1 row)
+
+SELECT
+    node_id,
+    (SELECT COUNT(*) FROM pdb_edges WHERE from_node = n.node_id) as out_degree,
+    (SELECT COUNT(*) FROM pdb_edges WHERE to_node = n.node_id) as in_degree,
+    (SELECT COUNT(*) FROM pdb_edges WHERE from_node = n.node_id OR to_node = n.node_id) as total_degree
+FROM pdb_nodes n
+WHERE node_id <= 5
+ORDER BY node_id;
+ node_id | out_degree | in_degree | total_degree 
+---------+------------+-----------+--------------
+       1 |          4 |         0 |            4
+       2 |          3 |         1 |            4
+       3 |          1 |         2 |            3
+       4 |          0 |         2 |            2
+       5 |          0 |         1 |            1
+(5 rows)
+
+-- Test 23: Label distribution
+SELECT 'Label distribution' as test_description;
+  test_description  
+--------------------
+ Label distribution
+(1 row)
+
+SELECT node_type, COUNT(*) as count
+FROM pdb_nodes
+GROUP BY node_type
+ORDER BY node_type;
+ node_type  | count 
+------------+-------
+ company    |     2
+ empty_node |     1
+ location   |     1
+ partial    |     1
+ person     |     3
+ product    |     1
+ user       |    10
+(7 rows)
+
+-- Test 24: Edge type distribution
+SELECT 'Edge type distribution' as test_description;
+    test_description    
+------------------------
+ Edge type distribution
+(1 row)
+
+SELECT edge_type, COUNT(*) as count
+FROM pdb_edges
+GROUP BY edge_type
+ORDER BY edge_type;
+ edge_type | count 
+-----------+-------
+ contains  |     1
+ follows   |     1
+ friends   |     2
+ knows     |     3
+ mentioned |     1
+ purchased |     1
+ viewed    |     1
+ works_at  |     3
+(8 rows)
+
+-- ==============================================================================
+-- NULL Handling Tests
+-- ==============================================================================
+-- Test 25: Query properties with NULL values
+SELECT 'Query NULL properties' as test_description;
+   test_description    
+-----------------------
+ Query NULL properties
+(1 row)
+
+SELECT node_id, node_type, properties->>'name' as name, properties->>'value' as value
+FROM pdb_nodes
+WHERE node_id = 9;
+ node_id | node_type | name | value 
+---------+-----------+------+-------
+       9 | partial   | Test | 
+(1 row)
+
+-- Test 26: JSONB NULL vs missing key
+SELECT 'JSONB NULL handling' as test_description;
+  test_description   
+---------------------
+ JSONB NULL handling
+(1 row)
+
+SELECT
+    node_id,
+    properties ? 'value' as has_value_key,
+    properties->>'value' as value_text
+FROM pdb_nodes
+WHERE node_id IN (1, 9);
+ node_id | has_value_key | value_text 
+---------+---------------+------------
+       1 | f             | 
+       9 | f             | 
+(2 rows)
+
+-- ==============================================================================
+-- Empty Graph Operations
+-- ==============================================================================
+-- Test 27: Operations on empty graph
+SELECT 'Create empty test graph' as test_description;
+    test_description     
+-------------------------
+ Create empty test graph
+(1 row)
+
+DELETE FROM pdb_edges WHERE from_node >= 100;
+DELETE FROM pdb_nodes WHERE node_id >= 100;
+-- Create isolated node
+SELECT pdb_create_node(100, 'isolated', '{}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+-- Test operations on isolated node
+SELECT 'Operations on isolated node' as test_description;
+      test_description       
+-----------------------------
+ Operations on isolated node
+(1 row)
+
+SELECT ARRAY(SELECT node_id FROM pdb_neighbors(100, 'out') ORDER BY node_id) as neighbors_out;
+ neighbors_out 
+---------------
+ {}
+(1 row)
+
+SELECT ARRAY(SELECT node_id FROM pdb_neighbors(100, 'in') ORDER BY node_id) as neighbors_in;
+ neighbors_in 
+--------------
+ {}
+(1 row)
+
+SELECT ARRAY(SELECT node_id FROM pdb_neighbors(100, 'both') ORDER BY node_id) as neighbors_both;
+ neighbors_both 
+----------------
+ {}
+(1 row)
+
+-- ==============================================================================
+-- Boundary Value Tests
+-- ==============================================================================
+-- Test 28: Large node ID
+SELECT 'Large node ID' as test_description;
+ test_description 
+------------------
+ Large node ID
+(1 row)
+
+SELECT pdb_create_node(2147483647, 'max_int', '{"note": "Maximum 32-bit integer"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT node_id, node_type FROM pdb_nodes WHERE node_id = 2147483647;
+  node_id   | node_type 
+------------+-----------
+ 2147483647 | max_int
+(1 row)
+
+-- Test 29: Empty string node_type
+SELECT 'Empty string node_type' as test_description;
+    test_description    
+------------------------
+ Empty string node_type
+(1 row)
+
+SELECT pdb_create_node(200, '', '{"note": "Empty node_type"}'::jsonb);
+ERROR:  node_type cannot be empty
+SELECT node_id, node_type FROM pdb_nodes WHERE node_id = 200;
+ node_id | node_type 
+---------+-----------
+(0 rows)
+
+-- Test 30: Very long property string
+SELECT 'Long property string' as test_description;
+   test_description   
+----------------------
+ Long property string
+(1 row)
+
+SELECT pdb_create_node(201, 'longprop',
+    ('{"description": "' || repeat('A', 1000) || '"}')::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT node_id, node_type, length(properties->>'description') as desc_length
+FROM pdb_nodes WHERE node_id = 201;
+ node_id | node_type | desc_length 
+---------+-----------+-------------
+     201 | longprop  |        1000
+(1 row)
+
+-- Test 31: Unicode in properties
+SELECT 'Unicode in properties' as test_description;
+   test_description    
+-----------------------
+ Unicode in properties
+(1 row)
+
+SELECT pdb_create_node(202, 'unicode',
+    '{"name": "测试用户", "emoji": "🚀", "special": "Ñoño"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT node_id, properties->>'name' as name, properties->>'emoji' as emoji
+FROM pdb_nodes WHERE node_id = 202;
+ node_id |   name   | emoji 
+---------+----------+-------
+     202 | 测试用户 | 🚀
+(1 row)
+
+-- ==============================================================================
+-- Property Query Tests
+-- ==============================================================================
+-- Test 32: Query by property value
+SELECT 'Query by property' as test_description;
+ test_description  
+-------------------
+ Query by property
+(1 row)
+
+SELECT node_id, node_type, properties->>'name' as name
+FROM pdb_nodes
+WHERE properties->>'name' = 'Alice';
+ node_id | node_type | name  
+---------+-----------+-------
+       1 | person    | Alice
+(1 row)
+
+-- Test 33: Query by nested property
+SELECT 'Query nested property' as test_description;
+   test_description    
+-----------------------
+ Query nested property
+(1 row)
+
+SELECT node_id, node_type, properties->'coordinates'->>'lat' as latitude
+FROM pdb_nodes
+WHERE properties ? 'coordinates';
+ node_id | node_type | latitude 
+---------+-----------+----------
+       7 | location  | 37.7749
+(1 row)
+
+-- Test 34: Query by property existence
+SELECT 'Query property existence' as test_description;
+     test_description     
+--------------------------
+ Query property existence
+(1 row)
+
+SELECT node_id, node_type
+FROM pdb_nodes
+WHERE properties ? 'age'
+ORDER BY node_id;
+ node_id | node_type 
+---------+-----------
+       1 | person
+       2 | person
+       3 | person
+(3 rows)
+
+-- Test 35: Query numeric property
+SELECT 'Query numeric property' as test_description;
+    test_description    
+------------------------
+ Query numeric property
+(1 row)
+
+SELECT node_id, node_type, (properties->>'score')::int as score
+FROM pdb_nodes
+WHERE properties ? 'score' AND (properties->>'score')::int > 150
+ORDER BY node_id;
+ node_id | node_type | score 
+---------+-----------+-------
+      16 | user      |   160
+      17 | user      |   170
+      18 | user      |   180
+      19 | user      |   190
+(4 rows)
+
+-- ==============================================================================
+-- Edge Direction Tests
+-- ==============================================================================
+-- Test 36: Count outgoing edges
+SELECT 'Count outgoing edges' as test_description;
+   test_description   
+----------------------
+ Count outgoing edges
+(1 row)
+
+SELECT from_node, COUNT(*) as out_count
+FROM pdb_edges
+WHERE from_node IN (1, 2, 3)
+GROUP BY from_node
+ORDER BY from_node;
+ from_node | out_count 
+-----------+-----------
+         1 |         4
+         2 |         3
+         3 |         1
+(3 rows)
+
+-- Test 37: Count incoming edges
+SELECT 'Count incoming edges' as test_description;
+   test_description   
+----------------------
+ Count incoming edges
+(1 row)
+
+SELECT to_node, COUNT(*) as in_count
+FROM pdb_edges
+WHERE to_node IN (3, 4, 6)
+GROUP BY to_node
+ORDER BY to_node;
+ to_node | in_count 
+---------+----------
+       3 |        2
+       4 |        2
+       6 |        2
+(3 rows)
+
+-- Test 38: Bidirectional edge check
+SELECT 'Bidirectional edge check' as test_description;
+     test_description     
+--------------------------
+ Bidirectional edge check
+(1 row)
+
+SELECT e1.from_node, e1.to_node
+FROM pdb_edges e1
+WHERE EXISTS (
+    SELECT 1 FROM pdb_edges e2
+    WHERE e2.from_node = e1.to_node AND e2.to_node = e1.from_node
+) AND e1.from_node < e1.to_node
+ORDER BY e1.from_node, e1.to_node;
+ from_node | to_node 
+-----------+---------
+        10 |      11
+(1 row)
+
+-- ==============================================================================
+-- Graph Pattern Tests
+-- ==============================================================================
+-- Test 39: Triangle detection (simple)
+SELECT 'Simple triangle detection' as test_description;
+     test_description      
+---------------------------
+ Simple triangle detection
+(1 row)
+
+SELECT DISTINCT e1.from_node, e1.to_node, e2.to_node as third_node
+FROM pdb_edges e1
+JOIN pdb_edges e2 ON e1.to_node = e2.from_node
+JOIN pdb_edges e3 ON e2.to_node = e3.from_node AND e3.to_node = e1.from_node
+WHERE e1.from_node < e1.to_node AND e1.to_node < e2.to_node
+LIMIT 5;
+ from_node | to_node | third_node 
+-----------+---------+------------
+(0 rows)
+
+-- Test 40: Path length 2 (friend of friend)
+SELECT 'Path length 2' as test_description;
+ test_description 
+------------------
+ Path length 2
+(1 row)
+
+SELECT DISTINCT e1.from_node as start_node, e2.to_node as end_node
+FROM pdb_edges e1
+JOIN pdb_edges e2 ON e1.to_node = e2.from_node
+WHERE e1.from_node != e2.to_node
+  AND e1.from_node IN (1, 2)
+ORDER BY start_node, end_node
+LIMIT 10;
+ start_node | end_node 
+------------+----------
+          1 |        3
+          1 |        4
+          1 |        5
+          1 |        6
+          2 |        5
+(5 rows)
+
+-- ==============================================================================
+-- Data Integrity Tests
+-- ==============================================================================
+-- Test 41: Verify no orphaned edges
+SELECT 'Orphaned edge check' as test_description;
+  test_description   
+---------------------
+ Orphaned edge check
+(1 row)
+
+SELECT COUNT(*) as orphaned_edges
+FROM pdb_edges e
+WHERE NOT EXISTS (SELECT 1 FROM pdb_nodes n WHERE n.node_id = e.from_node)
+   OR NOT EXISTS (SELECT 1 FROM pdb_nodes n WHERE n.node_id = e.to_node);
+ orphaned_edges 
+----------------
+              0
+(1 row)
+
+-- Test 42: Verify unique node IDs
+SELECT 'Unique node ID check' as test_description;
+   test_description   
+----------------------
+ Unique node ID check
+(1 row)
+
+SELECT node_id, COUNT(*) as duplicate_count
+FROM pdb_nodes
+GROUP BY node_id
+HAVING COUNT(*) > 1;
+ node_id | duplicate_count 
+---------+-----------------
+(0 rows)
+
+-- ==============================================================================
+-- Final Summary
+-- ==============================================================================
+SELECT 'Test Summary' as summary;
+   summary    
+--------------
+ Test Summary
+(1 row)
+
+SELECT
+    (SELECT COUNT(*) FROM pdb_nodes) as total_nodes,
+    (SELECT COUNT(*) FROM pdb_edges) as total_edges,
+    (SELECT COUNT(DISTINCT node_type) FROM pdb_nodes) as unique_node_labels,
+    (SELECT COUNT(DISTINCT edge_type) FROM pdb_edges) as unique_edge_labels;
+ total_nodes | total_edges | unique_node_labels | unique_edge_labels 
+-------------+-------------+--------------------+--------------------
+          23 |          13 |                 11 |                  8
+(1 row)
+
+-- mutation statistics
+SELECT 'Mutation Statistics (feature_483)' AS section;
+              section              
+-----------------------------------
+ Mutation Statistics (feature_483)
+(1 row)
+
+SELECT jsonb_typeof(pdb_cypher_with_stats('CREATE (n:MutStats483 {name: "statstest"})')) AS stats_type;
+ stats_type 
+------------
+ object
+(1 row)
+
+SELECT (pdb_cypher_with_stats('CREATE (n:MutStats483 {name: "alice"})'))->>'nodes_created' AS nodes_created;
+ nodes_created 
+---------------
+ 1
+(1 row)
+
+SELECT (pdb_cypher_with_stats('MATCH (n:MutStats483 {name: "nonexistent_xyz"}) DELETE n'))->>'total_mutations' AS zero_mutations;
+ zero_mutations 
+----------------
+ 0
+(1 row)
+
+-- graph_counts returns JSONB
+SELECT jsonb_typeof(pdb_graph_counts()) AS graph_counts_type;
+ graph_counts_type 
+-------------------
+ object
+(1 row)
+
+SELECT (pdb_graph_counts()->>'nodes')::bigint = (SELECT count(*) FROM pdb_nodes) AS nodes_field_counts_nodes;
+ nodes_field_counts_nodes 
+--------------------------
+ t
+(1 row)
+
+-- batch with stats
+SELECT jsonb_typeof(pdb_cypher_batch_with_stats(ARRAY[
+  'CREATE (n:MutStats483 {name: "b1"})',
+  'CREATE (n:MutStats483 {name: "b2"})'
+])) AS batch_type;
+ batch_type 
+------------
+ object
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:MutStats483) DETACH DELETE n RETURN count(*) AS deleted');
+   pdb_cypher   
+----------------
+ {"deleted": 4}
+(1 row)
+
+-- cursor-based streaming
+SELECT 'Cursor API (feature_592)' AS section;
+         section          
+--------------------------
+ Cursor API (feature_592)
+(1 row)
+
+SELECT * FROM pdb_cypher('CREATE (n:Cursor592 {v: "a"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT * FROM pdb_cypher('CREATE (n:Cursor592 {v: "b"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT * FROM pdb_cypher('CREATE (n:Cursor592 {v: "c"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+BEGIN;
+SELECT pdb_cypher_cursor_open('regtest_c1', 'MATCH (n:Cursor592) RETURN n.v ORDER BY n.v');
+           pdb_cypher_cursor_open           
+--------------------------------------------
+ {"cursor": "regtest_c1", "status": "open"}
+(1 row)
+
+SELECT count(*) AS fetch2 FROM pdb_cypher_cursor_fetch('regtest_c1', 2);
+ fetch2 
+--------
+      2
+(1 row)
+
+SELECT count(*) AS fetch_rest FROM pdb_cypher_cursor_fetch('regtest_c1', 10);
+ fetch_rest 
+------------
+          1
+(1 row)
+
+SELECT pdb_cypher_cursor_close('regtest_c1');
+           pdb_cypher_cursor_close            
+----------------------------------------------
+ {"cursor": "regtest_c1", "status": "closed"}
+(1 row)
+
+COMMIT;
+SELECT * FROM pdb_cypher('MATCH (n:Cursor592) DETACH DELETE n RETURN count(*) AS deleted');
+   pdb_cypher   
+----------------
+ {"deleted": 3}
+(1 row)
+
+-- Clean up the test data
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+SELECT 'plexaridb_basic tests completed' as status;
+             status              
+---------------------------------
+ plexaridb_basic tests completed
+(1 row)
+

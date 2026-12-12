@@ -1,0 +1,49 @@
+Parsed test spec with 4 sessions
+
+starting permutation: lock_epoch build_in_flight build_skipped truncate unlock_epoch read build read
+built
+-----
+t    
+(1 row)
+
+step lock_epoch: BEGIN; LOCK TABLE pdb_store_node_epoch IN ACCESS EXCLUSIVE MODE;
+step build_in_flight: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt; <waiting ...>
+reader: NOTICE:  graph_store_build: another build of this database's store is in progress; this one was skipped
+HINT:  The build in progress takes in the same changes; build again once it ends if this one was needed.
+step build_skipped: SELECT pdb_graph_store_build() AS built_while_another_builds;
+built_while_another_builds
+--------------------------
+f                         
+(1 row)
+
+truncater: NOTICE:  graph_store_build: another build of this database's store is in progress; this one was skipped
+HINT:  The build in progress takes in the same changes; build again once it ends if this one was needed.
+step truncate: TRUNCATE pdb_nodes; <waiting ...>
+step unlock_epoch: COMMIT;
+step build_in_flight: <... completed>
+rebuilt
+-------
+t      
+(1 row)
+
+step truncate: <... completed>
+step read: SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926300 AND 926399) AS nodes,
+                    (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926300 AND 926399) AS edges;
+nodes|edges
+-----+-----
+    0|    0
+(1 row)
+
+step build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step read: SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926300 AND 926399) AS nodes,
+                    (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926300 AND 926399) AS edges;
+nodes|edges
+-----+-----
+    0|    0
+(1 row)
+

@@ -1,0 +1,804 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- PlexariDB Cypher Planner Tests
+-- Tests semantic analysis and query plan generation
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+RESET client_min_messages;
+-- Helper: EXPLAIN output with the row estimates (est-rows), which vary
+-- from run to run, replaced by N.
+CREATE OR REPLACE FUNCTION _test_explain(q text) RETURNS text
+LANGUAGE SQL AS $$
+    SELECT regexp_replace(pdb_cypher_explain(q), '\[est-rows=[0-9]+\]', '[est-rows=N]', 'g');
+$$;
+-- ==============================================================================
+-- Basic Query Plans
+-- ==============================================================================
+SELECT 'Plan: simple MATCH RETURN' as test_description;
+     test_description      
+---------------------------
+ Plan: simple MATCH RETURN
+(1 row)
+
+SELECT _test_explain('MATCH (n) RETURN n');
+         _test_explain         
+-------------------------------
+ ProduceResults               +
+   Project(n)                 +
+     ScanNodes(n [est-rows=N])+
+ 
+(1 row)
+
+SELECT 'Plan: MATCH with label' as test_description;
+    test_description    
+------------------------
+ Plan: MATCH with label
+(1 row)
+
+SELECT _test_explain('MATCH (n:Person) RETURN n');
+            _test_explain             
+--------------------------------------
+ ProduceResults                      +
+   Project(n)                        +
+     ScanNodes(n:Person [est-rows=N])+
+ 
+(1 row)
+
+SELECT 'Plan: MATCH with WHERE' as test_description;
+    test_description    
+------------------------
+ Plan: MATCH with WHERE
+(1 row)
+
+SELECT _test_explain('MATCH (n:Person) WHERE n.age > 30 RETURN n');
+                  _test_explain                  
+-------------------------------------------------
+ ProduceResults                                 +
+   Project(n)                                   +
+     ScanNodes(n:Person [pushdown] [est-rows=N])+
+ 
+(1 row)
+
+SELECT 'Plan: RETURN with alias' as test_description;
+    test_description     
+-------------------------
+ Plan: RETURN with alias
+(1 row)
+
+SELECT _test_explain('MATCH (n) RETURN n.name AS name');
+         _test_explain         
+-------------------------------
+ ProduceResults               +
+   Project(name)              +
+     ScanNodes(n [est-rows=N])+
+ 
+(1 row)
+
+SELECT 'Plan: RETURN *' as test_description;
+ test_description 
+------------------
+ Plan: RETURN *
+(1 row)
+
+SELECT _test_explain('MATCH (n) RETURN *');
+         _test_explain         
+-------------------------------
+ ProduceResults               +
+   Project(*)                 +
+     ScanNodes(n [est-rows=N])+
+ 
+(1 row)
+
+-- ==============================================================================
+-- Relationship Patterns
+-- ==============================================================================
+SELECT 'Plan: right relationship' as test_description;
+     test_description     
+--------------------------
+ Plan: right relationship
+(1 row)
+
+SELECT _test_explain('MATCH (a)-[r:KNOWS]->(b) RETURN a, b');
+                       _test_explain                        
+------------------------------------------------------------
+ ProduceResults                                            +
+   Project(a, b)                                           +
+     Expand(->[r] :KNOWS [literal-structural] [est-rows=N])+
+       ScanNodes(a [est-rows=N])                           +
+ 
+(1 row)
+
+SELECT 'Plan: left relationship' as test_description;
+    test_description     
+-------------------------
+ Plan: left relationship
+(1 row)
+
+SELECT _test_explain('MATCH (a)<-[r:KNOWS]-(b) RETURN a, b');
+                       _test_explain                        
+------------------------------------------------------------
+ ProduceResults                                            +
+   Project(a, b)                                           +
+     Expand(<-[r] :KNOWS [literal-structural] [est-rows=N])+
+       ScanNodes(a [est-rows=N])                           +
+ 
+(1 row)
+
+SELECT 'Plan: undirected relationship' as test_description;
+       test_description        
+-------------------------------
+ Plan: undirected relationship
+(1 row)
+
+SELECT _test_explain('MATCH (a)-[r:KNOWS]-(b) RETURN a, b');
+                       _test_explain                        
+------------------------------------------------------------
+ ProduceResults                                            +
+   Project(a, b)                                           +
+     Expand(--[r] :KNOWS [literal-structural] [est-rows=N])+
+       ScanNodes(a [est-rows=N])                           +
+ 
+(1 row)
+
+SELECT 'Plan: multi-hop path' as test_description;
+   test_description   
+----------------------
+ Plan: multi-hop path
+(1 row)
+
+SELECT _test_explain('MATCH (a)-[:KNOWS]->(b)-[:WORKS_AT]->(c) RETURN a, c');
+                               _test_explain                                
+----------------------------------------------------------------------------
+ ProduceResults                                                            +
+   Project(a, c)                                                           +
+     Expand(-> :WORKS_AT [literal-structural] [est-rows=N])                +
+       Expand(-> :KNOWS [skip-dst-props] [literal-structural] [est-rows=N])+
+         ScanNodes(a [est-rows=N])                                         +
+ 
+(1 row)
+
+-- ==============================================================================
+-- Variable-Length Paths
+-- ==============================================================================
+SELECT 'Plan: variable-length path bounded' as test_description;
+          test_description          
+------------------------------------
+ Plan: variable-length path bounded
+(1 row)
+
+SELECT _test_explain('MATCH (a)-[*1..3]->(b) RETURN a, b');
+          _test_explain          
+---------------------------------
+ ProduceResults                 +
+   Project(a, b)                +
+     VarExpand(->*1..3 *)       +
+       ScanNodes(a [est-rows=N])+
+ 
+(1 row)
+
+SELECT 'Plan: variable-length path unbounded' as test_description;
+           test_description           
+--------------------------------------
+ Plan: variable-length path unbounded
+(1 row)
+
+SELECT _test_explain('MATCH (a)-[*]->(b) RETURN a, b');
+          _test_explain          
+---------------------------------
+ ProduceResults                 +
+   Project(a, b)                +
+     VarExpand(->*1..-1 *)      +
+       ScanNodes(a [est-rows=N])+
+ 
+(1 row)
+
+-- ==============================================================================
+-- Sorting and Pagination
+-- ==============================================================================
+SELECT 'Plan: ORDER BY' as test_description;
+ test_description 
+------------------
+ Plan: ORDER BY
+(1 row)
+
+SELECT _test_explain('MATCH (n) RETURN n ORDER BY n.name');
+                   _test_explain                   
+---------------------------------------------------
+ ProduceResults                                   +
+   Project(n)                                     +
+     Sort(ASC [pushed-to-sql])                    +
+       ScanNodes(n [sort-pushdown=1] [est-rows=N])+
+ 
+(1 row)
+
+SELECT 'Plan: ORDER BY DESC' as test_description;
+  test_description   
+---------------------
+ Plan: ORDER BY DESC
+(1 row)
+
+SELECT _test_explain('MATCH (n) RETURN n ORDER BY n.age DESC');
+                   _test_explain                   
+---------------------------------------------------
+ ProduceResults                                   +
+   Project(n)                                     +
+     Sort(DESC [pushed-to-sql])                   +
+       ScanNodes(n [sort-pushdown=1] [est-rows=N])+
+ 
+(1 row)
+
+SELECT 'Plan: SKIP and LIMIT' as test_description;
+   test_description   
+----------------------
+ Plan: SKIP and LIMIT
+(1 row)
+
+SELECT _test_explain('MATCH (n) RETURN n SKIP 5 LIMIT 10');
+                      _test_explain                      
+---------------------------------------------------------
+ ProduceResults                                         +
+   Limit(10)                                            +
+     Skip(5)                                            +
+       Project(n)                                       +
+         ScanNodes(n [limit=10] [offset=5] [est-rows=N])+
+ 
+(1 row)
+
+SELECT 'Plan: DISTINCT' as test_description;
+ test_description 
+------------------
+ Plan: DISTINCT
+(1 row)
+
+SELECT _test_explain('MATCH (n) RETURN DISTINCT n.type');
+          _test_explain          
+---------------------------------
+ ProduceResults                 +
+   Distinct                     +
+     Project(n.type)            +
+       ScanNodes(n [est-rows=N])+
+ 
+(1 row)
+
+-- ==============================================================================
+-- Aggregation
+-- ==============================================================================
+SELECT 'Plan: count aggregation' as test_description;
+    test_description     
+-------------------------
+ Plan: count aggregation
+(1 row)
+
+SELECT _test_explain('MATCH (n) RETURN count(n)');
+               _test_explain                
+--------------------------------------------
+ ProduceResults                            +
+   Aggregate(keys=0, aggs=1)               +
+     ScanNodes(n [skip-props] [est-rows=N])+
+ 
+(1 row)
+
+SELECT 'Plan: group by with aggregation' as test_description;
+        test_description         
+---------------------------------
+ Plan: group by with aggregation
+(1 row)
+
+SELECT _test_explain('MATCH (n) RETURN n.type, count(n) AS cnt');
+         _test_explain         
+-------------------------------
+ ProduceResults               +
+   Aggregate(keys=1, aggs=1)  +
+     ScanNodes(n [est-rows=N])+
+ 
+(1 row)
+
+-- ==============================================================================
+-- WITH Clause
+-- ==============================================================================
+SELECT 'Plan: WITH pipeline' as test_description;
+  test_description   
+---------------------
+ Plan: WITH pipeline
+(1 row)
+
+SELECT _test_explain('MATCH (n) WITH n.name AS name RETURN name');
+          _test_explain          
+---------------------------------
+ ProduceResults                 +
+   Project(name)                +
+     Project(name)              +
+       ScanNodes(n [est-rows=N])+
+ 
+(1 row)
+
+SELECT 'Plan: WITH WHERE' as test_description;
+ test_description 
+------------------
+ Plan: WITH WHERE
+(1 row)
+
+SELECT _test_explain('MATCH (n) WITH n, count(*) AS cnt WHERE cnt > 1 RETURN n');
+           _test_explain           
+-----------------------------------
+ ProduceResults                   +
+   Project(n)                     +
+     Filter [scalar]              +
+       Aggregate(keys=1, aggs=1)  +
+         ScanNodes(n [est-rows=N])+
+ 
+(1 row)
+
+-- ==============================================================================
+-- Write Operations
+-- ==============================================================================
+SELECT 'Plan: CREATE node' as test_description;
+ test_description  
+-------------------
+ Plan: CREATE node
+(1 row)
+
+SELECT _test_explain('CREATE (n:Person {name: ''Alice''})');
+     _test_explain      
+------------------------
+ ProduceResults        +
+   CreateNode(n:Person)+
+ 
+(1 row)
+
+SELECT 'Plan: CREATE relationship' as test_description;
+     test_description      
+---------------------------
+ Plan: CREATE relationship
+(1 row)
+
+SELECT _test_explain('MATCH (a:Person), (b:Person) CREATE (a)-[:KNOWS]->(b)');
+                      _test_explain                      
+---------------------------------------------------------
+ ProduceResults                                         +
+   CreateEdge(a-[:KNOWS]->b)                            +
+     CreateNode(b)                                      +
+       CreateNode(a)                                    +
+         CartesianProduct                               +
+           ScanNodes(a:Person [skip-props] [est-rows=N])+
+           ScanNodes(b:Person [skip-props] [est-rows=N])+
+ 
+(1 row)
+
+SELECT 'Plan: DELETE' as test_description;
+ test_description 
+------------------
+ Plan: DELETE
+(1 row)
+
+SELECT _test_explain('MATCH (n) DELETE n');
+         _test_explain         
+-------------------------------
+ ProduceResults               +
+   Delete(1 exprs)            +
+     ScanNodes(n [est-rows=N])+
+ 
+(1 row)
+
+SELECT 'Plan: DETACH DELETE' as test_description;
+  test_description   
+---------------------
+ Plan: DETACH DELETE
+(1 row)
+
+SELECT _test_explain('MATCH (n) DETACH DELETE n');
+         _test_explain         
+-------------------------------
+ ProduceResults               +
+   DetachDelete(1 exprs)      +
+     ScanNodes(n [est-rows=N])+
+ 
+(1 row)
+
+SELECT 'Plan: SET property' as test_description;
+  test_description  
+--------------------
+ Plan: SET property
+(1 row)
+
+SELECT _test_explain('MATCH (n) SET n.name = ''Bob''');
+         _test_explain         
+-------------------------------
+ ProduceResults               +
+   SetProperty                +
+     ScanNodes(n [est-rows=N])+
+ 
+(1 row)
+
+-- ==============================================================================
+-- UNWIND
+-- ==============================================================================
+SELECT 'Plan: UNWIND' as test_description;
+ test_description 
+------------------
+ Plan: UNWIND
+(1 row)
+
+SELECT _test_explain('UNWIND [1, 2, 3] AS x RETURN x');
+  _test_explain   
+------------------
+ ProduceResults  +
+   Project(x)    +
+     Unwind(AS x)+
+ 
+(1 row)
+
+-- ==============================================================================
+-- UNION
+-- ==============================================================================
+SELECT 'Plan: UNION' as test_description;
+ test_description 
+------------------
+ Plan: UNION
+(1 row)
+
+SELECT _test_explain('MATCH (n:A) RETURN n UNION MATCH (m:B) RETURN m');  -- label-absent: planned, never run
+                                               _test_explain                                                
+------------------------------------------------------------------------------------------------------------
+ Plan error: SyntaxError: DifferentColumnsInUnion — UNION branches must project columns with matching names
+(1 row)
+
+SELECT 'Plan: UNION ALL' as test_description;
+ test_description 
+------------------
+ Plan: UNION ALL
+(1 row)
+
+SELECT _test_explain('MATCH (n:A) RETURN n UNION ALL MATCH (m:B) RETURN m');  -- label-absent: planned, never run
+                                               _test_explain                                                
+------------------------------------------------------------------------------------------------------------
+ Plan error: SyntaxError: DifferentColumnsInUnion — UNION branches must project columns with matching names
+(1 row)
+
+-- ==============================================================================
+-- Complex Queries
+-- ==============================================================================
+SELECT 'Plan: full pipeline' as test_description;
+  test_description   
+---------------------
+ Plan: full pipeline
+(1 row)
+
+SELECT _test_explain('MATCH (n:Person) WHERE n.age > 25 WITH n ORDER BY n.age DESC LIMIT 10 RETURN n.name, n.age');
+                                   _test_explain                                    
+------------------------------------------------------------------------------------
+ ProduceResults                                                                    +
+   Project(n.name, n.age)                                                          +
+     Limit(10)                                                                     +
+       Project(n)                                                                  +
+         Sort(DESC [top-K: 10] [pushed-to-sql] [sort-predicate-combined])          +
+           ScanNodes(n:Person [pushdown] [sort-pushdown=1] [limit=10] [est-rows=N])+
+ 
+(1 row)
+
+SELECT 'Plan: multiple patterns (cartesian)' as test_description;
+          test_description           
+-------------------------------------
+ Plan: multiple patterns (cartesian)
+(1 row)
+
+SELECT _test_explain('MATCH (a:Person), (b:Company) RETURN a, b');  -- label-absent: planned, never run
+              _test_explain              
+-----------------------------------------
+ ProduceResults                         +
+   Project(a, b)                        +
+     CartesianProduct                   +
+       ScanNodes(a:Person [est-rows=N]) +
+       ScanNodes(b:Company [est-rows=N])+
+ 
+(1 row)
+
+-- ==============================================================================
+-- Semantic Analysis Errors
+-- ==============================================================================
+SELECT 'Error: undefined variable in WHERE' as test_description;
+          test_description          
+------------------------------------
+ Error: undefined variable in WHERE
+(1 row)
+
+SELECT _test_explain('MATCH (n) WHERE x.age > 30 RETURN n');
+                       _test_explain                       
+-----------------------------------------------------------
+ Plan error: Variable 'x' not defined at line 1, column 17
+(1 row)
+
+SELECT 'Error: undefined variable in RETURN' as test_description;
+          test_description           
+-------------------------------------
+ Error: undefined variable in RETURN
+(1 row)
+
+SELECT _test_explain('MATCH (n) RETURN x');
+                       _test_explain                       
+-----------------------------------------------------------
+ Plan error: Variable 'x' not defined at line 1, column 18
+(1 row)
+
+SELECT 'Error: RETURN * with no vars' as test_description;
+       test_description       
+------------------------------
+ Error: RETURN * with no vars
+(1 row)
+
+SELECT _test_explain('RETURN *');
+                            _test_explain                            
+---------------------------------------------------------------------
+ Plan error: RETURN * with no variables in scope at line 1, column 8
+(1 row)
+
+-- ====================================================================
+-- _id pushdown into ScanNodes (primary key filter)
+-- WHERE n._id = X pushes down to ScanNodes as node_id = X.
+-- ====================================================================
+-- EXPLAIN shows [id=X] on ScanNodes for _id filter
+SELECT _test_explain('MATCH (n) WHERE n._id = 5000 RETURN n')
+    LIKE '%id=5000%' AS has_id_pushdown;
+ has_id_pushdown 
+-----------------
+ t
+(1 row)
+
+-- No [id=X] without _id filter
+SELECT _test_explain('MATCH (n) RETURN count(n)')
+    NOT LIKE '%[id=%' AS no_id_pushdown;
+ no_id_pushdown 
+----------------
+ t
+(1 row)
+
+-- _id pushdown in path start pattern
+SELECT _test_explain('MATCH (a)-[r]->(b) WHERE a._id = 1 RETURN b')
+    LIKE '%id=1%' AS id_in_path_start;
+ id_in_path_start 
+------------------
+ t
+(1 row)
+
+-- _id pushdown in the start node of a variable-length pattern
+SELECT _test_explain('MATCH (a)-[*1..3]->(b) WHERE a._id = 1 RETURN b')
+    LIKE '%id=1%' AS id_in_vle_start;
+ id_in_vle_start 
+-----------------
+ t
+(1 row)
+
+-- ====================================================================
+-- Edge queries filtered by relationship type and by an edge property
+-- return the right rows.
+-- ====================================================================
+-- Setup: three E530P nodes joined by E530_KNOWS and E530_LIKES edges.
+SELECT pdb_create_node(53001, 'E530P', '{"name": "Alice"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(53002, 'E530P', '{"name": "Bob"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(53003, 'E530P', '{"name": "Carol"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(53001, 53002, 'E530_KNOWS', '{"since": 2020}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(53001, 53003, 'E530_LIKES', '{"since": 2021}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(53002, 53003, 'E530_KNOWS', '{"since": 2019}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+-- Edge type filtering
+SELECT * FROM pdb_cypher('MATCH (a:E530P)-[r:E530_KNOWS]->(b:E530P) RETURN a.name, b.name ORDER BY a.name, b.name') AS r;
+                  r                   
+--------------------------------------
+ {"a.name": "Alice", "b.name": "Bob"}
+ {"a.name": "Bob", "b.name": "Carol"}
+(2 rows)
+
+-- Mixed edge types
+SELECT * FROM pdb_cypher('MATCH (a:E530P)-[r]->(b:E530P) RETURN a.name, b.name, type(r) ORDER BY a.name, b.name') AS r;
+                                r                                
+-----------------------------------------------------------------
+ {"a.name": "Alice", "b.name": "Bob", "type(r)": "E530_KNOWS"}
+ {"a.name": "Alice", "b.name": "Carol", "type(r)": "E530_LIKES"}
+ {"a.name": "Bob", "b.name": "Carol", "type(r)": "E530_KNOWS"}
+(3 rows)
+
+-- Edge property predicate
+SELECT * FROM pdb_cypher('MATCH (a:E530P)-[r:E530_KNOWS]->(b:E530P) WHERE r.since > 2019 RETURN a.name, b.name') AS r;
+                  r                   
+--------------------------------------
+ {"a.name": "Alice", "b.name": "Bob"}
+(1 row)
+
+-- Cleanup of the E530P nodes and their edges.
+DELETE FROM pdb_edges WHERE from_node BETWEEN 53001 AND 53003;
+DELETE FROM pdb_nodes WHERE node_id BETWEEN 53001 AND 53003;
+-- ====================================================================
+-- WHERE id(n) = X, id(n) IN [...] and n._id IN [...] return the right nodes.
+-- ====================================================================
+-- Setup: three ID561 nodes.
+SELECT pdb_create_node(56101, 'ID561', '{"name": "Alice"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(56102, 'ID561', '{"name": "Bob"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(56103, 'ID561', '{"name": "Carol"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+-- id(n) = X correctness
+SELECT * FROM pdb_cypher('MATCH (n:ID561) WHERE id(n) = 56101 RETURN n.name') AS r;
+          r          
+---------------------
+ {"n.name": "Alice"}
+(1 row)
+
+-- id(n) IN [list] correctness
+SELECT * FROM pdb_cypher('MATCH (n:ID561) WHERE id(n) IN [56101, 56103] RETURN n.name ORDER BY n.name') AS r;
+          r          
+---------------------
+ {"n.name": "Alice"}
+ {"n.name": "Carol"}
+(2 rows)
+
+-- n._id IN [list] correctness
+SELECT * FROM pdb_cypher('MATCH (n:ID561) WHERE n._id IN [56101, 56103] RETURN n.name ORDER BY n.name') AS r;
+          r          
+---------------------
+ {"n.name": "Alice"}
+ {"n.name": "Carol"}
+(2 rows)
+
+-- Cleanup of the ID561 nodes.
+DELETE FROM pdb_nodes WHERE node_id BETWEEN 56101 AND 56103;
+-- ====================================================================
+-- Cartesian products: the same two patterns written in either order
+-- return the same rows.
+-- ====================================================================
+-- Setup: two Cart662P nodes and two Cart662M nodes.
+SELECT pdb_cypher('CREATE (a:Cart662P {name: "Alice", age: 30})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('CREATE (b:Cart662P {name: "Bob", age: 25})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 2, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('CREATE (m1:Cart662M {title: "Matrix"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('CREATE (m2:Cart662M {title: "Inception"})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+-- Two-pattern Cartesian (Person, Movie) both orderings
+SELECT * FROM pdb_cypher('MATCH (a:Cart662P), (b:Cart662M) RETURN a.name, b.title ORDER BY a.name, b.title') AS r;
+                      r                      
+---------------------------------------------
+ {"a.name": "Alice", "b.title": "Inception"}
+ {"a.name": "Alice", "b.title": "Matrix"}
+ {"a.name": "Bob", "b.title": "Inception"}
+ {"a.name": "Bob", "b.title": "Matrix"}
+(4 rows)
+
+SELECT * FROM pdb_cypher('MATCH (b:Cart662M), (a:Cart662P) RETURN a.name, b.title ORDER BY a.name, b.title') AS r;
+                      r                      
+---------------------------------------------
+ {"a.name": "Alice", "b.title": "Inception"}
+ {"a.name": "Alice", "b.title": "Matrix"}
+ {"a.name": "Bob", "b.title": "Inception"}
+ {"a.name": "Bob", "b.title": "Matrix"}
+(4 rows)
+
+-- Cartesian with inline property filter
+SELECT * FROM pdb_cypher('MATCH (a:Cart662P {name: "Alice"}), (b:Cart662M) RETURN a.name, b.title ORDER BY b.title') AS r;
+                      r                      
+---------------------------------------------
+ {"a.name": "Alice", "b.title": "Inception"}
+ {"a.name": "Alice", "b.title": "Matrix"}
+(2 rows)
+
+-- WHERE predicate with Cartesian
+SELECT * FROM pdb_cypher('MATCH (a:Cart662P), (b:Cart662M) WHERE a.age > 28 RETURN a.name, b.title ORDER BY a.name, b.title') AS r;
+                      r                      
+---------------------------------------------
+ {"a.name": "Alice", "b.title": "Inception"}
+ {"a.name": "Alice", "b.title": "Matrix"}
+(2 rows)
+
+-- EXPLAIN: the plan scans the nodes with ScanNodes.
+SELECT _test_explain('MATCH (b:Cart662M), (a:Cart662P {name: "Alice"}) RETURN a.name, b.title')
+    LIKE '%ScanNodes%' AS has_scan;
+ has_scan 
+----------
+ t
+(1 row)
+
+-- Cleanup of the Cart662P and Cart662M nodes.
+SELECT pdb_cypher('MATCH (n:Cart662P) DELETE n');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 2, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:Cart662M) DELETE n');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 2, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+-- ====================================================================
+-- Multi-hop patterns
+-- A two-hop pattern plans as Expand operators.
+-- ====================================================================
+-- EXPLAIN: multi-hop path plan
+SELECT _test_explain('MATCH (a)-[:KNOWS]->(b)-[:WORKS_AT]->(c) RETURN a, c')
+    LIKE '%Expand%' AS has_expand_multihop;
+ has_expand_multihop 
+---------------------
+ t
+(1 row)
+
+-- ====================================================================
+-- Relationship types in the plan
+-- The plan text names the relationship type the pattern asks for.
+-- ====================================================================
+-- EXPLAIN: the relationship type KNOWS appears in the plan.
+SELECT _test_explain('MATCH (a)-[:KNOWS]->(b) RETURN a, b')
+    LIKE '%KNOWS%' AS has_edge_literal;
+ has_edge_literal 
+------------------
+ t
+(1 row)
+
+SELECT 'plexaridb_cypher_plan tests completed' as status;
+                status                 
+---------------------------------------
+ plexaridb_cypher_plan tests completed
+(1 row)
+

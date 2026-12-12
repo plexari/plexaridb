@@ -1,0 +1,82 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s2_read s1_begin s1_show s2_read s1_commit s2_read
+related
+-------
+t      
+(1 row)
+
+step s2_read: SELECT * FROM plexaridb.pdb_cypher('MATCH (c:IsoTrCust) OPTIONAL MATCH (o:IsoTrOrd)-[:ISO_TR_PLACED_BY]->(c) RETURN c.name AS name, count(o) AS orders ORDER BY name');
+pdb_cypher                  
+----------------------------
+{"name": "ann", "orders": 0}
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_show: UPDATE public.iso_tr_cust SET tenant = 'a' WHERE id = 2;
+step s2_read: SELECT * FROM plexaridb.pdb_cypher('MATCH (c:IsoTrCust) OPTIONAL MATCH (o:IsoTrOrd)-[:ISO_TR_PLACED_BY]->(c) RETURN c.name AS name, count(o) AS orders ORDER BY name');
+pdb_cypher                  
+----------------------------
+{"name": "ann", "orders": 0}
+(1 row)
+
+step s1_commit: COMMIT;
+step s2_read: SELECT * FROM plexaridb.pdb_cypher('MATCH (c:IsoTrCust) OPTIONAL MATCH (o:IsoTrOrd)-[:ISO_TR_PLACED_BY]->(c) RETURN c.name AS name, count(o) AS orders ORDER BY name');
+pdb_cypher                  
+----------------------------
+{"name": "ann", "orders": 0}
+{"name": "bob", "orders": 1}
+(2 rows)
+
+
+starting permutation: s2_rr s2_read s1_begin s1_show s1_commit s2_read s2_commit s2_read
+related
+-------
+t      
+(1 row)
+
+step s2_rr: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step s2_read: SELECT * FROM plexaridb.pdb_cypher('MATCH (c:IsoTrCust) OPTIONAL MATCH (o:IsoTrOrd)-[:ISO_TR_PLACED_BY]->(c) RETURN c.name AS name, count(o) AS orders ORDER BY name');
+pdb_cypher                  
+----------------------------
+{"name": "ann", "orders": 0}
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_show: UPDATE public.iso_tr_cust SET tenant = 'a' WHERE id = 2;
+step s1_commit: COMMIT;
+step s2_read: SELECT * FROM plexaridb.pdb_cypher('MATCH (c:IsoTrCust) OPTIONAL MATCH (o:IsoTrOrd)-[:ISO_TR_PLACED_BY]->(c) RETURN c.name AS name, count(o) AS orders ORDER BY name');
+pdb_cypher                  
+----------------------------
+{"name": "ann", "orders": 0}
+(1 row)
+
+step s2_commit: COMMIT;
+step s2_read: SELECT * FROM plexaridb.pdb_cypher('MATCH (c:IsoTrCust) OPTIONAL MATCH (o:IsoTrOrd)-[:ISO_TR_PLACED_BY]->(c) RETURN c.name AS name, count(o) AS orders ORDER BY name');
+pdb_cypher                  
+----------------------------
+{"name": "ann", "orders": 0}
+{"name": "bob", "orders": 1}
+(2 rows)
+
+
+starting permutation: s2_read s1_begin s1_hide s1_commit s2_read
+related
+-------
+t      
+(1 row)
+
+step s2_read: SELECT * FROM plexaridb.pdb_cypher('MATCH (c:IsoTrCust) OPTIONAL MATCH (o:IsoTrOrd)-[:ISO_TR_PLACED_BY]->(c) RETURN c.name AS name, count(o) AS orders ORDER BY name');
+pdb_cypher                  
+----------------------------
+{"name": "ann", "orders": 0}
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_hide: UPDATE public.iso_tr_cust SET tenant = 'b' WHERE id = 1;
+step s1_commit: COMMIT;
+step s2_read: SELECT * FROM plexaridb.pdb_cypher('MATCH (c:IsoTrCust) OPTIONAL MATCH (o:IsoTrOrd)-[:ISO_TR_PLACED_BY]->(c) RETURN c.name AS name, count(o) AS orders ORDER BY name');
+pdb_cypher
+----------
+(0 rows)
+

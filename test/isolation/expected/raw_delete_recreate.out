@@ -1,0 +1,30 @@
+Parsed test spec with 3 sessions
+
+starting permutation: s1_del_node_dirty s1_del_edges s1_del_node s1_recreate s2_readd chk_all
+step s1_del_node_dirty: DELETE FROM pdb_nodes WHERE node_id = 47001;
+ERROR:  node 47001 still has relationships
+step s1_del_edges: DELETE FROM pdb_edges WHERE from_node = 47001 OR to_node = 47001;
+step s1_del_node: DELETE FROM pdb_nodes WHERE node_id = 47001;
+step s1_recreate: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+    VALUES (47001, 'RawDR', ARRAY['RawDR'], jsonb_build_object('k', 1));
+
+step s2_readd: SELECT pdb_add_node_to_graph(47001, 'default') AS edges_joined;
+edges_joined
+------------
+           0
+(1 row)
+
+step chk_all: 
+    SELECT (SELECT count(*) FROM pdb_edges
+             WHERE edge_id BETWEEN 47000 AND 47099) AS edge_rows,
+           (SELECT count(*) FROM pdb_edge_scope
+             WHERE edge_id BETWEEN 47000 AND 47099) AS scope_rows,
+           (SELECT count(*) FROM pdb_nodes
+             WHERE node_id = 47001) AS node_rows;
+
+edge_rows|scope_rows|node_rows
+---------+----------+---------
+        0|         0|        1
+(1 row)
+

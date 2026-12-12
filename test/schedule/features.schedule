@@ -1,0 +1,115 @@
+# Feature tests: GraphRAG, enterprise, integrations
+test: plexaridb_hybrid_search
+test: plexaridb_semantic_expand
+test: plexaridb_semantic_layer
+test: plexaridb_batch_import
+test: plexaridb_graph_bulk_load
+test: plexaridb_bolt_tls
+test: plexaridb_dynamic_embed
+test: plexaridb_definer_functions
+test: plexaridb_fulltext_search
+test: plexaridb_gds_compat
+test: plexaridb_geo_consistency
+test: plexaridb_geojson
+test: plexaridb_geospatial
+test: plexaridb_mcp_schema
+test: plexaridb_multi_edge_types
+test: plexaridb_multi_source
+test: plexaridb_neo4j_migrate
+test: plexaridb_pgq
+test: plexaridb_plan_cache
+test: plexaridb_rel_prop_index
+test: plexaridb_schema_enforcement
+test: plexaridb_schema_functions
+test: plexaridb_schema_property_types
+test: plexaridb_text_search
+test: plexaridb_trgm_index
+test: plexaridb_unicode
+test: plexaridb_vector_index
+test: plexaridb_view_concurrent
+test: plexaridb_add
+test: plexaridb_ann_search
+test: plexaridb_ann_search_api
+test: plexaridb_cache_isolation
+test: plexaridb_error_codes
+test: plexaridb_estimate_count
+test: plexaridb_federated
+test: plexaridb_foreach_match
+test: plexaridb_gql_cypher
+test: plexaridb_gql_functions
+test: plexaridb_gql_schema
+test: plexaridb_memory_cleanup
+test: plexaridb_memory_loops
+test: plexaridb_mixed_types_anchor
+test: plexaridb_nonexistent_object
+test: plexaridb_null_where
+test: plexaridb_opt_rule_toggles
+test: plexaridb_ornull_funcs
+test: plexaridb_predicate_funcs
+test: plexaridb_tostring_lists
+test: plexaridb_ttl
+test: plexaridb_union_views
+test: plexaridb_graphview_projection
+test: plexaridb_graphview_filter
+test: plexaridb_projection_store
+test: plexaridb_pagerank_write
+test: plexaridb_gds_writes
+test: plexaridb_mapped_graph
+test: plexaridb_mapped_graph_incremental
+test: plexaridb_mapped_graph_multischema
+test: plexaridb_mapped_write_guard
+test: plexaridb_topology_default
+test: plexaridb_topology_key
+test: plexaridb_topology_join
+test: plexaridb_topology_writes
+test: plexaridb_topology_rls
+test: plexaridb_topology_ddl
+test: plexaridb_wal_apply_monitoring
+test: plexaridb_where_return_corruption
+test: plexaridb_window_functions
+
+# Previously unscheduled: present in test/sql/ but reached by no
+# schedule that run_regress.sh 'all' reads, so they ran only when
+# invoked by name.  Verified passing individually and as a batch.
+test: plexaridb_create_endpoints
+test: plexaridb_demo_schema
+test: plexaridb_membership_matrix
+test: plexaridb_membership_bit
+test: plexaridb_multigraph_isolation
+test: plexaridb_slow_query_log
+
+# These two call functions whose results are GLOBAL, and assert only the
+# behavior they were written for, never state they do not own:
+#   plexaridb_count_store calls pdb_count_store_rebuild(), whose row
+#     counts report rows rebuilt across EVERY label, not just its own.
+#   plexaridb_csr_scope calls pdb_graph_store_build(), which returns f
+#     after its cleanup only if the whole database is empty.
+# A pin on either result would hold only in an otherwise empty database.
+test: plexaridb_count_store
+test: plexaridb_csr_scope
+test: plexaridb_csr_planner_estimates
+test: plexaridb_promoted_properties
+test: plexaridb_graph_tam_skeleton plexaridb_store_subxact_state plexaridb_edge_props plexaridb_node_props plexaridb_label_index
+test: plexaridb_edge_index_coverage
+test: plexaridb_shortest_path_id_range
+test: plexaridb_typed_bfs
+test: plexaridb_csr_primitives
+test: plexaridb_degree_tuple_key
+test: plexaridb_native_deferred_preds
+test: plexaridb_closed_walk_depth
+test: plexaridb_value_identity
+test: plexaridb_native_key_prune
+test: plexaridb_degree_two_hop
+test: plexaridb_terminal_seed_containment
+test: plexaridb_call_count_pushdown
+test: plexaridb_edge_type_ceiling
+test: plexaridb_store_directory
+test: plexaridb_csr_wal
+test: plexaridb_delta_overflow
+test: plexaridb_read_your_writes
+test: plexaridb_scope_backfill_guard
+test: plexaridb_edge_type_registry
+test: plexaridb_scope_gc_safety
+test: plexaridb_write_triggers
+test: plexaridb_companion_extensions
+test: plexaridb_dump_marks

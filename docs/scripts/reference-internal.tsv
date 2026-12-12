@@ -1,0 +1,28 @@
+# Functions the API reference lists as internal, by rule, instead of
+# documenting one by one.  A shipped function is documented in the
+# reference unless a rule here matches it; scripts/check-reference-coverage.sh
+# holds the reference to that, and docs/scripts/generate-reference.mjs reads
+# this file to decide what to write.
+#
+# Columns: kind <TAB> pattern <TAB> reason.  kind is "name" (a regular
+# expression over the function's name, schema-qualified when it lives outside
+# the plexaridb schema) or "returns" (one over its return type, as
+# format_type prints it).  The reason is printed on the reference's internal
+# page.  Keep patterns to the regular-expression syntax JavaScript and Python
+# share.
+name	^_	Helpers whose names start with an underscore: called by other functions, triggers and views.
+name	^apoc__	Helpers behind the APOC procedures.
+name	^pdb__	Helpers behind the SQL/PGQ translation.
+name	\.	Functions in the authentication schemas, called by the server's role and pool-login hooks.
+returns	^trigger$	Trigger functions, attached by the extension to its own tables.
+returns	^internal$	Planner support functions, attached to the functions they estimate.
+returns	_handler$	Table and index access-method handlers.
+returns	^cstring$	Type input and output functions.
+name	^pdb_scan_token_in$	Type input and output functions.
+name	^pdb_.+_hits$	Counters that tests read to prove a fast path ran.
+name	^pdb_cypher_order_(cmp|eq|ne|lt|le|gt|ge)$	The ordering operators Cypher's ORDER BY compiles to.
+name	^pdb_graph_reader_test_	Probes the regression tests call to compare graph readers.
+name	^pdb_.*_selftest$	Self-tests of the store's readers and limits, withheld from PUBLIC, that the regression tests call.
+name	^pdb_(band_copies|constraint_key_lookups|count_dst_in_emitter|csr_label_elisions|csr_scan_entries|csr_topk_id_reads|csr_topk_key_reads|cypher_sort_distinct_cuts|cypher_sort_distinct_extends|cypher_sort_jsonb_compares|delta_index_builds|delta_index_extends|delta_index_reuses|dst_bitmap_paths|edge_quant_decided_rows|etouched_extends|etouched_rebuilds|journal_dir_scans|jsonb_direct_verified|key_probe_batch_rows|native_fetch_nodes|native_fetch_queries|native_verdict_edges|neighbour_listings|node_touched_extends|node_touched_index_extends|node_touched_index_rebuilds|node_touched_rebuilds|scan_probes|snapshot_graph_builds|tam_node_props_reads|tam_node_scans|tam_topology_scans|topology_key_lookups|trail_tid_fetches|value_map_decodes|value_probe_evals)$	Per-session counters that tests read to prove which path a query took.
+name	^pdb_audit_next_id$	The default of pdb_audit_log.id: it gives the transaction its id, then draws the next audit id.  Audit rows take it without naming it.
+name	^pdb_store_identity_stamp$	The install script's stamp of the store identity row; revoked from PUBLIC.

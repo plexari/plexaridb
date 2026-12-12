@@ -1,0 +1,133 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_read s2_leave s1_read s2_build s1_read
+pdb_store_register_node_index
+-----------------------------
+                             
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_read: SELECT r::text AS found FROM pdb_cypher('MATCH (n:IsoKeyPairs) WHERE n.k = 3 RETURN n.k AS k') r;
+found   
+--------
+{"k": 3}
+(1 row)
+
+step s2_leave: UPDATE pdb_nodes SET in_default = false WHERE node_id = 927003;
+step s1_read: SELECT r::text AS found FROM pdb_cypher('MATCH (n:IsoKeyPairs) WHERE n.k = 3 RETURN n.k AS k') r;
+found
+-----
+(0 rows)
+
+step s2_build: 
+    SELECT pdb_graph_store_build() IS NOT NULL AS built;  -- bare-build: the isolation database has no helper
+
+built
+-----
+t    
+(1 row)
+
+step s1_read: SELECT r::text AS found FROM pdb_cypher('MATCH (n:IsoKeyPairs) WHERE n.k = 3 RETURN n.k AS k') r;
+found
+-----
+(0 rows)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: s1_rr s1_snap s2_leave s2_build s1_read s1_commit s1_read
+pdb_store_register_node_index
+-----------------------------
+                             
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step s1_snap: SELECT count(*) AS graphs FROM pdb_graphs WHERE graph_name = 'iso_key_pairs_other';
+graphs
+------
+     1
+(1 row)
+
+step s2_leave: UPDATE pdb_nodes SET in_default = false WHERE node_id = 927003;
+step s2_build: 
+    SELECT pdb_graph_store_build() IS NOT NULL AS built;  -- bare-build: the isolation database has no helper
+
+built
+-----
+t    
+(1 row)
+
+step s1_read: SELECT r::text AS found FROM pdb_cypher('MATCH (n:IsoKeyPairs) WHERE n.k = 3 RETURN n.k AS k') r;
+found   
+--------
+{"k": 3}
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_read: SELECT r::text AS found FROM pdb_cypher('MATCH (n:IsoKeyPairs) WHERE n.k = 3 RETURN n.k AS k') r;
+found
+-----
+(0 rows)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: s1_rr s1_snap s2_change s2_build s1_read s1_commit s1_read
+pdb_store_register_node_index
+-----------------------------
+                             
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step s1_snap: SELECT count(*) AS graphs FROM pdb_graphs WHERE graph_name = 'iso_key_pairs_other';
+graphs
+------
+     1
+(1 row)
+
+step s2_change: UPDATE pdb_nodes SET properties = jsonb_build_object('k', 4) WHERE node_id = 927003;
+step s2_build: 
+    SELECT pdb_graph_store_build() IS NOT NULL AS built;  -- bare-build: the isolation database has no helper
+
+built
+-----
+t    
+(1 row)
+
+step s1_read: SELECT r::text AS found FROM pdb_cypher('MATCH (n:IsoKeyPairs) WHERE n.k = 3 RETURN n.k AS k') r;
+found   
+--------
+{"k": 3}
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_read: SELECT r::text AS found FROM pdb_cypher('MATCH (n:IsoKeyPairs) WHERE n.k = 3 RETURN n.k AS k') r;
+found
+-----
+(0 rows)
+
+rebuilt
+-------
+t      
+(1 row)
+

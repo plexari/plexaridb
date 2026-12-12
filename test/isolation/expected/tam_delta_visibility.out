@@ -1,0 +1,49 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_seq s1_idx s2_write s1_seq s1_idx s1_commit s1_after
+step s1_seq: SET LOCAL enable_indexscan = off; SET LOCAL enable_bitmapscan = off;
+                  SELECT count(*) AS seq_rows FROM pdb_edges_topology WHERE from_node = 922001;
+seq_rows
+--------
+       4
+(1 row)
+
+step s1_idx: SET LOCAL enable_seqscan = off;
+                  SELECT count(*) AS idx_rows FROM pdb_edges_topology WHERE from_node = 922001;
+idx_rows
+--------
+       4
+(1 row)
+
+step s2_write: 
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    VALUES (922050, 922001, 922006, 'iso_tam_delta'),
+           (922051, 922001, 922005, 'iso_tam_delta');
+    DELETE FROM pdb_edges WHERE edge_id = 922002;
+
+step s1_seq: SET LOCAL enable_indexscan = off; SET LOCAL enable_bitmapscan = off;
+                  SELECT count(*) AS seq_rows FROM pdb_edges_topology WHERE from_node = 922001;
+seq_rows
+--------
+       4
+(1 row)
+
+step s1_idx: SET LOCAL enable_seqscan = off;
+                  SELECT count(*) AS idx_rows FROM pdb_edges_topology WHERE from_node = 922001;
+idx_rows
+--------
+       4
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_after: SELECT count(*) AS after_rows FROM pdb_edges_topology WHERE from_node = 922001;
+after_rows
+----------
+         5
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+

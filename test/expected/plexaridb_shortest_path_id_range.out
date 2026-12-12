@@ -1,0 +1,180 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- ==============================================================================
+-- pdb_find_shortest_path through a node id above 2^31
+-- ==============================================================================
+-- Both endpoints fit in 32 bits; the node between them does not.  A path
+-- through it must come back whole from both overloads -- the typed one and
+-- the untyped one -- not empty, not truncated, not refused.  A small-id
+-- fixture would pass with node ids narrowed to 32 bits anywhere on the way,
+-- so the skew is the point of the fixture.
+-- ==============================================================================
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+\getenv abs_srcdir PG_ABS_SRCDIR
+\set test_store_build_file :abs_srcdir '/include/test_store_build.sql'
+\i :test_store_build_file
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- The store built as pdb_graph_store_build() builds it, by this session.
+-- The janitor builds the store in every database on its own schedule, and
+-- a build that finds another in progress is skipped: it returns false and
+-- reports the skip in a notice, and the test loses its own build.  So this
+-- waits, up to a minute, until no janitor is connected to the database,
+-- then builds.  A false result is tried again when a janitor build came in
+-- meanwhile: one is connected, or the build count moved over a graph with
+-- nodes (a build over no node publishes an empty store, moves the count and
+-- still returns false).  Otherwise false means what it means alone.  It is
+-- in public, so a reconnect keeps it.  A regress file includes this file
+-- after CREATE EXTENSION, by the path pg_regress passes in PG_ABS_SRCDIR,
+-- and scripts/check-bare-store-builds.sh refuses a build call made
+-- without it.
+CREATE OR REPLACE FUNCTION public.test_store_build() RETURNS boolean LANGUAGE plpgsql AS $$
+DECLARE
+    builds_before bigint;
+    built boolean;
+BEGIN
+    FOR i IN 1..600 LOOP
+        CONTINUE WHEN EXISTS (SELECT 1 FROM pg_stat_activity
+                               WHERE backend_type = 'pdb_csr_janitor'
+                                 AND datname = current_database())
+                      AND pg_sleep(0.1) IS NOT NULL;
+        builds_before := (SELECT s.built FROM plexaridb.pdb_store_node_stamp s);
+        built := plexaridb.pdb_graph_store_build();  -- bare-build: the helper's own call
+        IF built
+           OR (NOT EXISTS (SELECT 1 FROM pg_stat_activity
+                            WHERE backend_type = 'pdb_csr_janitor'
+                              AND datname = current_database())
+               AND ((SELECT s.built FROM plexaridb.pdb_store_node_stamp s)
+                        IS NOT DISTINCT FROM builds_before
+                    OR NOT EXISTS (SELECT 1 FROM plexaridb.pdb_nodes))) THEN
+            RETURN built;
+        END IF;
+        PERFORM pg_sleep(0.1);
+    END LOOP;
+    RETURN plexaridb.pdb_graph_store_build();  -- bare-build: the helper's own call
+END $$;
+SET client_min_messages = notice;
+-- Three nodes: two small ids, one above INT32_MAX (2^31-1 = 2147483647)
+-- between them.  V37 label and the 937xxx id block are this test's own.
+INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties) VALUES
+    (937001,          'V37Node', ARRAY['V37Node'], '{}'::jsonb),
+    (2199023267197,   'V37Node', ARRAY['V37Node'], '{}'::jsonb),
+    (937002,          'V37Node', ARRAY['V37Node'], '{}'::jsonb);
+INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type) VALUES
+    (937001, 937001,        2199023267197, 'V37Knows'),
+    (937002, 2199023267197, 937002,        'V37Knows');
+SELECT public.test_store_build() AS csr_built;
+ csr_built 
+-----------
+ t
+(1 row)
+
+-- ------------------------------------------------------------------------------
+-- The typed overload returns the real path, through the large node.
+-- ------------------------------------------------------------------------------
+SELECT pdb_find_shortest_path(937001::bigint, 937002::bigint, 'V37Knows')
+       AS bigint_path_found;
+       bigint_path_found       
+-------------------------------
+ {937001,2199023267197,937002}
+(1 row)
+
+-- ------------------------------------------------------------------------------
+-- The untyped overload returns the same path.
+-- ------------------------------------------------------------------------------
+SELECT pdb_find_shortest_path(937001, 937002);
+    pdb_find_shortest_path     
+-------------------------------
+ {937001,2199023267197,937002}
+(1 row)
+
+-- ==============================================================================
+-- Multi-target shortest paths and a target the store base does not hold.
+-- The store search declines a target it has no index for, such as a node
+-- created since the build that matches the target pattern.  With several
+-- targets that decline comes after rows for the earlier targets were
+-- emitted, so the SQL path that takes over must not emit those rows a
+-- second time.  The new node has no edge, so it is a target with no path.
+-- ==============================================================================
+SELECT pdb_cypher('CREATE (a:V37SP {id: 990301})-[:V37SPK]->(b:V37SP {id: 990302, grp: "t"}),
+                          (a)-[:V37SPK]->(c:V37SP {id: 990303, grp: "t"})') IS NOT NULL AS sp_fixture;
+ sp_fixture 
+------------
+ t
+(1 row)
+
+SELECT public.test_store_build() IS NOT NULL AS sp_built;
+ sp_built 
+----------
+ t
+(1 row)
+
+SELECT count(*) AS all_sp_before FROM pdb_cypher('MATCH p = allShortestPaths((a:V37SP {id: 990301})-[:V37SPK*..3]-(t:V37SP {grp: "t"})) RETURN p');
+ all_sp_before 
+---------------
+             2
+(1 row)
+
+SELECT count(*) AS any_sp_before FROM pdb_cypher('MATCH p = shortestPath((a:V37SP {id: 990301})-[:V37SPK*..3]-(t:V37SP {grp: "t"})) RETURN p');
+ any_sp_before 
+---------------
+             2
+(1 row)
+
+-- a target created since the build: no edge, no path, and no duplicate
+SELECT pdb_cypher('CREATE (d:V37SP {id: 990304, grp: "t"})') IS NOT NULL AS sp_new_target;
+ sp_new_target 
+---------------
+ t
+(1 row)
+
+SELECT count(*) AS all_sp_after FROM pdb_cypher('MATCH p = allShortestPaths((a:V37SP {id: 990301})-[:V37SPK*..3]-(t:V37SP {grp: "t"})) RETURN p');
+ all_sp_after 
+--------------
+            2
+(1 row)
+
+SELECT count(*) AS any_sp_after FROM pdb_cypher('MATCH p = shortestPath((a:V37SP {id: 990301})-[:V37SPK*..3]-(t:V37SP {grp: "t"})) RETURN p');
+ any_sp_after 
+--------------
+            2
+(1 row)
+
+-- the same rows with the store's search switched off
+SET plexaridb.expand_csr_topology = off;
+SELECT count(*) AS all_sp_sql FROM pdb_cypher('MATCH p = allShortestPaths((a:V37SP {id: 990301})-[:V37SPK*..3]-(t:V37SP {grp: "t"})) RETURN p');
+ all_sp_sql 
+------------
+          2
+(1 row)
+
+RESET plexaridb.expand_csr_topology;
+SELECT pdb_cypher('MATCH (n:V37SP) DETACH DELETE n') IS NOT NULL AS sp_cleanup;
+ sp_cleanup 
+------------
+ t
+(1 row)
+
+-- Cleanup: scoped to this test's own label and id block.
+DELETE FROM pdb_edges WHERE edge_type = 'V37Knows';
+DELETE FROM pdb_nodes WHERE node_type = 'V37Node';
+-- Rebuild so the store no longer holds this fixture's out-of-range node,
+-- which would make the INTEGER overload raise for any later caller.  The
+-- return value is deliberately NOT asserted: it is false on an
+-- otherwise-empty database and true when other rows are present, so it
+-- depends on what else the database holds.
+SELECT public.test_store_build() IS NOT NULL AS csr_rebuild_attempted;
+ csr_rebuild_attempted 
+-----------------------
+ t
+(1 row)
+

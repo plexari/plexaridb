@@ -1,0 +1,1 @@
+RETURN "// not a comment /* also not */"

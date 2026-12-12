@@ -1,0 +1,4 @@
+# Schema-layer functions (sql/extension/0*.sql) with no caller and no test:
+# scripts/check-extension-function-uses.sh.  Each is documented.  This list
+# only shrinks: give a function its test or caller, or remove it, and take
+# its line out in the same change.

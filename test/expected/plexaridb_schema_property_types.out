@@ -1,0 +1,355 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- Schema property type introspection
+-- Tests pdb_schema_property_types() and pdb_graph_schema() functions
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+RESET client_min_messages;
+-- Setup: clear and create test data
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+ALTER SEQUENCE pdb_edge_id_seq RESTART WITH 1;
+ALTER SEQUENCE pdb_node_id_seq RESTART WITH 1;
+SELECT pdb_create_node(1, 'Person', '{"name": "Alice", "age": 30, "active": true}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(2, 'Person', '{"name": "Bob", "age": 25}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(3, 'Movie', '{"title": "Matrix", "year": 1999, "rating": 8.7}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(4, 'Movie', '{"title": "Inception", "year": 2010, "rating": 8.8, "tags": ["sci-fi", "action"]}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(1, 2, 'KNOWS', '{"since": 2020}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(1, 3, 'WATCHED', '{"rating": 5, "date": "2024-01-01"}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_edge(2, 4, 'WATCHED', '{"rating": 4}'::jsonb);
+ pdb_create_edge 
+-----------------
+ 
+(1 row)
+
+-- ============================================================
+-- Section 1: pdb_schema_property_types basic output
+-- ============================================================
+SELECT 'Section 1: property types' AS section;
+          section          
+---------------------------
+ Section 1: property types
+(1 row)
+
+SELECT entity_kind, entity_label, property_key, property_type, distinct_count
+FROM pdb_schema_property_types()
+WHERE entity_kind = 'node'
+ORDER BY entity_label, property_key, property_type;
+ entity_kind | entity_label | property_key | property_type | distinct_count 
+-------------+--------------+--------------+---------------+----------------
+ node        | Movie        | rating       | float         |              2
+ node        | Movie        | tags         | array         |              1
+ node        | Movie        | title        | string        |              2
+ node        | Movie        | year         | integer       |              2
+ node        | Person       | active       | boolean       |              1
+ node        | Person       | age          | integer       |              2
+ node        | Person       | name         | string        |              2
+(7 rows)
+
+-- ============================================================
+-- Section 2: Edge property types
+-- ============================================================
+SELECT 'Section 2: edge property types' AS section;
+            section             
+--------------------------------
+ Section 2: edge property types
+(1 row)
+
+SELECT entity_kind, entity_label, property_key, property_type, distinct_count
+FROM pdb_schema_property_types()
+WHERE entity_kind = 'edge'
+ORDER BY entity_label, property_key;
+ entity_kind | entity_label | property_key | property_type | distinct_count 
+-------------+--------------+--------------+---------------+----------------
+ edge        | KNOWS        | since        | integer       |              1
+ edge        | WATCHED      | date         | string        |              1
+ edge        | WATCHED      | rating       | integer       |              2
+(3 rows)
+
+-- ============================================================
+-- Section 3: Type inference correctness
+-- ============================================================
+SELECT 'Section 3: type inference' AS section;
+          section          
+---------------------------
+ Section 3: type inference
+(1 row)
+
+-- Integer detection
+SELECT property_type FROM pdb_schema_property_types()
+WHERE entity_label = 'Person' AND property_key = 'age';
+ property_type 
+---------------
+ integer
+(1 row)
+
+-- Float detection
+SELECT property_type FROM pdb_schema_property_types()
+WHERE entity_label = 'Movie' AND property_key = 'rating';
+ property_type 
+---------------
+ float
+(1 row)
+
+-- String detection
+SELECT property_type FROM pdb_schema_property_types()
+WHERE entity_label = 'Person' AND property_key = 'name';
+ property_type 
+---------------
+ string
+(1 row)
+
+-- Boolean detection
+SELECT property_type FROM pdb_schema_property_types()
+WHERE entity_label = 'Person' AND property_key = 'active';
+ property_type 
+---------------
+ boolean
+(1 row)
+
+-- Array detection
+SELECT property_type FROM pdb_schema_property_types()
+WHERE entity_label = 'Movie' AND property_key = 'tags';
+ property_type 
+---------------
+ array
+(1 row)
+
+-- ============================================================
+-- Section 4: Cardinality (distinct_count)
+-- ============================================================
+SELECT 'Section 4: cardinality' AS section;
+        section         
+------------------------
+ Section 4: cardinality
+(1 row)
+
+SELECT property_key, distinct_count, null_count
+FROM pdb_schema_property_types()
+WHERE entity_label = 'Person' AND property_key = 'age';
+ property_key | distinct_count | null_count 
+--------------+----------------+------------
+ age          |              2 |          0
+(1 row)
+
+-- ============================================================
+-- Section 5: pdb_graph_schema() combined output
+-- ============================================================
+SELECT 'Section 5: graph schema' AS section;
+         section         
+-------------------------
+ Section 5: graph schema
+(1 row)
+
+-- Check node_labels key exists and has entries
+SELECT jsonb_array_length(pdb_graph_schema()->'node_labels') > 0 AS has_labels;
+ has_labels 
+------------
+ t
+(1 row)
+
+-- Check edge_types key exists
+SELECT jsonb_array_length(pdb_graph_schema()->'edge_types') > 0 AS has_edge_types;
+ has_edge_types 
+----------------
+ t
+(1 row)
+
+-- Check relationships key exists
+SELECT jsonb_array_length(pdb_graph_schema()->'relationships') > 0 AS has_relationships;
+ has_relationships 
+-------------------
+ t
+(1 row)
+
+-- ============================================================
+-- Section 6: Schema shows correct label counts
+-- ============================================================
+SELECT 'Section 6: label counts' AS section;
+         section         
+-------------------------
+ Section 6: label counts
+(1 row)
+
+SELECT elem->>'label' AS label, (elem->>'count')::int AS cnt
+FROM jsonb_array_elements(pdb_graph_schema()->'node_labels') elem
+ORDER BY label;
+ label  | cnt 
+--------+-----
+ Movie  |   8
+ Person |   6
+(2 rows)
+
+-- ============================================================
+-- Section 7: Schema shows property types in node_labels
+-- ============================================================
+SELECT 'Section 7: property types in schema' AS section;
+               section               
+-------------------------------------
+ Section 7: property types in schema
+(1 row)
+
+SELECT
+    nl->>'label' AS label,
+    prop->>'key' AS prop_key,
+    prop->>'type' AS prop_type
+FROM jsonb_array_elements(pdb_graph_schema()->'node_labels') nl,
+     jsonb_array_elements(nl->'properties') prop
+WHERE nl->>'label' = 'Person'
+ORDER BY prop_key;
+ label  | prop_key | prop_type 
+--------+----------+-----------
+ Person | active   | boolean
+ Person | age      | integer
+ Person | name     | string
+(3 rows)
+
+-- ============================================================
+-- Section 8: Relationships in schema
+-- ============================================================
+SELECT 'Section 8: relationships' AS section;
+         section          
+--------------------------
+ Section 8: relationships
+(1 row)
+
+SELECT
+    r->>'source' AS source,
+    r->>'edge' AS edge,
+    r->>'target' AS target
+FROM jsonb_array_elements(pdb_graph_schema()->'relationships') r
+ORDER BY source, edge;
+ source |  edge   | target 
+--------+---------+--------
+ Person | KNOWS   | Person
+ Person | WATCHED | Movie
+(2 rows)
+
+-- schema introspection functions
+SELECT count(*) AS labels FROM pdb_schema_labels();
+ labels 
+--------
+      2
+(1 row)
+
+SELECT count(*) AS edge_types FROM pdb_schema_edge_types();
+ edge_types 
+------------
+          2
+(1 row)
+
+SELECT count(*) AS node_properties FROM pdb_schema_node_properties();
+ node_properties 
+-----------------
+               7
+(1 row)
+
+SELECT count(*) AS edge_properties FROM pdb_schema_edge_properties();
+ edge_properties 
+-----------------
+               3
+(1 row)
+
+SELECT pdb_schema_info() IS NOT NULL AS schema_info_ok;
+ schema_info_ok 
+----------------
+ t
+(1 row)
+
+-- schema overview for edges
+SELECT count(*) AS schema_edges FROM pdb_schema_edges();
+ schema_edges 
+--------------
+            2
+(1 row)
+
+SELECT pdb_schema() IS NOT NULL AS schema_ok;
+ schema_ok 
+-----------
+ t
+(1 row)
+
+-- rename operations
+SELECT pdb_schema_changes_preview('rename_label'::text, 'Person'::text, 'Human'::text) IS NOT NULL AS preview_ok;
+ preview_ok 
+------------
+ t
+(1 row)
+
+-- introspection functions
+SELECT pdb_schema_info() IS NOT NULL AS introspect_ok;
+ introspect_ok 
+---------------
+ t
+(1 row)
+
+SELECT pdb_schema_overview() IS NOT NULL AS overview_ok;
+ overview_ok 
+-------------
+ t
+ t
+ t
+ t
+(4 rows)
+
+-- pdb_query_columns describes a SQL query's result columns.
+SELECT column_name, column_type FROM pdb_query_columns('SELECT node_id, node_type FROM pdb_nodes');
+ column_name | column_type 
+-------------+-------------
+ node_id     | bigint
+ node_type   | text
+(2 rows)
+
+-- schema prompt / summary
+SELECT pdb_schema_summary() IS NOT NULL AS summary_ok;
+ summary_ok 
+------------
+ t
+ t
+ t
+ t
+(4 rows)
+
+SELECT pdb_schema_json() IS NOT NULL AS schema_json_ok;
+ schema_json_ok 
+----------------
+ t
+(1 row)
+
+-- Cleanup
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;

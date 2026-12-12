@@ -1,0 +1,52 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_rr s2_embed s1_del s1_commit s2_check
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT count(*) AS seen FROM pdb_node_embeddings WHERE nid = 925001;
+seen
+----
+   0
+(1 row)
+
+step s2_embed: INSERT INTO pdb_node_embeddings (nid, embedding) VALUES (925001, ARRAY[1.0, 2.0]::real[]);
+step s1_del: DELETE FROM pdb_nodes WHERE node_id = 925001;
+ERROR:  could not serialize access due to concurrent update
+step s1_commit: COMMIT;
+step s2_check: 
+    SELECT count(*) AS nodes FROM pdb_nodes WHERE node_id = 925001;
+    SELECT count(*) AS embeddings FROM pdb_node_embeddings WHERE nid = 925001;
+
+nodes
+-----
+    1
+(1 row)
+
+embeddings
+----------
+         1
+(1 row)
+
+
+starting permutation: s1_rc s2_embed s1_del s1_commit s2_check
+step s1_rc: BEGIN; SELECT count(*) AS seen FROM pdb_node_embeddings WHERE nid = 925001;
+seen
+----
+   0
+(1 row)
+
+step s2_embed: INSERT INTO pdb_node_embeddings (nid, embedding) VALUES (925001, ARRAY[1.0, 2.0]::real[]);
+step s1_del: DELETE FROM pdb_nodes WHERE node_id = 925001;
+step s1_commit: COMMIT;
+step s2_check: 
+    SELECT count(*) AS nodes FROM pdb_nodes WHERE node_id = 925001;
+    SELECT count(*) AS embeddings FROM pdb_node_embeddings WHERE nid = 925001;
+
+nodes
+-----
+    0
+(1 row)
+
+embeddings
+----------
+         0
+(1 row)
+

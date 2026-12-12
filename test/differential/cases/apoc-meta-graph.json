@@ -1,0 +1,240 @@
+{
+  "category": "apoc-meta-graph",
+  "seed": [
+    "CREATE (a:DiffMtgA {name:'a1', age:30}), (b:DiffMtgA {name:'a2'}), (c:DiffMtgB {tag:'b1', score:1.5}), (d:DiffMtgC {flag:true}) CREATE (a)-[:DIFFMTG_KNOWS {since:2020}]->(b), (a)-[:DIFFMTG_KNOWS]->(c), (c)-[:DIFFMTG_LIKES]->(d)",
+    "CREATE (:DiffMtgDel {i:1}), (:DiffMtgDel {i:2})",
+    "CREATE (:DiffMtgL {i:1}), (:DiffMtgL {i:2}), (:DiffMtgL {i:3})",
+    "CREATE (:DiffMtgS {p1:'foo bar', p2:'foo baz'})"
+  ],
+  "cleanup": [
+    "MATCH (n:DiffMtgA) DETACH DELETE n",
+    "MATCH (n:DiffMtgB) DETACH DELETE n",
+    "MATCH (n:DiffMtgC) DETACH DELETE n",
+    "MATCH (n:DiffMtgDel) DETACH DELETE n",
+    "MATCH (n:DiffMtgL) DETACH DELETE n",
+    "MATCH (n:DiffMtgS) DETACH DELETE n"
+  ],
+  "cases": [
+    {
+      "name": "meta.stats labels map (seed-scoped keys)",
+      "query": "CALL apoc.meta.stats() YIELD labels RETURN labels['DiffMtgA'] AS la, labels['DiffMtgB'] AS lb, labels['DiffMtgC'] AS lc"
+    },
+    {
+      "name": "meta.stats relTypesCount (seed-scoped keys)",
+      "query": "CALL apoc.meta.stats() YIELD relTypesCount RETURN relTypesCount['DIFFMTG_KNOWS'] AS k, relTypesCount['DIFFMTG_LIKES'] AS l"
+    },
+    {
+      "name": "meta.stats relTypes pattern keys (seed-scoped)",
+      "query": "CALL apoc.meta.stats() YIELD relTypes RETURN relTypes['()-[:DIFFMTG_KNOWS]->()'] AS total, relTypes['(:DiffMtgA)-[:DIFFMTG_KNOWS]->()'] AS bysrc, relTypes['()-[:DIFFMTG_KNOWS]->(:DiffMtgB)'] AS bytgt, relTypes['()-[:DIFFMTG_LIKES]->(:DiffMtgC)'] AS likes"
+    },
+    {
+      "name": "meta.stats nested stats map (seed-scoped)",
+      "query": "CALL apoc.meta.stats() YIELD stats RETURN stats['labels']['DiffMtgA'] AS la, stats['relTypes']['()-[:DIFFMTG_LIKES]->()'] AS rl"
+    },
+    {
+      "name": "meta.nodes.count",
+      "query": "RETURN apoc.meta.nodes.count(['DiffMtgA']) AS c1, apoc.meta.nodes.count(['DiffMtgA','DiffMtgB']) AS c2, apoc.meta.nodes.count(['DiffMtgNope']) AS c3"
+    },
+    {
+      "name": "meta.cypher.type scalars",
+      "query": "RETURN apoc.meta.cypher.type(1) AS i, apoc.meta.cypher.type(1.5) AS f, apoc.meta.cypher.type('a') AS s, apoc.meta.cypher.type(true) AS b, apoc.meta.cypher.type({a:1}) AS m"
+    },
+    {
+      "name": "meta.cypher.type lists",
+      "query": "RETURN apoc.meta.cypher.type([1,2]) AS li, apoc.meta.cypher.type(['a']) AS ls, apoc.meta.cypher.type([1,'a']) AS mixed, apoc.meta.cypher.type([[1]]) AS nested, apoc.meta.cypher.type([]) AS empty, apoc.meta.cypher.type([{x:1}]) AS lm, apoc.meta.cypher.type([true,false]) AS lb"
+    },
+    {
+      "name": "meta.cypher.type node and relationship",
+      "query": "MATCH (a:DiffMtgA {name:'a1'})-[r:DIFFMTG_KNOWS]->(:DiffMtgA) RETURN apoc.meta.cypher.type(a) AS n, apoc.meta.cypher.type(r) AS rel"
+    },
+    {
+      "name": "meta.cypher.types map",
+      "query": "RETURN apoc.meta.cypher.types({a:1, b:'x', c:[1.5], d:{e:true}}) AS t"
+    },
+    {
+      "name": "meta.cypher.isType",
+      "query": "RETURN apoc.meta.cypher.isType(1,'INTEGER') AS a, apoc.meta.cypher.isType(1,'STRING') AS b, apoc.meta.cypher.isType([1],'LIST OF INTEGER') AS c, apoc.meta.cypher.isType('x','STRING') AS d"
+    },
+    {
+      "name": "meta.data node property rows (DiffMtgA)",
+      "query": "CALL apoc.meta.data() YIELD label, property, count, unique, index, existence, type, array, left, right, otherLabels, elementType WHERE label = 'DiffMtgA' AND type <> 'RELATIONSHIP' RETURN property, type, count AS cnt, unique AS uniq, index AS idx, existence, array AS arr, left AS lft, right AS rgt, otherLabels, elementType"
+    },
+    {
+      "name": "meta.data node property rows (DiffMtgB + DiffMtgC)",
+      "query": "CALL apoc.meta.data() YIELD label, property, type, array, elementType WHERE label IN ['DiffMtgB','DiffMtgC'] AND type <> 'RELATIONSHIP' RETURN label, property, type, array AS arr, elementType"
+    },
+    {
+      "name": "meta.data relationship rows (DIFFMTG_KNOWS)",
+      "query": "CALL apoc.meta.data() YIELD label, property, count, type, array, left, other, elementType WHERE label = 'DIFFMTG_KNOWS' RETURN property, type, count AS cnt, left AS lft, array AS arr, apoc.coll.sort(other) AS others, elementType"
+    },
+    {
+      "name": "meta.data node-side relationship row (DiffMtgB)",
+      "query": "CALL apoc.meta.data() YIELD label, property, count, type, array, left, other, elementType WHERE label = 'DiffMtgB' AND type = 'RELATIONSHIP' RETURN property, count AS cnt, left AS lft, array AS arr, apoc.coll.sort(other) AS others, elementType"
+    },
+    {
+      "name": "meta.nodeTypeProperties (DiffMtgA)",
+      "query": "CALL apoc.meta.nodeTypeProperties() YIELD nodeType, nodeLabels, propertyName, propertyTypes, mandatory, propertyObservations, totalObservations WHERE nodeType = ':`DiffMtgA`' RETURN nodeType, nodeLabels, propertyName, propertyTypes, mandatory, propertyObservations, totalObservations"
+    },
+    {
+      "name": "meta.nodeTypeProperties (DiffMtgB float + DiffMtgC boolean)",
+      "query": "CALL apoc.meta.nodeTypeProperties() YIELD nodeType, nodeLabels, propertyName, propertyTypes, propertyObservations, totalObservations WHERE nodeType IN [':`DiffMtgB`', ':`DiffMtgC`'] RETURN nodeType, nodeLabels, propertyName, propertyTypes, propertyObservations, totalObservations"
+    },
+    {
+      "name": "meta.relTypeProperties (DIFFMTG types)",
+      "query": "CALL apoc.meta.relTypeProperties() YIELD relType, sourceNodeLabels, targetNodeLabels, propertyName, propertyTypes, mandatory, propertyObservations, totalObservations WHERE relType CONTAINS 'DIFFMTG' RETURN relType, sourceNodeLabels, targetNodeLabels, propertyName, propertyTypes, mandatory, propertyObservations, totalObservations"
+    },
+    {
+      "name": "meta.schema",
+      "query": "CALL apoc.meta.schema() YIELD value RETURN value['DiffMtgA'] AS a",
+      "skip": "apoc.meta.schema raises an APOC NullPointerException on the shared Neo4j 5.15 instance (whole-DB scan hits unrelated data), so no ground truth is obtainable; PDB implementation follows the documented APOC shape and was verified manually"
+    },
+    {
+      "name": "nodes.get from collected nodes",
+      "query": "MATCH (a:DiffMtgA) WITH collect(a) AS ns CALL apoc.nodes.get(ns) YIELD node RETURN node.name AS n"
+    },
+    {
+      "name": "nodes.get single node yields full node",
+      "query": "MATCH (a:DiffMtgA {name:'a1'}) CALL apoc.nodes.get(a) YIELD node RETURN node"
+    },
+    {
+      "name": "nodes.connected with direction filters",
+      "query": "MATCH (a:DiffMtgA {name:'a1'}), (b:DiffMtgA {name:'a2'}), (d:DiffMtgC) RETURN apoc.nodes.connected(a,b) AS ab, apoc.nodes.connected(a,d) AS ad, apoc.nodes.connected(a,b,'DIFFMTG_KNOWS>') AS abf, apoc.nodes.connected(a,b,'<DIFFMTG_KNOWS') AS abr, apoc.nodes.connected(b,a) AS ba"
+    },
+    {
+      "name": "nodes.isDense",
+      "query": "MATCH (a:DiffMtgA {name:'a1'}) RETURN apoc.nodes.isDense(a) AS d"
+    },
+    {
+      "name": "node.relationship.exists with filters",
+      "query": "MATCH (a:DiffMtgA {name:'a1'}) RETURN apoc.node.relationship.exists(a) AS e1, apoc.node.relationship.exists(a,'DIFFMTG_LIKES') AS e2, apoc.node.relationship.exists(a,'DIFFMTG_KNOWS>') AS e3, apoc.node.relationship.exists(a,'<DIFFMTG_KNOWS') AS e4"
+    },
+    {
+      "name": "node.relationship.types",
+      "query": "MATCH (c:DiffMtgB) RETURN apoc.coll.sort(apoc.node.relationship.types(c)) AS t1, apoc.coll.sort(apoc.node.relationship.types(c,'DIFFMTG_LIKES|DIFFMTG_NOPE')) AS t2"
+    },
+    {
+      "name": "node.relationships.exist map",
+      "query": "MATCH (c:DiffMtgB) RETURN apoc.node.relationships.exist(c,'DIFFMTG_LIKES|DIFFMTG_NOPE') AS m"
+    },
+    {
+      "name": "nodes.relationship.types (projected)",
+      "query": "MATCH (a:DiffMtgA) WITH collect(a) AS ns RETURN [x IN apoc.nodes.relationship.types(ns,'DIFFMTG_KNOWS|DIFFMTG_NOPE') | x.types] AS t"
+    },
+    {
+      "name": "nodes.relationships.exist (projected)",
+      "query": "MATCH (a:DiffMtgA) WITH collect(a) AS ns RETURN [x IN apoc.nodes.relationships.exist(ns,'DIFFMTG_KNOWS') | x.exists] AS ex"
+    },
+    {
+      "name": "nodes.delete detaches and counts",
+      "query": "MATCH (x:DiffMtgDel) WITH collect(x) AS ns CALL apoc.nodes.delete(ns, 1) YIELD value RETURN value"
+    },
+    {
+      "name": "nodes.delete leaves nothing behind",
+      "query": "MATCH (x:DiffMtgDel) RETURN count(*) AS remaining"
+    },
+    {
+      "name": "nodes.link chains consecutive nodes",
+      "query": "MATCH (x:DiffMtgL) WITH x ORDER BY x.i WITH collect(x) AS ns CALL apoc.nodes.link(ns,'DIFFMTG_NEXT') RETURN 1 AS ok"
+    },
+    {
+      "name": "nodes.link created the chain",
+      "query": "MATCH (x:DiffMtgL)-[r:DIFFMTG_NEXT]->(y) RETURN x.i AS f, y.i AS t"
+    },
+    {
+      "name": "nodes.link avoidDuplicates is idempotent",
+      "query": "MATCH (x:DiffMtgL) WITH x ORDER BY x.i WITH collect(x) AS ns CALL apoc.nodes.link(ns,'DIFFMTG_NEXT',{avoidDuplicates:true}) RETURN 1 AS ok"
+    },
+    {
+      "name": "nodes.link avoidDuplicates rel count",
+      "query": "MATCH (:DiffMtgL)-[r:DIFFMTG_NEXT]->() RETURN count(r) AS c"
+    },
+    {
+      "name": "neighbors.athop outgoing 1 hop",
+      "query": "MATCH (a:DiffMtgA {name:'a1'}) CALL apoc.neighbors.athop(a,'DIFFMTG_KNOWS>',1) YIELD node RETURN node.name AS n, node.tag AS t"
+    },
+    {
+      "name": "neighbors.athop yields full nodes",
+      "query": "MATCH (a:DiffMtgA {name:'a1'}) CALL apoc.neighbors.athop(a,'DIFFMTG_KNOWS>',1) YIELD node RETURN node"
+    },
+    {
+      "name": "neighbors.athop incoming filter",
+      "query": "MATCH (a:DiffMtgA {name:'a2'}) CALL apoc.neighbors.athop(a,'<DIFFMTG_KNOWS',1) YIELD node RETURN node.name AS n"
+    },
+    {
+      "name": "neighbors.athop undirected filter",
+      "query": "MATCH (c:DiffMtgB) CALL apoc.neighbors.athop(c,'DIFFMTG_KNOWS|DIFFMTG_LIKES',1) YIELD node RETURN coalesce(node.name, toString(node.flag)) AS n"
+    },
+    {
+      "name": "neighbors.athop at 2 hops",
+      "query": "MATCH (a:DiffMtgA {name:'a1'}) CALL apoc.neighbors.athop(a,'DIFFMTG_KNOWS>|DIFFMTG_LIKES>',2) YIELD node RETURN node.flag AS f"
+    },
+    {
+      "name": "neighbors.athop.count",
+      "query": "MATCH (a:DiffMtgA {name:'a1'}) CALL apoc.neighbors.athop.count(a,'DIFFMTG_KNOWS>',1) YIELD value RETURN value"
+    },
+    {
+      "name": "neighbors.byhop levels (projected)",
+      "query": "MATCH (a:DiffMtgA {name:'a1'}) CALL apoc.neighbors.byhop(a,'DIFFMTG_KNOWS>|DIFFMTG_LIKES>',2) YIELD nodes RETURN apoc.coll.sort([x IN nodes | coalesce(x.name, x.tag, toString(x.flag))]) AS names"
+    },
+    {
+      "name": "neighbors.byhop.count",
+      "query": "MATCH (a:DiffMtgA {name:'a1'}) CALL apoc.neighbors.byhop.count(a,'DIFFMTG_KNOWS>|DIFFMTG_LIKES>',2) YIELD value RETURN value"
+    },
+    {
+      "name": "neighbors.tohop within 2 hops",
+      "query": "MATCH (a:DiffMtgA {name:'a1'}) CALL apoc.neighbors.tohop(a,'DIFFMTG_KNOWS>|DIFFMTG_LIKES>',2) YIELD node RETURN coalesce(node.name, node.tag, toString(node.flag)) AS n"
+    },
+    {
+      "name": "neighbors.tohop.count",
+      "query": "MATCH (a:DiffMtgA {name:'a1'}) CALL apoc.neighbors.tohop.count(a,'DIFFMTG_KNOWS>|DIFFMTG_LIKES>',2) YIELD value RETURN value"
+    },
+    {
+      "name": "search.node CONTAINS across labels",
+      "query": "CALL apoc.search.node({DiffMtgA:'name', DiffMtgB:'tag'},'CONTAINS','1') YIELD node RETURN coalesce(node.name, node.tag) AS v"
+    },
+    {
+      "name": "search.node STARTS WITH with property lists",
+      "query": "CALL apoc.search.node({DiffMtgA:['name'], DiffMtgB:['tag']},'STARTS WITH','a') YIELD node RETURN node.name AS v"
+    },
+    {
+      "name": "search.node yields full nodes",
+      "query": "CALL apoc.search.node({DiffMtgA:'name'},'exact','a2') YIELD node RETURN node"
+    },
+    {
+      "name": "search.node deduplicates multi-property matches",
+      "query": "CALL apoc.search.node({DiffMtgS:['p1','p2']},'CONTAINS','foo') YIELD node RETURN count(node) AS c"
+    },
+    {
+      "name": "search.nodeAll keeps duplicate matches",
+      "query": "CALL apoc.search.nodeAll({DiffMtgS:['p1','p2']},'CONTAINS','foo') YIELD node RETURN count(node) AS c"
+    },
+    {
+      "name": "search.nodeAll exact",
+      "query": "CALL apoc.search.nodeAll({DiffMtgA:'name', DiffMtgB:'tag'},'exact','a1') YIELD node RETURN node.name AS v"
+    },
+    {
+      "name": "search.nodeReduced labels and values",
+      "query": "CALL apoc.search.nodeReduced({DiffMtgA:'name'},'CONTAINS','a') YIELD labels, values RETURN labels, values"
+    },
+    {
+      "name": "search.nodeAllReduced numeric comparison",
+      "query": "CALL apoc.search.nodeAllReduced({DiffMtgA:'age'},'>',10) YIELD labels, values RETURN labels, values"
+    },
+    {
+      "name": "coll.zipToRows",
+      "query": "CALL apoc.coll.zipToRows([1,2],['a','b']) YIELD value RETURN value"
+    },
+    {
+      "name": "coll.zipToRows pads to first list",
+      "query": "CALL apoc.coll.zipToRows([1,2,3],['a']) YIELD value RETURN value"
+    },
+    {
+      "name": "coll.elements typed projections",
+      "query": "CALL apoc.coll.elements([1,'two',3.0,true,[5],{k:6}],-1,0) YIELD _1, _2i, _2s, _3f, _4b, _5l, _6m, elements RETURN _1, _2i, _2s, _3f, _4b, _5l, _6m, elements"
+    },
+    {
+      "name": "coll.elements limit and offset",
+      "query": "CALL apoc.coll.elements([1,2,3],2,1) YIELD _1i, _2i, elements RETURN _1i, _2i, elements"
+    }
+  ]
+}

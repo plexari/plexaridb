@@ -1,0 +1,1 @@
+MATCH (a:Person)-[:KNOWS]->(b:Person) WHERE a.age > 30 RETURN b.name ORDER BY b.name LIMIT 10

@@ -1,0 +1,32 @@
+# Secret scan configuration (gitleaks v8.30): the default rules, and the
+# findings reviewed as no secret.  scripts/ci/secret-scan.sh runs it over
+# the full history; CI runs the same on every public push.
+title = "PlexariDB secret scan"
+
+[extend]
+useDefault = true
+
+# The license regress test's tokens are signed by a throwaway key, and the
+# test pins that the embedded production key refuses them.
+[[allowlists]]
+description = "license test fixtures signed by a throwaway key"
+paths = [
+    '''^test/sql/plexaridb_license_check\.sql$''',
+    '''^test/expected/plexaridb_license_check\.out$''',
+]
+
+# Dummies: the HTTP auth fuzz harness's keys, a deleted eval script's test
+# key, the local benchmark containers' Neo4j passwords, and the HTTP API
+# guide's elided example token.
+[[allowlists]]
+description = "test dummies, documentation examples, local benchmark passwords"
+stopwords = [
+    "test_secret_0123456789",
+    "fuzz_secret_0123456789",
+    "test-secret-key-551",
+    "neo4j/plexaridb",
+    "neo4j/quantumpg",
+]
+regexes = [
+    '''^eyJhbGciOiJIUzI1NiIs\.\.\.$''',
+]

@@ -1,0 +1,1 @@
+CREATE (n:Movie {title: 'Inception', year: 2010}) RETURN n

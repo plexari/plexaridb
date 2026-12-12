@@ -1,0 +1,14 @@
+{
+  "measurement": "adaptive_graph_trigger_overhead",
+  "date": "2026-08-16",
+  "harness": "bench/micro/bench_trigger_overhead.sh 10000",
+  "postgres_version": "16.14",
+  "iterations": 2,
+  "methodology": "two consecutive runs at 10K rows on an otherwise-idle dev container; single-scale spot check, NOT the three-scale sweep docs/freshness_sla.md tabulates",
+  "runs": [
+    { "baseline_rows_per_sec": 132901, "trigger_rows_per_sec": 84043, "overhead_pct": 58.1, "us_per_row": 4.4, "changelog_rows": 9941 },
+    { "baseline_rows_per_sec": 129995, "trigger_rows_per_sec": 89663, "overhead_pct": 45.0, "us_per_row": 3.5, "changelog_rows": 9961 }
+  ],
+  "verdict": "docs/freshness_sla.md claims ~40% / 3.6 us per row at 10K. Run 2 (45.0% / 3.5 us) lands on that; run 1 (58.1% / 4.4 us) is well above it. Run-to-run variance at this scale is wide enough that a single run cannot confirm or refute the published figure, and the published figure sits inside the observed range. The doc's number is PLAUSIBLE and UNDER-EVIDENCED, not wrong.",
+  "caveat": "Two runs at one scale on a shared dev container. The published table claims 10K/100K/1M; only 10K was re-measured here. A citable artifact needs the full sweep on a quiet machine with medians."
+}

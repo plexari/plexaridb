@@ -1,0 +1,12 @@
+# The Python package the openCypher TCK runner (tck/run_tck.py, run by
+# scripts/ci/tck-diff.sh) needs beyond the standard library.
+#
+#   python3 -m venv .venv-tck
+#   .venv-tck/bin/python -m pip install -r tck/requirements.txt
+#
+# The runner renders named-zone offsets through this package and not the
+# system's zone files.  Its 2024b release changed pre-1970 history that the
+# TCK's expected temporal results were recorded with, so the release is
+# held below it.
+
+tzdata<2024.2

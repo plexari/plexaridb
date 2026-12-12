@@ -1,0 +1,507 @@
+Parsed test spec with 3 sessions
+
+starting permutation: rr_begin ins_node build read commit read
+built
+-----
+t    
+(1 row)
+
+step rr_begin: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS snapshot_taken;
+snapshot_taken
+--------------
+             1
+(1 row)
+
+step ins_node: INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+                  VALUES (926104, 'IsoRebuildSnap', ARRAY['IsoRebuildSnap'], jsonb_build_object('v', 1));
+step build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step read: SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS nodes,
+                         (SELECT sum((properties->>'v')::int) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS v_sum,
+                         (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926100 AND 926199) AS edges;
+nodes|v_sum|edges
+-----+-----+-----
+    3|    3|    2
+(1 row)
+
+step commit: COMMIT;
+step read: SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS nodes,
+                         (SELECT sum((properties->>'v')::int) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS v_sum,
+                         (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926100 AND 926199) AS edges;
+nodes|v_sum|edges
+-----+-----+-----
+    4|    4|    2
+(1 row)
+
+
+starting permutation: rr_begin del_node build read commit read
+built
+-----
+t    
+(1 row)
+
+step rr_begin: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS snapshot_taken;
+snapshot_taken
+--------------
+             1
+(1 row)
+
+step del_node: DELETE FROM pdb_edges WHERE from_node = 926103 OR to_node = 926103;
+                  DELETE FROM pdb_nodes WHERE node_id = 926103;
+step build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step read: SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS nodes,
+                         (SELECT sum((properties->>'v')::int) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS v_sum,
+                         (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926100 AND 926199) AS edges;
+nodes|v_sum|edges
+-----+-----+-----
+    3|    3|    2
+(1 row)
+
+step commit: COMMIT;
+step read: SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS nodes,
+                         (SELECT sum((properties->>'v')::int) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS v_sum,
+                         (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926100 AND 926199) AS edges;
+nodes|v_sum|edges
+-----+-----+-----
+    2|    2|    1
+(1 row)
+
+
+starting permutation: rr_begin upd_node build read commit read
+built
+-----
+t    
+(1 row)
+
+step rr_begin: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS snapshot_taken;
+snapshot_taken
+--------------
+             1
+(1 row)
+
+step upd_node: UPDATE pdb_nodes SET properties = jsonb_build_object('v', 10) WHERE node_id = 926101;
+step build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step read: SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS nodes,
+                         (SELECT sum((properties->>'v')::int) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS v_sum,
+                         (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926100 AND 926199) AS edges;
+nodes|v_sum|edges
+-----+-----+-----
+    3|    3|    2
+(1 row)
+
+step commit: COMMIT;
+step read: SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS nodes,
+                         (SELECT sum((properties->>'v')::int) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS v_sum,
+                         (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926100 AND 926199) AS edges;
+nodes|v_sum|edges
+-----+-----+-----
+    3|   12|    2
+(1 row)
+
+
+starting permutation: rr_begin ins_edge build read commit read
+built
+-----
+t    
+(1 row)
+
+step rr_begin: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS snapshot_taken;
+snapshot_taken
+--------------
+             1
+(1 row)
+
+step ins_edge: INSERT INTO pdb_edges (from_node, to_node, edge_type)
+                  VALUES (926103, 926101, 'ISO_REBUILD_SNAP');
+step build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step read: SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS nodes,
+                         (SELECT sum((properties->>'v')::int) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS v_sum,
+                         (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926100 AND 926199) AS edges;
+nodes|v_sum|edges
+-----+-----+-----
+    3|    3|    2
+(1 row)
+
+step commit: COMMIT;
+step read: SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS nodes,
+                         (SELECT sum((properties->>'v')::int) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS v_sum,
+                         (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926100 AND 926199) AS edges;
+nodes|v_sum|edges
+-----+-----+-----
+    3|    3|    3
+(1 row)
+
+
+starting permutation: rc_declare ins_node build rc_fetch commit read
+built
+-----
+t    
+(1 row)
+
+step rc_declare: BEGIN;
+                  DECLARE c CURSOR FOR
+                  SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS nodes,
+                         (SELECT sum((properties->>'v')::int) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS v_sum,
+                         (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926100 AND 926199) AS edges;
+step ins_node: INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+                  VALUES (926104, 'IsoRebuildSnap', ARRAY['IsoRebuildSnap'], jsonb_build_object('v', 1));
+step build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step rc_fetch: FETCH ALL FROM c;
+nodes|v_sum|edges
+-----+-----+-----
+    3|    3|    2
+(1 row)
+
+step commit: COMMIT;
+step read: SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS nodes,
+                         (SELECT sum((properties->>'v')::int) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS v_sum,
+                         (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926100 AND 926199) AS edges;
+nodes|v_sum|edges
+-----+-----+-----
+    4|    4|    2
+(1 row)
+
+
+starting permutation: rc_declare del_node build rc_fetch commit read
+built
+-----
+t    
+(1 row)
+
+step rc_declare: BEGIN;
+                  DECLARE c CURSOR FOR
+                  SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS nodes,
+                         (SELECT sum((properties->>'v')::int) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS v_sum,
+                         (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926100 AND 926199) AS edges;
+step del_node: DELETE FROM pdb_edges WHERE from_node = 926103 OR to_node = 926103;
+                  DELETE FROM pdb_nodes WHERE node_id = 926103;
+step build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step rc_fetch: FETCH ALL FROM c;
+nodes|v_sum|edges
+-----+-----+-----
+    3|    3|    2
+(1 row)
+
+step commit: COMMIT;
+step read: SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS nodes,
+                         (SELECT sum((properties->>'v')::int) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS v_sum,
+                         (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926100 AND 926199) AS edges;
+nodes|v_sum|edges
+-----+-----+-----
+    2|    2|    1
+(1 row)
+
+
+starting permutation: rc_declare upd_node build rc_fetch commit read
+built
+-----
+t    
+(1 row)
+
+step rc_declare: BEGIN;
+                  DECLARE c CURSOR FOR
+                  SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS nodes,
+                         (SELECT sum((properties->>'v')::int) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS v_sum,
+                         (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926100 AND 926199) AS edges;
+step upd_node: UPDATE pdb_nodes SET properties = jsonb_build_object('v', 10) WHERE node_id = 926101;
+step build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step rc_fetch: FETCH ALL FROM c;
+nodes|v_sum|edges
+-----+-----+-----
+    3|    3|    2
+(1 row)
+
+step commit: COMMIT;
+step read: SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS nodes,
+                         (SELECT sum((properties->>'v')::int) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS v_sum,
+                         (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926100 AND 926199) AS edges;
+nodes|v_sum|edges
+-----+-----+-----
+    3|   12|    2
+(1 row)
+
+
+starting permutation: lock delayed_read ins_node build unlock delayed_unlock read
+built
+-----
+t    
+(1 row)
+
+step lock: SELECT pg_advisory_lock(926100) IS NOT NULL AS locked;
+locked
+------
+t     
+(1 row)
+
+step delayed_read: 
+    WITH w AS MATERIALIZED (SELECT 1 AS x FROM pg_advisory_lock(926100))
+    SELECT (SELECT count(*) FROM pdb_nodes
+             WHERE node_id BETWEEN 926100 AND 926199 AND (SELECT x FROM w) = 1) AS nodes,
+           (SELECT sum((properties->>'v')::int) FROM pdb_nodes
+             WHERE node_id BETWEEN 926100 AND 926199 AND (SELECT x FROM w) = 1) AS v_sum,
+           (SELECT count(*) FROM pdb_edges_topology
+             WHERE from_node BETWEEN 926100 AND 926199 AND (SELECT x FROM w) = 1) AS edges;
+ <waiting ...>
+step ins_node: INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+                  VALUES (926104, 'IsoRebuildSnap', ARRAY['IsoRebuildSnap'], jsonb_build_object('v', 1));
+step build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step unlock: SELECT pg_advisory_unlock(926100) AS unlocked;
+unlocked
+--------
+t       
+(1 row)
+
+step delayed_read: <... completed>
+nodes|v_sum|edges
+-----+-----+-----
+    3|    3|    2
+(1 row)
+
+step delayed_unlock: SELECT pg_advisory_unlock(926100) AS unlocked;
+unlocked
+--------
+t       
+(1 row)
+
+step read: SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS nodes,
+                         (SELECT sum((properties->>'v')::int) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS v_sum,
+                         (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926100 AND 926199) AS edges;
+nodes|v_sum|edges
+-----+-----+-----
+    4|    4|    2
+(1 row)
+
+
+starting permutation: lock delayed_read del_node build unlock delayed_unlock read
+built
+-----
+t    
+(1 row)
+
+step lock: SELECT pg_advisory_lock(926100) IS NOT NULL AS locked;
+locked
+------
+t     
+(1 row)
+
+step delayed_read: 
+    WITH w AS MATERIALIZED (SELECT 1 AS x FROM pg_advisory_lock(926100))
+    SELECT (SELECT count(*) FROM pdb_nodes
+             WHERE node_id BETWEEN 926100 AND 926199 AND (SELECT x FROM w) = 1) AS nodes,
+           (SELECT sum((properties->>'v')::int) FROM pdb_nodes
+             WHERE node_id BETWEEN 926100 AND 926199 AND (SELECT x FROM w) = 1) AS v_sum,
+           (SELECT count(*) FROM pdb_edges_topology
+             WHERE from_node BETWEEN 926100 AND 926199 AND (SELECT x FROM w) = 1) AS edges;
+ <waiting ...>
+step del_node: DELETE FROM pdb_edges WHERE from_node = 926103 OR to_node = 926103;
+                  DELETE FROM pdb_nodes WHERE node_id = 926103;
+step build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step unlock: SELECT pg_advisory_unlock(926100) AS unlocked;
+unlocked
+--------
+t       
+(1 row)
+
+step delayed_read: <... completed>
+nodes|v_sum|edges
+-----+-----+-----
+    3|    3|    2
+(1 row)
+
+step delayed_unlock: SELECT pg_advisory_unlock(926100) AS unlocked;
+unlocked
+--------
+t       
+(1 row)
+
+step read: SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS nodes,
+                         (SELECT sum((properties->>'v')::int) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS v_sum,
+                         (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926100 AND 926199) AS edges;
+nodes|v_sum|edges
+-----+-----+-----
+    2|    2|    1
+(1 row)
+
+
+starting permutation: lock delayed_read upd_node build unlock delayed_unlock read
+built
+-----
+t    
+(1 row)
+
+step lock: SELECT pg_advisory_lock(926100) IS NOT NULL AS locked;
+locked
+------
+t     
+(1 row)
+
+step delayed_read: 
+    WITH w AS MATERIALIZED (SELECT 1 AS x FROM pg_advisory_lock(926100))
+    SELECT (SELECT count(*) FROM pdb_nodes
+             WHERE node_id BETWEEN 926100 AND 926199 AND (SELECT x FROM w) = 1) AS nodes,
+           (SELECT sum((properties->>'v')::int) FROM pdb_nodes
+             WHERE node_id BETWEEN 926100 AND 926199 AND (SELECT x FROM w) = 1) AS v_sum,
+           (SELECT count(*) FROM pdb_edges_topology
+             WHERE from_node BETWEEN 926100 AND 926199 AND (SELECT x FROM w) = 1) AS edges;
+ <waiting ...>
+step upd_node: UPDATE pdb_nodes SET properties = jsonb_build_object('v', 10) WHERE node_id = 926101;
+step build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step unlock: SELECT pg_advisory_unlock(926100) AS unlocked;
+unlocked
+--------
+t       
+(1 row)
+
+step delayed_read: <... completed>
+nodes|v_sum|edges
+-----+-----+-----
+    3|    3|    2
+(1 row)
+
+step delayed_unlock: SELECT pg_advisory_unlock(926100) AS unlocked;
+unlocked
+--------
+t       
+(1 row)
+
+step read: SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS nodes,
+                         (SELECT sum((properties->>'v')::int) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS v_sum,
+                         (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926100 AND 926199) AS edges;
+nodes|v_sum|edges
+-----+-----+-----
+    3|   12|    2
+(1 row)
+
+
+starting permutation: rr_pin ins_edge own_build read commit read
+built
+-----
+t    
+(1 row)
+
+step rr_pin: BEGIN ISOLATION LEVEL REPEATABLE READ;
+                  SELECT count(*) AS edges FROM pdb_edges_topology
+                   WHERE from_node BETWEEN 926100 AND 926199;
+edges
+-----
+    2
+(1 row)
+
+step ins_edge: INSERT INTO pdb_edges (from_node, to_node, edge_type)
+                  VALUES (926103, 926101, 'ISO_REBUILD_SNAP');
+step own_build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step read: SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS nodes,
+                         (SELECT sum((properties->>'v')::int) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS v_sum,
+                         (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926100 AND 926199) AS edges;
+nodes|v_sum|edges
+-----+-----+-----
+    3|    3|    2
+(1 row)
+
+step commit: COMMIT;
+step read: SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS nodes,
+                         (SELECT sum((properties->>'v')::int) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS v_sum,
+                         (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926100 AND 926199) AS edges;
+nodes|v_sum|edges
+-----+-----+-----
+    3|    3|    3
+(1 row)
+
+
+starting permutation: rr_begin stage_node build read commit build read
+built
+-----
+t    
+(1 row)
+
+step rr_begin: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS snapshot_taken;
+snapshot_taken
+--------------
+             1
+(1 row)
+
+step stage_node: INSERT INTO pdb_nodes_staging (node_id, node_type, node_labels, properties)
+                  VALUES (926105, 'IsoRebuildSnap', ARRAY['IsoRebuildSnap'], jsonb_build_object('v', 1));
+step build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step read: SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS nodes,
+                         (SELECT sum((properties->>'v')::int) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS v_sum,
+                         (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926100 AND 926199) AS edges;
+nodes|v_sum|edges
+-----+-----+-----
+    3|    3|    2
+(1 row)
+
+step commit: COMMIT;
+step build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step read: SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS nodes,
+                         (SELECT sum((properties->>'v')::int) FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199) AS v_sum,
+                         (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926100 AND 926199) AS edges;
+nodes|v_sum|edges
+-----+-----+-----
+    4|    4|    2
+(1 row)
+

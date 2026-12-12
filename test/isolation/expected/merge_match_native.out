@@ -1,0 +1,958 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_merge
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_merge: SELECT public.iso_merge_native(2);
+iso_merge_native   
+-------------------
+20 matched (native)
+(1 row)
+
+
+starting permutation: s1_off s1_merge
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_off: SET plexaridb.merge_match_native = off;
+step s1_merge: SELECT public.iso_merge_native(2);
+iso_merge_native      
+----------------------
+20 matched (statement)
+(1 row)
+
+
+starting permutation: s2_begin s2_delete s1_begin s1_merge s2_commit s1_commit s1_count
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_delete: SELECT public.iso_merge_native_cypher('MATCH (n:IsoMergeNative <k: 2>) DELETE n');
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_merge: SELECT public.iso_merge_native(2); <waiting ...>
+step s2_commit: COMMIT;
+step s1_merge: <... completed>
+iso_merge_native     
+---------------------
+no v created (native)
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_count: SELECT count(*) AS on_key_2 FROM pdb_nodes WHERE node_type = 'IsoMergeNative' AND properties @> jsonb_build_object('k', 2);
+on_key_2
+--------
+       1
+(1 row)
+
+
+starting permutation: s1_off s2_begin s2_delete s1_begin s1_merge s2_commit s1_commit s1_count
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_off: SET plexaridb.merge_match_native = off;
+step s2_begin: BEGIN;
+step s2_delete: SELECT public.iso_merge_native_cypher('MATCH (n:IsoMergeNative <k: 2>) DELETE n');
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_merge: SELECT public.iso_merge_native(2); <waiting ...>
+step s2_commit: COMMIT;
+step s1_merge: <... completed>
+iso_merge_native        
+------------------------
+no v created (statement)
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_count: SELECT count(*) AS on_key_2 FROM pdb_nodes WHERE node_type = 'IsoMergeNative' AND properties @> jsonb_build_object('k', 2);
+on_key_2
+--------
+       1
+(1 row)
+
+
+starting permutation: s2_begin s2_delete s1_begin s1_merge s2_rollback s1_commit s1_count
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_delete: SELECT public.iso_merge_native_cypher('MATCH (n:IsoMergeNative <k: 2>) DELETE n');
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_merge: SELECT public.iso_merge_native(2); <waiting ...>
+step s2_rollback: ROLLBACK;
+step s1_merge: <... completed>
+iso_merge_native   
+-------------------
+20 matched (native)
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_count: SELECT count(*) AS on_key_2 FROM pdb_nodes WHERE node_type = 'IsoMergeNative' AND properties @> jsonb_build_object('k', 2);
+on_key_2
+--------
+       1
+(1 row)
+
+
+starting permutation: s1_off s2_begin s2_delete s1_begin s1_merge s2_rollback s1_commit s1_count
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_off: SET plexaridb.merge_match_native = off;
+step s2_begin: BEGIN;
+step s2_delete: SELECT public.iso_merge_native_cypher('MATCH (n:IsoMergeNative <k: 2>) DELETE n');
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_merge: SELECT public.iso_merge_native(2); <waiting ...>
+step s2_rollback: ROLLBACK;
+step s1_merge: <... completed>
+iso_merge_native      
+----------------------
+20 matched (statement)
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_count: SELECT count(*) AS on_key_2 FROM pdb_nodes WHERE node_type = 'IsoMergeNative' AND properties @> jsonb_build_object('k', 2);
+on_key_2
+--------
+       1
+(1 row)
+
+
+starting permutation: s2_begin s2_move s1_begin s1_merge s2_commit s1_commit s1_count
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_move: SELECT public.iso_merge_native_cypher('MATCH (n:IsoMergeNative <k: 2>) SET n.k = 20');
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_merge: SELECT public.iso_merge_native(2); <waiting ...>
+step s2_commit: COMMIT;
+step s1_merge: <... completed>
+iso_merge_native     
+---------------------
+no v created (native)
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_count: SELECT count(*) AS on_key_2 FROM pdb_nodes WHERE node_type = 'IsoMergeNative' AND properties @> jsonb_build_object('k', 2);
+on_key_2
+--------
+       1
+(1 row)
+
+
+starting permutation: s1_off s2_begin s2_move s1_begin s1_merge s2_commit s1_commit s1_count
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_off: SET plexaridb.merge_match_native = off;
+step s2_begin: BEGIN;
+step s2_move: SELECT public.iso_merge_native_cypher('MATCH (n:IsoMergeNative <k: 2>) SET n.k = 20');
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_merge: SELECT public.iso_merge_native(2); <waiting ...>
+step s2_commit: COMMIT;
+step s1_merge: <... completed>
+iso_merge_native        
+------------------------
+no v created (statement)
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_count: SELECT count(*) AS on_key_2 FROM pdb_nodes WHERE node_type = 'IsoMergeNative' AND properties @> jsonb_build_object('k', 2);
+on_key_2
+--------
+       1
+(1 row)
+
+
+starting permutation: s2_begin s2_other s1_begin s1_merge s2_commit s1_commit s1_count
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_other: SELECT public.iso_merge_native_cypher('MATCH (n:IsoMergeNative <k: 2>) SET n.v = 21');
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_merge: SELECT public.iso_merge_native(2); <waiting ...>
+step s2_commit: COMMIT;
+step s1_merge: <... completed>
+iso_merge_native   
+-------------------
+21 matched (native)
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_count: SELECT count(*) AS on_key_2 FROM pdb_nodes WHERE node_type = 'IsoMergeNative' AND properties @> jsonb_build_object('k', 2);
+on_key_2
+--------
+       1
+(1 row)
+
+
+starting permutation: s1_off s2_begin s2_other s1_begin s1_merge s2_commit s1_commit s1_count
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_off: SET plexaridb.merge_match_native = off;
+step s2_begin: BEGIN;
+step s2_other: SELECT public.iso_merge_native_cypher('MATCH (n:IsoMergeNative <k: 2>) SET n.v = 21');
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_merge: SELECT public.iso_merge_native(2); <waiting ...>
+step s2_commit: COMMIT;
+step s1_merge: <... completed>
+iso_merge_native      
+----------------------
+21 matched (statement)
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_count: SELECT count(*) AS on_key_2 FROM pdb_nodes WHERE node_type = 'IsoMergeNative' AND properties @> jsonb_build_object('k', 2);
+on_key_2
+--------
+       1
+(1 row)
+
+
+starting permutation: s1_rr s2_begin s2_other s1_merge s2_commit s1_commit
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT count(*) > 0 AS seen FROM pdb_nodes WHERE node_type = 'IsoMergeNative';
+seen
+----
+t   
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_other: SELECT public.iso_merge_native_cypher('MATCH (n:IsoMergeNative <k: 2>) SET n.v = 21');
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+step s1_merge: SELECT public.iso_merge_native(2); <waiting ...>
+step s2_commit: COMMIT;
+step s1_merge: <... completed>
+ERROR:  could not serialize access due to concurrent update
+step s1_commit: COMMIT;
+
+starting permutation: s1_off s1_rr s2_begin s2_other s1_merge s2_commit s1_commit
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_off: SET plexaridb.merge_match_native = off;
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT count(*) > 0 AS seen FROM pdb_nodes WHERE node_type = 'IsoMergeNative';
+seen
+----
+t   
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_other: SELECT public.iso_merge_native_cypher('MATCH (n:IsoMergeNative <k: 2>) SET n.v = 21');
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+step s1_merge: SELECT public.iso_merge_native(2); <waiting ...>
+step s2_commit: COMMIT;
+step s1_merge: <... completed>
+ERROR:  could not serialize access due to concurrent update
+step s1_commit: COMMIT;
+
+starting permutation: s1_rr s2_delete s1_merge s1_commit
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT count(*) > 0 AS seen FROM pdb_nodes WHERE node_type = 'IsoMergeNative';
+seen
+----
+t   
+(1 row)
+
+step s2_delete: SELECT public.iso_merge_native_cypher('MATCH (n:IsoMergeNative <k: 2>) DELETE n');
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+step s1_merge: SELECT public.iso_merge_native(2);
+ERROR:  could not serialize access due to concurrent update
+step s1_commit: COMMIT;
+
+starting permutation: s1_off s1_rr s2_delete s1_merge s1_commit
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_off: SET plexaridb.merge_match_native = off;
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT count(*) > 0 AS seen FROM pdb_nodes WHERE node_type = 'IsoMergeNative';
+seen
+----
+t   
+(1 row)
+
+step s2_delete: SELECT public.iso_merge_native_cypher('MATCH (n:IsoMergeNative <k: 2>) DELETE n');
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+step s1_merge: SELECT public.iso_merge_native(2);
+ERROR:  could not serialize access due to concurrent update
+step s1_commit: COMMIT;
+
+starting permutation: s1_rr s2_other s1_merge s1_commit
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT count(*) > 0 AS seen FROM pdb_nodes WHERE node_type = 'IsoMergeNative';
+seen
+----
+t   
+(1 row)
+
+step s2_other: SELECT public.iso_merge_native_cypher('MATCH (n:IsoMergeNative <k: 2>) SET n.v = 21');
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+step s1_merge: SELECT public.iso_merge_native(2);
+ERROR:  could not serialize access due to concurrent update
+step s1_commit: COMMIT;
+
+starting permutation: s1_off s1_rr s2_other s1_merge s1_commit
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_off: SET plexaridb.merge_match_native = off;
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT count(*) > 0 AS seen FROM pdb_nodes WHERE node_type = 'IsoMergeNative';
+seen
+----
+t   
+(1 row)
+
+step s2_other: SELECT public.iso_merge_native_cypher('MATCH (n:IsoMergeNative <k: 2>) SET n.v = 21');
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+step s1_merge: SELECT public.iso_merge_native(2);
+ERROR:  could not serialize access due to concurrent update
+step s1_commit: COMMIT;
+
+starting permutation: s2_begin s2_merge s1_begin s1_merge s2_commit s1_commit s1_count
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_merge: SELECT public.iso_merge_native(2);
+iso_merge_native   
+-------------------
+20 matched (native)
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_merge: SELECT public.iso_merge_native(2); <waiting ...>
+step s2_commit: COMMIT;
+step s1_merge: <... completed>
+iso_merge_native   
+-------------------
+20 matched (native)
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_count: SELECT count(*) AS on_key_2 FROM pdb_nodes WHERE node_type = 'IsoMergeNative' AND properties @> jsonb_build_object('k', 2);
+on_key_2
+--------
+       1
+(1 row)
+
+
+starting permutation: s1_off s2_begin s2_merge s1_begin s1_merge s2_commit s1_commit s1_count
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_off: SET plexaridb.merge_match_native = off;
+step s2_begin: BEGIN;
+step s2_merge: SELECT public.iso_merge_native(2);
+iso_merge_native   
+-------------------
+20 matched (native)
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_merge: SELECT public.iso_merge_native(2); <waiting ...>
+step s2_commit: COMMIT;
+step s1_merge: <... completed>
+iso_merge_native      
+----------------------
+20 matched (statement)
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_count: SELECT count(*) AS on_key_2 FROM pdb_nodes WHERE node_type = 'IsoMergeNative' AND properties @> jsonb_build_object('k', 2);
+on_key_2
+--------
+       1
+(1 row)
+
+
+starting permutation: s2_begin s2_merge_new s1_begin s1_merge_new s2_commit s1_commit s1_count_new
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_merge_new: SELECT public.iso_merge_native(30);
+iso_merge_native        
+------------------------
+no v created (statement)
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_merge_new: SELECT public.iso_merge_native(30); <waiting ...>
+step s2_commit: COMMIT;
+step s1_merge_new: <... completed>
+iso_merge_native     
+---------------------
+no v created (native)
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_count_new: SELECT count(*) AS on_key_30 FROM pdb_nodes WHERE node_type = 'IsoMergeNative' AND properties @> jsonb_build_object('k', 30);
+on_key_30
+---------
+        1
+(1 row)
+
+
+starting permutation: s1_off s2_begin s2_merge_new s1_begin s1_merge_new s2_commit s1_commit s1_count_new
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_off: SET plexaridb.merge_match_native = off;
+step s2_begin: BEGIN;
+step s2_merge_new: SELECT public.iso_merge_native(30);
+iso_merge_native        
+------------------------
+no v created (statement)
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_merge_new: SELECT public.iso_merge_native(30); <waiting ...>
+step s2_commit: COMMIT;
+step s1_merge_new: <... completed>
+iso_merge_native        
+------------------------
+no v created (statement)
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_count_new: SELECT count(*) AS on_key_30 FROM pdb_nodes WHERE node_type = 'IsoMergeNative' AND properties @> jsonb_build_object('k', 30);
+on_key_30
+---------
+        1
+(1 row)
+
+
+starting permutation: s1_readoff s1_merge
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_readoff: SET plexaridb.merge_lock_read_row = off;
+step s1_merge: SELECT public.iso_merge_native(2);
+iso_merge_native   
+-------------------
+20 matched (native)
+(1 row)
+
+
+starting permutation: s1_readoff s2_begin s2_delete s1_begin s1_merge s2_commit s1_commit s1_count
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_readoff: SET plexaridb.merge_lock_read_row = off;
+step s2_begin: BEGIN;
+step s2_delete: SELECT public.iso_merge_native_cypher('MATCH (n:IsoMergeNative <k: 2>) DELETE n');
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_merge: SELECT public.iso_merge_native(2); <waiting ...>
+step s2_commit: COMMIT;
+step s1_merge: <... completed>
+iso_merge_native     
+---------------------
+no v created (native)
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_count: SELECT count(*) AS on_key_2 FROM pdb_nodes WHERE node_type = 'IsoMergeNative' AND properties @> jsonb_build_object('k', 2);
+on_key_2
+--------
+       1
+(1 row)
+
+
+starting permutation: s1_readoff s2_begin s2_delete s1_begin s1_merge s2_rollback s1_commit s1_count
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_readoff: SET plexaridb.merge_lock_read_row = off;
+step s2_begin: BEGIN;
+step s2_delete: SELECT public.iso_merge_native_cypher('MATCH (n:IsoMergeNative <k: 2>) DELETE n');
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_merge: SELECT public.iso_merge_native(2); <waiting ...>
+step s2_rollback: ROLLBACK;
+step s1_merge: <... completed>
+iso_merge_native   
+-------------------
+20 matched (native)
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_count: SELECT count(*) AS on_key_2 FROM pdb_nodes WHERE node_type = 'IsoMergeNative' AND properties @> jsonb_build_object('k', 2);
+on_key_2
+--------
+       1
+(1 row)
+
+
+starting permutation: s1_readoff s2_begin s2_move s1_begin s1_merge s2_commit s1_commit s1_count
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_readoff: SET plexaridb.merge_lock_read_row = off;
+step s2_begin: BEGIN;
+step s2_move: SELECT public.iso_merge_native_cypher('MATCH (n:IsoMergeNative <k: 2>) SET n.k = 20');
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_merge: SELECT public.iso_merge_native(2); <waiting ...>
+step s2_commit: COMMIT;
+step s1_merge: <... completed>
+iso_merge_native     
+---------------------
+no v created (native)
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_count: SELECT count(*) AS on_key_2 FROM pdb_nodes WHERE node_type = 'IsoMergeNative' AND properties @> jsonb_build_object('k', 2);
+on_key_2
+--------
+       1
+(1 row)
+
+
+starting permutation: s1_readoff s2_begin s2_other s1_begin s1_merge s2_commit s1_commit s1_count
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_readoff: SET plexaridb.merge_lock_read_row = off;
+step s2_begin: BEGIN;
+step s2_other: SELECT public.iso_merge_native_cypher('MATCH (n:IsoMergeNative <k: 2>) SET n.v = 21');
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_merge: SELECT public.iso_merge_native(2); <waiting ...>
+step s2_commit: COMMIT;
+step s1_merge: <... completed>
+iso_merge_native   
+-------------------
+21 matched (native)
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_count: SELECT count(*) AS on_key_2 FROM pdb_nodes WHERE node_type = 'IsoMergeNative' AND properties @> jsonb_build_object('k', 2);
+on_key_2
+--------
+       1
+(1 row)
+
+
+starting permutation: s1_readoff s1_rr s2_begin s2_other s1_merge s2_commit s1_commit
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_readoff: SET plexaridb.merge_lock_read_row = off;
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT count(*) > 0 AS seen FROM pdb_nodes WHERE node_type = 'IsoMergeNative';
+seen
+----
+t   
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_other: SELECT public.iso_merge_native_cypher('MATCH (n:IsoMergeNative <k: 2>) SET n.v = 21');
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+step s1_merge: SELECT public.iso_merge_native(2); <waiting ...>
+step s2_commit: COMMIT;
+step s1_merge: <... completed>
+ERROR:  could not serialize access due to concurrent update
+step s1_commit: COMMIT;
+
+starting permutation: s1_readoff s1_rr s2_delete s1_merge s1_commit
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_readoff: SET plexaridb.merge_lock_read_row = off;
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT count(*) > 0 AS seen FROM pdb_nodes WHERE node_type = 'IsoMergeNative';
+seen
+----
+t   
+(1 row)
+
+step s2_delete: SELECT public.iso_merge_native_cypher('MATCH (n:IsoMergeNative <k: 2>) DELETE n');
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+step s1_merge: SELECT public.iso_merge_native(2);
+ERROR:  could not serialize access due to concurrent update
+step s1_commit: COMMIT;
+
+starting permutation: s1_readoff s2_begin s2_merge s1_begin s1_merge s2_commit s1_commit s1_count
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_readoff: SET plexaridb.merge_lock_read_row = off;
+step s2_begin: BEGIN;
+step s2_merge: SELECT public.iso_merge_native(2);
+iso_merge_native   
+-------------------
+20 matched (native)
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_merge: SELECT public.iso_merge_native(2); <waiting ...>
+step s2_commit: COMMIT;
+step s1_merge: <... completed>
+iso_merge_native   
+-------------------
+20 matched (native)
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_count: SELECT count(*) AS on_key_2 FROM pdb_nodes WHERE node_type = 'IsoMergeNative' AND properties @> jsonb_build_object('k', 2);
+on_key_2
+--------
+       1
+(1 row)
+
+
+starting permutation: s1_begin s1_set s1_merge s1_commit s1_count
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_set: SELECT public.iso_merge_native_cypher('MATCH (n:IsoMergeNative <k: 2>) SET n.v = 22');
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+step s1_merge: SELECT public.iso_merge_native(2);
+iso_merge_native   
+-------------------
+22 matched (native)
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_count: SELECT count(*) AS on_key_2 FROM pdb_nodes WHERE node_type = 'IsoMergeNative' AND properties @> jsonb_build_object('k', 2);
+on_key_2
+--------
+       1
+(1 row)
+
+
+starting permutation: s1_readoff s1_begin s1_set s1_merge s1_commit s1_count
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step s1_readoff: SET plexaridb.merge_lock_read_row = off;
+step s1_begin: BEGIN;
+step s1_set: SELECT public.iso_merge_native_cypher('MATCH (n:IsoMergeNative <k: 2>) SET n.v = 22');
+iso_merge_native_cypher
+-----------------------
+                      1
+(1 row)
+
+step s1_merge: SELECT public.iso_merge_native(2);
+iso_merge_native   
+-------------------
+22 matched (native)
+(1 row)
+
+step s1_commit: COMMIT;
+step s1_count: SELECT count(*) AS on_key_2 FROM pdb_nodes WHERE node_type = 'IsoMergeNative' AND properties @> jsonb_build_object('k', 2);
+on_key_2
+--------
+       1
+(1 row)
+

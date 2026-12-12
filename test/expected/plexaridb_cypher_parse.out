@@ -1,0 +1,1529 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- The Cypher parser: openCypher query strings parsed into an abstract
+-- syntax tree (AST), and the parse errors it reports.
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+RESET client_min_messages;
+-- ==============================================================================
+-- Parse Check: Valid Queries (should all return 'OK')
+-- ==============================================================================
+SELECT 'Simple MATCH RETURN' as test_description;
+  test_description   
+---------------------
+ Simple MATCH RETURN
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) RETURN n');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'MATCH with label' as test_description;
+ test_description 
+------------------
+ MATCH with label
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n:Person) RETURN n');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'MATCH with multiple labels' as test_description;
+      test_description      
+----------------------------
+ MATCH with multiple labels
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n:Person:Employee) RETURN n');  -- label-absent: parsed, never run
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'MATCH with properties' as test_description;
+   test_description    
+-----------------------
+ MATCH with properties
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n:Person {name: ''Alice''}) RETURN n');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'Relationship pattern right' as test_description;
+      test_description      
+----------------------------
+ Relationship pattern right
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (a)-[r:KNOWS]->(b) RETURN a, b');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'Relationship pattern left' as test_description;
+     test_description      
+---------------------------
+ Relationship pattern left
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (a)<-[r:KNOWS]-(b) RETURN a, b');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'Relationship pattern undirected' as test_description;
+        test_description         
+---------------------------------
+ Relationship pattern undirected
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (a)-[r:KNOWS]-(b) RETURN a, b');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'Variable-length path' as test_description;
+   test_description   
+----------------------
+ Variable-length path
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (a)-[*1..3]->(b) RETURN a, b');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'Variable-length path unbounded' as test_description;
+        test_description        
+--------------------------------
+ Variable-length path unbounded
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (a)-[*]->(b) RETURN a, b');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'WHERE clause' as test_description;
+ test_description 
+------------------
+ WHERE clause
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) WHERE n.age > 30 RETURN n');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'OPTIONAL MATCH' as test_description;
+ test_description 
+------------------
+ OPTIONAL MATCH
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) OPTIONAL MATCH (n)-[:KNOWS]->(m) RETURN n, m');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'RETURN with alias' as test_description;
+ test_description  
+-------------------
+ RETURN with alias
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) RETURN n.name AS name');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'RETURN DISTINCT' as test_description;
+ test_description 
+------------------
+ RETURN DISTINCT
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) RETURN DISTINCT n.type');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'RETURN *' as test_description;
+ test_description 
+------------------
+ RETURN *
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) RETURN *');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'ORDER BY' as test_description;
+ test_description 
+------------------
+ ORDER BY
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) RETURN n ORDER BY n.name');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'ORDER BY DESC' as test_description;
+ test_description 
+------------------
+ ORDER BY DESC
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) RETURN n ORDER BY n.age DESC');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'SKIP and LIMIT' as test_description;
+ test_description 
+------------------
+ SKIP and LIMIT
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) RETURN n SKIP 5 LIMIT 10');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'WITH clause' as test_description;
+ test_description 
+------------------
+ WITH clause
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) WITH n.name AS name RETURN name');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'WITH WHERE' as test_description;
+ test_description 
+------------------
+ WITH WHERE
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) WITH n, count(*) AS cnt WHERE cnt > 1 RETURN n');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'CREATE node' as test_description;
+ test_description 
+------------------
+ CREATE node
+(1 row)
+
+SELECT pdb_cypher_parse_check('CREATE (n:Person {name: ''Alice'', age: 30})');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'CREATE relationship' as test_description;
+  test_description   
+---------------------
+ CREATE relationship
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (a:Person), (b:Person) CREATE (a)-[:KNOWS]->(b)');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'MERGE' as test_description;
+ test_description 
+------------------
+ MERGE
+(1 row)
+
+SELECT pdb_cypher_parse_check('MERGE (n:Person {name: ''Alice''})');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'DELETE' as test_description;
+ test_description 
+------------------
+ DELETE
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) DELETE n');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'DETACH DELETE' as test_description;
+ test_description 
+------------------
+ DETACH DELETE
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) DETACH DELETE n');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'SET property' as test_description;
+ test_description 
+------------------
+ SET property
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) SET n.name = ''Bob''');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'REMOVE property' as test_description;
+ test_description 
+------------------
+ REMOVE property
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) REMOVE n.temp');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'UNWIND' as test_description;
+ test_description 
+------------------
+ UNWIND
+(1 row)
+
+SELECT pdb_cypher_parse_check('UNWIND [1, 2, 3] AS x RETURN x');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'UNION' as test_description;
+ test_description 
+------------------
+ UNION
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n:A) RETURN n UNION MATCH (n:B) RETURN n');  -- label-absent: parsed, never run
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'UNION ALL' as test_description;
+ test_description 
+------------------
+ UNION ALL
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n:A) RETURN n UNION ALL MATCH (n:B) RETURN n');  -- label-absent: parsed, never run
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+-- ==============================================================================
+-- Parse Check: Expressions
+-- ==============================================================================
+SELECT 'Boolean expression' as test_description;
+  test_description  
+--------------------
+ Boolean expression
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) WHERE n.a AND n.b OR n.c RETURN n');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'NOT expression' as test_description;
+ test_description 
+------------------
+ NOT expression
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) WHERE NOT n.active RETURN n');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'XOR expression' as test_description;
+ test_description 
+------------------
+ XOR expression
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) WHERE n.a XOR n.b RETURN n');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'Comparison operators' as test_description;
+   test_description   
+----------------------
+ Comparison operators
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) WHERE n.age >= 18 AND n.age < 65 RETURN n');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'IN expression' as test_description;
+ test_description 
+------------------
+ IN expression
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) WHERE n.name IN [''Alice'', ''Bob''] RETURN n');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'IS NULL' as test_description;
+ test_description 
+------------------
+ IS NULL
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) WHERE n.email IS NULL RETURN n');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'IS NOT NULL' as test_description;
+ test_description 
+------------------
+ IS NOT NULL
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) WHERE n.email IS NOT NULL RETURN n');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'STARTS WITH' as test_description;
+ test_description 
+------------------
+ STARTS WITH
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) WHERE n.name STARTS WITH ''A'' RETURN n');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'ENDS WITH' as test_description;
+ test_description 
+------------------
+ ENDS WITH
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) WHERE n.name ENDS WITH ''son'' RETURN n');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'CONTAINS' as test_description;
+ test_description 
+------------------
+ CONTAINS
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) WHERE n.name CONTAINS ''li'' RETURN n');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'Arithmetic' as test_description;
+ test_description 
+------------------
+ Arithmetic
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) RETURN n.price * n.quantity + 10');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'Unary minus' as test_description;
+ test_description 
+------------------
+ Unary minus
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) RETURN -n.balance');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'Power operator' as test_description;
+ test_description 
+------------------
+ Power operator
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) RETURN n.x ^ 2');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'Regex match' as test_description;
+ test_description 
+------------------
+ Regex match
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) WHERE n.name =~ ''.*Alice.*'' RETURN n');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'Property access chain' as test_description;
+   test_description    
+-----------------------
+ Property access chain
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) RETURN n.address.city');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'Function call' as test_description;
+ test_description 
+------------------
+ Function call
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) RETURN count(n)');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'Function with DISTINCT' as test_description;
+    test_description    
+------------------------
+ Function with DISTINCT
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) RETURN count(DISTINCT n.type)');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'Nested function calls' as test_description;
+   test_description    
+-----------------------
+ Nested function calls
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) RETURN toLower(trim(n.name))');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'CASE expression' as test_description;
+ test_description 
+------------------
+ CASE expression
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) RETURN CASE WHEN n.age > 30 THEN ''senior'' ELSE ''junior'' END');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'Simple CASE' as test_description;
+ test_description 
+------------------
+ Simple CASE
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) RETURN CASE n.status WHEN ''A'' THEN ''active'' WHEN ''I'' THEN ''inactive'' END');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'List literal' as test_description;
+ test_description 
+------------------
+ List literal
+(1 row)
+
+SELECT pdb_cypher_parse_check('RETURN [1, 2, 3]');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'Map literal' as test_description;
+ test_description 
+------------------
+ Map literal
+(1 row)
+
+SELECT pdb_cypher_parse_check('RETURN {name: ''Alice'', age: 30}');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'Parenthesized expression' as test_description;
+     test_description     
+--------------------------
+ Parenthesized expression
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) WHERE (n.a OR n.b) AND n.c RETURN n');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'Parameter' as test_description;
+ test_description 
+------------------
+ Parameter
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) WHERE n.name = $name RETURN n');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'Subscript' as test_description;
+ test_description 
+------------------
+ Subscript
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) RETURN n.tags[0]');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'EXISTS subquery' as test_description;
+ test_description 
+------------------
+ EXISTS subquery
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) WHERE EXISTS { MATCH (n)-[:KNOWS]->() } RETURN n');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+-- ==============================================================================
+-- Parse Check: Complex Queries
+-- ==============================================================================
+SELECT 'Multi-hop path' as test_description;
+ test_description 
+------------------
+ Multi-hop path
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (a:Person)-[:KNOWS]->(b)-[:WORKS_AT]->(c:Company) RETURN a.name, c.name');  -- label-absent: parsed, never run
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'Multiple patterns' as test_description;
+ test_description  
+-------------------
+ Multiple patterns
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (a:Person), (b:Company) WHERE a.company = b.name RETURN a, b');  -- label-absent: parsed, never run
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'Complex WHERE' as test_description;
+ test_description 
+------------------
+ Complex WHERE
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) WHERE n.age > 18 AND (n.role = ''admin'' OR n.role = ''manager'') AND NOT n.suspended RETURN n');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'Multiple relationship types' as test_description;
+      test_description       
+-----------------------------
+ Multiple relationship types
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (a)-[r:KNOWS|FRIENDS_WITH]->(b) RETURN a, b');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'MERGE with ON CREATE SET' as test_description;
+     test_description     
+--------------------------
+ MERGE with ON CREATE SET
+(1 row)
+
+SELECT pdb_cypher_parse_check('MERGE (n:Person {name: ''Alice''}) ON CREATE SET n.created = true');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+SELECT 'Full pipeline' as test_description;
+ test_description 
+------------------
+ Full pipeline
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n:Person) WHERE n.age > 25 WITH n ORDER BY n.age DESC LIMIT 10 RETURN n.name, n.age');
+ pdb_cypher_parse_check 
+------------------------
+ OK
+(1 row)
+
+-- ==============================================================================
+-- Parse Check: Error Cases
+-- ==============================================================================
+SELECT 'Missing closing paren' as test_description;
+   test_description    
+-----------------------
+ Missing closing paren
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n RETURN n');
+                pdb_cypher_parse_check                 
+-------------------------------------------------------
+ Expected RPAREN but found RETURN at line 1, column 10
+(1 row)
+
+SELECT 'Missing RETURN clause variable' as test_description;
+        test_description        
+--------------------------------
+ Missing RETURN clause variable
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) RETURN');
+          pdb_cypher_parse_check          
+------------------------------------------
+ Expected expression at line 1, column 17+
+ MATCH (n) RETURN                        +
+                 ^
+(1 row)
+
+SELECT 'Invalid clause keyword' as test_description;
+    test_description    
+------------------------
+ Invalid clause keyword
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (n) INVALID n');
+                           pdb_cypher_parse_check                           
+----------------------------------------------------------------------------
+ Expected clause keyword (MATCH, RETURN, CREATE, etc.) at line 1, column 11+
+ MATCH (n) INVALID n                                                       +
+           ^
+(1 row)
+
+SELECT 'Unterminated relationship bracket' as test_description;
+         test_description          
+-----------------------------------
+ Unterminated relationship bracket
+(1 row)
+
+SELECT pdb_cypher_parse_check('MATCH (a)-[r:KNOWS(b) RETURN a');
+                 pdb_cypher_parse_check                  
+---------------------------------------------------------
+ Expected RBRACKET but found LPAREN at line 1, column 19
+(1 row)
+
+SELECT 'Empty query' as test_description;
+ test_description 
+------------------
+ Empty query
+(1 row)
+
+SELECT pdb_cypher_parse_check('');
+                  pdb_cypher_parse_check                   
+-----------------------------------------------------------
+ Expected at least one clause in query at line 1, column 1+
+                                                          +
+ ^
+(1 row)
+
+-- ==============================================================================
+-- Parse Tree Output: Verify AST Structure
+-- ==============================================================================
+SELECT 'Parse tree: simple MATCH RETURN' as test_description;
+        test_description         
+---------------------------------
+ Parse tree: simple MATCH RETURN
+(1 row)
+
+SELECT node_type, detail, depth FROM pdb_cypher_parse('MATCH (n) RETURN n');
+  node_type  |   detail    | depth 
+-------------+-------------+-------
+ Query       | Query       |     0
+ SingleQuery | SingleQuery |     1
+ MATCH       | MATCH       |     2
+ Pattern     | Pattern     |     3
+ PatternPath | PatternPath |     4
+ Node        | Node(n)     |     5
+ RETURN      | RETURN      |     2
+ ReturnItem  | ReturnItem  |     3
+ Ident       | Ident(n)    |     4
+(9 rows)
+
+SELECT 'Parse tree: MATCH with label and WHERE' as test_description;
+            test_description            
+----------------------------------------
+ Parse tree: MATCH with label and WHERE
+(1 row)
+
+SELECT node_type, detail, depth FROM pdb_cypher_parse('MATCH (n:Person) WHERE n.age > 30 RETURN n.name');
+  node_type  |      detail       | depth 
+-------------+-------------------+-------
+ Query       | Query             |     0
+ SingleQuery | SingleQuery       |     1
+ MATCH       | MATCH             |     2
+ Pattern     | Pattern           |     3
+ PatternPath | PatternPath       |     4
+ Node        | Node(n:Person)    |     5
+ WHERE       | WHERE             |     3
+ BinOp       | BinOp(>)          |     4
+ PropAccess  | PropAccess(.age)  |     5
+ Ident       | Ident(n)          |     6
+ Int         | Int(30)           |     5
+ RETURN      | RETURN            |     2
+ ReturnItem  | ReturnItem        |     3
+ PropAccess  | PropAccess(.name) |     4
+ Ident       | Ident(n)          |     5
+(15 rows)
+
+SELECT 'Parse tree: relationship' as test_description;
+     test_description     
+--------------------------
+ Parse tree: relationship
+(1 row)
+
+SELECT node_type, detail, depth FROM pdb_cypher_parse('MATCH (a)-[r:KNOWS]->(b) RETURN a, r, b');
+  node_type  |     detail      | depth 
+-------------+-----------------+-------
+ Query       | Query           |     0
+ SingleQuery | SingleQuery     |     1
+ MATCH       | MATCH           |     2
+ Pattern     | Pattern         |     3
+ PatternPath | PatternPath     |     4
+ Node        | Node(a)         |     5
+ Rel         | Rel(->r :KNOWS) |     5
+ Node        | Node(b)         |     5
+ RETURN      | RETURN          |     2
+ ReturnItem  | ReturnItem      |     3
+ Ident       | Ident(a)        |     4
+ ReturnItem  | ReturnItem      |     3
+ Ident       | Ident(r)        |     4
+ ReturnItem  | ReturnItem      |     3
+ Ident       | Ident(b)        |     4
+(15 rows)
+
+SELECT 'Parse tree: CREATE' as test_description;
+  test_description  
+--------------------
+ Parse tree: CREATE
+(1 row)
+
+SELECT node_type, detail, depth FROM pdb_cypher_parse('CREATE (n:Person {name: ''Alice''})');
+  node_type  |     detail      | depth 
+-------------+-----------------+-------
+ Query       | Query           |     0
+ SingleQuery | SingleQuery     |     1
+ CREATE      | CREATE          |     2
+ Pattern     | Pattern         |     3
+ PatternPath | PatternPath     |     4
+ Node        | Node(n:Person)  |     5
+ Map{1}      | Map{1}          |     6
+ Entry       | Entry(name)     |     7
+ String      | String('Alice') |     8
+(9 rows)
+
+SELECT 'Parse tree: UNWIND' as test_description;
+  test_description  
+--------------------
+ Parse tree: UNWIND
+(1 row)
+
+SELECT node_type, detail, depth FROM pdb_cypher_parse('UNWIND [1, 2, 3] AS x RETURN x');
+  node_type  |   detail    | depth 
+-------------+-------------+-------
+ Query       | Query       |     0
+ SingleQuery | SingleQuery |     1
+ UNWIND AS x | UNWIND AS x |     2
+ List[3]     | List[3]     |     3
+ Int         | Int(1)      |     4
+ Int         | Int(2)      |     4
+ Int         | Int(3)      |     4
+ RETURN      | RETURN      |     2
+ ReturnItem  | ReturnItem  |     3
+ Ident       | Ident(x)    |     4
+(10 rows)
+
+SELECT 'Parse tree: CASE' as test_description;
+ test_description 
+------------------
+ Parse tree: CASE
+(1 row)
+
+SELECT node_type, detail, depth FROM pdb_cypher_parse('MATCH (n) RETURN CASE WHEN n.age > 30 THEN ''old'' ELSE ''young'' END');
+  node_type  |      detail      | depth 
+-------------+------------------+-------
+ Query       | Query            |     0
+ SingleQuery | SingleQuery      |     1
+ MATCH       | MATCH            |     2
+ Pattern     | Pattern          |     3
+ PatternPath | PatternPath      |     4
+ Node        | Node(n)          |     5
+ RETURN      | RETURN           |     2
+ ReturnItem  | ReturnItem       |     3
+ Case        | Case             |     4
+ WHEN        | WHEN             |     5
+ BinOp       | BinOp(>)         |     6
+ PropAccess  | PropAccess(.age) |     7
+ Ident       | Ident(n)         |     8
+ Int         | Int(30)          |     7
+ THEN        | THEN             |     6
+ String      | String('old')    |     7
+ ELSE        | ELSE             |     5
+ String      | String('young')  |     6
+(18 rows)
+
+SELECT 'Parse tree: error' as test_description;
+ test_description  
+-------------------
+ Parse tree: error
+(1 row)
+
+SELECT node_type, detail, depth FROM pdb_cypher_parse('MATCH (n RETURN n');
+ node_type |                        detail                         | depth 
+-----------+-------------------------------------------------------+-------
+ ERROR     | Expected RPAREN but found RETURN at line 1, column 10 |     0
+(1 row)
+
+-- ==============================================================================
+-- Keywords as names
+--
+-- Every word the lexer reserves is a name where Neo4j reads one: an alias
+-- (RETURN, WITH, UNWIND), a node or relationship variable, a label, a
+-- relationship type, a map key, a property and a parameter -- and the
+-- variable reads back.  The list is the lexer's whole keyword table:
+-- scripts/check-cypher-keyword-names.sh fails when a keyword is missing
+-- from it, so a newly reserved word must pass every position here.
+-- ==============================================================================
+CREATE TEMP TABLE kw_names (kw text);
+-- keyword names: begin
+INSERT INTO kw_names VALUES
+    ('acyclic'), ('all'), ('and'), ('as'), ('asc'), ('ascending'), ('by'),
+    ('call'), ('case'), ('contains'), ('create'), ('delete'), ('desc'),
+    ('descending'), ('detach'), ('distinct'), ('drop'), ('else'), ('end'),
+    ('ends'), ('except'), ('exists'), ('explain'), ('false'), ('filter'),
+    ('finish'), ('for'), ('foreach'), ('in'), ('intersect'), ('is'), ('let'),
+    ('limit'), ('load'), ('match'), ('merge'), ('next'), ('not'), ('null'),
+    ('offset'), ('on'), ('optional'), ('or'), ('order'), ('profile'),
+    ('remove'), ('return'), ('set'), ('shortest'), ('show'), ('simple'),
+    ('skip'), ('starts'), ('then'), ('trail'), ('true'), ('union'),
+    ('unwind'), ('use'), ('walk'), ('when'), ('where'), ('with'), ('xor'),
+    ('yield');
+-- keyword names: end
+-- Each one is a keyword to the lexer (a word that stopped being one would
+-- leave the list testing nothing).
+SELECT count(*) AS listed,
+       count(*) FILTER (WHERE (SELECT token_type FROM pdb_cypher_lex(kw) LIMIT 1) = 'IDENT') AS not_keywords
+FROM kw_names;
+ listed | not_keywords 
+--------+--------------
+     65 |            0
+(1 row)
+
+CREATE TEMP TABLE kw_positions (pos text, q text);
+INSERT INTO kw_positions VALUES
+    ('alias',   'RETURN 7 AS %1$s'),
+    ('with',    'WITH 7 AS %1$s RETURN %1$s AS v'),
+    ('unwind',  'UNWIND [7] AS %1$s RETURN %1$s AS v'),
+    ('nodevar', 'MATCH (%1$s) RETURN %1$s LIMIT 0'),
+    ('relvar',  'MATCH ()-[%1$s]->() RETURN %1$s LIMIT 0'),
+    ('label',   'MATCH (n:%1$s) RETURN n LIMIT 0'),
+    ('reltype', 'MATCH ()-[r:%1$s]->() RETURN r LIMIT 0'),
+    ('mapkey',  'RETURN {%1$s: 7} AS m'),
+    ('prop',    'WITH {a: 7} AS m RETURN m.%1$s AS v'),
+    ('param',   'RETURN $%1$s AS v');
+-- No keyword is refused in any position (expected: no rows).
+CREATE FUNCTION kw_refusals() RETURNS TABLE (kw text, pos text, err text)
+LANGUAGE plpgsql AS $f$
+DECLARE
+    k record;
+    q text;
+BEGIN
+    FOR k IN SELECT n.kw, p.pos, p.q FROM kw_names n CROSS JOIN kw_positions p ORDER BY 1, 2 LOOP
+        q := format(k.q, k.kw);
+        BEGIN
+            PERFORM count(*) FROM pdb_cypher(q, jsonb_build_object(k.kw, 7));
+        EXCEPTION WHEN OTHERS THEN
+            kw := k.kw; pos := k.pos; err := SQLERRM;
+            RETURN NEXT;
+        END;
+    END LOOP;
+END $f$;
+SELECT * FROM kw_refusals();
+ kw | pos | err 
+----+-----+-----
+(0 rows)
+
+-- A variable named by a keyword reads back its value, every keyword but
+-- the three literals (expected: no rows).
+SELECT n.kw, r->>'v' AS v
+FROM kw_names n, LATERAL pdb_cypher(format('WITH 7 AS %1$s RETURN %1$s AS v', n.kw)) r
+WHERE n.kw NOT IN ('true', 'false', 'null') AND r->>'v' IS DISTINCT FROM '7';
+ kw | v 
+----+---
+(0 rows)
+
+-- TRUE, FALSE and NULL stay literals as operands, as in Neo4j.
+SELECT pdb_cypher('WITH 1 AS true RETURN true AS t, false AS f, null AS n') AS literals_win;
+            literals_win            
+------------------------------------
+ {"f": false, "n": null, "t": true}
+(1 row)
+
+-- The string operators still parse, around variables named by them.
+SELECT pdb_cypher('WITH ''abc'' AS starts RETURN starts STARTS WITH ''a'' AS s') AS starts_op;
+  starts_op  
+-------------
+ {"s": true}
+(1 row)
+
+SELECT pdb_cypher('WITH ''abc'' AS ends RETURN ends ENDS WITH ''c'' AS e') AS ends_op;
+   ends_op   
+-------------
+ {"e": true}
+(1 row)
+
+SELECT pdb_cypher('WITH ''abc'' AS contains RETURN contains CONTAINS ''b'' AS c') AS contains_op;
+ contains_op 
+-------------
+ {"c": true}
+(1 row)
+
+SELECT pdb_cypher('WITH ''abc'' AS contains WHERE contains CONTAINS ''b'' RETURN contains AS c') AS contains_where;
+ contains_where 
+----------------
+ {"c": "abc"}
+(1 row)
+
+SELECT pdb_cypher('WITH ''abc'' AS s RETURN s STARTS WITH ''a'' AND s ENDS WITH ''c'' AND s CONTAINS ''b'' AS all3') AS ops_unchanged;
+ ops_unchanged  
+----------------
+ {"all3": true}
+(1 row)
+
+-- CASE, NOT and DISTINCT keep their meaning before an operand and are
+-- names where the next token ends one.
+SELECT pdb_cypher('WITH 1 AS case RETURN case AS v') AS case_name;
+ case_name 
+-----------
+ {"v": 1}
+(1 row)
+
+SELECT pdb_cypher('RETURN CASE WHEN true THEN 1 ELSE 2 END AS v') AS case_expr;
+ case_expr 
+-----------
+ {"v": 1}
+(1 row)
+
+-- A simple CASE whose subject starts with the word CASE: a nested CASE
+-- where the outer WHEN follows it, else the variable `case`.
+SELECT pdb_cypher('WITH 1 AS case RETURN CASE case WHEN 1 THEN ''a'' ELSE ''b'' END AS v') AS case_subject;
+ case_subject 
+--------------
+ {"v": "a"}
+(1 row)
+
+SELECT pdb_cypher('WITH 1 AS case RETURN CASE case + 1 WHEN 2 THEN ''two'' END AS v') AS case_subject_expr;
+ case_subject_expr 
+-------------------
+ {"v": "two"}
+(1 row)
+
+SELECT pdb_cypher('WITH true AS t RETURN CASE CASE WHEN t THEN 1 ELSE 0 END WHEN 1 THEN ''one'' END AS v') AS nested_searched;
+ nested_searched 
+-----------------
+ {"v": "one"}
+(1 row)
+
+SELECT pdb_cypher('WITH 3 AS x RETURN CASE CASE x WHEN 3 THEN 1 END WHEN 1 THEN ''one'' END AS v') AS nested_simple;
+ nested_simple 
+---------------
+ {"v": "one"}
+(1 row)
+
+-- Each CASE word's reading is decided once and looked up by hash after, so
+-- a chain of 100 nested CASE words (2^100 readings if each were retried)
+-- and a flat list of 20,000 parse in time linear in their length.
+SELECT pdb_cypher('WITH 1 AS case RETURN ' || repeat('CASE case WHEN 1 THEN ', 40) || '7' || repeat(' END', 40) || ' AS v') AS deep_chain;
+ deep_chain 
+------------
+ {"v": 7}
+(1 row)
+
+SELECT pdb_cypher('WITH 1 AS case RETURN ' || repeat('CASE case WHEN 1 THEN ', 100) || '7' || repeat(' END', 100) || ' AS v') AS deeper_chain;
+ deeper_chain 
+--------------
+ {"v": 7}
+(1 row)
+
+SELECT pdb_cypher('WITH 1 AS case RETURN [' || repeat('CASE case WHEN 1 THEN 1 END, ', 20000) || '0] [0] AS v') AS flat_run;
+ flat_run 
+----------
+ {"v": 1}
+(1 row)
+
+SELECT pdb_cypher('WITH true AS not RETURN NOT not AS v') AS not_both;
+   not_both   
+--------------
+ {"v": false}
+(1 row)
+
+SELECT pdb_cypher('WITH 1 AS distinct RETURN distinct AS v') AS distinct_name;
+ distinct_name 
+---------------
+ {"v": 1}
+(1 row)
+
+SELECT pdb_cypher('WITH 1 AS distinct RETURN DISTINCT distinct AS v') AS distinct_both;
+ distinct_both 
+---------------
+ {"v": 1}
+(1 row)
+
+SELECT count(*) AS distinct_rows FROM pdb_cypher('UNWIND [1, 1, 2] AS x RETURN DISTINCT x');
+ distinct_rows 
+---------------
+             2
+(1 row)
+
+SELECT pdb_cypher('WITH 1 AS exists RETURN exists AS v') AS exists_name;
+ exists_name 
+-------------
+ {"v": 1}
+(1 row)
+
+SELECT pdb_cypher('RETURN EXISTS { MATCH (n) } AS v') AS exists_subquery;
+ exists_subquery 
+-----------------
+ {"v": false}
+(1 row)
+
+-- Clause words serve as names, and the clause after them still parses as
+-- a clause.
+SELECT pdb_cypher('WITH 2 AS limit RETURN limit AS v ORDER BY limit LIMIT 1') AS limit_name;
+ limit_name 
+------------
+ {"v": 2}
+(1 row)
+
+SELECT pdb_cypher('WITH 1 AS order MATCH (n) WHERE order = 1 RETURN count(*) AS v') AS order_where;
+ order_where 
+-------------
+ {"v": 0}
+(1 row)
+
+SELECT pdb_cypher('RETURN [ends IN [1, 2] | ends * 10] AS v') AS comprehension_var;
+ comprehension_var 
+-------------------
+ {"v": [10, 20]}
+(1 row)
+
+SELECT pdb_cypher('RETURN reduce(ends = 0, starts IN [1, 2, 3] | ends + starts) AS v') AS reduce_vars;
+ reduce_vars 
+-------------
+ {"v": 6}
+(1 row)
+
+SELECT pdb_cypher('RETURN all(ends IN [1, 2] WHERE ends > 0) AS v') AS quantifier_var;
+ quantifier_var 
+----------------
+ {"v": true}
+(1 row)
+
+SELECT pdb_cypher('CALL db.labels() YIELD label AS ends RETURN count(ends) AS v') AS yield_alias;
+ yield_alias 
+-------------
+ {"v": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH ends = ()-[]->() RETURN count(ends) AS v') AS path_var;
+ path_var 
+----------
+ {"v": 0}
+(1 row)
+
+-- Writes through keyword-named variables.
+SELECT pdb_cypher('CREATE (order:KwNameT {k: 1})-[limit:KW_NAME_R]->(return:KwNameT {k: 2}) RETURN order.k AS a, type(limit) AS t, return.k AS b') AS create_vars;
+            create_vars             
+------------------------------------
+ {"a": 1, "b": 2, "t": "KW_NAME_R"}
+(1 row)
+
+SELECT pdb_cypher('MATCH (order:KwNameT)-[limit:KW_NAME_R]->(return) SET return.seen = true RETURN return.seen AS v') AS set_var;
+   set_var   
+-------------
+ {"v": true}
+(1 row)
+
+SELECT count(*) AS foreach_rows FROM pdb_cypher('FOREACH (ends IN [1, 2] | CREATE (:KwNameT {v: ends}))');
+ foreach_rows 
+--------------
+            1
+(1 row)
+
+SELECT pdb_cypher('MATCH (where:KwNameT) DETACH DELETE where RETURN count(*) AS v') AS delete_var;
+ delete_var 
+------------
+ {"v": 4}
+(1 row)
+
+DROP FUNCTION kw_refusals();
+DROP TABLE kw_positions;
+DROP TABLE kw_names;
+-- ============================================================================
+-- Projection item forms: every WITH / RETURN item form parses and projects.
+-- `*` may be followed by items: the star's names in scope, sorted by name
+-- as Neo4j projects them, then the items; an item answering under a star
+-- name takes its place.  pdb_cypher_bolt's result holds the column order
+-- under the empty key "".
+-- ============================================================================
+SELECT count(*) AS created FROM pdb_cypher(
+    'CREATE (a:V322P {x: 1, n: ''a''})-[:V322R]->(b:V322P {x: 2, n: ''b''})');
+ created 
+---------
+       1
+(1 row)
+
+-- RETURN: items, DISTINCT items, *, *-and-items, DISTINCT *-and-items.
+SELECT pdb_cypher_bolt('WITH 1 AS b, 2 AS a RETURN a, b', '{}') AS return_items;
+           return_items           
+----------------------------------
+ {"": ["a", "b"], "a": 2, "b": 1}
+(1 row)
+
+SELECT pdb_cypher_bolt('UNWIND [1, 1] AS a RETURN DISTINCT a', '{}') AS return_distinct;
+   return_distinct   
+---------------------
+ {"": ["a"], "a": 1}
+(1 row)
+
+SELECT pdb_cypher('WITH 1 AS b, 2 AS a RETURN *') AS return_star;
+   return_star    
+------------------
+ {"a": 2, "b": 1}
+(1 row)
+
+SELECT pdb_cypher_bolt('WITH 1 AS b, 2 AS a RETURN *, a + b AS c', '{}') AS star_items;
+                  star_items                   
+-----------------------------------------------
+ {"": ["a", "b", "c"], "a": 2, "b": 1, "c": 3}
+(1 row)
+
+SELECT pdb_cypher_bolt('UNWIND [1, 1] AS a RETURN DISTINCT *, a + 1 AS z', '{}') AS star_distinct;
+          star_distinct           
+----------------------------------
+ {"": ["a", "z"], "a": 1, "z": 2}
+(1 row)
+
+-- An item under a star name takes its place; the item order is kept.
+SELECT pdb_cypher_bolt('WITH 1 AS a, 2 AS b RETURN *, 7 AS c, 5 AS a', '{}') AS star_realias;
+                 star_realias                  
+-----------------------------------------------
+ {"": ["b", "c", "a"], "a": 5, "b": 2, "c": 7}
+(1 row)
+
+SELECT pdb_cypher_bolt('WITH 1 AS a RETURN *, a', '{}') AS star_and_name;
+    star_and_name    
+---------------------
+ {"": ["a"], "a": 1}
+(1 row)
+
+-- ORDER BY after DISTINCT * may name any variable the star projects; one
+-- the star does not project is still out of scope.
+SELECT * FROM pdb_cypher('UNWIND [2, 1, 2] AS x RETURN DISTINCT * ORDER BY x DESC');
+ pdb_cypher 
+------------
+ {"x": 2}
+ {"x": 1}
+(2 rows)
+
+SELECT * FROM pdb_cypher('UNWIND [2, 1, 2] AS x WITH x, 1 AS y WITH DISTINCT * ORDER BY y, x RETURN collect(x) AS c');
+  pdb_cypher   
+---------------
+ {"c": [1, 2]}
+(1 row)
+
+SELECT * FROM pdb_cypher('UNWIND [2, 1] AS x WITH x, 5 AS z WITH x RETURN DISTINCT * ORDER BY z');
+ERROR:  Cypher plan error: SyntaxError: UndefinedVariable — 'z' is not in scope after RETURN DISTINCT; ORDER BY may only reference projected items at line 1, column 69
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+-- Two items under one name are refused, as Neo4j refuses them.
+SELECT pdb_cypher('WITH 1 AS a, 2 AS b RETURN *, 5 AS a, 6 AS a');
+ERROR:  Cypher plan error: Duplicate column alias 'a' in RETURN clause at line 1, column 39
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+-- WITH: *, *-and-items, with a WHERE, with an aggregate, with ORDER BY.
+SELECT pdb_cypher('MATCH (a:V322P) WITH * RETURN a.x AS x ORDER BY x') AS with_star;
+ with_star 
+-----------
+ {"x": 1}
+ {"x": 2}
+(2 rows)
+
+SELECT pdb_cypher('MATCH (a:V322P) WITH *, a.x AS y RETURN y ORDER BY y') AS with_star_items;
+ with_star_items 
+-----------------
+ {"y": 1}
+ {"y": 2}
+(2 rows)
+
+SELECT pdb_cypher_bolt('UNWIND [1, 2, 3] AS a WITH *, a * 2 AS d WHERE d > 2 RETURN * ORDER BY a', '{}') AS with_star_where;
+         with_star_where          
+----------------------------------
+ {"": ["a", "d"], "a": 2, "d": 4}
+ {"": ["a", "d"], "a": 3, "d": 6}
+(2 rows)
+
+SELECT pdb_cypher_bolt('UNWIND [1, 1, 2] AS a WITH *, count(*) AS n RETURN * ORDER BY a', '{}') AS with_star_count;
+         with_star_count          
+----------------------------------
+ {"": ["a", "n"], "a": 1, "n": 2}
+ {"": ["a", "n"], "a": 2, "n": 1}
+(2 rows)
+
+SELECT j -> '' AS cols, j -> 'y' AS y
+FROM pdb_cypher_bolt('MATCH (a:V322P) RETURN *, a.x AS y ORDER BY y DESC LIMIT 1', '{}') j;
+    cols    | y 
+------------+---
+ ["a", "y"] | 2
+(1 row)
+
+-- A star over hidden names: a dropped by the WITH, the anonymous end node,
+-- a comprehension's local.
+SELECT pdb_cypher_bolt('MATCH (a:V322P)-->() WITH a.n AS n, a WITH n RETURN *, 1 AS one', '{}') AS star_hidden;
+              star_hidden               
+----------------------------------------
+ {"": ["n", "one"], "n": "a", "one": 1}
+(1 row)
+
+SELECT j -> '' AS cols, j -> 'l' AS l
+FROM pdb_cypher_bolt('MATCH (a:V322P)-->() RETURN *, [k IN [1, 2] | k] AS l', '{}') j;
+    cols    |   l    
+------------+--------
+ ["a", "l"] | [1, 2]
+(1 row)
+
+-- Relationships, paths, OPTIONAL MATCH and a subquery's names.
+SELECT pdb_cypher_bolt('MATCH p = (a:V322P)-[r]->(b) RETURN *, type(r) AS t, length(p) AS len', '{}') ->'' AS star_kinds;
+            star_kinds            
+----------------------------------
+ ["a", "b", "p", "r", "t", "len"]
+(1 row)
+
+SELECT pdb_cypher_bolt('MATCH (a:V322P) OPTIONAL MATCH (a)-->(b) RETURN *, b IS NULL AS nob ORDER BY a.x', '{}') ->'' AS star_optional;
+   star_optional   
+-------------------
+ ["a", "b", "nob"]
+ ["a", "b", "nob"]
+(2 rows)
+
+SELECT pdb_cypher_bolt('UNWIND [1, 2] AS a CALL { WITH a RETURN a * 10 AS t } RETURN *, t + 1 AS u ORDER BY a', '{}') AS star_subquery;
+                  star_subquery                  
+-------------------------------------------------
+ {"": ["a", "t", "u"], "a": 1, "t": 10, "u": 11}
+ {"": ["a", "t", "u"], "a": 2, "t": 20, "u": 21}
+(2 rows)
+
+-- Two statements of one shape and other names, in one session: each
+-- answers under its own names (the plan carries the star's names).
+SELECT pdb_cypher_bolt('MATCH (a:V322P {x: 1}) RETURN *, a.x AS y', '{}') ->'' AS shape_a;
+  shape_a   
+------------
+ ["a", "y"]
+(1 row)
+
+SELECT pdb_cypher_bolt('MATCH (q:V322P {x: 1}) RETURN *, q.x AS y', '{}') ->'' AS shape_q;
+  shape_q   
+------------
+ ["q", "y"]
+(1 row)
+
+SELECT count(*) AS cleaned FROM pdb_cypher('MATCH (n:V322P) DETACH DELETE n');
+ cleaned 
+---------
+       1
+(1 row)
+
+-- A statement may not end with WITH, as Neo4j refuses it at compile time:
+-- alone, with a WHERE, or as either part of a UNION.  Nothing runs, so the
+-- SET before the WITH writes nothing.
+SELECT pdb_cypher('CREATE (:V523W {k: 1})') IS NOT NULL AS created;
+ created 
+---------
+ t
+(1 row)
+
+SELECT * FROM pdb_cypher('MATCH (n:V523W) WITH n');
+ERROR:  Cypher parse error: SyntaxError: Query cannot conclude with WITH (must be a RETURN clause, a FINISH clause, an update clause, a unit subquery call, or a procedure call with no YIELD) at line 1, column 23
+MATCH (n:V523W) WITH n
+                      ^
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+SELECT * FROM pdb_cypher('MATCH (n:V523W) WITH n WHERE n.k = 1');
+ERROR:  Cypher parse error: SyntaxError: Query cannot conclude with WITH (must be a RETURN clause, a FINISH clause, an update clause, a unit subquery call, or a procedure call with no YIELD) at line 1, column 37
+MATCH (n:V523W) WITH n WHERE n.k = 1
+                                    ^
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+SELECT * FROM pdb_cypher('MATCH (n:V523W) SET n.k = 2 WITH n');
+ERROR:  Cypher parse error: SyntaxError: Query cannot conclude with WITH (must be a RETURN clause, a FINISH clause, an update clause, a unit subquery call, or a procedure call with no YIELD) at line 1, column 35
+MATCH (n:V523W) SET n.k = 2 WITH n
+                                  ^
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+SELECT * FROM pdb_cypher('MATCH (n:V523W) RETURN n.k AS k UNION MATCH (n:V523W) WITH n.k AS k');
+ERROR:  Cypher parse error: SyntaxError: Query cannot conclude with WITH (must be a RETURN clause, a FINISH clause, an update clause, a unit subquery call, or a procedure call with no YIELD) at line 1, column 68
+MATCH (n:V523W) RETURN n.k AS k UNION MATCH (n:V523W) WITH n.k AS k
+                                                                   ^
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+SELECT * FROM pdb_cypher('MATCH (n:V523W) WITH n.k AS k UNION MATCH (n:V523W) RETURN n.k AS k');
+ERROR:  Cypher parse error: SyntaxError: Query cannot conclude with WITH (must be a RETURN clause, a FINISH clause, an update clause, a unit subquery call, or a procedure call with no YIELD) at line 1, column 68
+MATCH (n:V523W) WITH n.k AS k UNION MATCH (n:V523W) RETURN n.k AS k
+                                                                   ^
+DETAIL:  PDB_ERROR: PDB.Parse.SyntaxError
+SELECT * FROM pdb_cypher('MATCH (n:V523W) RETURN n.k AS k');
+ pdb_cypher 
+------------
+ {"k": 1}
+(1 row)
+
+-- A WITH before a RETURN, a FINISH or an update clause is unchanged.
+SELECT * FROM pdb_cypher('MATCH (n:V523W) WITH n RETURN n.k AS k');
+ pdb_cypher 
+------------
+ {"k": 1}
+(1 row)
+
+-- FINISH returns no row, even after a WITH or an aggregate whose rows it
+-- runs; a write before it reports its stats row and nothing else.
+SELECT count(*) AS finish_rows FROM pdb_cypher('MATCH (n:V523W) WITH n FINISH');
+ finish_rows 
+-------------
+           0
+(1 row)
+
+SELECT count(*) AS finish_agg_rows FROM pdb_cypher('MATCH (n:V523W) WITH count(n) AS c FINISH');
+ finish_agg_rows 
+-----------------
+               0
+(1 row)
+
+SELECT count(*) AS finish_union_rows
+  FROM pdb_cypher('MATCH (n:V523W) WITH n FINISH UNION MATCH (n:V523W) WITH n FINISH');
+ finish_union_rows 
+-------------------
+                 0
+(1 row)
+
+SELECT r::jsonb ? '_mutation_stats' AS stats_row, r::jsonb ->> 'properties_set' AS set_before_finish
+  FROM pdb_cypher('MATCH (n:V523W) WITH n SET n.f = 1 WITH n FINISH') r;
+ stats_row | set_before_finish 
+-----------+-------------------
+ t         | 1
+(1 row)
+
+SELECT r::jsonb ->> 'properties_set' AS set_after_with
+  FROM pdb_cypher('MATCH (n:V523W) WITH n SET n.k = 3') r;
+ set_after_with 
+----------------
+ 1
+(1 row)
+
+SELECT count(*) AS cleaned FROM pdb_cypher('MATCH (n:V523W) DETACH DELETE n');
+ cleaned 
+---------
+       1
+(1 row)
+
+SELECT 'plexaridb_cypher_parse tests completed' as status;
+                 status                 
+----------------------------------------
+ plexaridb_cypher_parse tests completed
+(1 row)
+

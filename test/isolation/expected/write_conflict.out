@@ -1,0 +1,138 @@
+Parsed test spec with 3 sessions
+
+starting permutation: s1_begin s1_add_nodes s2_begin s2_add_edges s1_commit s2_commit s3_verify
+step s1_begin: BEGIN;
+step s1_add_nodes: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    SELECT i, 'iso_write', ARRAY['iso_write']
+    FROM generate_series(6100, 6104) i;
+
+step s2_begin: BEGIN;
+step s2_add_edges: 
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    SELECT 60100 + (i - 6000), i, 6009, 'cross_link'
+    FROM generate_series(6000, 6004) i;
+
+step s1_commit: COMMIT;
+step s2_commit: COMMIT;
+step s3_verify: 
+    SELECT (SELECT count(*) FROM pdb_nodes
+             WHERE node_id >= 6000 AND node_id <= 6299) AS nodes,
+           (SELECT count(*) FROM pdb_edges
+             WHERE from_node >= 6000 AND from_node <= 6299) AS edges;
+
+nodes|edges
+-----+-----
+   15|   14
+(1 row)
+
+
+starting permutation: s3_begin s3_delete_nodes s2_add_edges s3_commit s3_verify
+step s3_begin: BEGIN;
+step s3_delete_nodes: 
+    DELETE FROM pdb_edges WHERE from_node = 6009 OR to_node = 6009;
+    DELETE FROM pdb_nodes WHERE node_id = 6009;
+
+step s2_add_edges: 
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    SELECT 60100 + (i - 6000), i, 6009, 'cross_link'
+    FROM generate_series(6000, 6004) i;
+ <waiting ...>
+step s3_commit: COMMIT;
+step s2_add_edges: <... completed>
+ERROR:  insert or update on table "pdb_edges_topology" violates foreign key constraint "pdb_edges_to_node_fk"
+step s3_verify: 
+    SELECT (SELECT count(*) FROM pdb_nodes
+             WHERE node_id >= 6000 AND node_id <= 6299) AS nodes,
+           (SELECT count(*) FROM pdb_edges
+             WHERE from_node >= 6000 AND from_node <= 6299) AS edges;
+
+nodes|edges
+-----+-----
+    9|    8
+(1 row)
+
+
+starting permutation: s3_begin s3_delete_nodes s2_add_edges s3_rollback s3_verify
+step s3_begin: BEGIN;
+step s3_delete_nodes: 
+    DELETE FROM pdb_edges WHERE from_node = 6009 OR to_node = 6009;
+    DELETE FROM pdb_nodes WHERE node_id = 6009;
+
+step s2_add_edges: 
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    SELECT 60100 + (i - 6000), i, 6009, 'cross_link'
+    FROM generate_series(6000, 6004) i;
+ <waiting ...>
+step s3_rollback: ROLLBACK;
+step s2_add_edges: <... completed>
+step s3_verify: 
+    SELECT (SELECT count(*) FROM pdb_nodes
+             WHERE node_id >= 6000 AND node_id <= 6299) AS nodes,
+           (SELECT count(*) FROM pdb_edges
+             WHERE from_node >= 6000 AND from_node <= 6299) AS edges;
+
+nodes|edges
+-----+-----
+   10|   14
+(1 row)
+
+
+starting permutation: s2_begin s2_add_edges s3_delete_nodes s2_commit s3_verify
+step s2_begin: BEGIN;
+step s2_add_edges: 
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    SELECT 60100 + (i - 6000), i, 6009, 'cross_link'
+    FROM generate_series(6000, 6004) i;
+
+step s3_delete_nodes: 
+    DELETE FROM pdb_edges WHERE from_node = 6009 OR to_node = 6009;
+    DELETE FROM pdb_nodes WHERE node_id = 6009;
+ <waiting ...>
+step s2_commit: COMMIT;
+step s3_delete_nodes: <... completed>
+ERROR:  node 6009 still has relationships
+step s3_verify: 
+    SELECT (SELECT count(*) FROM pdb_nodes
+             WHERE node_id >= 6000 AND node_id <= 6299) AS nodes,
+           (SELECT count(*) FROM pdb_edges
+             WHERE from_node >= 6000 AND from_node <= 6299) AS edges;
+
+nodes|edges
+-----+-----
+   10|   14
+(1 row)
+
+
+starting permutation: s2_rr s3_delete_nodes s2_add_edges s2_commit s3_verify
+step s2_rr: 
+    BEGIN ISOLATION LEVEL REPEATABLE READ;
+    SELECT count(*) AS nodes FROM pdb_nodes WHERE node_id = 6009;
+
+nodes
+-----
+    1
+(1 row)
+
+step s3_delete_nodes: 
+    DELETE FROM pdb_edges WHERE from_node = 6009 OR to_node = 6009;
+    DELETE FROM pdb_nodes WHERE node_id = 6009;
+
+step s2_add_edges: 
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    SELECT 60100 + (i - 6000), i, 6009, 'cross_link'
+    FROM generate_series(6000, 6004) i;
+
+ERROR:  insert or update on table "pdb_edges_topology" violates foreign key constraint "pdb_edges_to_node_fk"
+step s2_commit: COMMIT;
+step s3_verify: 
+    SELECT (SELECT count(*) FROM pdb_nodes
+             WHERE node_id >= 6000 AND node_id <= 6299) AS nodes,
+           (SELECT count(*) FROM pdb_edges
+             WHERE from_node >= 6000 AND from_node <= 6299) AS edges;
+
+nodes|edges
+-----+-----
+    9|    8
+(1 row)
+

@@ -1,0 +1,126 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- toString() with lists and maps
+-- Also tests stdev/stdevp aggregates
+-- Setup
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+RESET client_min_messages;
+-- toString with integer list
+SELECT pdb_cypher('RETURN toString([1, 2, 3]) AS result');
+ERROR:  TypeError: InvalidArgumentValue — toString() requires NUMBER, STRING, BOOLEAN, or temporal/point, got LIST
+DETAIL:  PDB_ERROR: PDB.TypeError.InvalidArgumentValue
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+-- toString with empty list
+SELECT pdb_cypher('RETURN toString([]) AS result');
+ERROR:  TypeError: InvalidArgumentValue — toString() requires NUMBER, STRING, BOOLEAN, or temporal/point, got LIST
+DETAIL:  PDB_ERROR: PDB.TypeError.InvalidArgumentValue
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+-- toString with string list
+SELECT pdb_cypher('RETURN toString(["hello", "world"]) AS result');
+ERROR:  TypeError: InvalidArgumentValue — toString() requires NUMBER, STRING, BOOLEAN, or temporal/point, got LIST
+DETAIL:  PDB_ERROR: PDB.TypeError.InvalidArgumentValue
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+-- toString with boolean list
+SELECT pdb_cypher('RETURN toString([true, false, true]) AS result');
+ERROR:  TypeError: InvalidArgumentValue — toString() requires NUMBER, STRING, BOOLEAN, or temporal/point, got LIST
+DETAIL:  PDB_ERROR: PDB.TypeError.InvalidArgumentValue
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+-- toString with nested lists
+SELECT pdb_cypher('RETURN toString([[1, 2], [3, 4]]) AS result');
+ERROR:  TypeError: InvalidArgumentValue — toString() requires NUMBER, STRING, BOOLEAN, or temporal/point, got LIST
+DETAIL:  PDB_ERROR: PDB.TypeError.InvalidArgumentValue
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+-- toString with mixed-type list
+SELECT pdb_cypher('RETURN toString([1, "two", true, null]) AS result');
+ERROR:  TypeError: InvalidArgumentValue — toString() requires NUMBER, STRING, BOOLEAN, or temporal/point, got LIST
+DETAIL:  PDB_ERROR: PDB.TypeError.InvalidArgumentValue
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+-- toString with map (object)
+SELECT pdb_cypher('RETURN toString({name: "Alice", age: 30}) AS result');
+ERROR:  TypeError: InvalidArgumentValue — toString() does not support generic MAP
+DETAIL:  PDB_ERROR: PDB.TypeError.InvalidArgumentValue
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+-- toString still works with scalars
+SELECT pdb_cypher('RETURN toString(42) AS result');
+    pdb_cypher    
+------------------
+ {"result": "42"}
+(1 row)
+
+SELECT pdb_cypher('RETURN toString(3.14) AS result');
+     pdb_cypher     
+--------------------
+ {"result": "3.14"}
+(1 row)
+
+SELECT pdb_cypher('RETURN toString(true) AS result');
+     pdb_cypher     
+--------------------
+ {"result": "true"}
+(1 row)
+
+SELECT pdb_cypher('RETURN toString(null) AS result');
+    pdb_cypher    
+------------------
+ {"result": null}
+(1 row)
+
+-- toString with collected list
+SELECT pdb_cypher('UNWIND [1,2,3,4,5] AS x WITH collect(x) AS lst RETURN toString(lst) AS result');
+ERROR:  TypeError: InvalidArgumentValue — toString() requires NUMBER, STRING, BOOLEAN, or temporal/point, got LIST
+DETAIL:  PDB_ERROR: PDB.TypeError.InvalidArgumentValue
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+-- stdev (sample standard deviation, N-1 denominator)
+SELECT pdb_cypher('UNWIND [1,2,3,4,5] AS x RETURN stdev(x) AS result');
+           pdb_cypher           
+--------------------------------
+ {"result": 1.5811388300841898}
+(1 row)
+
+-- stdevp (population standard deviation, N denominator)
+SELECT pdb_cypher('UNWIND [1,2,3,4,5] AS x RETURN stdevp(x) AS result');
+           pdb_cypher           
+--------------------------------
+ {"result": 1.4142135623730951}
+(1 row)
+
+-- stdev with single element (returns 0)
+SELECT pdb_cypher('UNWIND [10] AS x RETURN stdev(x) AS result');
+   pdb_cypher    
+-----------------
+ {"result": 0.0}
+(1 row)
+
+-- stdevp with single element (returns 0)
+SELECT pdb_cypher('UNWIND [10] AS x RETURN stdevp(x) AS result');
+   pdb_cypher    
+-----------------
+ {"result": 0.0}
+(1 row)
+
+-- stdev with empty set (returns 0)
+SELECT pdb_cypher('UNWIND range(1,0) AS x RETURN stdev(x) AS result');
+   pdb_cypher    
+-----------------
+ {"result": 0.0}
+(1 row)
+
+-- stdev and stdevp together
+SELECT pdb_cypher('UNWIND [2, 4, 4, 4, 5, 5, 7, 9] AS x RETURN stdev(x) AS sd, stdevp(x) AS sdp');
+              pdb_cypher               
+---------------------------------------
+ {"sd": 2.138089935299395, "sdp": 2.0}
+(1 row)
+
+-- stdev with identical values (should be 0)
+SELECT pdb_cypher('UNWIND [5, 5, 5, 5] AS x RETURN stdev(x) AS sd, stdevp(x) AS sdp');
+       pdb_cypher        
+-------------------------
+ {"sd": 0.0, "sdp": 0.0}
+(1 row)
+

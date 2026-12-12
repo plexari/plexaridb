@@ -1,0 +1,543 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- PlexariDB Vector Index Tests
+-- Tests vector indexes via pgvector integration.  An index is built on
+-- pdb_node_embeddings, which carries no labels or properties, so a scoped
+-- index is refused; a scoped search filters through pdb_nodes instead.
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+RESET client_min_messages;
+-- ==============================================================================
+-- Setup: Enable pgvector and create test data with embeddings
+-- ==============================================================================
+-- pgvector goes to public, its usual home, and OUTSIDE the functions'
+-- search path (SET search_path = plexaridb, pg_catalog, pg_temp): every
+-- setup, index and search below has to name the type, the operators and
+-- the operator classes through pgvector's schema.  The regress database's
+-- own search_path starts with plexaridb, so without the SCHEMA clause
+-- pgvector would land there, and a function that failed to name
+-- pgvector's schema would still pass here while failing with "type vector
+-- does not exist" in a database that keeps pgvector in public.
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS vector SCHEMA public;
+RESET client_min_messages;
+-- pgvector is loaded and PlexariDB sees it.  This file exercises pgvector
+-- itself (HNSW index creation, a vector(N) column, the <=>, <-> and <#>
+-- distance operators in pdb_create_vector_index), so a server without
+-- pgvector fails here at once rather than at the first call that needs it.
+SELECT pdb_has_pgvector() AS pgvector_loaded;
+ pgvector_loaded 
+-----------------
+ t
+(1 row)
+
+-- The test checks that pgvector is present, not which version it is: the
+-- behaviour this file covers (HNSW creation, vector(N) columns, the <=>,
+-- <-> and <#> operators) is the same across pgvector releases, and a
+-- pinned version would fail whenever the installed pgvector is upgraded.
+-- A test that needs a minimum version asserts that minimum and says which
+-- behaviour needs it.
+SELECT count(*) = 1 AS vector_extension_present
+FROM pg_extension WHERE extname = 'vector';
+ vector_extension_present 
+--------------------------
+ t
+(1 row)
+
+SELECT pdb_pgvector_schema() AS pgvector_schema,
+       pdb_pgvector_schema() <> 'plexaridb' AS pgvector_outside_the_functions_search_path;
+ pgvector_schema | pgvector_outside_the_functions_search_path 
+-----------------+--------------------------------------------
+ public          | t
+(1 row)
+
+DELETE FROM pdb_vector_indexes;
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+ALTER SEQUENCE pdb_edge_id_seq RESTART WITH 1;
+ALTER SEQUENCE pdb_node_id_seq RESTART WITH 1;
+-- Add the pgvector column, of three dimensions.  pdb_vector_setup raises
+-- if pgvector is not installed.
+SELECT pdb_vector_setup(3);
+                                pdb_vector_setup                                
+--------------------------------------------------------------------------------
+ pgvector setup complete: column vector(3), 0 embeddings synced, trigger active
+(1 row)
+
+-- Create nodes with different labels and properties
+SELECT pdb_create_node(1, 'Person', '{"name": "Alice", "dept": "eng"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(2, 'Person', '{"name": "Bob", "dept": "eng"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(3, 'Person', '{"name": "Carol", "dept": "sales"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(4, 'Article', '{"title": "AI", "category": "science"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(5, 'Article', '{"title": "Sports", "category": "sports"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(6, 'Article', '{"title": "ML", "category": "science"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT pdb_create_node(7, 'Product', '{"name": "Widget"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+-- Assign vector embeddings (3D for simplicity)
+INSERT INTO pdb_node_embeddings (nid, embedding) VALUES
+    (1, ARRAY[1.0, 0.0, 0.0]::REAL[]),
+    (2, ARRAY[0.9, 0.1, 0.0]::REAL[]),
+    (3, ARRAY[0.0, 1.0, 0.0]::REAL[]),
+    (4, ARRAY[0.0, 0.0, 1.0]::REAL[]),
+    (5, ARRAY[0.1, 0.9, 0.0]::REAL[]),
+    (6, ARRAY[0.0, 0.1, 0.9]::REAL[]),
+    (7, ARRAY[0.5, 0.5, 0.0]::REAL[])
+ON CONFLICT (nid) DO UPDATE SET embedding = EXCLUDED.embedding;
+-- The sync trigger, with pgvector outside its search path: an insert is
+-- mirrored into the pgvector column by the catalog's assignment cast,
+-- an update to a wrong dimension leaves the mirror NULL (the cast
+-- raises, the trigger catches), the corrected update is mirrored again.
+SELECT nid, pgvector_embedding::text AS mirrored
+FROM pdb_node_embeddings WHERE nid IN (1, 3) ORDER BY nid;
+ nid | mirrored 
+-----+----------
+   1 | [1,0,0]
+   3 | [0,1,0]
+(2 rows)
+
+UPDATE pdb_node_embeddings SET embedding = ARRAY[0.5, 0.5]::REAL[] WHERE nid = 7;
+SELECT pgvector_embedding IS NULL AS wrong_dimension_left_null
+FROM pdb_node_embeddings WHERE nid = 7;
+ wrong_dimension_left_null 
+---------------------------
+ t
+(1 row)
+
+UPDATE pdb_node_embeddings SET embedding = ARRAY[0.5, 0.5, 0.0]::REAL[] WHERE nid = 7;
+SELECT pgvector_embedding::text AS mirrored_again
+FROM pdb_node_embeddings WHERE nid = 7;
+ mirrored_again 
+----------------
+ [0.5,0.5,0]
+(1 row)
+
+-- ==============================================================================
+-- Test 1: An index scoped to labels is refused
+-- ==============================================================================
+SELECT 'Test 1: Label-scoped index refused' as test;
+                test                
+------------------------------------
+ Test 1: Label-scoped index refused
+(1 row)
+
+SELECT pdb_create_vector_index('person_idx', ARRAY['Person'], NULL, 3, 'cosine', 'hnsw');
+ERROR:  a vector index cannot be scoped to labels or properties
+DETAIL:  The index is built on pdb_node_embeddings; labels and properties live on pdb_nodes, which a partial index there cannot filter on.
+HINT:  Create the index with labels and property_filters NULL, and pass the scope to pdb_vector_search_scoped.
+CONTEXT:  PL/pgSQL function pdb_create_vector_index(text,text[],jsonb,integer,text,text) line 27 at RAISE
+-- ==============================================================================
+-- Test 2: An index scoped to properties is refused
+-- ==============================================================================
+SELECT 'Test 2: Property-scoped index refused' as test;
+                 test                  
+---------------------------------------
+ Test 2: Property-scoped index refused
+(1 row)
+
+SELECT pdb_create_vector_index('eng_idx', NULL, '{"dept":"eng"}'::jsonb, 3, 'cosine', 'hnsw');
+ERROR:  a vector index cannot be scoped to labels or properties
+DETAIL:  The index is built on pdb_node_embeddings; labels and properties live on pdb_nodes, which a partial index there cannot filter on.
+HINT:  Create the index with labels and property_filters NULL, and pass the scope to pdb_vector_search_scoped.
+CONTEXT:  PL/pgSQL function pdb_create_vector_index(text,text[],jsonb,integer,text,text) line 27 at RAISE
+-- ==============================================================================
+-- Test 3: A refused index leaves no metadata and no index behind
+-- ==============================================================================
+SELECT 'Test 3: Refusal leaves nothing behind' as test;
+                 test                  
+---------------------------------------
+ Test 3: Refusal leaves nothing behind
+(1 row)
+
+SELECT count(*) AS refused_in_metadata
+FROM pdb_vector_indexes WHERE index_name IN ('person_idx', 'eng_idx');
+ refused_in_metadata 
+---------------------
+                   0
+(1 row)
+
+SELECT to_regclass('person_idx') IS NULL AND to_regclass('eng_idx') IS NULL AS no_pg_index;
+ no_pg_index 
+-------------
+ t
+(1 row)
+
+-- ==============================================================================
+-- Test 4: Create index with no scope (all nodes)
+-- ==============================================================================
+SELECT 'Test 4: Create unscoped index' as test;
+             test              
+-------------------------------
+ Test 4: Create unscoped index
+(1 row)
+
+SELECT pdb_create_vector_index('all_idx', NULL, NULL, 3, 'euclidean', 'hnsw');
+                        pdb_create_vector_index                        
+-----------------------------------------------------------------------
+ Vector index "all_idx" created (HNSW vector_l2_ops, scope: all nodes)
+(1 row)
+
+-- ==============================================================================
+-- Test 5: A second unscoped index, cosine, on the same column
+-- ==============================================================================
+SELECT 'Test 5: Create unscoped cosine index' as test;
+                 test                 
+--------------------------------------
+ Test 5: Create unscoped cosine index
+(1 row)
+
+SELECT pdb_create_vector_index('cos_idx', NULL, NULL, 3, 'cosine', 'hnsw');
+                          pdb_create_vector_index                          
+---------------------------------------------------------------------------
+ Vector index "cos_idx" created (HNSW vector_cosine_ops, scope: all nodes)
+(1 row)
+
+-- ==============================================================================
+-- Test 6: List all vector indexes
+-- ==============================================================================
+SELECT 'Test 6: List vector indexes' as test;
+            test             
+-----------------------------
+ Test 6: List vector indexes
+(1 row)
+
+SELECT index_name, labels, property_filters, dims, metric, index_type, pg_index_exists
+FROM pdb_list_vector_indexes()
+ORDER BY index_name;
+ index_name | labels | property_filters | dims |  metric   | index_type | pg_index_exists 
+------------+--------+------------------+------+-----------+------------+-----------------
+ all_idx    |        |                  |    3 | euclidean | hnsw       | t
+ cos_idx    |        |                  |    3 | cosine    | hnsw       | t
+(2 rows)
+
+-- indexed_rows counts the rows an index holds (the embeddings with a pgvector
+-- copy), not the graph's nodes: a node without an embedding is not counted.
+SELECT pdb_create_node(8, 'Product', '{"name": "Unembedded"}'::jsonb);
+ pdb_create_node 
+-----------------
+ 
+(1 row)
+
+SELECT index_name, indexed_rows,
+       (SELECT count(*) FROM pdb_nodes) AS nodes
+FROM pdb_list_vector_indexes()
+ORDER BY index_name;
+ index_name | indexed_rows | nodes 
+------------+--------------+-------
+ all_idx    |            7 |     8
+ cos_idx    |            7 |     8
+(2 rows)
+
+DELETE FROM pdb_nodes WHERE node_id = 8;
+-- ==============================================================================
+-- Test 7: Scoped vector search - Person nodes only
+-- ==============================================================================
+SELECT 'Test 7: Scoped search - Person only' as test;
+                test                 
+-------------------------------------
+ Test 7: Scoped search - Person only
+(1 row)
+
+SELECT node_id, round(similarity::numeric, 4) as similarity
+FROM pdb_vector_search_scoped(ARRAY[1.0, 0.0, 0.0]::REAL[], 3, ARRAY['Person'], NULL, 'cosine')
+ORDER BY similarity DESC;
+ node_id | similarity 
+---------+------------
+       1 |     1.0000
+       2 |     0.9939
+       3 |     0.0000
+(3 rows)
+
+-- ==============================================================================
+-- Test 8: Scoped vector search - Article nodes only
+-- ==============================================================================
+SELECT 'Test 8: Scoped search - Article only' as test;
+                 test                 
+--------------------------------------
+ Test 8: Scoped search - Article only
+(1 row)
+
+SELECT node_id, round(similarity::numeric, 4) as similarity
+FROM pdb_vector_search_scoped(ARRAY[0.0, 0.0, 1.0]::REAL[], 3, ARRAY['Article'], NULL, 'cosine')
+ORDER BY similarity DESC;
+ node_id | similarity 
+---------+------------
+       4 |     1.0000
+       6 |     0.9939
+       5 |     0.0000
+(3 rows)
+
+-- ==============================================================================
+-- Test 9: Scoped search - science articles only
+-- ==============================================================================
+SELECT 'Test 9: Scoped search - science articles' as test;
+                   test                   
+------------------------------------------
+ Test 9: Scoped search - science articles
+(1 row)
+
+SELECT node_id, round(similarity::numeric, 4) as similarity
+FROM pdb_vector_search_scoped(ARRAY[0.0, 0.0, 1.0]::REAL[], 10, ARRAY['Article'], '{"category":"science"}'::jsonb, 'cosine')
+ORDER BY similarity DESC;
+ node_id | similarity 
+---------+------------
+       4 |     1.0000
+       6 |     0.9939
+(2 rows)
+
+-- ==============================================================================
+-- Test 10: Scoped search - engineering dept only (property-only scope)
+-- ==============================================================================
+SELECT 'Test 10: Scoped search - eng dept' as test;
+               test                
+-----------------------------------
+ Test 10: Scoped search - eng dept
+(1 row)
+
+SELECT node_id, round(similarity::numeric, 4) as similarity
+FROM pdb_vector_search_scoped(ARRAY[1.0, 0.0, 0.0]::REAL[], 10, NULL, '{"dept":"eng"}'::jsonb, 'cosine')
+ORDER BY similarity DESC;
+ node_id | similarity 
+---------+------------
+       1 |     1.0000
+       2 |     0.9939
+(2 rows)
+
+-- ==============================================================================
+-- Test 11: Scoped search with no scope (all nodes) - euclidean metric
+-- ==============================================================================
+SELECT 'Test 11: Scoped search - all nodes, euclidean' as test;
+                     test                      
+-----------------------------------------------
+ Test 11: Scoped search - all nodes, euclidean
+(1 row)
+
+SELECT node_id, round(similarity::numeric, 4) as similarity
+FROM pdb_vector_search_scoped(ARRAY[1.0, 0.0, 0.0]::REAL[], 3, NULL, NULL, 'euclidean')
+ORDER BY similarity DESC;
+ node_id | similarity 
+---------+------------
+       1 |     1.0000
+       2 |     0.8761
+       7 |     0.5858
+(3 rows)
+
+-- ==============================================================================
+-- Test 12: Drop a vector index
+-- ==============================================================================
+SELECT 'Test 12: Drop vector index' as test;
+            test            
+----------------------------
+ Test 12: Drop vector index
+(1 row)
+
+SELECT pdb_drop_vector_index('cos_idx');
+     pdb_drop_vector_index      
+--------------------------------
+ Vector index "cos_idx" dropped
+(1 row)
+
+-- Verify it's gone from metadata and from the catalog
+SELECT count(*) as remaining FROM pdb_vector_indexes WHERE index_name = 'cos_idx';
+ remaining 
+-----------
+         0
+(1 row)
+
+SELECT to_regclass('cos_idx') IS NULL AS pg_index_gone;
+ pg_index_gone 
+---------------
+ t
+(1 row)
+
+-- ==============================================================================
+-- Test 13: Duplicate index name error
+-- ==============================================================================
+SELECT 'Test 13: Duplicate index name error' as test;
+                test                 
+-------------------------------------
+ Test 13: Duplicate index name error
+(1 row)
+
+DO $$
+BEGIN
+    PERFORM pdb_create_vector_index('all_idx', NULL, NULL, 3, 'euclidean', 'hnsw');
+    RAISE EXCEPTION 'Should have raised error for duplicate';
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'Correctly rejected duplicate: %', SQLERRM;
+END;
+$$;
+NOTICE:  Correctly rejected duplicate: Vector index "all_idx" already exists. Drop it first with pdb_drop_vector_index.
+-- ==============================================================================
+-- Test 14: Drop non-existent index error
+-- ==============================================================================
+SELECT 'Test 14: Drop non-existent error' as test;
+               test               
+----------------------------------
+ Test 14: Drop non-existent error
+(1 row)
+
+DO $$
+BEGIN
+    PERFORM pdb_drop_vector_index('nonexistent_idx');
+    RAISE EXCEPTION 'Should have raised error';
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'Correctly rejected drop: %', SQLERRM;
+END;
+$$;
+NOTICE:  Correctly rejected drop: Vector index "nonexistent_idx" not found
+-- ==============================================================================
+-- Test 15: Invalid index name error
+-- ==============================================================================
+SELECT 'Test 15: Invalid index name error' as test;
+               test                
+-----------------------------------
+ Test 15: Invalid index name error
+(1 row)
+
+DO $$
+BEGIN
+    PERFORM pdb_create_vector_index('bad name!', NULL, NULL, 3);
+    RAISE EXCEPTION 'Should have raised error';
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'Correctly rejected invalid name: %', SQLERRM;
+END;
+$$;
+NOTICE:  Correctly rejected invalid name: Index name must be a valid identifier: bad name!
+-- ==============================================================================
+-- Test 16: IVFFlat index type
+-- ==============================================================================
+SELECT 'Test 16: IVFFlat index' as test;
+          test          
+------------------------
+ Test 16: IVFFlat index
+(1 row)
+
+SELECT pdb_create_vector_index('ivf_idx', NULL, NULL, 3, 'cosine', 'ivfflat');
+                           pdb_create_vector_index                            
+------------------------------------------------------------------------------
+ Vector index "ivf_idx" created (IVFFLAT vector_cosine_ops, scope: all nodes)
+(1 row)
+
+-- Verify it's in the list
+SELECT index_name, index_type FROM pdb_list_vector_indexes() WHERE index_name = 'ivf_idx';
+ index_name | index_type 
+------------+------------
+ ivf_idx    | ivfflat
+(1 row)
+
+-- ==============================================================================
+-- Test 17: pdb_vector_index_info reports the column and the HNSW index
+-- ==============================================================================
+SELECT 'Test 17: pdb_vector_index_info' as test;
+              test              
+--------------------------------
+ Test 17: pdb_vector_index_info
+(1 row)
+
+-- the column pdb_vector_setup added, and no column-wide index yet
+SELECT index_exists, pgvector_installed, pgvector_column_exists FROM pdb_vector_index_info();
+ index_exists | pgvector_installed | pgvector_column_exists 
+--------------+--------------------+------------------------
+ f            | t                  | t
+(1 row)
+
+SELECT pdb_vector_index_create(3, 'cosine', 'hnsw');
+                     pdb_vector_index_create                     
+-----------------------------------------------------------------
+ HNSW index created with vector_cosine_ops on pgvector_embedding
+(1 row)
+
+SELECT index_exists, index_type, ops_class, pgvector_column_exists,
+       indexed_rows = (SELECT count(*) FROM pdb_node_embeddings e JOIN pdb_nodes n ON n.node_id = e.nid
+                        WHERE e.pgvector_embedding IS NOT NULL) AS counts_the_mirrored_rows
+FROM pdb_vector_index_info();
+ index_exists | index_type |     ops_class     | pgvector_column_exists | counts_the_mirrored_rows 
+--------------+------------+-------------------+------------------------+--------------------------
+ t            | hnsw       | vector_cosine_ops | t                      | t
+(1 row)
+
+SELECT pdb_vector_index_drop();
+        pdb_vector_index_drop         
+--------------------------------------
+ Index idx_pdb_nodes_pgvector dropped
+(1 row)
+
+SELECT index_exists FROM pdb_vector_index_info();
+ index_exists 
+--------------
+ f
+(1 row)
+
+-- ==============================================================================
+-- Cleanup
+-- ==============================================================================
+-- Drop all test indexes
+SELECT pdb_drop_vector_index(index_name) FROM pdb_vector_indexes;
+     pdb_drop_vector_index      
+--------------------------------
+ Vector index "all_idx" dropped
+ Vector index "ivf_idx" dropped
+(2 rows)
+
+DELETE FROM pdb_vector_indexes;
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+-- Drop the pgvector column and its sync trigger, leaving the table as the
+-- extension creates it
+DROP TRIGGER IF EXISTS trg_pdb_vector_sync ON pdb_node_embeddings;
+ALTER TABLE pdb_node_embeddings DROP COLUMN IF EXISTS pgvector_embedding;
+SELECT count(*) AS partitions FROM pdb_vector_partitions();
+ partitions 
+------------
+          0
+(1 row)
+
+SELECT pdb_vector_scale_info() IS NOT NULL AS scale_info_ok;
+ scale_info_ok 
+---------------
+(0 rows)
+
+SELECT 'plexaridb_vector_index tests completed' as status;
+                 status                 
+----------------------------------------
+ plexaridb_vector_index tests completed
+(1 row)
+

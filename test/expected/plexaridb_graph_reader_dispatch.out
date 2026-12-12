@@ -1,0 +1,217 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- Cypher Expand through the GraphReader interface, against the Expand's
+-- own read of the store.
+--
+-- With plexaridb.expand_use_graph_reader = 'csr' an Expand reads neighbors
+-- through graph_reader_csr; with 'off' (the default) it reads them inline
+-- through GAI (graph adjacency index).  The two give the same rows.
+--
+-- The setting changes only the shapes that the inline GAI read takes (the
+-- can_use_gai check); every other shape, and every query with the setting
+-- 'off', is unaffected.
+--
+-- Each query runs twice, once per setting, and the two sorted lists of
+-- destination ids are compared, so the test does not depend on which ids
+-- the setup's nodes drew.
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+\getenv abs_srcdir PG_ABS_SRCDIR
+\set test_store_build_file :abs_srcdir '/include/test_store_build.sql'
+\i :test_store_build_file
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- The store built as pdb_graph_store_build() builds it, by this session.
+-- The janitor builds the store in every database on its own schedule, and
+-- a build that finds another in progress is skipped: it returns false and
+-- reports the skip in a notice, and the test loses its own build.  So this
+-- waits, up to a minute, until no janitor is connected to the database,
+-- then builds.  A false result is tried again when a janitor build came in
+-- meanwhile: one is connected, or the build count moved over a graph with
+-- nodes (a build over no node publishes an empty store, moves the count and
+-- still returns false).  Otherwise false means what it means alone.  It is
+-- in public, so a reconnect keeps it.  A regress file includes this file
+-- after CREATE EXTENSION, by the path pg_regress passes in PG_ABS_SRCDIR,
+-- and scripts/check-bare-store-builds.sh refuses a build call made
+-- without it.
+CREATE OR REPLACE FUNCTION public.test_store_build() RETURNS boolean LANGUAGE plpgsql AS $$
+DECLARE
+    builds_before bigint;
+    built boolean;
+BEGIN
+    FOR i IN 1..600 LOOP
+        CONTINUE WHEN EXISTS (SELECT 1 FROM pg_stat_activity
+                               WHERE backend_type = 'pdb_csr_janitor'
+                                 AND datname = current_database())
+                      AND pg_sleep(0.1) IS NOT NULL;
+        builds_before := (SELECT s.built FROM plexaridb.pdb_store_node_stamp s);
+        built := plexaridb.pdb_graph_store_build();  -- bare-build: the helper's own call
+        IF built
+           OR (NOT EXISTS (SELECT 1 FROM pg_stat_activity
+                            WHERE backend_type = 'pdb_csr_janitor'
+                              AND datname = current_database())
+               AND ((SELECT s.built FROM plexaridb.pdb_store_node_stamp s)
+                        IS NOT DISTINCT FROM builds_before
+                    OR NOT EXISTS (SELECT 1 FROM plexaridb.pdb_nodes))) THEN
+            RETURN built;
+        END IF;
+        PERFORM pg_sleep(0.1);
+    END LOOP;
+    RETURN plexaridb.pdb_graph_store_build();  -- bare-build: the helper's own call
+END $$;
+RESET client_min_messages;
+-- ====================================================================
+-- Setup: small graph with multiple edge types and directions.
+-- ====================================================================
+SELECT pdb_cypher('CREATE (n:RDispatch2 {id: 1})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('CREATE (n:RDispatch2 {id: 2})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('CREATE (n:RDispatch2 {id: 3})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('CREATE (n:RDispatch2 {id: 4})');   -- isolated node
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (a:RDispatch2 {id: 1}), (b:RDispatch2 {id: 2}) CREATE (a)-[:RD2_LIKES]->(b)');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 1, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (a:RDispatch2 {id: 1}), (c:RDispatch2 {id: 3}) CREATE (a)-[:RD2_LIKES]->(c)');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 1, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (a:RDispatch2 {id: 1}), (b:RDispatch2 {id: 2}) CREATE (a)-[:RD2_FOLLOWS]->(b)');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 1, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (b:RDispatch2 {id: 2}), (c:RDispatch2 {id: 3}) CREATE (b)-[:RD2_LIKES]->(c)');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 1, "relationships_deleted": 0}
+(1 row)
+
+SELECT public.test_store_build();
+ test_store_build 
+------------------
+ t
+(1 row)
+
+-- ====================================================================
+-- rdispatch_diff runs a Cypher query twice, inline and through the reader,
+-- and returns true when the sorted destination ids agree.
+-- ====================================================================
+CREATE OR REPLACE FUNCTION rdispatch_diff(query TEXT) RETURNS BOOLEAN
+LANGUAGE plpgsql AS $$
+DECLARE
+    inline_ids   BIGINT[];
+    reader_ids   BIGINT[];
+BEGIN
+    -- The inline read
+    PERFORM set_config('plexaridb.expand_use_graph_reader', 'off', false);
+    SELECT array_agg((r->>'b._id')::bigint ORDER BY (r->>'b._id')::bigint)
+    INTO inline_ids
+    FROM pdb_cypher(query) AS r;
+
+    -- The GraphReader read
+    PERFORM set_config('plexaridb.expand_use_graph_reader', 'csr', false);
+    SELECT array_agg((r->>'b._id')::bigint ORDER BY (r->>'b._id')::bigint)
+    INTO reader_ids
+    FROM pdb_cypher(query) AS r;
+
+    -- Reset
+    PERFORM set_config('plexaridb.expand_use_graph_reader', 'off', false);
+
+    -- Both NULL (zero rows) is agreement; otherwise equality
+    RETURN inline_ids IS NOT DISTINCT FROM reader_ids;
+END
+$$;
+-- ====================================================================
+-- 1. Single-source RIGHT-direction Expand.
+-- ====================================================================
+SELECT rdispatch_diff(
+    'MATCH (a:RDispatch2 {id: 1})-[:RD2_LIKES]->(b) RETURN b._id'
+) AS right_likes_agrees;
+ right_likes_agrees 
+--------------------
+ t
+(1 row)
+
+-- ====================================================================
+-- 2. Single-source LEFT-direction Expand (incoming).
+-- ====================================================================
+SELECT rdispatch_diff(
+    'MATCH (a:RDispatch2 {id: 2})<-[:RD2_LIKES]-(b) RETURN b._id'
+) AS left_likes_agrees;
+ left_likes_agrees 
+-------------------
+ t
+(1 row)
+
+-- ====================================================================
+-- 3. Wildcard edge type — should enumerate both LIKES and FOLLOWS.
+-- ====================================================================
+SELECT rdispatch_diff(
+    'MATCH (a:RDispatch2 {id: 1})-->(b) RETURN b._id'
+) AS wildcard_agrees;
+ wildcard_agrees 
+-----------------
+ t
+(1 row)
+
+-- ====================================================================
+-- 4. Isolated source — both modes return 0 rows.
+-- ====================================================================
+SELECT rdispatch_diff(
+    'MATCH (a:RDispatch2 {id: 4})-[:RD2_LIKES]->(b) RETURN b._id'
+) AS isolated_agrees;
+ isolated_agrees 
+-----------------
+ t
+(1 row)
+
+-- ====================================================================
+-- 5. Different edge type filter.
+-- ====================================================================
+SELECT rdispatch_diff(
+    'MATCH (a:RDispatch2 {id: 1})-[:RD2_FOLLOWS]->(b) RETURN b._id'
+) AS follows_agrees;
+ follows_agrees 
+----------------
+ t
+(1 row)
+
+-- ====================================================================
+-- Cleanup
+-- ====================================================================
+DROP FUNCTION rdispatch_diff(TEXT);
+DELETE FROM pdb_edges WHERE from_node IN (SELECT node_id FROM pdb_nodes WHERE node_labels && ARRAY['RDispatch2']);
+DELETE FROM pdb_nodes WHERE node_labels && ARRAY['RDispatch2'];

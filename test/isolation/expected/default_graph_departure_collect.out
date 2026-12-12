@@ -1,0 +1,108 @@
+Parsed test spec with 3 sessions
+
+starting permutation: s2_marker s3_begin s3_join s1_delete s3_commit s2_rows s2_marker
+count
+-----
+    0
+(1 row)
+
+pdb_default_graph_rederive
+--------------------------
+t                         
+(1 row)
+
+step s2_marker: SELECT count(*) AS marker FROM pdb_default_graph_partial;
+marker
+------
+     0
+(1 row)
+
+step s3_begin: BEGIN;
+step s3_join: SELECT pdb_add_node_to_graph(961892, 'iso_dep_col') IS NOT NULL AS added;
+added
+-----
+t    
+(1 row)
+
+step s1_delete: SELECT count(*) AS deleted FROM pdb_cypher('MATCH (n:IsoDepCol) DELETE n'); <waiting ...>
+step s3_commit: COMMIT;
+step s1_delete: <... completed>
+deleted
+-------
+      1
+(1 row)
+
+step s2_rows: 
+    SELECT node_id, in_default,
+           pdb_node_in_graph_id(node_id, (SELECT graph_id FROM pdb_graphs WHERE graph_name = 'iso_dep_col')) AS in_named
+      FROM pdb_nodes WHERE node_type = 'IsoDepCol' ORDER BY node_id;
+
+node_id|in_default|in_named
+-------+----------+--------
+ 961892|f         |t       
+(1 row)
+
+step s2_marker: SELECT count(*) AS marker FROM pdb_default_graph_partial;
+marker
+------
+     1
+(1 row)
+
+count
+-----
+    1
+(1 row)
+
+
+starting permutation: s2_marker s3_begin s3_join s1_delete s3_rollback s2_rows s2_marker
+count
+-----
+    0
+(1 row)
+
+pdb_default_graph_rederive
+--------------------------
+t                         
+(1 row)
+
+step s2_marker: SELECT count(*) AS marker FROM pdb_default_graph_partial;
+marker
+------
+     0
+(1 row)
+
+step s3_begin: BEGIN;
+step s3_join: SELECT pdb_add_node_to_graph(961892, 'iso_dep_col') IS NOT NULL AS added;
+added
+-----
+t    
+(1 row)
+
+step s1_delete: SELECT count(*) AS deleted FROM pdb_cypher('MATCH (n:IsoDepCol) DELETE n'); <waiting ...>
+step s3_rollback: ROLLBACK;
+step s1_delete: <... completed>
+deleted
+-------
+      1
+(1 row)
+
+step s2_rows: 
+    SELECT node_id, in_default,
+           pdb_node_in_graph_id(node_id, (SELECT graph_id FROM pdb_graphs WHERE graph_name = 'iso_dep_col')) AS in_named
+      FROM pdb_nodes WHERE node_type = 'IsoDepCol' ORDER BY node_id;
+
+node_id|in_default|in_named
+-------+----------+--------
+(0 rows)
+
+step s2_marker: SELECT count(*) AS marker FROM pdb_default_graph_partial;
+marker
+------
+     0
+(1 row)
+
+count
+-----
+    1
+(1 row)
+

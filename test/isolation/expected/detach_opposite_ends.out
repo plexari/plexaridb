@@ -1,0 +1,57 @@
+Parsed test spec with 3 sessions
+
+starting permutation: s1_begin s2_begin s1_detach s2_detach s1_commit s2_commit chk_left
+step s1_begin: BEGIN;
+step s2_begin: BEGIN;
+step s1_detach: SELECT r->>'nodes_deleted' AS nodes FROM pdb_cypher('MATCH (n:DetachOpp) WHERE n.k = ''a'' DETACH DELETE n') r;
+nodes
+-----
+    1
+(1 row)
+
+step s2_detach: SELECT r->>'nodes_deleted' AS nodes FROM pdb_cypher('MATCH (n:DetachOpp) WHERE n.k = ''b'' DETACH DELETE n') r; <waiting ...>
+step s1_commit: COMMIT;
+step s2_detach: <... completed>
+nodes
+-----
+    1
+(1 row)
+
+step s2_commit: COMMIT;
+step chk_left: 
+    SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 9249500 AND 9249509) AS nodes_left,
+           (SELECT count(*) FROM pdb_edges WHERE edge_id BETWEEN 9249510 AND 9249519) AS edges_left;
+
+nodes_left|edges_left
+----------+----------
+         0|         0
+(1 row)
+
+
+starting permutation: s1_begin s2_begin s2_detach s1_detach s2_commit s1_commit chk_left
+step s1_begin: BEGIN;
+step s2_begin: BEGIN;
+step s2_detach: SELECT r->>'nodes_deleted' AS nodes FROM pdb_cypher('MATCH (n:DetachOpp) WHERE n.k = ''b'' DETACH DELETE n') r;
+nodes
+-----
+    1
+(1 row)
+
+step s1_detach: SELECT r->>'nodes_deleted' AS nodes FROM pdb_cypher('MATCH (n:DetachOpp) WHERE n.k = ''a'' DETACH DELETE n') r; <waiting ...>
+step s2_commit: COMMIT;
+step s1_detach: <... completed>
+nodes
+-----
+    1
+(1 row)
+
+step s1_commit: COMMIT;
+step chk_left: 
+    SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 9249500 AND 9249509) AS nodes_left,
+           (SELECT count(*) FROM pdb_edges WHERE edge_id BETWEEN 9249510 AND 9249519) AS edges_left;
+
+nodes_left|edges_left
+----------+----------
+         0|         0
+(1 row)
+

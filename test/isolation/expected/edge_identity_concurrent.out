@@ -1,0 +1,426 @@
+Parsed test spec with 4 sessions
+
+starting permutation: a_rr b_begin b_ins b_commit a_ins a_commit r_check r_detach
+step a_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step b_begin: BEGIN;
+step b_ins: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+                 VALUES (9459290, 9459200, 9459202, 'IsoEidcB');
+step b_commit: COMMIT;
+step a_ins: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+                 VALUES (9459290, 9459200, 9459201, 'IsoEidcA');
+ERROR:  duplicate key value violates edge identity
+step a_commit: COMMIT;
+step r_check: 
+    SELECT edge_type, count(*) AS edges, count(DISTINCT edge_id) AS ids
+      FROM pdb_edges WHERE edge_type LIKE 'IsoEidc%' GROUP BY 1 ORDER BY 1;
+    SELECT count(*) AS shared_ids FROM pdb_edges x JOIN pdb_edges y USING (edge_id)
+     WHERE x.edge_type = 'IsoEidcA' AND y.edge_type = 'IsoEidcB';
+    SELECT count(*) AS rows_for_one_id FROM pdb_edges_topology WHERE edge_id = 9459290;
+
+edge_type|edges|ids
+---------+-----+---
+IsoEidcB |    1|  1
+(1 row)
+
+shared_ids
+----------
+         0
+(1 row)
+
+rows_for_one_id
+---------------
+              1
+(1 row)
+
+step r_detach: SELECT count(*) AS detached FROM pdb_cypher('MATCH (n:IsoEidcN) DETACH DELETE n RETURN 1 AS x');
+detached
+--------
+       4
+(1 row)
+
+
+starting permutation: a_begin b_begin a_ins b_ins a_commit b_commit r_check r_detach
+step a_begin: BEGIN;
+step b_begin: BEGIN;
+step a_ins: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+                 VALUES (9459290, 9459200, 9459201, 'IsoEidcA');
+step b_ins: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+                 VALUES (9459290, 9459200, 9459202, 'IsoEidcB');
+step a_commit: COMMIT;
+step b_commit: COMMIT;
+ERROR:  duplicate key value violates edge identity
+step r_check: 
+    SELECT edge_type, count(*) AS edges, count(DISTINCT edge_id) AS ids
+      FROM pdb_edges WHERE edge_type LIKE 'IsoEidc%' GROUP BY 1 ORDER BY 1;
+    SELECT count(*) AS shared_ids FROM pdb_edges x JOIN pdb_edges y USING (edge_id)
+     WHERE x.edge_type = 'IsoEidcA' AND y.edge_type = 'IsoEidcB';
+    SELECT count(*) AS rows_for_one_id FROM pdb_edges_topology WHERE edge_id = 9459290;
+
+edge_type|edges|ids
+---------+-----+---
+IsoEidcA |    1|  1
+(1 row)
+
+shared_ids
+----------
+         0
+(1 row)
+
+rows_for_one_id
+---------------
+              1
+(1 row)
+
+step r_detach: SELECT count(*) AS detached FROM pdb_cypher('MATCH (n:IsoEidcN) DETACH DELETE n RETURN 1 AS x');
+detached
+--------
+       4
+(1 row)
+
+
+starting permutation: a_begin b_begin a_ins b_ins b_commit a_commit r_check r_detach
+step a_begin: BEGIN;
+step b_begin: BEGIN;
+step a_ins: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+                 VALUES (9459290, 9459200, 9459201, 'IsoEidcA');
+step b_ins: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+                 VALUES (9459290, 9459200, 9459202, 'IsoEidcB');
+step b_commit: COMMIT;
+step a_commit: COMMIT;
+ERROR:  duplicate key value violates edge identity
+step r_check: 
+    SELECT edge_type, count(*) AS edges, count(DISTINCT edge_id) AS ids
+      FROM pdb_edges WHERE edge_type LIKE 'IsoEidc%' GROUP BY 1 ORDER BY 1;
+    SELECT count(*) AS shared_ids FROM pdb_edges x JOIN pdb_edges y USING (edge_id)
+     WHERE x.edge_type = 'IsoEidcA' AND y.edge_type = 'IsoEidcB';
+    SELECT count(*) AS rows_for_one_id FROM pdb_edges_topology WHERE edge_id = 9459290;
+
+edge_type|edges|ids
+---------+-----+---
+IsoEidcB |    1|  1
+(1 row)
+
+shared_ids
+----------
+         0
+(1 row)
+
+rows_for_one_id
+---------------
+              1
+(1 row)
+
+step r_detach: SELECT count(*) AS detached FROM pdb_cypher('MATCH (n:IsoEidcN) DETACH DELETE n RETURN 1 AS x');
+detached
+--------
+       4
+(1 row)
+
+
+starting permutation: b_begin b_load a_begin a_create a_commit b_commit r_check r_detach
+step b_begin: BEGIN;
+step b_load: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+                 SELECT s.last_value + g, 9459200, 9459203, 'IsoEidcB'
+                   FROM pdb_edge_id_seq s, generate_series(1, 3) g;
+step a_begin: BEGIN;
+step a_create: SELECT * FROM pdb_cypher('UNWIND [1, 2, 3] AS i MATCH (a:IsoEidcN), (b:IsoEidcN) WHERE a.i = 0 AND b.i = i CREATE (a)-[:IsoEidcA]->(b) RETURN b.i AS i');
+pdb_cypher
+----------
+{"i": 1}  
+{"i": 2}  
+{"i": 3}  
+(3 rows)
+
+step a_commit: COMMIT;
+step b_commit: COMMIT;
+ERROR:  duplicate key value violates edge identity
+step r_check: 
+    SELECT edge_type, count(*) AS edges, count(DISTINCT edge_id) AS ids
+      FROM pdb_edges WHERE edge_type LIKE 'IsoEidc%' GROUP BY 1 ORDER BY 1;
+    SELECT count(*) AS shared_ids FROM pdb_edges x JOIN pdb_edges y USING (edge_id)
+     WHERE x.edge_type = 'IsoEidcA' AND y.edge_type = 'IsoEidcB';
+    SELECT count(*) AS rows_for_one_id FROM pdb_edges_topology WHERE edge_id = 9459290;
+
+edge_type|edges|ids
+---------+-----+---
+IsoEidcA |    3|  3
+(1 row)
+
+shared_ids
+----------
+         0
+(1 row)
+
+rows_for_one_id
+---------------
+              0
+(1 row)
+
+step r_detach: SELECT count(*) AS detached FROM pdb_cypher('MATCH (n:IsoEidcN) DETACH DELETE n RETURN 1 AS x');
+detached
+--------
+       4
+(1 row)
+
+
+starting permutation: b_begin b_load a_begin a_create b_commit a_commit r_check r_detach
+step b_begin: BEGIN;
+step b_load: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+                 SELECT s.last_value + g, 9459200, 9459203, 'IsoEidcB'
+                   FROM pdb_edge_id_seq s, generate_series(1, 3) g;
+step a_begin: BEGIN;
+step a_create: SELECT * FROM pdb_cypher('UNWIND [1, 2, 3] AS i MATCH (a:IsoEidcN), (b:IsoEidcN) WHERE a.i = 0 AND b.i = i CREATE (a)-[:IsoEidcA]->(b) RETURN b.i AS i');
+pdb_cypher
+----------
+{"i": 1}  
+{"i": 2}  
+{"i": 3}  
+(3 rows)
+
+step b_commit: COMMIT;
+step a_commit: COMMIT;
+ERROR:  duplicate key value violates edge identity
+step r_check: 
+    SELECT edge_type, count(*) AS edges, count(DISTINCT edge_id) AS ids
+      FROM pdb_edges WHERE edge_type LIKE 'IsoEidc%' GROUP BY 1 ORDER BY 1;
+    SELECT count(*) AS shared_ids FROM pdb_edges x JOIN pdb_edges y USING (edge_id)
+     WHERE x.edge_type = 'IsoEidcA' AND y.edge_type = 'IsoEidcB';
+    SELECT count(*) AS rows_for_one_id FROM pdb_edges_topology WHERE edge_id = 9459290;
+
+edge_type|edges|ids
+---------+-----+---
+IsoEidcB |    3|  3
+(1 row)
+
+shared_ids
+----------
+         0
+(1 row)
+
+rows_for_one_id
+---------------
+              0
+(1 row)
+
+step r_detach: SELECT count(*) AS detached FROM pdb_cypher('MATCH (n:IsoEidcN) DETACH DELETE n RETURN 1 AS x');
+detached
+--------
+       4
+(1 row)
+
+
+starting permutation: b_begin b_ins b_prepare a_begin a_ins a_commit b_finish r_check r_detach
+step b_begin: BEGIN;
+step b_ins: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+                 VALUES (9459290, 9459200, 9459202, 'IsoEidcB');
+step b_prepare: PREPARE TRANSACTION 'iso_eidc_b';
+step a_begin: BEGIN;
+step a_ins: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+                 VALUES (9459290, 9459200, 9459201, 'IsoEidcA');
+ERROR:  duplicate key value violates edge identity
+step a_commit: COMMIT;
+step b_finish: COMMIT PREPARED 'iso_eidc_b';
+step r_check: 
+    SELECT edge_type, count(*) AS edges, count(DISTINCT edge_id) AS ids
+      FROM pdb_edges WHERE edge_type LIKE 'IsoEidc%' GROUP BY 1 ORDER BY 1;
+    SELECT count(*) AS shared_ids FROM pdb_edges x JOIN pdb_edges y USING (edge_id)
+     WHERE x.edge_type = 'IsoEidcA' AND y.edge_type = 'IsoEidcB';
+    SELECT count(*) AS rows_for_one_id FROM pdb_edges_topology WHERE edge_id = 9459290;
+
+edge_type|edges|ids
+---------+-----+---
+IsoEidcB |    1|  1
+(1 row)
+
+shared_ids
+----------
+         0
+(1 row)
+
+rows_for_one_id
+---------------
+              1
+(1 row)
+
+step r_detach: SELECT count(*) AS detached FROM pdb_cypher('MATCH (n:IsoEidcN) DETACH DELETE n RETURN 1 AS x');
+detached
+--------
+       4
+(1 row)
+
+
+starting permutation: b_begin b_load b_prepare a_begin a_create a_commit b_finish r_check r_detach
+step b_begin: BEGIN;
+step b_load: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+                 SELECT s.last_value + g, 9459200, 9459203, 'IsoEidcB'
+                   FROM pdb_edge_id_seq s, generate_series(1, 3) g;
+step b_prepare: PREPARE TRANSACTION 'iso_eidc_b';
+step a_begin: BEGIN;
+step a_create: SELECT * FROM pdb_cypher('UNWIND [1, 2, 3] AS i MATCH (a:IsoEidcN), (b:IsoEidcN) WHERE a.i = 0 AND b.i = i CREATE (a)-[:IsoEidcA]->(b) RETURN b.i AS i');
+pdb_cypher
+----------
+{"i": 1}  
+{"i": 2}  
+{"i": 3}  
+(3 rows)
+
+step a_commit: COMMIT;
+step b_finish: COMMIT PREPARED 'iso_eidc_b';
+step r_check: 
+    SELECT edge_type, count(*) AS edges, count(DISTINCT edge_id) AS ids
+      FROM pdb_edges WHERE edge_type LIKE 'IsoEidc%' GROUP BY 1 ORDER BY 1;
+    SELECT count(*) AS shared_ids FROM pdb_edges x JOIN pdb_edges y USING (edge_id)
+     WHERE x.edge_type = 'IsoEidcA' AND y.edge_type = 'IsoEidcB';
+    SELECT count(*) AS rows_for_one_id FROM pdb_edges_topology WHERE edge_id = 9459290;
+
+edge_type|edges|ids
+---------+-----+---
+IsoEidcA |    3|  3
+IsoEidcB |    3|  3
+(2 rows)
+
+shared_ids
+----------
+         0
+(1 row)
+
+rows_for_one_id
+---------------
+              0
+(1 row)
+
+step r_detach: SELECT count(*) AS detached FROM pdb_cypher('MATCH (n:IsoEidcN) DETACH DELETE n RETURN 1 AS x');
+detached
+--------
+       4
+(1 row)
+
+
+starting permutation: a_begin b_begin a_ins b_ins a_commit c_flood b_commit r_check r_detach
+step a_begin: BEGIN;
+step b_begin: BEGIN;
+step a_ins: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+                 VALUES (9459290, 9459200, 9459201, 'IsoEidcA');
+step b_ins: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+                 VALUES (9459290, 9459200, 9459202, 'IsoEidcB');
+step a_commit: COMMIT;
+step c_flood: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+                 SELECT 9460000 + g, 9459201, 9459202, 'IsoEidcC'
+                   FROM generate_series(1, 9000) g;
+step b_commit: COMMIT;
+ERROR:  duplicate key value violates edge identity
+step r_check: 
+    SELECT edge_type, count(*) AS edges, count(DISTINCT edge_id) AS ids
+      FROM pdb_edges WHERE edge_type LIKE 'IsoEidc%' GROUP BY 1 ORDER BY 1;
+    SELECT count(*) AS shared_ids FROM pdb_edges x JOIN pdb_edges y USING (edge_id)
+     WHERE x.edge_type = 'IsoEidcA' AND y.edge_type = 'IsoEidcB';
+    SELECT count(*) AS rows_for_one_id FROM pdb_edges_topology WHERE edge_id = 9459290;
+
+edge_type|edges| ids
+---------+-----+----
+IsoEidcA |    1|   1
+IsoEidcC | 9000|9000
+(2 rows)
+
+shared_ids
+----------
+         0
+(1 row)
+
+rows_for_one_id
+---------------
+              1
+(1 row)
+
+step r_detach: SELECT count(*) AS detached FROM pdb_cypher('MATCH (n:IsoEidcN) DETACH DELETE n RETURN 1 AS x');
+detached
+--------
+       4
+(1 row)
+
+
+starting permutation: a_begin b_begin a_ins b_ins c_flood a_commit b_commit r_check r_detach
+step a_begin: BEGIN;
+step b_begin: BEGIN;
+step a_ins: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+                 VALUES (9459290, 9459200, 9459201, 'IsoEidcA');
+step b_ins: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+                 VALUES (9459290, 9459200, 9459202, 'IsoEidcB');
+step c_flood: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+                 SELECT 9460000 + g, 9459201, 9459202, 'IsoEidcC'
+                   FROM generate_series(1, 9000) g;
+step a_commit: COMMIT;
+step b_commit: COMMIT;
+ERROR:  duplicate key value violates edge identity
+step r_check: 
+    SELECT edge_type, count(*) AS edges, count(DISTINCT edge_id) AS ids
+      FROM pdb_edges WHERE edge_type LIKE 'IsoEidc%' GROUP BY 1 ORDER BY 1;
+    SELECT count(*) AS shared_ids FROM pdb_edges x JOIN pdb_edges y USING (edge_id)
+     WHERE x.edge_type = 'IsoEidcA' AND y.edge_type = 'IsoEidcB';
+    SELECT count(*) AS rows_for_one_id FROM pdb_edges_topology WHERE edge_id = 9459290;
+
+edge_type|edges| ids
+---------+-----+----
+IsoEidcA |    1|   1
+IsoEidcC | 9000|9000
+(2 rows)
+
+shared_ids
+----------
+         0
+(1 row)
+
+rows_for_one_id
+---------------
+              1
+(1 row)
+
+step r_detach: SELECT count(*) AS detached FROM pdb_cypher('MATCH (n:IsoEidcN) DETACH DELETE n RETURN 1 AS x');
+detached
+--------
+       4
+(1 row)
+
+
+starting permutation: a_begin a_ins c_flood a_commit r_check r_detach
+step a_begin: BEGIN;
+step a_ins: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+                 VALUES (9459290, 9459200, 9459201, 'IsoEidcA');
+step c_flood: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+                 SELECT 9460000 + g, 9459201, 9459202, 'IsoEidcC'
+                   FROM generate_series(1, 9000) g;
+step a_commit: COMMIT;
+step r_check: 
+    SELECT edge_type, count(*) AS edges, count(DISTINCT edge_id) AS ids
+      FROM pdb_edges WHERE edge_type LIKE 'IsoEidc%' GROUP BY 1 ORDER BY 1;
+    SELECT count(*) AS shared_ids FROM pdb_edges x JOIN pdb_edges y USING (edge_id)
+     WHERE x.edge_type = 'IsoEidcA' AND y.edge_type = 'IsoEidcB';
+    SELECT count(*) AS rows_for_one_id FROM pdb_edges_topology WHERE edge_id = 9459290;
+
+edge_type|edges| ids
+---------+-----+----
+IsoEidcA |    1|   1
+IsoEidcC | 9000|9000
+(2 rows)
+
+shared_ids
+----------
+         0
+(1 row)
+
+rows_for_one_id
+---------------
+              1
+(1 row)
+
+step r_detach: SELECT count(*) AS detached FROM pdb_cypher('MATCH (n:IsoEidcN) DETACH DELETE n RETURN 1 AS x');
+detached
+--------
+       4
+(1 row)
+

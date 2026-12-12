@@ -1,0 +1,4 @@
+# Extended feature tests
+test: plexaridb_apoc
+test: plexaridb_multigraph
+test: plexaridb_matview

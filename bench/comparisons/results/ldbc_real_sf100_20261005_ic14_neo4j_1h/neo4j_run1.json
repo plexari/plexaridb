@@ -1,0 +1,472 @@
+{
+  "metadata": {
+    "vendor": "neo4j",
+    "pattern": "ldbc_real_sf100/*/*",
+    "timestamp": "2026-10-05T07:03:31.543889",
+    "benchmark_context": {
+      "vendor_name": "neo4j",
+      "single_threaded_runtime_sec": 10,
+      "num_workers": 1,
+      "warm_up": "hot",
+      "export_results": "bench/comparisons/results/ldbc_real_sf100_20261005_030006/neo4j_run1.json"
+    },
+    "engine": {
+      "neo4j": "5.26.30",
+      "edition": "community",
+      "gds": "2.13.12"
+    }
+  },
+  "results": [
+    {
+      "vendor": "neo4j",
+      "workload": "ldbc_real_sf100",
+      "query": "interactive.ic10_friend_recommendation",
+      "timestamp": "2026-10-05T03:12:16.487660",
+      "execution_time_ms": 3809.5543384552,
+      "execution_time_samples_ms": [
+        281.3441753387451,
+        281.66937828063965,
+        282.76777267456055,
+        283.11896324157715,
+        290.5619144439697,
+        1546.0431575775146,
+        1649.144172668457,
+        1660.4349613189697,
+        1661.0300540924072,
+        1662.6372337341309,
+        1841.3748741149902,
+        1858.5505485534668,
+        1865.1978969573975,
+        1999.5694160461426,
+        2035.3240966796875,
+        2104.4020652770996,
+        2107.70845413208,
+        2116.4097785949707,
+        2120.34273147583,
+        2397.649049758911,
+        2719.6078300476074,
+        2744.9698448181152,
+        2748.5086917877197,
+        2773.331880569458,
+        2984.6761226654053,
+        3809.5543384552,
+        3811.8233680725098,
+        3813.032627105713,
+        3817.6541328430176,
+        3942.469835281372,
+        5513.583660125732,
+        5521.7125415802,
+        5533.6878299713135,
+        5535.736560821533,
+        5942.062616348267,
+        7501.983880996704,
+        7505.543947219849,
+        7543.773651123047,
+        7550.827980041504,
+        7654.07133102417,
+        8392.032861709595,
+        8398.406028747559,
+        8405.049800872803,
+        8441.166162490845,
+        8443.299293518066,
+        17764.033794403076,
+        17772.43447303772,
+        17794.378757476807,
+        17841.22395515442,
+        17844.199657440186
+      ],
+      "query_string": "\n                MATCH (person:Person {id: 17592186100976})-[:KNOWS*2..2]-(friend),\n                      (friend)-[:IS_LOCATED_IN]->(city:Place)\n                WHERE NOT friend = person AND NOT (friend)-[:KNOWS]-(person)\n                WITH person, city, friend, datetime({epochMillis: toInteger(friend.birthday)}) AS birthday\n                WHERE (birthday.month = 9 AND birthday.day >= 21)\n                   OR (birthday.month = (9 % 12) + 1 AND birthday.day < 22)\n                WITH DISTINCT friend, city, person\n                OPTIONAL MATCH (friend)<-[:HAS_CREATOR]-(post:Post)\n                WITH friend, city, collect(post) AS posts, person\n                WITH friend, city, size(posts) AS postCount,\n                     size([p IN posts WHERE (p)-[:HAS_TAG]->()<-[:HAS_INTEREST]-(person)]) AS commonPostCount\n                RETURN friend.id AS personId,\n                       friend.firstName AS personFirstName,\n                       friend.lastName AS personLastName,\n                       commonPostCount - (postCount - commonPostCount) AS commonInterestScore,\n                       friend.gender AS personGender,\n                       city.name AS personCityName\n                ORDER BY commonInterestScore DESC, personId ASC\n                LIMIT 10\n            ",
+      "parameters": {
+        "parameter_file": "ldbc_real_sf100.json",
+        "sets": 10
+      },
+      "result_count": 100,
+      "parameter_sets": [
+        {
+          "label": "q05",
+          "person_id": 17592186100976,
+          "knows_degree": 3,
+          "samples_ms": [
+            281.3441753387451,
+            281.66937828063965,
+            282.76777267456055,
+            283.11896324157715,
+            290.5619144439697
+          ],
+          "median_ms": 282.76777267456055,
+          "result_count": 10,
+          "query_string": "\n                MATCH (person:Person {id: 17592186100976})-[:KNOWS*2..2]-(friend),\n                      (friend)-[:IS_LOCATED_IN]->(city:Place)\n                WHERE NOT friend = person AND NOT (friend)-[:KNOWS]-(person)\n                WITH person, city, friend, datetime({epochMillis: toInteger(friend.birthday)}) AS birthday\n                WHERE (birthday.month = 9 AND birthday.day >= 21)\n                   OR (birthday.month = (9 % 12) + 1 AND birthday.day < 22)\n                WITH DISTINCT friend, city, person\n                OPTIONAL MATCH (friend)<-[:HAS_CREATOR]-(post:Post)\n                WITH friend, city, collect(post) AS posts, person\n                WITH friend, city, size(posts) AS postCount,\n                     size([p IN posts WHERE (p)-[:HAS_TAG]->()<-[:HAS_INTEREST]-(person)]) AS commonPostCount\n                RETURN friend.id AS personId,\n                       friend.firstName AS personFirstName,\n                       friend.lastName AS personLastName,\n                       commonPostCount - (postCount - commonPostCount) AS commonInterestScore,\n                       friend.gender AS personGender,\n                       city.name AS personCityName\n                ORDER BY commonInterestScore DESC, personId ASC\n                LIMIT 10\n            "
+        },
+        {
+          "label": "q15",
+          "person_id": 8796093178429,
+          "knows_degree": 10,
+          "samples_ms": [
+            2104.4020652770996,
+            2107.70845413208,
+            2116.4097785949707,
+            2120.34273147583,
+            2397.649049758911
+          ],
+          "median_ms": 2116.4097785949707,
+          "result_count": 10,
+          "query_string": "\n                MATCH (person:Person {id: 8796093178429})-[:KNOWS*2..2]-(friend),\n                      (friend)-[:IS_LOCATED_IN]->(city:Place)\n                WHERE NOT friend = person AND NOT (friend)-[:KNOWS]-(person)\n                WITH person, city, friend, datetime({epochMillis: toInteger(friend.birthday)}) AS birthday\n                WHERE (birthday.month = 2 AND birthday.day >= 21)\n                   OR (birthday.month = (2 % 12) + 1 AND birthday.day < 22)\n                WITH DISTINCT friend, city, person\n                OPTIONAL MATCH (friend)<-[:HAS_CREATOR]-(post:Post)\n                WITH friend, city, collect(post) AS posts, person\n                WITH friend, city, size(posts) AS postCount,\n                     size([p IN posts WHERE (p)-[:HAS_TAG]->()<-[:HAS_INTEREST]-(person)]) AS commonPostCount\n                RETURN friend.id AS personId,\n                       friend.firstName AS personFirstName,\n                       friend.lastName AS personLastName,\n                       commonPostCount - (postCount - commonPostCount) AS commonInterestScore,\n                       friend.gender AS personGender,\n                       city.name AS personCityName\n                ORDER BY commonInterestScore DESC, personId ASC\n                LIMIT 10\n            "
+        },
+        {
+          "label": "q25",
+          "person_id": 21990232717295,
+          "knows_degree": 17,
+          "samples_ms": [
+            1546.0431575775146,
+            1649.144172668457,
+            1660.4349613189697,
+            1661.0300540924072,
+            1662.6372337341309
+          ],
+          "median_ms": 1660.4349613189697,
+          "result_count": 10,
+          "query_string": "\n                MATCH (person:Person {id: 21990232717295})-[:KNOWS*2..2]-(friend),\n                      (friend)-[:IS_LOCATED_IN]->(city:Place)\n                WHERE NOT friend = person AND NOT (friend)-[:KNOWS]-(person)\n                WITH person, city, friend, datetime({epochMillis: toInteger(friend.birthday)}) AS birthday\n                WHERE (birthday.month = 12 AND birthday.day >= 21)\n                   OR (birthday.month = (12 % 12) + 1 AND birthday.day < 22)\n                WITH DISTINCT friend, city, person\n                OPTIONAL MATCH (friend)<-[:HAS_CREATOR]-(post:Post)\n                WITH friend, city, collect(post) AS posts, person\n                WITH friend, city, size(posts) AS postCount,\n                     size([p IN posts WHERE (p)-[:HAS_TAG]->()<-[:HAS_INTEREST]-(person)]) AS commonPostCount\n                RETURN friend.id AS personId,\n                       friend.firstName AS personFirstName,\n                       friend.lastName AS personLastName,\n                       commonPostCount - (postCount - commonPostCount) AS commonInterestScore,\n                       friend.gender AS personGender,\n                       city.name AS personCityName\n                ORDER BY commonInterestScore DESC, personId ASC\n                LIMIT 10\n            "
+        },
+        {
+          "label": "q35",
+          "person_id": 30786325774050,
+          "knows_degree": 27,
+          "samples_ms": [
+            3809.5543384552,
+            3811.8233680725098,
+            3813.032627105713,
+            3817.6541328430176,
+            3942.469835281372
+          ],
+          "median_ms": 3813.032627105713,
+          "result_count": 10,
+          "query_string": "\n                MATCH (person:Person {id: 30786325774050})-[:KNOWS*2..2]-(friend),\n                      (friend)-[:IS_LOCATED_IN]->(city:Place)\n                WHERE NOT friend = person AND NOT (friend)-[:KNOWS]-(person)\n                WITH person, city, friend, datetime({epochMillis: toInteger(friend.birthday)}) AS birthday\n                WHERE (birthday.month = 7 AND birthday.day >= 21)\n                   OR (birthday.month = (7 % 12) + 1 AND birthday.day < 22)\n                WITH DISTINCT friend, city, person\n                OPTIONAL MATCH (friend)<-[:HAS_CREATOR]-(post:Post)\n                WITH friend, city, collect(post) AS posts, person\n                WITH friend, city, size(posts) AS postCount,\n                     size([p IN posts WHERE (p)-[:HAS_TAG]->()<-[:HAS_INTEREST]-(person)]) AS commonPostCount\n                RETURN friend.id AS personId,\n                       friend.firstName AS personFirstName,\n                       friend.lastName AS personLastName,\n                       commonPostCount - (postCount - commonPostCount) AS commonInterestScore,\n                       friend.gender AS personGender,\n                       city.name AS personCityName\n                ORDER BY commonInterestScore DESC, personId ASC\n                LIMIT 10\n            "
+        },
+        {
+          "label": "q50",
+          "person_id": 28587302746132,
+          "knows_degree": 49,
+          "samples_ms": [
+            1841.3748741149902,
+            1858.5505485534668,
+            1865.1978969573975,
+            1999.5694160461426,
+            2035.3240966796875
+          ],
+          "median_ms": 1865.1978969573975,
+          "result_count": 10,
+          "query_string": "\n                MATCH (person:Person {id: 28587302746132})-[:KNOWS*2..2]-(friend),\n                      (friend)-[:IS_LOCATED_IN]->(city:Place)\n                WHERE NOT friend = person AND NOT (friend)-[:KNOWS]-(person)\n                WITH person, city, friend, datetime({epochMillis: toInteger(friend.birthday)}) AS birthday\n                WHERE (birthday.month = 5 AND birthday.day >= 21)\n                   OR (birthday.month = (5 % 12) + 1 AND birthday.day < 22)\n                WITH DISTINCT friend, city, person\n                OPTIONAL MATCH (friend)<-[:HAS_CREATOR]-(post:Post)\n                WITH friend, city, collect(post) AS posts, person\n                WITH friend, city, size(posts) AS postCount,\n                     size([p IN posts WHERE (p)-[:HAS_TAG]->()<-[:HAS_INTEREST]-(person)]) AS commonPostCount\n                RETURN friend.id AS personId,\n                       friend.firstName AS personFirstName,\n                       friend.lastName AS personLastName,\n                       commonPostCount - (postCount - commonPostCount) AS commonInterestScore,\n                       friend.gender AS personGender,\n                       city.name AS personCityName\n                ORDER BY commonInterestScore DESC, personId ASC\n                LIMIT 10\n            "
+        },
+        {
+          "label": "q65",
+          "person_id": 30786325843449,
+          "knows_degree": 83,
+          "samples_ms": [
+            2719.6078300476074,
+            2744.9698448181152,
+            2748.5086917877197,
+            2773.331880569458,
+            2984.6761226654053
+          ],
+          "median_ms": 2748.5086917877197,
+          "result_count": 10,
+          "query_string": "\n                MATCH (person:Person {id: 30786325843449})-[:KNOWS*2..2]-(friend),\n                      (friend)-[:IS_LOCATED_IN]->(city:Place)\n                WHERE NOT friend = person AND NOT (friend)-[:KNOWS]-(person)\n                WITH person, city, friend, datetime({epochMillis: toInteger(friend.birthday)}) AS birthday\n                WHERE (birthday.month = 10 AND birthday.day >= 21)\n                   OR (birthday.month = (10 % 12) + 1 AND birthday.day < 22)\n                WITH DISTINCT friend, city, person\n                OPTIONAL MATCH (friend)<-[:HAS_CREATOR]-(post:Post)\n                WITH friend, city, collect(post) AS posts, person\n                WITH friend, city, size(posts) AS postCount,\n                     size([p IN posts WHERE (p)-[:HAS_TAG]->()<-[:HAS_INTEREST]-(person)]) AS commonPostCount\n                RETURN friend.id AS personId,\n                       friend.firstName AS personFirstName,\n                       friend.lastName AS personLastName,\n                       commonPostCount - (postCount - commonPostCount) AS commonInterestScore,\n                       friend.gender AS personGender,\n                       city.name AS personCityName\n                ORDER BY commonInterestScore DESC, personId ASC\n                LIMIT 10\n            "
+        },
+        {
+          "label": "q75",
+          "person_id": 13194139962503,
+          "knows_degree": 117,
+          "samples_ms": [
+            5513.583660125732,
+            5521.7125415802,
+            5533.6878299713135,
+            5535.736560821533,
+            5942.062616348267
+          ],
+          "median_ms": 5533.6878299713135,
+          "result_count": 10,
+          "query_string": "\n                MATCH (person:Person {id: 13194139962503})-[:KNOWS*2..2]-(friend),\n                      (friend)-[:IS_LOCATED_IN]->(city:Place)\n                WHERE NOT friend = person AND NOT (friend)-[:KNOWS]-(person)\n                WITH person, city, friend, datetime({epochMillis: toInteger(friend.birthday)}) AS birthday\n                WHERE (birthday.month = 12 AND birthday.day >= 21)\n                   OR (birthday.month = (12 % 12) + 1 AND birthday.day < 22)\n                WITH DISTINCT friend, city, person\n                OPTIONAL MATCH (friend)<-[:HAS_CREATOR]-(post:Post)\n                WITH friend, city, collect(post) AS posts, person\n                WITH friend, city, size(posts) AS postCount,\n                     size([p IN posts WHERE (p)-[:HAS_TAG]->()<-[:HAS_INTEREST]-(person)]) AS commonPostCount\n                RETURN friend.id AS personId,\n                       friend.firstName AS personFirstName,\n                       friend.lastName AS personLastName,\n                       commonPostCount - (postCount - commonPostCount) AS commonInterestScore,\n                       friend.gender AS personGender,\n                       city.name AS personCityName\n                ORDER BY commonInterestScore DESC, personId ASC\n                LIMIT 10\n            "
+        },
+        {
+          "label": "q85",
+          "person_id": 437120,
+          "knows_degree": 170,
+          "samples_ms": [
+            8392.032861709595,
+            8398.406028747559,
+            8405.049800872803,
+            8441.166162490845,
+            8443.299293518066
+          ],
+          "median_ms": 8405.049800872803,
+          "result_count": 10,
+          "query_string": "\n                MATCH (person:Person {id: 437120})-[:KNOWS*2..2]-(friend),\n                      (friend)-[:IS_LOCATED_IN]->(city:Place)\n                WHERE NOT friend = person AND NOT (friend)-[:KNOWS]-(person)\n                WITH person, city, friend, datetime({epochMillis: toInteger(friend.birthday)}) AS birthday\n                WHERE (birthday.month = 9 AND birthday.day >= 21)\n                   OR (birthday.month = (9 % 12) + 1 AND birthday.day < 22)\n                WITH DISTINCT friend, city, person\n                OPTIONAL MATCH (friend)<-[:HAS_CREATOR]-(post:Post)\n                WITH friend, city, collect(post) AS posts, person\n                WITH friend, city, size(posts) AS postCount,\n                     size([p IN posts WHERE (p)-[:HAS_TAG]->()<-[:HAS_INTEREST]-(person)]) AS commonPostCount\n                RETURN friend.id AS personId,\n                       friend.firstName AS personFirstName,\n                       friend.lastName AS personLastName,\n                       commonPostCount - (postCount - commonPostCount) AS commonInterestScore,\n                       friend.gender AS personGender,\n                       city.name AS personCityName\n                ORDER BY commonInterestScore DESC, personId ASC\n                LIMIT 10\n            "
+        },
+        {
+          "label": "q95",
+          "person_id": 15393163057257,
+          "knows_degree": 312,
+          "samples_ms": [
+            7501.983880996704,
+            7505.543947219849,
+            7543.773651123047,
+            7550.827980041504,
+            7654.07133102417
+          ],
+          "median_ms": 7543.773651123047,
+          "result_count": 10,
+          "query_string": "\n                MATCH (person:Person {id: 15393163057257})-[:KNOWS*2..2]-(friend),\n                      (friend)-[:IS_LOCATED_IN]->(city:Place)\n                WHERE NOT friend = person AND NOT (friend)-[:KNOWS]-(person)\n                WITH person, city, friend, datetime({epochMillis: toInteger(friend.birthday)}) AS birthday\n                WHERE (birthday.month = 10 AND birthday.day >= 21)\n                   OR (birthday.month = (10 % 12) + 1 AND birthday.day < 22)\n                WITH DISTINCT friend, city, person\n                OPTIONAL MATCH (friend)<-[:HAS_CREATOR]-(post:Post)\n                WITH friend, city, collect(post) AS posts, person\n                WITH friend, city, size(posts) AS postCount,\n                     size([p IN posts WHERE (p)-[:HAS_TAG]->()<-[:HAS_INTEREST]-(person)]) AS commonPostCount\n                RETURN friend.id AS personId,\n                       friend.firstName AS personFirstName,\n                       friend.lastName AS personLastName,\n                       commonPostCount - (postCount - commonPostCount) AS commonInterestScore,\n                       friend.gender AS personGender,\n                       city.name AS personCityName\n                ORDER BY commonInterestScore DESC, personId ASC\n                LIMIT 10\n            "
+        },
+        {
+          "label": "q99",
+          "person_id": 30786325771983,
+          "knows_degree": 514,
+          "samples_ms": [
+            17764.033794403076,
+            17772.43447303772,
+            17794.378757476807,
+            17841.22395515442,
+            17844.199657440186
+          ],
+          "median_ms": 17794.378757476807,
+          "result_count": 10,
+          "query_string": "\n                MATCH (person:Person {id: 30786325771983})-[:KNOWS*2..2]-(friend),\n                      (friend)-[:IS_LOCATED_IN]->(city:Place)\n                WHERE NOT friend = person AND NOT (friend)-[:KNOWS]-(person)\n                WITH person, city, friend, datetime({epochMillis: toInteger(friend.birthday)}) AS birthday\n                WHERE (birthday.month = 4 AND birthday.day >= 21)\n                   OR (birthday.month = (4 % 12) + 1 AND birthday.day < 22)\n                WITH DISTINCT friend, city, person\n                OPTIONAL MATCH (friend)<-[:HAS_CREATOR]-(post:Post)\n                WITH friend, city, collect(post) AS posts, person\n                WITH friend, city, size(posts) AS postCount,\n                     size([p IN posts WHERE (p)-[:HAS_TAG]->()<-[:HAS_INTEREST]-(person)]) AS commonPostCount\n                RETURN friend.id AS personId,\n                       friend.firstName AS personFirstName,\n                       friend.lastName AS personLastName,\n                       commonPostCount - (postCount - commonPostCount) AS commonInterestScore,\n                       friend.gender AS personGender,\n                       city.name AS personCityName\n                ORDER BY commonInterestScore DESC, personId ASC\n                LIMIT 10\n            "
+        }
+      ]
+    },
+    {
+      "vendor": "neo4j",
+      "workload": "ldbc_real_sf100",
+      "query": "interactive.ic14_trusted_paths",
+      "timestamp": "2026-10-05T07:01:00.304245",
+      "execution_time_ms": 43622.51305580139,
+      "execution_time_samples_ms": [
+        14274.170875549316,
+        14291.6100025177,
+        14314.958572387695,
+        14366.157293319702,
+        14450.589656829834,
+        14517.122983932495,
+        14536.535024642944,
+        14821.05803489685,
+        14912.415742874146,
+        14913.219690322876,
+        38980.106592178345,
+        39001.469135284424,
+        39010.05530357361,
+        39110.58950424194,
+        39128.488063812256,
+        39158.167600631714,
+        39235.42523384094,
+        39914.38984870911,
+        40018.65458488464,
+        40739.1676902771,
+        43283.70785713196,
+        43363.68632316589,
+        43440.791606903076,
+        43513.61417770386,
+        43531.583070755005,
+        43622.51305580139,
+        43673.11143875122,
+        44167.04082489014,
+        44965.078592300415,
+        45005.56302070618,
+        190693.17841529846,
+        190997.44868278503,
+        191601.79591178894,
+        191902.98771858215,
+        192137.96544075012,
+        192144.35935020447,
+        192681.0040473938,
+        193850.3339290619,
+        194082.98468589783,
+        194229.63953018188,
+        565776.4184474945,
+        565921.3621616364,
+        565937.3598098755,
+        566410.9044075012,
+        566887.0112895966,
+        568050.3561496735,
+        568227.6537418365,
+        568660.6020927429,
+        569594.3777561188,
+        573472.1598625183
+      ],
+      "query_string": "\n                MATCH path = allShortestPaths((person1:Person {id: 17592186100976})-[:KNOWS*0..]-(person2:Person {id: 30786325843449}))\n                WITH path, [n IN nodes(path) | n.id] AS personIdsInPath\n                UNWIND relationships(path) AS r\n                WITH personIdsInPath, startNode(r) AS s, endNode(r) AS e\n                WITH personIdsInPath,\n                     size([(s)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Post)-[:HAS_CREATOR]->(e) | 1])\n                   + size([(e)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Post)-[:HAS_CREATOR]->(s) | 1]) AS w1,\n                     size([(s)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Comment)-[:HAS_CREATOR]->(e) | 1])\n                   + size([(e)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Comment)-[:HAS_CREATOR]->(s) | 1]) AS w2\n                WITH personIdsInPath, sum(w1) * 1.0 + sum(w2) * 0.5 AS pathWeight\n                RETURN personIdsInPath, pathWeight\n                ORDER BY pathWeight DESC\n            ",
+      "parameters": {
+        "parameter_file": "ldbc_real_sf100.json",
+        "sets": 10
+      },
+      "result_count": 316,
+      "parameter_sets": [
+        {
+          "label": "q05",
+          "person_id": 17592186100976,
+          "knows_degree": 3,
+          "samples_ms": [
+            565921.3621616364,
+            565937.3598098755,
+            566410.9044075012,
+            566887.0112895966,
+            568227.6537418365
+          ],
+          "median_ms": 566410.9044075012,
+          "result_count": 120,
+          "query_string": "\n                MATCH path = allShortestPaths((person1:Person {id: 17592186100976})-[:KNOWS*0..]-(person2:Person {id: 30786325843449}))\n                WITH path, [n IN nodes(path) | n.id] AS personIdsInPath\n                UNWIND relationships(path) AS r\n                WITH personIdsInPath, startNode(r) AS s, endNode(r) AS e\n                WITH personIdsInPath,\n                     size([(s)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Post)-[:HAS_CREATOR]->(e) | 1])\n                   + size([(e)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Post)-[:HAS_CREATOR]->(s) | 1]) AS w1,\n                     size([(s)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Comment)-[:HAS_CREATOR]->(e) | 1])\n                   + size([(e)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Comment)-[:HAS_CREATOR]->(s) | 1]) AS w2\n                WITH personIdsInPath, sum(w1) * 1.0 + sum(w2) * 0.5 AS pathWeight\n                RETURN personIdsInPath, pathWeight\n                ORDER BY pathWeight DESC\n            "
+        },
+        {
+          "label": "q15",
+          "person_id": 8796093178429,
+          "knows_degree": 10,
+          "samples_ms": [
+            39128.488063812256,
+            39235.42523384094,
+            39914.38984870911,
+            40018.65458488464,
+            40739.1676902771
+          ],
+          "median_ms": 39914.38984870911,
+          "result_count": 4,
+          "query_string": "\n                MATCH path = allShortestPaths((person1:Person {id: 8796093178429})-[:KNOWS*0..]-(person2:Person {id: 13194139962503}))\n                WITH path, [n IN nodes(path) | n.id] AS personIdsInPath\n                UNWIND relationships(path) AS r\n                WITH personIdsInPath, startNode(r) AS s, endNode(r) AS e\n                WITH personIdsInPath,\n                     size([(s)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Post)-[:HAS_CREATOR]->(e) | 1])\n                   + size([(e)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Post)-[:HAS_CREATOR]->(s) | 1]) AS w1,\n                     size([(s)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Comment)-[:HAS_CREATOR]->(e) | 1])\n                   + size([(e)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Comment)-[:HAS_CREATOR]->(s) | 1]) AS w2\n                WITH personIdsInPath, sum(w1) * 1.0 + sum(w2) * 0.5 AS pathWeight\n                RETURN personIdsInPath, pathWeight\n                ORDER BY pathWeight DESC\n            "
+        },
+        {
+          "label": "q25",
+          "person_id": 21990232717295,
+          "knows_degree": 17,
+          "samples_ms": [
+            43283.70785713196,
+            43440.791606903076,
+            43513.61417770386,
+            43531.583070755005,
+            43622.51305580139
+          ],
+          "median_ms": 43513.61417770386,
+          "result_count": 3,
+          "query_string": "\n                MATCH path = allShortestPaths((person1:Person {id: 21990232717295})-[:KNOWS*0..]-(person2:Person {id: 437120}))\n                WITH path, [n IN nodes(path) | n.id] AS personIdsInPath\n                UNWIND relationships(path) AS r\n                WITH personIdsInPath, startNode(r) AS s, endNode(r) AS e\n                WITH personIdsInPath,\n                     size([(s)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Post)-[:HAS_CREATOR]->(e) | 1])\n                   + size([(e)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Post)-[:HAS_CREATOR]->(s) | 1]) AS w1,\n                     size([(s)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Comment)-[:HAS_CREATOR]->(e) | 1])\n                   + size([(e)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Comment)-[:HAS_CREATOR]->(s) | 1]) AS w2\n                WITH personIdsInPath, sum(w1) * 1.0 + sum(w2) * 0.5 AS pathWeight\n                RETURN personIdsInPath, pathWeight\n                ORDER BY pathWeight DESC\n            "
+        },
+        {
+          "label": "q35",
+          "person_id": 30786325774050,
+          "knows_degree": 27,
+          "samples_ms": [
+            190693.17841529846,
+            190997.44868278503,
+            192144.35935020447,
+            192681.0040473938,
+            194229.63953018188
+          ],
+          "median_ms": 192144.35935020447,
+          "result_count": 21,
+          "query_string": "\n                MATCH path = allShortestPaths((person1:Person {id: 30786325774050})-[:KNOWS*0..]-(person2:Person {id: 15393163057257}))\n                WITH path, [n IN nodes(path) | n.id] AS personIdsInPath\n                UNWIND relationships(path) AS r\n                WITH personIdsInPath, startNode(r) AS s, endNode(r) AS e\n                WITH personIdsInPath,\n                     size([(s)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Post)-[:HAS_CREATOR]->(e) | 1])\n                   + size([(e)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Post)-[:HAS_CREATOR]->(s) | 1]) AS w1,\n                     size([(s)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Comment)-[:HAS_CREATOR]->(e) | 1])\n                   + size([(e)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Comment)-[:HAS_CREATOR]->(s) | 1]) AS w2\n                WITH personIdsInPath, sum(w1) * 1.0 + sum(w2) * 0.5 AS pathWeight\n                RETURN personIdsInPath, pathWeight\n                ORDER BY pathWeight DESC\n            "
+        },
+        {
+          "label": "q50",
+          "person_id": 28587302746132,
+          "knows_degree": 49,
+          "samples_ms": [
+            14517.122983932495,
+            14536.535024642944,
+            14821.05803489685,
+            14912.415742874146,
+            14913.219690322876
+          ],
+          "median_ms": 14821.05803489685,
+          "result_count": 10,
+          "query_string": "\n                MATCH path = allShortestPaths((person1:Person {id: 28587302746132})-[:KNOWS*0..]-(person2:Person {id: 30786325771983}))\n                WITH path, [n IN nodes(path) | n.id] AS personIdsInPath\n                UNWIND relationships(path) AS r\n                WITH personIdsInPath, startNode(r) AS s, endNode(r) AS e\n                WITH personIdsInPath,\n                     size([(s)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Post)-[:HAS_CREATOR]->(e) | 1])\n                   + size([(e)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Post)-[:HAS_CREATOR]->(s) | 1]) AS w1,\n                     size([(s)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Comment)-[:HAS_CREATOR]->(e) | 1])\n                   + size([(e)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Comment)-[:HAS_CREATOR]->(s) | 1]) AS w2\n                WITH personIdsInPath, sum(w1) * 1.0 + sum(w2) * 0.5 AS pathWeight\n                RETURN personIdsInPath, pathWeight\n                ORDER BY pathWeight DESC\n            "
+        },
+        {
+          "label": "q65",
+          "person_id": 30786325843449,
+          "knows_degree": 83,
+          "samples_ms": [
+            565776.4184474945,
+            568050.3561496735,
+            568660.6020927429,
+            569594.3777561188,
+            573472.1598625183
+          ],
+          "median_ms": 568660.6020927429,
+          "result_count": 120,
+          "query_string": "\n                MATCH path = allShortestPaths((person1:Person {id: 30786325843449})-[:KNOWS*0..]-(person2:Person {id: 17592186100976}))\n                WITH path, [n IN nodes(path) | n.id] AS personIdsInPath\n                UNWIND relationships(path) AS r\n                WITH personIdsInPath, startNode(r) AS s, endNode(r) AS e\n                WITH personIdsInPath,\n                     size([(s)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Post)-[:HAS_CREATOR]->(e) | 1])\n                   + size([(e)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Post)-[:HAS_CREATOR]->(s) | 1]) AS w1,\n                     size([(s)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Comment)-[:HAS_CREATOR]->(e) | 1])\n                   + size([(e)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Comment)-[:HAS_CREATOR]->(s) | 1]) AS w2\n                WITH personIdsInPath, sum(w1) * 1.0 + sum(w2) * 0.5 AS pathWeight\n                RETURN personIdsInPath, pathWeight\n                ORDER BY pathWeight DESC\n            "
+        },
+        {
+          "label": "q75",
+          "person_id": 13194139962503,
+          "knows_degree": 117,
+          "samples_ms": [
+            38980.106592178345,
+            39001.469135284424,
+            39010.05530357361,
+            39110.58950424194,
+            39158.167600631714
+          ],
+          "median_ms": 39010.05530357361,
+          "result_count": 4,
+          "query_string": "\n                MATCH path = allShortestPaths((person1:Person {id: 13194139962503})-[:KNOWS*0..]-(person2:Person {id: 8796093178429}))\n                WITH path, [n IN nodes(path) | n.id] AS personIdsInPath\n                UNWIND relationships(path) AS r\n                WITH personIdsInPath, startNode(r) AS s, endNode(r) AS e\n                WITH personIdsInPath,\n                     size([(s)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Post)-[:HAS_CREATOR]->(e) | 1])\n                   + size([(e)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Post)-[:HAS_CREATOR]->(s) | 1]) AS w1,\n                     size([(s)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Comment)-[:HAS_CREATOR]->(e) | 1])\n                   + size([(e)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Comment)-[:HAS_CREATOR]->(s) | 1]) AS w2\n                WITH personIdsInPath, sum(w1) * 1.0 + sum(w2) * 0.5 AS pathWeight\n                RETURN personIdsInPath, pathWeight\n                ORDER BY pathWeight DESC\n            "
+        },
+        {
+          "label": "q85",
+          "person_id": 437120,
+          "knows_degree": 170,
+          "samples_ms": [
+            43363.68632316589,
+            43673.11143875122,
+            44167.04082489014,
+            44965.078592300415,
+            45005.56302070618
+          ],
+          "median_ms": 44167.04082489014,
+          "result_count": 3,
+          "query_string": "\n                MATCH path = allShortestPaths((person1:Person {id: 437120})-[:KNOWS*0..]-(person2:Person {id: 21990232717295}))\n                WITH path, [n IN nodes(path) | n.id] AS personIdsInPath\n                UNWIND relationships(path) AS r\n                WITH personIdsInPath, startNode(r) AS s, endNode(r) AS e\n                WITH personIdsInPath,\n                     size([(s)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Post)-[:HAS_CREATOR]->(e) | 1])\n                   + size([(e)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Post)-[:HAS_CREATOR]->(s) | 1]) AS w1,\n                     size([(s)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Comment)-[:HAS_CREATOR]->(e) | 1])\n                   + size([(e)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Comment)-[:HAS_CREATOR]->(s) | 1]) AS w2\n                WITH personIdsInPath, sum(w1) * 1.0 + sum(w2) * 0.5 AS pathWeight\n                RETURN personIdsInPath, pathWeight\n                ORDER BY pathWeight DESC\n            "
+        },
+        {
+          "label": "q95",
+          "person_id": 15393163057257,
+          "knows_degree": 312,
+          "samples_ms": [
+            191601.79591178894,
+            191902.98771858215,
+            192137.96544075012,
+            193850.3339290619,
+            194082.98468589783
+          ],
+          "median_ms": 192137.96544075012,
+          "result_count": 21,
+          "query_string": "\n                MATCH path = allShortestPaths((person1:Person {id: 15393163057257})-[:KNOWS*0..]-(person2:Person {id: 30786325774050}))\n                WITH path, [n IN nodes(path) | n.id] AS personIdsInPath\n                UNWIND relationships(path) AS r\n                WITH personIdsInPath, startNode(r) AS s, endNode(r) AS e\n                WITH personIdsInPath,\n                     size([(s)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Post)-[:HAS_CREATOR]->(e) | 1])\n                   + size([(e)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Post)-[:HAS_CREATOR]->(s) | 1]) AS w1,\n                     size([(s)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Comment)-[:HAS_CREATOR]->(e) | 1])\n                   + size([(e)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Comment)-[:HAS_CREATOR]->(s) | 1]) AS w2\n                WITH personIdsInPath, sum(w1) * 1.0 + sum(w2) * 0.5 AS pathWeight\n                RETURN personIdsInPath, pathWeight\n                ORDER BY pathWeight DESC\n            "
+        },
+        {
+          "label": "q99",
+          "person_id": 30786325771983,
+          "knows_degree": 514,
+          "samples_ms": [
+            14274.170875549316,
+            14291.6100025177,
+            14314.958572387695,
+            14366.157293319702,
+            14450.589656829834
+          ],
+          "median_ms": 14314.958572387695,
+          "result_count": 10,
+          "query_string": "\n                MATCH path = allShortestPaths((person1:Person {id: 30786325771983})-[:KNOWS*0..]-(person2:Person {id: 28587302746132}))\n                WITH path, [n IN nodes(path) | n.id] AS personIdsInPath\n                UNWIND relationships(path) AS r\n                WITH personIdsInPath, startNode(r) AS s, endNode(r) AS e\n                WITH personIdsInPath,\n                     size([(s)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Post)-[:HAS_CREATOR]->(e) | 1])\n                   + size([(e)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Post)-[:HAS_CREATOR]->(s) | 1]) AS w1,\n                     size([(s)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Comment)-[:HAS_CREATOR]->(e) | 1])\n                   + size([(e)<-[:HAS_CREATOR]-(:Comment)-[:REPLY_OF]->(:Comment)-[:HAS_CREATOR]->(s) | 1]) AS w2\n                WITH personIdsInPath, sum(w1) * 1.0 + sum(w2) * 0.5 AS pathWeight\n                RETURN personIdsInPath, pathWeight\n                ORDER BY pathWeight DESC\n            "
+        }
+      ]
+    },
+    {
+      "vendor": "neo4j",
+      "workload": "ldbc_real_sf100",
+      "query": "performance.triangle_count",
+      "timestamp": "2026-10-05T07:03:31.533374",
+      "execution_time_ms": 19052.444219589233,
+      "execution_time_samples_ms": [
+        18612.787008285522,
+        19023.179054260254,
+        19052.444219589233,
+        19288.947820663452,
+        19452.216148376465
+      ],
+      "query_string": "CALL gds.triangleCount.stats('ldbcGraph') YIELD globalTriangleCount RETURN globalTriangleCount",
+      "parameters": {},
+      "result_count": 1
+    }
+  ]
+}

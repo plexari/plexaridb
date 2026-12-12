@@ -1,0 +1,95 @@
+Parsed test spec with 3 sessions
+
+starting permutation: s1_begin s1_add s2_pagerank s3_bfs s1_commit s2_pagerank s3_bfs
+step s1_begin: BEGIN;
+step s1_add: 
+    INSERT INTO pdb_nodes (node_id, node_type)
+    VALUES (5100, 'iso_mutation');
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    VALUES (50100, 5000, 5100, 'test_link');
+
+step s2_pagerank: 
+    SELECT count(*) AS ranked
+    FROM pdb_pagerank(0.85, 10, 1000)
+    WHERE node_id BETWEEN 5000 AND 5199;
+
+ranked
+------
+    21
+(1 row)
+
+step s3_bfs: 
+    SELECT 5100 = ANY(pdb_bfs_traversal(5000, 1)) AS reaches_new_node;
+
+reaches_new_node
+----------------
+f               
+(1 row)
+
+step s1_commit: COMMIT;
+step s2_pagerank: 
+    SELECT count(*) AS ranked
+    FROM pdb_pagerank(0.85, 10, 1000)
+    WHERE node_id BETWEEN 5000 AND 5199;
+
+ranked
+------
+    22
+(1 row)
+
+step s3_bfs: 
+    SELECT 5100 = ANY(pdb_bfs_traversal(5000, 1)) AS reaches_new_node;
+
+reaches_new_node
+----------------
+t               
+(1 row)
+
+
+starting permutation: s2_rr s2_pagerank s1_add s2_pagerank s3_bfs s2_commit s2_pagerank
+step s2_rr: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step s2_pagerank: 
+    SELECT count(*) AS ranked
+    FROM pdb_pagerank(0.85, 10, 1000)
+    WHERE node_id BETWEEN 5000 AND 5199;
+
+ranked
+------
+    21
+(1 row)
+
+step s1_add: 
+    INSERT INTO pdb_nodes (node_id, node_type)
+    VALUES (5100, 'iso_mutation');
+    INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+    VALUES (50100, 5000, 5100, 'test_link');
+
+step s2_pagerank: 
+    SELECT count(*) AS ranked
+    FROM pdb_pagerank(0.85, 10, 1000)
+    WHERE node_id BETWEEN 5000 AND 5199;
+
+ranked
+------
+    21
+(1 row)
+
+step s3_bfs: 
+    SELECT 5100 = ANY(pdb_bfs_traversal(5000, 1)) AS reaches_new_node;
+
+reaches_new_node
+----------------
+t               
+(1 row)
+
+step s2_commit: COMMIT;
+step s2_pagerank: 
+    SELECT count(*) AS ranked
+    FROM pdb_pagerank(0.85, 10, 1000)
+    WHERE node_id BETWEEN 5000 AND 5199;
+
+ranked
+------
+    22
+(1 row)
+

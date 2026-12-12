@@ -1,0 +1,539 @@
+# Copyright (c) The PlexariDB Authors
+#
+# This file is part of PlexariDB and is licensed under
+# the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# ============================================================================
+# Dump manifest: what pg_dump does with each of the extension's tables
+# ============================================================================
+#
+# WHY THIS FILE EXISTS
+#
+# pg_dump writes the definition of an extension as CREATE EXTENSION and
+# skips the rows of the extension's own tables.  It writes a table's rows
+# only when the table is marked with pg_extension_config_dump.  So every
+# table the install script creates loses its rows in a dump unless someone
+# decided otherwise, and a new table is lost without anyone noticing.
+#
+# This file is that decision, one entry per table.
+# tools/build_dump_marks.sh generates the marks from it
+# (sql/generated/dump_marks.sql, appended to the install script), and
+# scripts/check-dump-manifest.sh fails on a table of the extension that
+# has no entry here.
+#
+# THE CLASSES
+#
+#   carrier    The graph itself.  It travels through pdb_graph_dump, the
+#              one marked table whose read streams the graph in order
+#              (sql/extension/030_graph_dump.sql).
+#   mark       User data or configuration that no other row depends on at
+#              load time.  Marked with pg_extension_config_dump; `filter`
+#              is the mark's condition, and `sequences` are marked with
+#              the table so that ids continue where they stopped.
+#   refuse     User data that pg_dump cannot yet restore in a working
+#              order.  Marked with a condition that raises an error for
+#              any row (or any row that `when` selects), so a dump of a
+#              database that uses the table fails and says why, and a dump
+#              of one that does not is unaffected.  pg_dump's
+#              --exclude-table-data leaves such a table out on purpose.
+#   rebuilt    Derived from carried rows, by the triggers that fire as the
+#              carrier writes the graph or by the function `reason` names.
+#   leave-out  A cache, a log, session state or the identity of one
+#              database or cluster: it must not travel.
+#
+# EDITING
+#
+# Every entry needs a `reason`, written for the person deciding whether a
+# backup holds what they need.  `inline = true` says the table's own
+# source file calls pg_extension_config_dump, so the generator leaves it
+# alone.  `after_restore` names the function that derives again what a
+# marked row implies but a dump does not hold.  A filter that leaves out rows the install script inserts must
+# leave out all of them: the rule checks that against a fresh install.
+
+[[table]]
+name = "pdb_graph_dump"
+class = "carrier"
+filter = ""
+inline = true
+reason = "The carrier itself: reading it streams the graph and writing it restores one. It holds no rows."
+
+[[table]]
+name = "pdb_nodes"
+class = "carrier"
+reason = "Nodes travel in the carrier's stream."
+
+[[table]]
+name = "pdb_edges_topology"
+class = "carrier"
+reason = "Relationships travel in the carrier's stream."
+
+[[table]]
+name = "pdb_edge_payload"
+class = "carrier"
+reason = "Relationship properties and weights travel in the carrier's stream, joined to the topology."
+
+[[table]]
+name = "pdb_edge_types"
+class = "carrier"
+reason = "Relationship types travel in the carrier's stream, the registering role by name."
+
+[[table]]
+name = "pdb_rls_record"
+class = "mark"
+filter = ""
+inline = true
+reason = "What pdb_enable_rls and pdb_enable_user_isolation set up; a restore applies it again."
+
+[[table]]
+name = "pdb_graphs"
+class = "carrier"
+reason = "Named graphs travel in the carrier's stream with their ids; a session's temporary graph is never carried."
+
+[[table]]
+name = "pdb_node_graphs"
+class = "carrier"
+reason = "Node memberships of named graphs travel in the carrier's stream with their nodes."
+
+[[table]]
+name = "pdb_edge_scope"
+class = "carrier"
+reason = "Relationship scope per named graph is derived again from each relationship's ends by the restore's own triggers, and compared with what the carrier carried."
+
+[[table]]
+name = "pdb_mapped_graph_mappings"
+class = "carrier"
+reason = "Mapped graph registrations travel in the carrier's stream, each source by schema and name, and come back unverified."
+
+[[table]]
+name = "pdb_mapped_graph_owner"
+class = "carrier"
+reason = "The role that reads a mapped graph's sources travels in the carrier's stream by role name."
+
+[[table]]
+name = "pdb_mapped_node_map"
+class = "carrier"
+reason = "Source key to node id for mapped graphs travels in the carrier's stream, after the nodes."
+
+[[table]]
+name = "pdb_node_embeddings"
+class = "refuse"
+reason = "Embeddings are primary data that references nodes, so they must load after the graph."
+
+[[table]]
+name = "pdb_node_fulltext_indexes"
+class = "mark"
+after_restore = "pdb_node_fulltext_rebuild()"
+reason = "The full-text index registry."
+
+[[table]]
+name = "pdb_declared_constraints"
+class = "mark"
+after_restore = "pdb_graph_constraints_validate()"
+reason = "Constraints declared in Cypher. A restored row arrives saying its keys are not built, so uniqueness is checked against the nodes until the keys are."
+
+[[table]]
+name = "pdb_cypher_udfs"
+class = "mark"
+reason = "User-defined Cypher functions."
+
+[[table]]
+name = "pdb_user_procedures"
+class = "mark"
+reason = "User-defined Cypher procedures."
+
+[[table]]
+name = "pdb_store_hot_properties"
+class = "mark"
+reason = "Node properties registered for the store's hot columns; the next store build reads the registry."
+
+[[table]]
+name = "pdb_store_node_columns"
+class = "mark"
+reason = "Typed node columns registered with the store; the next store build reads the registry."
+
+[[table]]
+name = "pdb_store_node_indexes"
+class = "mark"
+reason = "Value-sorted pairs registered with the store; the next store build reads the registry."
+
+[[table]]
+name = "pdb_store_hot_edge_properties"
+class = "mark"
+reason = "Relationship properties registered for the store's hot columns; the next store build reads the registry."
+
+[[table]]
+name = "pdb_vector_indexes"
+class = "refuse"
+reason = "The vector index registry names indexes built at run time on the embeddings table, which a dump does not recreate."
+
+[[table]]
+name = "pdb_materialized_views"
+class = "mark"
+sequences = ["pdb_materialized_views_view_id_seq"]
+reason = "Cypher view definitions."
+
+[[table]]
+name = "pdb_embedding_config"
+class = "refuse"
+reason = "The automatic embedding setting pairs with triggers created at run time on the extension's tables, which a dump does not recreate."
+
+[[table]]
+name = "pdb_property_graphs"
+class = "carrier"
+reason = "Property graph definitions travel with the carrier."
+
+[[table]]
+name = "pdb_semantic_annotations"
+class = "mark"
+sequences = ["pdb_semantic_annotations_annotation_id_seq"]
+reason = "Descriptions of labels, types and properties."
+
+[[table]]
+name = "pdb_semantic_examples"
+class = "mark"
+sequences = ["pdb_semantic_examples_example_id_seq"]
+reason = "Example queries added with pdb_semantic_add_example()."
+
+[[table]]
+name = "pdb_schema_constraints"
+class = "mark"
+sequences = ["pdb_schema_constraints_constraint_id_seq"]
+reason = "Node and relationship type schemas."
+
+[[table]]
+name = "pdb_ontologies"
+class = "mark"
+sequences = ["pdb_ontologies_ontology_id_seq"]
+reason = "Ontology definitions."
+
+[[table]]
+name = "pdb_default_graph_partial"
+class = "rebuilt"
+reason = "A one-row marker that pdb_default_graph_rederive() sets again."
+
+[[table]]
+name = "pdb_label_count_base"
+class = "rebuilt"
+reason = "Label counts: the graph tables' triggers keep them as the carrier writes the graph."
+
+[[table]]
+name = "pdb_label_count_deltas"
+class = "rebuilt"
+reason = "Label count changes per transaction: kept by the triggers as the carrier writes the graph."
+
+[[table]]
+name = "pdb_node_fulltext"
+class = "rebuilt"
+reason = "Full-text documents: derived from the nodes by pdb_node_fulltext_rebuild()."
+
+[[table]]
+name = "pdb_edge_type_count_deltas"
+class = "rebuilt"
+reason = "Relationship type count changes: kept by the triggers as the carrier writes the graph."
+
+[[table]]
+name = "pdb_triple_count_base"
+class = "rebuilt"
+reason = "Counts per source label, type and target label: kept by the triggers as the carrier writes the graph."
+
+[[table]]
+name = "pdb_triple_count_deltas"
+class = "rebuilt"
+reason = "Triple count changes per transaction: kept by the triggers as the carrier writes the graph."
+
+[[table]]
+name = "pdb_node_unique_keys"
+class = "rebuilt"
+reason = "Uniqueness key hashes: built from the nodes by pdb_graph_constraints_validate()."
+
+[[table]]
+name = "pdb_nodes_staging"
+class = "leave-out"
+reason = "Rows of a bulk load in flight; the store build that follows a load empties it."
+
+[[table]]
+name = "pdb_promoted_properties"
+class = "leave-out"
+reason = "Nothing can write it: pdb_promote_property() always refuses."
+
+[[table]]
+name = "pdb_store_prop_epoch"
+class = "leave-out"
+reason = "A counter of this database's store."
+
+[[table]]
+name = "pdb_store_node_stamp"
+class = "leave-out"
+reason = "The snapshot of this database's last store build."
+
+[[table]]
+name = "pdb_store_node_writers"
+class = "leave-out"
+reason = "Transaction ids of this cluster's node writers."
+
+[[table]]
+name = "pdb_store_identity"
+class = "leave-out"
+reason = "This database's store identity, which no other database may hold."
+
+[[table]]
+name = "pdb_pagerank_state"
+class = "leave-out"
+reason = "Incremental PageRank scores: a cache, computed again by pdb_pagerank_init()."
+
+[[table]]
+name = "pdb_pagerank_weighted_state"
+class = "leave-out"
+reason = "Weighted PageRank scores: a cache, computed again by pdb_pagerank_weighted_init()."
+
+[[table]]
+name = "pdb_leiden_state"
+class = "leave-out"
+reason = "Leiden community state: a cache."
+
+[[table]]
+name = "pdb_view_change_log"
+class = "leave-out"
+reason = "A log of writes that marks Cypher views stale."
+
+[[table]]
+name = "pdb_temp_graphs"
+class = "leave-out"
+reason = "Graphs that live for one session, named by backend process."
+
+[[table]]
+name = "pdb_mapped_change_log"
+class = "carrier"
+reason = "The keys of source rows changed since the last refresh travel in the carrier's stream; the first refresh reads each row again."
+
+[[table]]
+name = "pdb_mapped_refresh_state"
+class = "leave-out"
+reason = "A record of each mapped graph's last refresh, which the next refresh writes again."
+
+[[table]]
+name = "_pdb_graph_dump_park"
+class = "leave-out"
+reason = "Rows of a restore in flight."
+
+[[table]]
+name = "pdb_constraint_violations"
+class = "leave-out"
+reason = "A report that pdb_check_unique_violations() and pdb_check_existence_violations() write again."
+
+[[table]]
+name = "pdb_query_profile"
+class = "leave-out"
+reason = "Profile rows, which nothing in the extension writes."
+
+[[table]]
+name = "pdb_operation_progress"
+class = "leave-out"
+reason = "Progress of running jobs."
+
+[[table]]
+name = "pdb_query_log"
+class = "leave-out"
+reason = "The query and slow-query log."
+
+[[table]]
+name = "pdb_query_context"
+class = "leave-out"
+reason = "Each session's call stack, named by backend process."
+
+[[table]]
+name = "pdb_change_notifications"
+class = "leave-out"
+reason = "A log of changes kept for listeners."
+
+[[table]]
+name = "pdb_cache_entries"
+class = "leave-out"
+reason = "A key and value cache with expiry."
+
+[[table]]
+name = "pdb_rate_log"
+class = "leave-out"
+reason = "A log of each role's rate limit usage."
+
+[[table]]
+name = "pdb_sessions"
+class = "leave-out"
+reason = "The Bolt sessions connected to this cluster now."
+
+[[table]]
+name = "pdb_disconnect_queries"
+class = "mark"
+sequences = ["pdb_disconnect_queries_query_id_seq"]
+reason = "Statements to run when a session disconnects, each stamped with its cluster: restored into another cluster a statement runs for no one and is swept."
+
+[[table]]
+name = "pdb_immutable_properties"
+class = "mark"
+after_restore = "pdb_enable_immutable_checks()"
+sequences = ["pdb_immutable_properties_id_seq"]
+reason = "Immutability rules set with pdb_add_immutable_constraint(). The triggers that enforce them are on the graph tables, and pg_dump writes no trigger of an extension's table."
+
+[[table]]
+name = "pdb_type_definitions"
+class = "mark"
+reason = "Named type schemas set with pdb_type_define()."
+
+[[table]]
+name = "pdb_algorithm_limits"
+class = "mark"
+filter = "WHERE NOT is_default"
+reason = "Per-algorithm object limits. The built-in rows come from the installed version; a limit the user added or changed travels, and takes the place of the built-in row on restore."
+
+[[table]]
+name = "pdb_explain_log"
+class = "mark"
+sequences = ["pdb_explain_log_log_id_seq"]
+reason = "Plans a user saved with pdb_explain_log_query()."
+
+[[table]]
+name = "pdb_graph_snapshots"
+class = "mark"
+sequences = ["pdb_graph_snapshots_id_seq"]
+reason = "Snapshots taken with pdb_create_snapshot()."
+
+[[table]]
+name = "pdb_snapshot_nodes"
+class = "mark"
+sequences = ["pdb_snapshot_nodes_id_seq"]
+reason = "The node rows of each snapshot: copies, which reference no live node."
+
+[[table]]
+name = "pdb_snapshot_edges"
+class = "mark"
+sequences = ["pdb_snapshot_edges_id_seq"]
+reason = "The relationship rows of each snapshot: copies, which reference no live relationship."
+
+[[table]]
+name = "pdb_external_ids"
+class = "refuse"
+reason = "External ids reference nodes, and the reference is checked on insert, so the rows must load after the graph; pg_dump would load them first. A dump refuses while the table holds rows."
+
+[[table]]
+name = "pdb_external_edge_ids"
+class = "mark"
+sequences = ["pdb_external_edge_ids_id_seq"]
+reason = "External ids of relationships; no check ties a row to a live relationship, so the load order is free."
+
+[[table]]
+name = "pdb_id_generators"
+class = "mark"
+reason = "Named id generators and their current values: left out, a restore would issue ids again."
+
+[[table]]
+name = "pdb_id_config"
+class = "mark"
+reason = "Each graph's id strategy."
+
+[[table]]
+name = "pdb_property_indexes"
+class = "mark"
+reason = "A registry of property indexes, by name."
+
+[[table]]
+name = "pdb_index_hints"
+class = "mark"
+sequences = ["pdb_index_hints_hint_id_seq"]
+reason = "Index hints set with pdb_add_index_hint()."
+
+[[table]]
+name = "pdb_index_priorities"
+class = "mark"
+reason = "Index priorities, by name."
+
+[[table]]
+name = "pdb_error_codes"
+class = "mark"
+filter = "WHERE NOT is_default"
+reason = "The error catalog. The built-in codes come from the installed version; a code the user added or changed travels, and takes the place of the built-in row on restore."
+
+[[table]]
+name = "pdb_graph_variables"
+class = "mark"
+reason = "Variables set with pdb_graph_var_set()."
+
+[[table]]
+name = "pdb_user_functions"
+class = "mark"
+reason = "Definitions of functions made with pdb_define_function(); the functions themselves are the user's own objects, which pg_dump writes."
+
+[[table]]
+name = "pdb_label_hierarchy"
+class = "mark"
+sequences = ["pdb_label_hierarchy_id_seq"]
+reason = "Label inheritance set with pdb_label_extends()."
+
+[[table]]
+name = "pdb_graph_views"
+class = "mark"
+sequences = ["pdb_graph_views_id_seq"]
+reason = "A registry of the materialized views pdb_create_graph_view() made; the views themselves are the user's own objects."
+
+[[table]]
+name = "pdb_sensitive_properties"
+class = "mark"
+reason = "Property keys to redact, which is security state."
+
+[[table]]
+name = "pdb_rate_limits"
+class = "mark"
+reason = "Per-role rate limits, the role written by name."
+
+[[table]]
+name = "pdb_virtual_edges"
+class = "mark"
+sequences = ["pdb_virtual_edges_vedge_id_seq"]
+reason = "Virtual relationships added with pdb_add_virtual_edge(); no check ties a row to a live node, so the load order is free."
+
+[[table]]
+name = "pdb_undirected_edge_types"
+class = "mark"
+reason = "Relationship types treated as undirected."
+
+[[table]]
+name = "pdb_ttl_policies"
+class = "mark"
+sequences = ["pdb_ttl_policies_policy_id_seq"]
+reason = "Expiry policies, which delete data when they run."
+
+[[table]]
+name = "pdb_vector_partitions"
+class = "mark"
+reason = "A registry of vector partition sets, by name."
+
+[[table]]
+name = "pdb_vector_schemas"
+class = "mark"
+reason = "Vector properties declared with the vector schema functions."
+
+[[table]]
+name = "pdb_graph_hooks"
+class = "refuse"
+reason = "Hooks registered with pdb_register_hook(). Loaded before the graph, a hook would run for every restored node and relationship, and pg_dump does not fix that order."
+
+[[table]]
+name = "pdb_immutable_props"
+class = "mark"
+reason = "Immutable label and property pairs."
+
+[[table]]
+name = "pdb_graph_types"
+class = "mark"
+reason = "Graph types created with pdb_gql_create_graph_type()."
+
+[[table]]
+name = "pdb_graph_type_assignments"
+class = "mark"
+reason = "The graph type of each property graph."
+
+[[table]]
+name = "pdb_graph_projections"
+class = "mark"
+reason = "The catalog of projections made with pdb_graph_project(); each projection's tables are the user's own objects."

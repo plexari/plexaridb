@@ -1,0 +1,125 @@
+Parsed test spec with 3 sessions
+
+starting permutation: s1_begin s2_begin s1_m1 s2_m1 s1_commit s2_commit r_check
+step s1_begin: BEGIN;
+step s2_begin: BEGIN;
+step s1_m1: SELECT * FROM pdb_cypher('MERGE (a:IsoMpA)-[:IsoMpR]->(b:IsoMpB)-[:IsoMpS]->(c:IsoMpC) RETURN labels(a) AS l');
+pdb_cypher       
+-----------------
+{"l": ["IsoMpA"]}
+(1 row)
+
+step s2_m1: SELECT * FROM pdb_cypher('MERGE (a:IsoMpA)-[:IsoMpR]->(b:IsoMpB)-[:IsoMpS]->(c:IsoMpC) RETURN labels(a) AS l'); <waiting ...>
+step s1_commit: COMMIT;
+step s2_m1: <... completed>
+pdb_cypher       
+-----------------
+{"l": ["IsoMpA"]}
+(1 row)
+
+step s2_commit: COMMIT;
+step r_check: 
+    SELECT node_type, count(*) AS nodes FROM pdb_nodes
+     WHERE node_type LIKE 'IsoMp%' GROUP BY 1 ORDER BY 1;
+
+node_type|nodes
+---------+-----
+IsoMpA   |    1
+IsoMpB   |    1
+IsoMpC   |    1
+(3 rows)
+
+
+starting permutation: s1_rr s2_rr s1_m2 s2_m2 s1_commit s2_commit r_check
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step s2_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step s1_m2: SELECT * FROM pdb_cypher('MERGE (a:IsoMpA2)-[:IsoMpR]->(b:IsoMpB2) RETURN labels(a) AS l');
+pdb_cypher        
+------------------
+{"l": ["IsoMpA2"]}
+(1 row)
+
+step s2_m2: SELECT * FROM pdb_cypher('MERGE (a:IsoMpA2)-[:IsoMpR]->(b:IsoMpB2) RETURN labels(a) AS l'); <waiting ...>
+step s1_commit: COMMIT;
+step s2_m2: <... completed>
+ERROR:  could not serialize access due to a concurrent MERGE
+step s2_commit: COMMIT;
+step r_check: 
+    SELECT node_type, count(*) AS nodes FROM pdb_nodes
+     WHERE node_type LIKE 'IsoMp%' GROUP BY 1 ORDER BY 1;
+
+node_type|nodes
+---------+-----
+IsoMpA2  |    1
+IsoMpB2  |    1
+(2 rows)
+
+
+starting permutation: s1_rr s1_rep s1_commit r_check
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step s1_rep: SELECT r ->> 'k' AS k FROM pdb_cypher(replace(replace('UNWIND [1, 2, 1, 3, 2] AS i MERGE (a:IsoMpD ^k: i~)-[:IsoMpT]->(b:IsoMpE ^k: i~) RETURN a.k AS k', '^', chr(123)), '~', chr(125))) r;
+k
+-
+1
+2
+1
+3
+2
+(5 rows)
+
+step s1_commit: COMMIT;
+step r_check: 
+    SELECT node_type, count(*) AS nodes FROM pdb_nodes
+     WHERE node_type LIKE 'IsoMp%' GROUP BY 1 ORDER BY 1;
+
+node_type|nodes
+---------+-----
+IsoMpD   |    3
+IsoMpE   |    3
+(2 rows)
+
+
+starting permutation: s1_rr s1_turn s1_rep s1_commit r_check
+step s1_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step s1_turn: SET LOCAL plexaridb.merge_path_batch = off;
+step s1_rep: SELECT r ->> 'k' AS k FROM pdb_cypher(replace(replace('UNWIND [1, 2, 1, 3, 2] AS i MERGE (a:IsoMpD ^k: i~)-[:IsoMpT]->(b:IsoMpE ^k: i~) RETURN a.k AS k', '^', chr(123)), '~', chr(125))) r;
+k
+-
+1
+2
+1
+3
+2
+(5 rows)
+
+step s1_commit: COMMIT;
+step r_check: 
+    SELECT node_type, count(*) AS nodes FROM pdb_nodes
+     WHERE node_type LIKE 'IsoMp%' GROUP BY 1 ORDER BY 1;
+
+node_type|nodes
+---------+-----
+IsoMpD   |    3
+IsoMpE   |    3
+(2 rows)
+

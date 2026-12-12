@@ -1,0 +1,4 @@
+# Comment-hygiene findings in tracked source (scripts/check_comment_hygiene.py):
+# a comment naming an internal id, narrating past code, or asserting a
+# measured speed.  At 0, scripts/check-ticket-refs.sh fails on any new one.
+0

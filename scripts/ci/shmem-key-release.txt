@@ -1,0 +1,13 @@
+# The Oid fields of the extension's shared-memory structures, and how a
+# slot keyed by one is given back when its database or role is dropped and
+# cleared when a new database or role gets the OID.  The delta slot's
+# purge is the store identity's: a new database's store removes the files
+# of another identity at its slot's first check, and redo does the same
+# from the identity's WAL record.  Read by
+# scripts/check-shmem-key-release.sh, which describes the columns:
+#
+# struct | field | key | release | release caller | purge | purge caller
+
+ProjectionRegistrySlot | db_oid | database | projection_release_oid | projection_drop_xact | projection_store_purge_new_oid | pdb_graph_store_object_access
+ProjectionRegistrySlot | owner | role | projection_release_oid | projection_drop_xact | projection_store_purge_new_oid | pdb_graph_store_object_access
+DeltaSlot | db_oid | database | gs_release_dropped_db_slot | gs_xact_callback | gs_slot_identity_gate; gs_journal_redo_identity | graph_store_get_my_slot; pdb_csr_redo

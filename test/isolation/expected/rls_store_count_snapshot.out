@@ -1,0 +1,308 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_begin s2_write s2_build s1_count s1_count_sql s1_commit
+built
+-----
+t    
+(1 row)
+
+step s1_begin: 
+    BEGIN ISOLATION LEVEL REPEATABLE READ;
+    SET LOCAL ROLE pdb_test_rlsc_iso;
+    SELECT 1 AS snapshot_taken;
+
+snapshot_taken
+--------------
+             1
+(1 row)
+
+step s2_write: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels) VALUES (926004, 'IsoRlsCount', ARRAY['IsoRlsCount']);
+
+step s2_build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step s1_count: 
+    SELECT (pdb_expand_cache_stats() ->> 'store_filter_counts')::bigint AS served_before;
+    SELECT r::text AS store_count FROM pdb_cypher('MATCH (n:IsoRlsCount) RETURN count(n)') r;
+    SELECT (pdb_expand_cache_stats() ->> 'store_filter_counts')::bigint AS served_after;
+
+served_before
+-------------
+            0
+(1 row)
+
+store_count    
+---------------
+{"count(n)": 3}
+(1 row)
+
+served_after
+------------
+           0
+(1 row)
+
+step s1_count_sql: 
+    SET LOCAL plexaridb.store_row_filter = off;
+    SELECT r::text AS sql_count FROM pdb_cypher('MATCH (n:IsoRlsCount) RETURN count(n)') r;
+    SET LOCAL plexaridb.store_row_filter = on;
+
+sql_count      
+---------------
+{"count(n)": 3}
+(1 row)
+
+step s1_commit: COMMIT;
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: s1_next s2_write s2_build s1_next
+built
+-----
+t    
+(1 row)
+
+step s1_next: 
+    BEGIN;
+    SET LOCAL ROLE pdb_test_rlsc_iso;
+    SELECT (pdb_expand_cache_stats() ->> 'store_filter_counts')::bigint AS served_before;
+    SELECT r::text AS store_count FROM pdb_cypher('MATCH (n:IsoRlsCount) RETURN count(n)') r;
+    SELECT (pdb_expand_cache_stats() ->> 'store_filter_counts')::bigint AS served_after;
+    COMMIT;
+
+served_before
+-------------
+            0
+(1 row)
+
+store_count    
+---------------
+{"count(n)": 3}
+(1 row)
+
+served_after
+------------
+           1
+(1 row)
+
+step s2_write: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels) VALUES (926004, 'IsoRlsCount', ARRAY['IsoRlsCount']);
+
+step s2_build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step s1_next: 
+    BEGIN;
+    SET LOCAL ROLE pdb_test_rlsc_iso;
+    SELECT (pdb_expand_cache_stats() ->> 'store_filter_counts')::bigint AS served_before;
+    SELECT r::text AS store_count FROM pdb_cypher('MATCH (n:IsoRlsCount) RETURN count(n)') r;
+    SELECT (pdb_expand_cache_stats() ->> 'store_filter_counts')::bigint AS served_after;
+    COMMIT;
+
+served_before
+-------------
+            1
+(1 row)
+
+store_count    
+---------------
+{"count(n)": 4}
+(1 row)
+
+served_after
+------------
+           2
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: s1_begin_g s2_move s2_build s1_count_g s1_commit
+built
+-----
+t    
+(1 row)
+
+step s1_begin_g: 
+    BEGIN ISOLATION LEVEL REPEATABLE READ;
+    SET LOCAL ROLE pdb_test_rlsc_iso_g;
+    SET LOCAL rlsc.tenant = 'ta';
+    SELECT 1 AS snapshot_taken;
+
+snapshot_taken
+--------------
+             1
+(1 row)
+
+step s2_move: 
+    UPDATE pdb_nodes SET properties = jsonb_build_object('tenant_id', 'tb') WHERE node_id = 926011;
+
+step s2_build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step s1_count_g: 
+    SELECT (pdb_expand_cache_stats() ->> 'store_filter_counts')::bigint AS served_before;
+    SELECT r::text AS store_count FROM pdb_cypher('MATCH (n:IsoRlsGroup) RETURN count(n)') r;
+    SELECT (pdb_expand_cache_stats() ->> 'store_filter_counts')::bigint AS served_after;
+    SET LOCAL plexaridb.store_row_filter = off;
+    SELECT r::text AS sql_count FROM pdb_cypher('MATCH (n:IsoRlsGroup) RETURN count(n)') r;
+    SET LOCAL plexaridb.store_row_filter = on;
+
+served_before
+-------------
+            2
+(1 row)
+
+store_count    
+---------------
+{"count(n)": 3}
+(1 row)
+
+served_after
+------------
+           2
+(1 row)
+
+sql_count      
+---------------
+{"count(n)": 3}
+(1 row)
+
+step s1_commit: COMMIT;
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: s2_move s1_moved_g
+built
+-----
+t    
+(1 row)
+
+step s2_move: 
+    UPDATE pdb_nodes SET properties = jsonb_build_object('tenant_id', 'tb') WHERE node_id = 926011;
+
+step s1_moved_g: 
+    BEGIN;
+    SET LOCAL ROLE pdb_test_rlsc_iso_g;
+    SET LOCAL rlsc.tenant = 'ta';
+    SELECT r::text AS store_count FROM pdb_cypher('MATCH (n:IsoRlsGroup) RETURN count(n)') r;
+    SET LOCAL plexaridb.store_row_filter = off;
+    SELECT r::text AS sql_count FROM pdb_cypher('MATCH (n:IsoRlsGroup) RETURN count(n)') r;
+    SET LOCAL rlsc.tenant = 'tb';
+    SELECT r::text AS sql_count_tb FROM pdb_cypher('MATCH (n:IsoRlsGroup) RETURN count(n)') r;
+    SET LOCAL plexaridb.store_row_filter = on;
+    SELECT r::text AS store_count_tb FROM pdb_cypher('MATCH (n:IsoRlsGroup) RETURN count(n)') r;
+    COMMIT;
+
+store_count    
+---------------
+{"count(n)": 2}
+(1 row)
+
+sql_count      
+---------------
+{"count(n)": 2}
+(1 row)
+
+sql_count_tb   
+---------------
+{"count(n)": 1}
+(1 row)
+
+store_count_tb 
+---------------
+{"count(n)": 1}
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: s1_next_g s2_move s2_build s1_next_g
+built
+-----
+t    
+(1 row)
+
+step s1_next_g: 
+    BEGIN;
+    SET LOCAL ROLE pdb_test_rlsc_iso_g;
+    SET LOCAL rlsc.tenant = 'ta';
+    SELECT (pdb_expand_cache_stats() ->> 'store_filter_counts')::bigint AS served_before;
+    SELECT r::text AS store_count FROM pdb_cypher('MATCH (n:IsoRlsGroup) RETURN count(n)') r;
+    SELECT (pdb_expand_cache_stats() ->> 'store_filter_counts')::bigint AS served_after;
+    COMMIT;
+
+served_before
+-------------
+            2
+(1 row)
+
+store_count    
+---------------
+{"count(n)": 3}
+(1 row)
+
+served_after
+------------
+           3
+(1 row)
+
+step s2_move: 
+    UPDATE pdb_nodes SET properties = jsonb_build_object('tenant_id', 'tb') WHERE node_id = 926011;
+
+step s2_build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step s1_next_g: 
+    BEGIN;
+    SET LOCAL ROLE pdb_test_rlsc_iso_g;
+    SET LOCAL rlsc.tenant = 'ta';
+    SELECT (pdb_expand_cache_stats() ->> 'store_filter_counts')::bigint AS served_before;
+    SELECT r::text AS store_count FROM pdb_cypher('MATCH (n:IsoRlsGroup) RETURN count(n)') r;
+    SELECT (pdb_expand_cache_stats() ->> 'store_filter_counts')::bigint AS served_after;
+    COMMIT;
+
+served_before
+-------------
+            3
+(1 row)
+
+store_count    
+---------------
+{"count(n)": 2}
+(1 row)
+
+served_after
+------------
+           4
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+

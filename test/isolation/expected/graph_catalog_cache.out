@@ -1,0 +1,252 @@
+Parsed test spec with 3 sessions
+
+starting permutation: a_count b_create a_count
+default_node
+------------
+           1
+(1 row)
+
+step a_count: SELECT pdb_cypher('MATCH (n:F435) RETURN count(n) AS c') AS a_count;
+a_count 
+--------
+{"c": 1}
+(1 row)
+
+step b_create: 
+    SELECT pdb_create_graph('g435') > 1 AS created;
+    SET plexaridb.current_graph = 'g435';
+    SELECT pdb_cypher('CREATE (:F435)') IS NOT NULL AS node_in_g435;
+    RESET plexaridb.current_graph;
+
+created
+-------
+t      
+(1 row)
+
+node_in_g435
+------------
+t           
+(1 row)
+
+step a_count: SELECT pdb_cypher('MATCH (n:F435) RETURN count(n) AS c') AS a_count;
+a_count 
+--------
+{"c": 1}
+(1 row)
+
+
+starting permutation: a_begin a_count b_create a_count a_commit a_count
+default_node
+------------
+           1
+(1 row)
+
+step a_begin: BEGIN ISOLATION LEVEL READ COMMITTED;
+step a_count: SELECT pdb_cypher('MATCH (n:F435) RETURN count(n) AS c') AS a_count;
+a_count 
+--------
+{"c": 1}
+(1 row)
+
+step b_create: 
+    SELECT pdb_create_graph('g435') > 1 AS created;
+    SET plexaridb.current_graph = 'g435';
+    SELECT pdb_cypher('CREATE (:F435)') IS NOT NULL AS node_in_g435;
+    RESET plexaridb.current_graph;
+
+created
+-------
+t      
+(1 row)
+
+node_in_g435
+------------
+t           
+(1 row)
+
+step a_count: SELECT pdb_cypher('MATCH (n:F435) RETURN count(n) AS c') AS a_count;
+a_count 
+--------
+{"c": 1}
+(1 row)
+
+step a_commit: COMMIT;
+step a_count: SELECT pdb_cypher('MATCH (n:F435) RETURN count(n) AS c') AS a_count;
+a_count 
+--------
+{"c": 1}
+(1 row)
+
+
+starting permutation: r_begin r_count b_create r_count r_commit r_count
+default_node
+------------
+           1
+(1 row)
+
+step r_begin: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step r_count: SELECT pdb_cypher('MATCH (n:F435) RETURN count(n) AS c') AS r_count;
+r_count 
+--------
+{"c": 1}
+(1 row)
+
+step b_create: 
+    SELECT pdb_create_graph('g435') > 1 AS created;
+    SET plexaridb.current_graph = 'g435';
+    SELECT pdb_cypher('CREATE (:F435)') IS NOT NULL AS node_in_g435;
+    RESET plexaridb.current_graph;
+
+created
+-------
+t      
+(1 row)
+
+node_in_g435
+------------
+t           
+(1 row)
+
+step r_count: SELECT pdb_cypher('MATCH (n:F435) RETURN count(n) AS c') AS r_count;
+r_count 
+--------
+{"c": 1}
+(1 row)
+
+step r_commit: COMMIT;
+step r_count: SELECT pdb_cypher('MATCH (n:F435) RETURN count(n) AS c') AS r_count;
+r_count 
+--------
+{"c": 1}
+(1 row)
+
+
+starting permutation: a_count b_bulk a_count
+default_node
+------------
+           1
+(1 row)
+
+step a_count: SELECT pdb_cypher('MATCH (n:F435) RETURN count(n) AS c') AS a_count;
+a_count 
+--------
+{"c": 1}
+(1 row)
+
+step b_bulk: 
+    SELECT pdb_graph_bulk_load(
+        'SELECT NULL::bigint AS edge_id, 935101::bigint AS from_node, 935101::bigint AS to_node, ''X435''::text AS edge_type, NULL::jsonb AS properties, NULL::real AS weight WHERE false',
+        'SELECT 935101::bigint AS node_id, ARRAY[''F435''] AS node_labels, ''F435'' AS node_type, jsonb_build_object() AS properties, NULL::real[] AS vector_embedding',
+        'g435bulk', 'append', false) ->> 'nodes_loaded' AS bulk_nodes;
+
+bulk_nodes
+----------
+         1
+(1 row)
+
+step a_count: SELECT pdb_cypher('MATCH (n:F435) RETURN count(n) AS c') AS a_count;
+a_count 
+--------
+{"c": 1}
+(1 row)
+
+
+starting permutation: b_create a_named a_count b_recreate a_count a_default
+default_node
+------------
+           1
+(1 row)
+
+step b_create: 
+    SELECT pdb_create_graph('g435') > 1 AS created;
+    SET plexaridb.current_graph = 'g435';
+    SELECT pdb_cypher('CREATE (:F435)') IS NOT NULL AS node_in_g435;
+    RESET plexaridb.current_graph;
+
+created
+-------
+t      
+(1 row)
+
+node_in_g435
+------------
+t           
+(1 row)
+
+step a_named: SET plexaridb.current_graph = 'g435';
+step a_count: SELECT pdb_cypher('MATCH (n:F435) RETURN count(n) AS c') AS a_count;
+a_count 
+--------
+{"c": 1}
+(1 row)
+
+step b_recreate: 
+    SELECT pdb_drop_graph('g435') AS dropped;
+    SELECT pdb_create_graph('g435') > 1 AS created_again;
+    SET plexaridb.current_graph = 'g435';
+    SELECT pdb_cypher('CREATE (:F435)') IS NOT NULL AS node_in_g435;
+    RESET plexaridb.current_graph;
+
+dropped
+-------
+       
+(1 row)
+
+created_again
+-------------
+t            
+(1 row)
+
+node_in_g435
+------------
+t           
+(1 row)
+
+step a_count: SELECT pdb_cypher('MATCH (n:F435) RETURN count(n) AS c') AS a_count;
+a_count 
+--------
+{"c": 1}
+(1 row)
+
+step a_default: RESET plexaridb.current_graph;
+
+starting permutation: b_create a_count b_drop a_count
+default_node
+------------
+           1
+(1 row)
+
+step b_create: 
+    SELECT pdb_create_graph('g435') > 1 AS created;
+    SET plexaridb.current_graph = 'g435';
+    SELECT pdb_cypher('CREATE (:F435)') IS NOT NULL AS node_in_g435;
+    RESET plexaridb.current_graph;
+
+created
+-------
+t      
+(1 row)
+
+node_in_g435
+------------
+t           
+(1 row)
+
+step a_count: SELECT pdb_cypher('MATCH (n:F435) RETURN count(n) AS c') AS a_count;
+a_count 
+--------
+{"c": 1}
+(1 row)
+
+step b_drop: SELECT pdb_drop_graph('g435') AS dropped;
+dropped
+-------
+       
+(1 row)
+
+step a_count: SELECT pdb_cypher('MATCH (n:F435) RETURN count(n) AS c') AS a_count;
+a_count 
+--------
+{"c": 1}
+(1 row)
+

@@ -1,0 +1,64 @@
+Parsed test spec with 2 sessions
+
+starting permutation: a_stream b_edge a_stream
+step a_stream: 
+    SELECT string_agg(node_id || ':' || round(score::numeric, 4), ' ' ORDER BY node_id) AS scores
+      FROM pdb_pagerank_stream(0.85, 20)
+     WHERE node_id BETWEEN 9433101 AND 9433104;
+
+scores                                                     
+-----------------------------------------------------------
+9433101:1.0000 9433102:1.0000 9433103:1.0000 9433104:0.1500
+(1 row)
+
+step b_edge: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type) VALUES (9433114, 9433104, 9433101, 'I433E');
+step a_stream: 
+    SELECT string_agg(node_id || ':' || round(score::numeric, 4), ' ' ORDER BY node_id) AS scores
+      FROM pdb_pagerank_stream(0.85, 20)
+     WHERE node_id BETWEEN 9433101 AND 9433104;
+
+scores                                                     
+-----------------------------------------------------------
+9433101:1.3195 9433102:1.3045 9433103:1.2259 9433104:0.1500
+(1 row)
+
+
+starting permutation: a_rr a_stream b_edge a_stream a_commit a_stream
+step a_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step a_stream: 
+    SELECT string_agg(node_id || ':' || round(score::numeric, 4), ' ' ORDER BY node_id) AS scores
+      FROM pdb_pagerank_stream(0.85, 20)
+     WHERE node_id BETWEEN 9433101 AND 9433104;
+
+scores                                                     
+-----------------------------------------------------------
+9433101:1.0000 9433102:1.0000 9433103:1.0000 9433104:0.1500
+(1 row)
+
+step b_edge: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type) VALUES (9433114, 9433104, 9433101, 'I433E');
+step a_stream: 
+    SELECT string_agg(node_id || ':' || round(score::numeric, 4), ' ' ORDER BY node_id) AS scores
+      FROM pdb_pagerank_stream(0.85, 20)
+     WHERE node_id BETWEEN 9433101 AND 9433104;
+
+scores                                                     
+-----------------------------------------------------------
+9433101:1.0000 9433102:1.0000 9433103:1.0000 9433104:0.1500
+(1 row)
+
+step a_commit: COMMIT;
+step a_stream: 
+    SELECT string_agg(node_id || ':' || round(score::numeric, 4), ' ' ORDER BY node_id) AS scores
+      FROM pdb_pagerank_stream(0.85, 20)
+     WHERE node_id BETWEEN 9433101 AND 9433104;
+
+scores                                                     
+-----------------------------------------------------------
+9433101:1.3195 9433102:1.3045 9433103:1.2259 9433104:0.1500
+(1 row)
+

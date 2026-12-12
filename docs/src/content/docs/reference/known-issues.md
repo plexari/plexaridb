@@ -1,0 +1,326 @@
+---
+title: "Known Issues"
+description: "Wrong results, refusals and gaps known in this release, each with a minimal reproduction and a workaround where one exists."
+sidebar:
+  order: 0
+draft: false
+---
+
+PlexariDB is a preview. Each issue below reproduces against the current
+code, and the statement shown is the smallest one that shows it. Fixes land in the [changelog](https://github.com/plexari/plexaridb/blob/main/CHANGELOG.md);
+a report that one of these is fixed, or wrong, is welcome as an issue.
+
+Security problems are not listed here. They are fixed before a release, and
+the [security policy](https://github.com/plexari/plexaridb/blob/main/SECURITY.md)
+says how to report one.
+
+## Slower paths
+
+These give the right answer, and take a slower path to it.
+
+### Under row security, some reads and most algorithms read through SQL
+
+The graph store holds every row, so under a row-security policy it answers only the reads
+where it can run the role's policies on what it uses. These are:
+
+- one hop, with a relationship type or without, `MATCH (a)-[:KNOWS]->(b)` or
+  `MATCH (a)-[r]->(b:Person)`;
+- a chain of hops, `(a)-[:KNOWS]->()-[:KNOWS]->(c)`, in either direction (a forward
+  chain with its `ORDER BY ... LIMIT` too);
+- a variable-length path, `(a)-[:KNOWS*1..3]->(c)` or `[*1..2]` (bounded or not, any
+  type or one), returning its paths or its relationship lists too;
+- a count or `DISTINCT` over any of these;
+- a count of a whole label, `MATCH (n:Person) RETURN count(n)`, where the node policies
+  are the label and tenant rules `pdb_enable_rls` writes, a membership test on the
+  tenant, or the enterprise grant policies for a label whose nodes carry it alone
+  (`plexaridb_rls_store_grants`);
+- a count of every relationship of one type between two labels,
+  `MATCH (a:Person)-[:KNOWS]->(b:Person) RETURN count(*)`, where the store proves both
+  labels from the type, the node policies are ones a label count is answered under, and
+  nothing has been written since the store was built (`plexaridb_rls_store_walks`);
+- `pdb_pagerank`, the connected components (`pdb_connected_components`,
+  `pdb_component_count`, `pdb_component_sizes`), label propagation
+  (`pdb_label_propagation_communities`), and betweenness and closeness centrality
+  (`pdb_betweenness_centrality`, sampled too, and `pdb_closeness_centrality`), and the
+  triangle and clustering measures (`pdb_node_triangle_count`, `pdb_triangle_count_typed`,
+  `pdb_clustering_coefficient`, `pdb_global_clustering_coefficient`), and the cores in
+  both directions (`pdb_k_core`, `pdb_core_numbers`), over the nodes and relationships the
+  role's policies admit;
+- the other whole-graph algorithms that read the graph store when no policy applies -- the
+  community, centrality, metric, embedding, network and structure measures
+  `plexaridb_rls_store_algorithms` lists and compares, where each answers as its SQL form
+  does for that role and for an unrestricted caller alike.
+
+They return the rows the SQL form returns, also for a role reached by `SET ROLE` (so a
+Bolt tenant's session), and relationships written since the store was built are judged
+like the rest (`plexaridb_rls_store`, `plexaridb_rls_store_walks`, the isolation spec
+`rls_store_edge_overlay`). Everything else under a policy, even `USING (true)`, takes the
+SQL form:
+
+- the graph algorithms other than those above (those with no store path for any
+  caller, the pair and neighbourhood measures, and traversals from one start);
+- a label count under any other node policy (under the enterprise grant policies, a
+  label that shares a node with another label), or once a node has been written since
+  the store was built;
+- a chain split at a meeting point, or a closed chain;
+- any statement that writes;
+- every read on a standby (TAP `013_streaming_replica`).
+
+Hops then run as joins over the tables, and an algorithm builds its adjacency from them,
+which on a large graph costs far more time and memory. Some policies also send the reads
+above to the SQL form: an edge policy other than the generated one, and a node policy with
+a sub-select or a function that isn't safe to run here. A membership test written as
+`IN (SELECT ...)`, `NOT IN` or a correlated `EXISTS`, and a tenant function written in
+`LANGUAGE sql STABLE`, are answered from the store. The full list is in
+[Row security and the graph store](https://github.com/plexari/plexaridb/blob/main/docs/security/multi-tenant.md#row-security-and-the-graph-store).
+`plexaridb.store_row_filter` (on by default) is the off switch for answering them from the
+store.
+
+Under a policy with a real condition, PostgreSQL also keeps the label test behind the
+policy, as `@>` is not marked leakproof. A label count then reads the whole table, not the
+label index.
+
+A superuser, a table owner and a role with `BYPASSRLS` keep the store. **Workaround:** give
+`BYPASSRLS` to a role that need not be confined, such as a reporting role.
+
+### Topology mode reads each value from your table
+
+Topology mode (`pdb_mapped_graph_create_topology()`) keeps values in the source table, so a
+query that reads a value also reads that table. A filter on any column but the key reads every
+row of the label unless it is an equality on a column the source indexes; a range, a pattern
+or an unindexed column reads them all. A query that reads no value
+does not pay this. Its map from nodes to source keys, which a copying registration keeps too,
+can be larger than the source tables. The [topology mode limits](/concepts/topology-mode/#limits)
+list the rest. **Workaround:** register with `pdb_mapped_graph_create()` where read speed
+matters more than avoiding a second copy.
+
+## Errors and refusals
+
+These fail with an error rather than give a wrong answer.
+
+### A database copied by `CREATE DATABASE ... TEMPLATE` has no graph
+
+A database's graph rows live in the graph store's directory for that database, not in its
+relation files, so `CREATE DATABASE new TEMPLATE old` copies the graph's tables without their
+rows. The copy's first graph read or write fails with `the graph store of database "..." is
+missing` (`test/tap/t/047_store_missing.pl`, `test/tap/t/063_store_lost_first_write.pl`). One
+case is not caught: when the template's graph is only nodes with no label and no relationship,
+the copy reads an empty graph without an error, because those nodes are in none of the counts
+the check reads (`test/tap/t/063_store_lost_first_write.pl`). A major-version upgrade with
+`pg_upgrade` has the same cause and its own step ([Major-version upgrades](/operations/upgrades/)). A copy of a database
+that holds no graph is not affected: its first read gives it an empty store, as `CREATE EXTENSION`
+gives a new database (`test/tap/t/037_store_first_base.pl`).
+
+**Workaround:** dump the template rather than the copy, and restore it into the new database
+([Backups](/operations/backups/#logical-backups-pg_dump)).  A `pg_dump` of the copy fails with
+the same error (`test/tap/t/074_graph_dump_roundtrip.pl`); `pdb_graph_store_build()` cannot
+help, since the copy holds no rows to build from.
+
+### Two writers of new relationship types under REPEATABLE READ or SERIALIZABLE
+
+Node and relationship writers at `REPEATABLE READ` or `SERIALIZABLE` both
+commit on labels and types that already exist. Two that each create the
+first relationship of a new type:
+- of the *same* type cannot both register it: the second fails with
+  `could not serialize access` (SQLSTATE 40001);
+- of two different types both commit at `REPEATABLE READ`; at
+  `SERIALIZABLE` one can fail with 40001 when the two names fall on one
+  page of the type catalog's index, which each reads and the other writes.
+
+**Workaround:** retry on 40001, as any `REPEATABLE READ` or `SERIALIZABLE`
+transaction must.
+
+### A unique key spans its graph, whoever may read the nodes
+
+Under row security, several tenants' nodes can share a graph, and a uniqueness
+constraint spans the graph as it does a Neo4j database. So a tenant writing a key
+another tenant holds gets the refusal, and learns that the key exists, though not
+which node has it: the error carries no id and no value. Blocking on another
+tenant's open transaction shows the same thing. **Workaround:** put the tenant in the
+key, `REQUIRE (n.tenant, n.email) IS UNIQUE`, or give each tenant its own graph.
+
+### Algorithms that build a matrix of nodes by nodes
+
+An algorithm that holds a nodes-by-nodes matrix stops at PostgreSQL's 1 GB allocation limit,
+at about 32,000 nodes for an array of bytes, with `invalid memory alloc request size`. It is
+kept on purpose: past it the matrix would outgrow most machines before any work is done.
+Whole-graph algorithms that grow in step with the graph, PageRank among them, have no such
+limit. **Workaround:** run the algorithm on a named graph of the part you need.
+
+### Two sessions swapping unique values
+
+Two transactions that each take a key the other holds deadlock, and PostgreSQL aborts
+one with `40P01`. Drivers retry it as a transient error.
+
+### What a Bolt parameter cannot carry
+
+The database has no stored form for these, so a statement sending one fails with
+`Neo.ClientError.Statement.TypeError`, and nothing is written:
+
+- bytes;
+- `NaN` and the infinities (parameters reach the engine as JSON, which has no such
+  number). **Workaround:** compute it in the query: `0.0 / 0.0`, `1.0 / 0`, `-1.0 / 0`;
+- a datetime in a named time zone. **Workaround:** send it with its offset.
+
+A datetime in a named zone returned by a query reaches the driver as a map of its
+fields, since the server does not resolve zone names, and `-0.0` arrives as `0.0`.
+
+### A property cannot hold NaN or an infinity
+
+Neo4j stores `NaN`, `Infinity` and `-Infinity` as property values. PlexariDB computes,
+compares and returns them, but a write that would store one is refused with
+`Neo.ClientError.Statement.TypeError`, naming the property: the properties are JSONB, and
+its text form, the one `pg_dump` writes, has no such number, so a stored one could not be
+restored. **Workaround:** store null, or a sentinel your application reads back.
+
+### A map shaped exactly like a temporal value
+
+The engine holds temporal and spatial values as maps and recognises them by their
+fields, so a map of exactly those fields reaches a driver as that type: `RETURN
+{year: 2026, month: 11, day: 1}`, or `properties(n)` on a node with exactly those
+properties, arrives as a `Date`. A node's own properties always arrive as a map.
+
+### Cypher forms not yet accepted
+
+- Neo4j administration commands beyond `SHOW DATABASES / INDEXES /
+  CONSTRAINTS / PROCEDURES / FUNCTIONS / TRANSACTIONS / SETTINGS`:
+  `SHOW USERS`, `SHOW ROLES`, `SHOW PRIVILEGES`, `SHOW RANGE INDEXES`, and
+  similar. Users, roles and privileges are
+  PostgreSQL's; manage them in SQL. Every `SHOW` above takes
+  `YIELD ... WHERE ... RETURN ...` with Neo4j's columns.
+- `TERMINATE TRANSACTIONS ... YIELD ...`: `TERMINATE TRANSACTIONS` answers
+  Neo4j's columns but takes no `YIELD`, `WHERE` or `RETURN` after it.
+
+### What a restricted session may `CALL` from Cypher
+
+A session confined by row security or a role switch (a tenant login, `SET
+ROLE`) may `CALL`:
+- the built-in catalog procedures (`db.labels()`, `db.relationshipTypes()`
+  and the other `db.*` the engine answers itself);
+- the nested-Cypher entry points (`apoc.cypher.run` and its siblings,
+  `pdb.cypher`, `pdb.graph_table`, `apoc.case`), which run
+  their Cypher under the same confinement;
+- APOC functions computed from their arguments alone;
+- with no engine scope setting in force, eight graph readers that read as
+  the caller and answer what the same SQL call answers:
+  `pdb.betweenness_centrality`, `pdb.closeness_centrality`,
+  `pdb.clustering_coefficient`, `pdb.connected_components`,
+  `pdb.global_clustering_coefficient`, `pdb.node_triangle_count`,
+  `pdb.triangle_count` and `pdb.triangle_count_typed`. The role needs
+  `SELECT` on `pdb_nodes`, `pdb_edges_topology` and `pdb_edge_payload`
+  (row security then filters what it reads). `plexaridb_tenant_isolation`
+  and TAP 028 compare each with its SQL call for two tenants.
+
+Every other procedure is refused with "not available in a restricted
+session", among them:
+- any graph reader while an engine scope setting (`plexaridb.allowed_labels`,
+  `plexaridb.tenant_id`, an ACL predicate, ...) is in force: the readers
+  read through SQL, which those settings do not reach;
+- `apoc.periodic.iterate` and `apoc.periodic.commit`, by design: they run
+  their arguments as SQL text;
+- a procedure declared with `CREATE PROCEDURE`, which answers as a name
+  nobody declared: its rows were stored with the declaration, outside any
+  scope.
+
+**Workaround:** call the SQL function, which row security confines the
+same way.
+
+### A writer can hold up other writers' `MERGE`
+
+A `MERGE` takes a lock per pattern key, in one of 256 stripes per graph,
+until its transaction ends. Under `plexaridb.tenant_id` each tenant has
+stripes of its own, so one tenant does not hold up another's `MERGE`
+(`merge_tenant_stripes`). Three cases still share stripes:
+- a session with no `plexaridb.tenant_id` (an administrator, or a tenant
+  confined by row security alone) matches every tenant's nodes, so its
+  `MERGE` waits for any tenant's `MERGE` of the stripe, and holds up every
+  tenant's;
+- while such a `MERGE` waits for a stripe, tenants' later `MERGE`s of that
+  stripe wait behind it;
+- sessions confined only by row security, with no `plexaridb.tenant_id`,
+  share one set of stripes.
+
+A role that may write nodes (INSERT and UPDATE on `pdb_nodes`) can take
+many keys' locks -- through `pdb_merge_lock_node()` or ordinary `MERGE`s --
+and keep its transaction open. A role that cannot write is refused the
+lock. A tenant's bulk `MERGE` holds up to two locks per stripe, so size
+`max_locks_per_transaction` for it.
+
+**Mitigation:** set `plexaridb.tenant_id` for tenant sessions, and
+`idle_in_transaction_session_timeout` and `lock_timeout` on tenant and
+administrative roles (`ALTER ROLE ... SET ...`), so a held transaction ends
+and a waiting `MERGE` gives up.
+
+### Relationship types are one shared registry
+
+Relationship-type ids come from one registry shared by every tenant and
+graph, with room for 32,767 types, and an id is never released. Each new
+type is charged to its registrant -- the tenant under
+`plexaridb.tenant_id`, otherwise the role -- and `plexaridb.edge_type_quota`
+(1,024 by default, superuser-only) caps what one registrant may register,
+so one tenant cannot fill the registry (`plexaridb_edge_type_registry`,
+`edge_type_quota`). A type already registered, by anyone, costs nothing.
+What remains:
+- registrants together can still fill it: 32 at the default quota;
+- a registrant at its quota stays there, since types are never released,
+  until an administrator raises the quota for its role;
+- a pool that sets `plexaridb.tenant_id` for some sessions and not others
+  gives one actor two quotas;
+- a transaction that registers a type and stays open holds up the other
+  registrations of its own tenant or role, and any session registering one
+  of the same new names (no one else: `edge_type_registry_lock`);
+- every tenant reads every type's name, though not its count: the names
+  belong to the database, like table names.  Keep confidential
+  information out of relationship types, or give such tenants separate
+  databases (the multi-tenant guide's "What every tenant sees";
+  `plexaridb_tenant_isolation`).
+
+**Mitigation:** set `idle_in_transaction_session_timeout` and
+`lock_timeout` on tenant roles;
+raise or lower the quota per role with `ALTER ROLE ... SET
+plexaridb.edge_type_quota`; watch each registrant's count with
+`SELECT registered_tenant, registered_role, count(*) FROM plexaridb.pdb_edge_types GROUP BY 1, 2`
+(as the owner).
+
+### A parallel plan while another session's store build publishes
+
+A transaction reads the store version it first scanned until it ends, and
+its parallel workers read the same version: a build that supersedes it
+keeps it openable for them under a `pgsql_tmp_` link until the transaction
+ends. A worker still refuses with `serialization_failure` (40001) when no
+link was kept for it:
+
+- the transaction pinned its version while it could not run a parallel plan
+  (`max_parallel_workers_per_gather` or `max_parallel_workers` at 0) and
+  raised the setting later;
+- 8 transactions in the database already hold distinct superseded
+  versions (`pin_overflows` in `pdb_graph_store_info()` counts these);
+- the link could not be made (the server logs why).
+
+While a transaction holds an old version, journal pruning keeps the
+segments that version needs. It keeps them past `plexaridb.csr_journal_keep_mb`
+if it must, up to `plexaridb.csr_pin_journal_max_mb` more, and logs this
+with the transaction's pid. Past that cap the oldest claim is dropped:
+- That transaction's parallel reads after a later build refuse (40001):
+  their workers find no link.
+- Its own reads keep answering correctly while the journal they need is
+  intact. Once that journal is pruned they refuse with 72000 ("snapshot too
+  old").
+
+It fails closed and never answers from another base
+(`029_store_fold_horizon`). An idle transaction holds
+its version until it ends, so set `idle_in_transaction_session_timeout` and
+alert on `pinned_versions` in `pdb_graph_store_info()`; `pinned_pids` there
+names the backends that hold them.  ANALYZE and autovacuum hold none
+(`055_store_pin_autovacuum`).
+
+**Workaround:** retry the transaction, or `SET max_parallel_workers_per_gather
+= 0` where the janitor or another session builds while the graph is read in
+parallel.
+
+A transaction plans its graph reads serially once it has uncommitted store
+writes. A parallel plan cached before the writes still runs, and ships them
+to its workers, which must read them as the leader does; past
+`plexaridb.parallel_ship_max_kb` (256 MB by default, superuser-only) it is
+refused with `program_limit_exceeded` (54000). **Workaround:** `SET max_parallel_workers_per_gather = 0` for that
+transaction, or commit the writes before the parallel read.

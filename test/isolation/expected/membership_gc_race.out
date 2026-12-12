@@ -1,0 +1,108 @@
+Parsed test spec with 3 sessions
+
+starting permutation: s1_begin s1_del_a s2_begin s2_del_b s1_commit s2_commit chk_all
+step s1_begin: BEGIN;
+step s1_del_a: SELECT pdb_delete_node_in_graph(46001, 'gcrace_a');
+pdb_delete_node_in_graph
+------------------------
+t                       
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_del_b: SELECT pdb_delete_node_in_graph(46001, 'gcrace_b'); <waiting ...>
+step s1_commit: COMMIT;
+step s2_del_b: <... completed>
+pdb_delete_node_in_graph
+------------------------
+t                       
+(1 row)
+
+step s2_commit: COMMIT;
+step chk_all: 
+    SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id = 46001) AS node_rows,
+           (SELECT count(*) FROM pdb_node_graphs WHERE node_id = 46001) AS memberships,
+           (SELECT count(*) FROM pdb_scope_check() c
+             WHERE (c.kind = 'node' AND c.id BETWEEN 46000 AND 46099)
+                OR (c.kind = 'edge' AND c.id BETWEEN 46000 AND 46099)) AS scopeless_residue;
+
+node_rows|memberships|scopeless_residue
+---------+-----------+-----------------
+        0|          0|                0
+(1 row)
+
+pdb_drop_graph
+--------------
+t             
+(1 row)
+
+
+starting permutation: s2_begin s2_del_b s1_begin s1_del_a s2_commit s1_commit chk_all
+step s2_begin: BEGIN;
+step s2_del_b: SELECT pdb_delete_node_in_graph(46001, 'gcrace_b');
+pdb_delete_node_in_graph
+------------------------
+t                       
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_del_a: SELECT pdb_delete_node_in_graph(46001, 'gcrace_a'); <waiting ...>
+step s2_commit: COMMIT;
+step s1_del_a: <... completed>
+pdb_delete_node_in_graph
+------------------------
+t                       
+(1 row)
+
+step s1_commit: COMMIT;
+step chk_all: 
+    SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id = 46001) AS node_rows,
+           (SELECT count(*) FROM pdb_node_graphs WHERE node_id = 46001) AS memberships,
+           (SELECT count(*) FROM pdb_scope_check() c
+             WHERE (c.kind = 'node' AND c.id BETWEEN 46000 AND 46099)
+                OR (c.kind = 'edge' AND c.id BETWEEN 46000 AND 46099)) AS scopeless_residue;
+
+node_rows|memberships|scopeless_residue
+---------+-----------+-----------------
+        0|          0|                0
+(1 row)
+
+pdb_drop_graph
+--------------
+t             
+(1 row)
+
+
+starting permutation: s1_begin s1_del_a s1_commit s2_begin s2_del_b s2_commit chk_all
+step s1_begin: BEGIN;
+step s1_del_a: SELECT pdb_delete_node_in_graph(46001, 'gcrace_a');
+pdb_delete_node_in_graph
+------------------------
+t                       
+(1 row)
+
+step s1_commit: COMMIT;
+step s2_begin: BEGIN;
+step s2_del_b: SELECT pdb_delete_node_in_graph(46001, 'gcrace_b');
+pdb_delete_node_in_graph
+------------------------
+t                       
+(1 row)
+
+step s2_commit: COMMIT;
+step chk_all: 
+    SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id = 46001) AS node_rows,
+           (SELECT count(*) FROM pdb_node_graphs WHERE node_id = 46001) AS memberships,
+           (SELECT count(*) FROM pdb_scope_check() c
+             WHERE (c.kind = 'node' AND c.id BETWEEN 46000 AND 46099)
+                OR (c.kind = 'edge' AND c.id BETWEEN 46000 AND 46099)) AS scopeless_residue;
+
+node_rows|memberships|scopeless_residue
+---------+-----------+-----------------
+        0|          0|                0
+(1 row)
+
+pdb_drop_graph
+--------------
+t             
+(1 row)
+

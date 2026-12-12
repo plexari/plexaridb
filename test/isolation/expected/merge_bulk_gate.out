@@ -1,0 +1,355 @@
+Parsed test spec with 8 sessions
+
+starting permutation: s1_begin s2_begin s1_load1 s2_load1 s1_load2 s1_commit s2_load2 s2_commit s3_check
+step s1_begin: BEGIN;
+step s2_begin: BEGIN;
+step s1_load1: SELECT w691_load('W691A', 0) AS s1_rows;
+s1_rows
+-------
+    100
+(1 row)
+
+step s2_load1: SELECT w691_load('W691B', 0) AS s2_rows; <waiting ...>
+step s1_load2: SELECT w691_load('W691A', 1000) AS s1_rows;
+s1_rows
+-------
+    100
+(1 row)
+
+step s1_commit: COMMIT;
+step s2_load1: <... completed>
+s2_rows
+-------
+    100
+(1 row)
+
+step s2_load2: SELECT w691_load('W691B', 1000) AS s2_rows;
+s2_rows
+-------
+    100
+(1 row)
+
+step s2_commit: COMMIT;
+step s3_check: 
+    SELECT node_type, coalesce(properties->>'tenant_id', '-') AS tenant, count(*) AS nodes
+      FROM pdb_nodes WHERE node_type LIKE 'W691%'
+     GROUP BY 1, 2 ORDER BY 1, 2;
+
+node_type|tenant|nodes
+---------+------+-----
+W691A    |-     |  200
+W691B    |-     |  200
+(2 rows)
+
+
+starting permutation: s1_begin s1_load1 s1_load2 s3_merge s1_commit s3_check
+step s1_begin: BEGIN;
+step s1_load1: SELECT w691_load('W691A', 0) AS s1_rows;
+s1_rows
+-------
+    100
+(1 row)
+
+step s1_load2: SELECT w691_load('W691A', 1000) AS s1_rows;
+s1_rows
+-------
+    100
+(1 row)
+
+step s3_merge: SELECT w691_merge('W691S', min(k)) AS s3_rows FROM w691_free;
+s3_rows
+-------
+      1
+(1 row)
+
+step s1_commit: COMMIT;
+step s3_check: 
+    SELECT node_type, coalesce(properties->>'tenant_id', '-') AS tenant, count(*) AS nodes
+      FROM pdb_nodes WHERE node_type LIKE 'W691%'
+     GROUP BY 1, 2 ORDER BY 1, 2;
+
+node_type|tenant|nodes
+---------+------+-----
+W691A    |-     |  200
+W691S    |-     |    1
+(2 rows)
+
+
+starting permutation: ta_begin ta_load1 tb_load ta_load2 ta_commit s3_check
+step ta_begin: BEGIN;
+step ta_load1: SELECT w691_load('W691T', 0) AS ta_rows;
+ta_rows
+-------
+    100
+(1 row)
+
+step tb_load: SELECT w691_load('W691T', 0) AS tb_rows;
+tb_rows
+-------
+    100
+(1 row)
+
+step ta_load2: SELECT w691_load('W691T', 1000) AS ta_rows;
+ta_rows
+-------
+    100
+(1 row)
+
+step ta_commit: COMMIT;
+step s3_check: 
+    SELECT node_type, coalesce(properties->>'tenant_id', '-') AS tenant, count(*) AS nodes
+      FROM pdb_nodes WHERE node_type LIKE 'W691%'
+     GROUP BY 1, 2 ORDER BY 1, 2;
+
+node_type|tenant|nodes
+---------+------+-----
+W691T    |w691_a|  200
+W691T    |w691_b|  100
+(2 rows)
+
+
+starting permutation: ta_begin s2_begin ta_load1 s2_load1 ta_load2 ta_commit s2_load2 s2_commit s3_check
+step ta_begin: BEGIN;
+step s2_begin: BEGIN;
+step ta_load1: SELECT w691_load('W691T', 0) AS ta_rows;
+ta_rows
+-------
+    100
+(1 row)
+
+step s2_load1: SELECT w691_load('W691B', 0) AS s2_rows; <waiting ...>
+step ta_load2: SELECT w691_load('W691T', 1000) AS ta_rows;
+ta_rows
+-------
+    100
+(1 row)
+
+step ta_commit: COMMIT;
+step s2_load1: <... completed>
+s2_rows
+-------
+    100
+(1 row)
+
+step s2_load2: SELECT w691_load('W691B', 1000) AS s2_rows;
+s2_rows
+-------
+    100
+(1 row)
+
+step s2_commit: COMMIT;
+step s3_check: 
+    SELECT node_type, coalesce(properties->>'tenant_id', '-') AS tenant, count(*) AS nodes
+      FROM pdb_nodes WHERE node_type LIKE 'W691%'
+     GROUP BY 1, 2 ORDER BY 1, 2;
+
+node_type|tenant|nodes
+---------+------+-----
+W691B    |-     |  200
+W691T    |w691_a|  200
+(2 rows)
+
+
+starting permutation: ta_begin ta2_begin ta_load1 ta2_load1 ta_load2 ta_commit ta2_load2 ta2_commit s3_check
+step ta_begin: BEGIN;
+step ta2_begin: BEGIN;
+step ta_load1: SELECT w691_load('W691T', 0) AS ta_rows;
+ta_rows
+-------
+    100
+(1 row)
+
+step ta2_load1: SELECT w691_load('W691V', 0) AS ta2_rows; <waiting ...>
+step ta_load2: SELECT w691_load('W691T', 1000) AS ta_rows;
+ta_rows
+-------
+    100
+(1 row)
+
+step ta_commit: COMMIT;
+step ta2_load1: <... completed>
+ta2_rows
+--------
+     100
+(1 row)
+
+step ta2_load2: SELECT w691_load('W691V', 1000) AS ta2_rows;
+ta2_rows
+--------
+     100
+(1 row)
+
+step ta2_commit: COMMIT;
+step s3_check: 
+    SELECT node_type, coalesce(properties->>'tenant_id', '-') AS tenant, count(*) AS nodes
+      FROM pdb_nodes WHERE node_type LIKE 'W691%'
+     GROUP BY 1, 2 ORDER BY 1, 2;
+
+node_type|tenant|nodes
+---------+------+-----
+W691T    |w691_a|  200
+W691V    |w691_a|  200
+(2 rows)
+
+
+starting permutation: s1_begin s1_load1 tb_load s1_load2 s1_commit s3_check
+step s1_begin: BEGIN;
+step s1_load1: SELECT w691_load('W691A', 0) AS s1_rows;
+s1_rows
+-------
+    100
+(1 row)
+
+step tb_load: SELECT w691_load('W691T', 0) AS tb_rows; <waiting ...>
+step s1_load2: SELECT w691_load('W691A', 1000) AS s1_rows;
+s1_rows
+-------
+    100
+(1 row)
+
+step s1_commit: COMMIT;
+step tb_load: <... completed>
+tb_rows
+-------
+    100
+(1 row)
+
+step s3_check: 
+    SELECT node_type, coalesce(properties->>'tenant_id', '-') AS tenant, count(*) AS nodes
+      FROM pdb_nodes WHERE node_type LIKE 'W691%'
+     GROUP BY 1, 2 ORDER BY 1, 2;
+
+node_type|tenant|nodes
+---------+------+-----
+W691A    |-     |  200
+W691T    |w691_b|  100
+(2 rows)
+
+
+starting permutation: s1_begin s1_load1 s1_load2 s3_twenty s1_commit s3_check
+step s1_begin: BEGIN;
+step s1_load1: SELECT w691_load('W691A', 0) AS s1_rows;
+s1_rows
+-------
+    100
+(1 row)
+
+step s1_load2: SELECT w691_load('W691A', 1000) AS s1_rows;
+s1_rows
+-------
+    100
+(1 row)
+
+step s3_twenty: 
+    BEGIN;
+    SELECT w691_merge_keys(array_agg(k)) AS s3_rows FROM w691_free;
+    SELECT count(*) AS s3_gates FROM pg_locks
+     WHERE locktype = 'advisory' AND objsubid IN (13, 14) AND pid = pg_backend_pid();
+    COMMIT;
+
+s3_rows
+-------
+     20
+(1 row)
+
+s3_gates
+--------
+       0
+(1 row)
+
+step s1_commit: COMMIT;
+step s3_check: 
+    SELECT node_type, coalesce(properties->>'tenant_id', '-') AS tenant, count(*) AS nodes
+      FROM pdb_nodes WHERE node_type LIKE 'W691%'
+     GROUP BY 1, 2 ORDER BY 1, 2;
+
+node_type|tenant|nodes
+---------+------+-----
+W691A    |-     |  200
+W691S    |-     |   20
+(2 rows)
+
+
+starting permutation: s1_begin s2_begin s1_path1 s2_path1 s1_path2 s1_commit s2_path2 s2_commit s3_check
+step s1_begin: BEGIN;
+step s2_begin: BEGIN;
+step s1_path1: SELECT w691_load_path('W691C', 0) AS s1_rows;
+s1_rows
+-------
+    100
+(1 row)
+
+step s2_path1: SELECT w691_load_path('W691D', 0) AS s2_rows; <waiting ...>
+step s1_path2: SELECT w691_load_path('W691C', 1000) AS s1_rows;
+s1_rows
+-------
+    100
+(1 row)
+
+step s1_commit: COMMIT;
+step s2_path1: <... completed>
+s2_rows
+-------
+    100
+(1 row)
+
+step s2_path2: SELECT w691_load_path('W691D', 1000) AS s2_rows;
+s2_rows
+-------
+    100
+(1 row)
+
+step s2_commit: COMMIT;
+step s3_check: 
+    SELECT node_type, coalesce(properties->>'tenant_id', '-') AS tenant, count(*) AS nodes
+      FROM pdb_nodes WHERE node_type LIKE 'W691%'
+     GROUP BY 1, 2 ORDER BY 1, 2;
+
+node_type|tenant|nodes
+---------+------+-----
+W691C    |-     |  200
+W691CX   |-     |  200
+W691D    |-     |  200
+W691DX   |-     |  200
+(4 rows)
+
+
+starting permutation: x1_begin x2_begin x1_load x2_load x1_unscope x2_unscope x2_load2 x1_load2 x1_end x2_commit s3_check
+step x1_begin: BEGIN; SET LOCAL plexaridb.tenant_id = 'w691_a';
+step x2_begin: BEGIN; SET LOCAL plexaridb.tenant_id = 'w691_b';
+step x1_load: SELECT w691_load('W691T', 0) AS x1_rows;
+x1_rows
+-------
+    100
+(1 row)
+
+step x2_load: SELECT w691_load('W691T', 0) AS x2_rows;
+x2_rows
+-------
+    100
+(1 row)
+
+step x1_unscope: SET LOCAL plexaridb.tenant_id = '';
+step x2_unscope: SET LOCAL plexaridb.tenant_id = '';
+step x2_load2: SELECT w691_load('W691F', 0) AS x2_rows; <waiting ...>
+step x1_load2: SELECT w691_load('W691E', 0) AS x1_rows;
+ERROR:  deadlock detected
+step x2_load2: <... completed>
+x2_rows
+-------
+    100
+(1 row)
+
+step x1_end: ROLLBACK;
+step x2_commit: COMMIT;
+step s3_check: 
+    SELECT node_type, coalesce(properties->>'tenant_id', '-') AS tenant, count(*) AS nodes
+      FROM pdb_nodes WHERE node_type LIKE 'W691%'
+     GROUP BY 1, 2 ORDER BY 1, 2;
+
+node_type|tenant|nodes
+---------+------+-----
+W691F    |-     |  100
+W691T    |w691_b|  100
+(2 rows)
+

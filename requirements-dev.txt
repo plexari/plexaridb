@@ -1,0 +1,16 @@
+# Python packages the local gate (./docker-dev.sh check) imports on the
+# host, outside the dev container: the Bolt driver and health/metrics
+# suites, the bench harness tests, and the README and docs example checks.
+#
+#   python3 -m pip install -r requirements-dev.txt
+#
+# The gate refuses to start while one of them is missing, and
+# scripts/check-gate-python-deps.sh fails when a file the gate runs imports
+# a package this list leaves out, or when the list names a package nothing
+# the gate runs imports.  A line's "# import: name" gives the module name
+# where it differs from the package's.
+
+pytest>=7
+neo4j>=5.0
+psycopg2-binary>=2.9,<3  # import: psycopg2
+pytz

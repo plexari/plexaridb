@@ -1,0 +1,16 @@
+apiVersion: v2
+name: plexaridb
+description: PlexariDB - PostgreSQL graph database extension with the Bolt protocol
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords:
+  - graph-database
+  - postgresql
+  - cypher
+  - bolt-protocol
+home: https://github.com/plexari/plexaridb
+sources:
+  - https://github.com/plexari/plexaridb
+maintainers:
+  - name: PlexariDB

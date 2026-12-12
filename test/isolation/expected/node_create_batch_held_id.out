@@ -1,0 +1,135 @@
+Parsed test spec with 3 sessions
+
+starting permutation: c_peek c_rr l_begin l_load l_commit c_batch c_commit r_check
+step c_peek: INSERT INTO iso_nid_next SELECT pdb_next_node_id();
+step c_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step l_begin: BEGIN;
+step l_load: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+    SELECT n.id + g, 'IsoNidL', ARRAY['IsoNidL'], jsonb_build_object()
+      FROM iso_nid_next n, generate_series(2, 3) g;
+
+step l_commit: COMMIT;
+step c_batch: SELECT * FROM pdb_cypher('UNWIND [1, 2, 3, 4] AS i CREATE (n:IsoNidC) SET n.i = i RETURN n.i AS i');
+pdb_cypher
+----------
+{"i": 1}  
+{"i": 2}  
+{"i": 3}  
+{"i": 4}  
+(4 rows)
+
+step c_commit: COMMIT;
+step r_check: 
+    SELECT node_type, count(*) AS nodes, count(DISTINCT node_id) AS ids,
+           array_agg((properties->>'i')::int ORDER BY node_id) FILTER (WHERE node_type = 'IsoNidC') AS i_by_id
+      FROM pdb_nodes WHERE node_type LIKE 'IsoNid%' GROUP BY 1 ORDER BY 1;
+    SELECT count(*) AS shared_ids FROM pdb_nodes c JOIN pdb_nodes l USING (node_id)
+     WHERE c.node_type = 'IsoNidC' AND l.node_type = 'IsoNidL';
+
+node_type|nodes|ids|i_by_id  
+---------+-----+---+---------
+IsoNidC  |    4|  4|{1,2,3,4}
+IsoNidL  |    2|  2|         
+(2 rows)
+
+shared_ids
+----------
+         0
+(1 row)
+
+
+starting permutation: c_peek c_rr l_begin l_load l_commit c_row c_commit r_check
+step c_peek: INSERT INTO iso_nid_next SELECT pdb_next_node_id();
+step c_rr: BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step l_begin: BEGIN;
+step l_load: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+    SELECT n.id + g, 'IsoNidL', ARRAY['IsoNidL'], jsonb_build_object()
+      FROM iso_nid_next n, generate_series(2, 3) g;
+
+step l_commit: COMMIT;
+step c_row: SET LOCAL plexaridb.create_node_batch = off;
+                 SELECT * FROM pdb_cypher('UNWIND [1, 2, 3, 4] AS i CREATE (n:IsoNidC) SET n.i = i RETURN n.i AS i');
+pdb_cypher
+----------
+{"i": 1}  
+{"i": 2}  
+{"i": 3}  
+{"i": 4}  
+(4 rows)
+
+step c_commit: COMMIT;
+step r_check: 
+    SELECT node_type, count(*) AS nodes, count(DISTINCT node_id) AS ids,
+           array_agg((properties->>'i')::int ORDER BY node_id) FILTER (WHERE node_type = 'IsoNidC') AS i_by_id
+      FROM pdb_nodes WHERE node_type LIKE 'IsoNid%' GROUP BY 1 ORDER BY 1;
+    SELECT count(*) AS shared_ids FROM pdb_nodes c JOIN pdb_nodes l USING (node_id)
+     WHERE c.node_type = 'IsoNidC' AND l.node_type = 'IsoNidL';
+
+node_type|nodes|ids|i_by_id  
+---------+-----+---+---------
+IsoNidC  |    4|  4|{1,2,3,4}
+IsoNidL  |    2|  2|         
+(2 rows)
+
+shared_ids
+----------
+         0
+(1 row)
+
+
+starting permutation: c_peek c_rc l_begin l_load c_batch l_commit c_commit r_check
+step c_peek: INSERT INTO iso_nid_next SELECT pdb_next_node_id();
+step c_rc: BEGIN; SELECT 1 AS began;
+began
+-----
+    1
+(1 row)
+
+step l_begin: BEGIN;
+step l_load: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+    SELECT n.id + g, 'IsoNidL', ARRAY['IsoNidL'], jsonb_build_object()
+      FROM iso_nid_next n, generate_series(2, 3) g;
+
+step c_batch: SELECT * FROM pdb_cypher('UNWIND [1, 2, 3, 4] AS i CREATE (n:IsoNidC) SET n.i = i RETURN n.i AS i'); <waiting ...>
+step l_commit: COMMIT;
+step c_batch: <... completed>
+pdb_cypher
+----------
+{"i": 1}  
+{"i": 2}  
+{"i": 3}  
+{"i": 4}  
+(4 rows)
+
+step c_commit: COMMIT;
+step r_check: 
+    SELECT node_type, count(*) AS nodes, count(DISTINCT node_id) AS ids,
+           array_agg((properties->>'i')::int ORDER BY node_id) FILTER (WHERE node_type = 'IsoNidC') AS i_by_id
+      FROM pdb_nodes WHERE node_type LIKE 'IsoNid%' GROUP BY 1 ORDER BY 1;
+    SELECT count(*) AS shared_ids FROM pdb_nodes c JOIN pdb_nodes l USING (node_id)
+     WHERE c.node_type = 'IsoNidC' AND l.node_type = 'IsoNidL';
+
+node_type|nodes|ids|i_by_id  
+---------+-----+---+---------
+IsoNidC  |    4|  4|{1,2,3,4}
+IsoNidL  |    2|  2|         
+(2 rows)
+
+shared_ids
+----------
+         0
+(1 row)
+

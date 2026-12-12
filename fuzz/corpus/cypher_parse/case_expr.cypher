@@ -1,0 +1,1 @@
+MATCH (n) RETURN CASE WHEN n.age < 18 THEN 'minor' ELSE 'adult' END

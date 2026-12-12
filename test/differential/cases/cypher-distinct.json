@@ -1,0 +1,36 @@
+{
+  "category": "cypher-distinct",
+  "seed": [
+    "CREATE (p:DiffDst {name:'p'}), (f1:DiffDst {name:'f1'}), (f2:DiffDst {name:'f2'}), (co:DiffDstCo {name:'co'}), (p)-[:DD_KNOWS]->(f1), (p)-[:DD_KNOWS]->(f2), (f1)-[:DD_WORKS {since: 2001}]->(co), (f2)-[:DD_WORKS {since: 2002}]->(co)"
+  ],
+  "cleanup": [
+    "MATCH (n:DiffDst) DETACH DELETE n",
+    "MATCH (n:DiffDstCo) DETACH DELETE n"
+  ],
+  "cases": [
+    {
+      "name": "distinct-projects-expand-source",
+      "query": "MATCH (p:DiffDst {name:'p'})-[:DD_KNOWS*1..2]-(f)-[:DD_WORKS]->(c) RETURN DISTINCT f.name AS name ORDER BY name",
+      "ordered": true
+    },
+    {
+      "name": "distinct-projects-expand-source-singlehop",
+      "query": "MATCH (p:DiffDst {name:'p'})-[:DD_KNOWS]-(f)-[:DD_WORKS]->(c) RETURN DISTINCT f.name AS name ORDER BY name",
+      "ordered": true
+    },
+    {
+      "name": "distinct-source-and-dst-pair",
+      "query": "MATCH (p:DiffDst {name:'p'})-[:DD_KNOWS]-(f)-[:DD_WORKS]->(c) RETURN DISTINCT f.name AS fn, c.name AS cn ORDER BY fn",
+      "ordered": true
+    },
+    {
+      "name": "distinct-edge-prop-with-dst",
+      "query": "MATCH (:DiffDst)-[w:DD_WORKS]->(c) RETURN DISTINCT w.since AS s, c.name AS cn ORDER BY s",
+      "ordered": true
+    },
+    {
+      "name": "distinct-dst-only-still-dedups",
+      "query": "MATCH (p:DiffDst {name:'p'})-[:DD_KNOWS]-(f)-[:DD_WORKS]->(c) RETURN DISTINCT c.name AS name"
+    }
+  ]
+}

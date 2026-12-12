@@ -1,0 +1,69 @@
+# Module functions no test names yet: scripts/check-module-tests.sh.
+# This list only shrinks.  Give a function its test, or remove the
+# function, and take its line out in the same change; a new module
+# function ships with its test and never lands here.
+# sql/modules/advanced/experimental.sql
+pdb_datum_size_config
+# sql/modules/advanced/hooks.sql
+_pdb_dispatch_hooks
+# sql/modules/advanced/large_graph.sql
+# sql/modules/advanced/projections.sql
+# sql/modules/advanced/schema_constraints.sql
+# sql/modules/advanced/sessions.sql
+# sql/modules/core/algorithms.sql
+pdb_pagerank_weighted_clear
+pdb_pagerank_weighted_query
+# sql/modules/extensions/apoc.sql
+apoc_create_vedge
+# sql/modules/extensions/graph_features.sql
+pdb__pgq_clause_body
+pdb__pgq_cols
+pdb__pgq_split_items
+pdb_traversal_uniqueness_check
+# sql/modules/extensions/import.sql
+pdb_csv_extract_gzip
+pdb_csv_extract_zip
+pdb_csv_fetch_url
+pdb_import_config
+pdb_indexes_rebuild
+pdb_load_csv_filtered
+pdb_parse_admin_header
+pdb_validate_csv_headers
+# sql/modules/extensions/vector.sql
+pdb_vector_check_dims
+pdb_vector_ddl_create_schema
+pdb_vector_ddl_drop_schema
+pdb_vector_ddl_show_schemas
+pdb_vector_dimension_check
+pdb_vector_enforce_dimensions
+pdb_vector_index_register
+# sql/modules/optional/cdc.sql
+pdb_cdc_channels
+pdb_cdc_notify_trigger
+pdb_cdc_peek
+pdb_collaborative_status
+pdb_recent_changes
+# sql/modules/utilities/audit.sql
+# sql/modules/utilities/constraints.sql
+pdb_check_immutable_node
+pdb_is_reserved_word
+# sql/modules/utilities/core.sql
+pdb_remove_algorithm_limit
+# sql/modules/utilities/index_schema.sql
+pdb_diff_properties
+# sql/modules/utilities/query_monitoring.sql
+pdb_bgwriter_stats
+pdb_slow_queries
+# sql/modules/utilities/runtime.sql
+pdb_change_notify_edges_trigger
+pdb_change_notify_nodes_trigger
+# sql/modules/utilities/search_security.sql
+pdb_drop_fulltext_index
+pdb_import_nodes
+pdb_redact_properties
+pdb_ttl_enforce
+# sql/modules/utilities/stats.sql
+# sql/modules/utilities/traversal.sql
+pdb_set_undirected
+# sql/modules/utilities/values.sql
+pdb_json_patch_op

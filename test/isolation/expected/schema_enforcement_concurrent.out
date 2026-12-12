@@ -1,0 +1,163 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_create_type s1_begin s1_enforce s2_insert_node s1_commit s2_count
+step s1_create_type: 
+    SELECT pdb_create_node_type('iso_schema_person',
+        jsonb_build_object('required_properties', jsonb_build_array('name'))) ->> 'status' AS status;
+
+status 
+-------
+created
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_enforce: 
+    SELECT pdb_enforce_schema(1, true) ->> 'status' AS status;
+
+status             
+-------------------
+enforcement_enabled
+(1 row)
+
+step s2_insert_node: 
+    INSERT INTO pdb_nodes (node_id, node_type, properties, node_labels)
+    SELECT 6001, 'IsoSchema', jsonb_build_object('name', 'test_node'), ARRAY['IsoSchema']
+    WHERE NOT EXISTS (SELECT 1 FROM pdb_nodes WHERE node_id = 6001);
+ <waiting ...>
+step s1_commit: COMMIT;
+step s2_insert_node: <... completed>
+ERROR:  Schema violation: node_type "IsoSchema" is not allowed in graph 1. Use pdb_list_schema_constraints(1) to see allowed types.
+step s2_count: 
+    SELECT count(*) AS nodes FROM pdb_nodes WHERE node_type = 'IsoSchema';
+
+nodes
+-----
+    0
+(1 row)
+
+
+starting permutation: s1_create_type s1_begin s1_enforce s2_insert_node s1_rollback s2_count
+step s1_create_type: 
+    SELECT pdb_create_node_type('iso_schema_person',
+        jsonb_build_object('required_properties', jsonb_build_array('name'))) ->> 'status' AS status;
+
+status 
+-------
+created
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_enforce: 
+    SELECT pdb_enforce_schema(1, true) ->> 'status' AS status;
+
+status             
+-------------------
+enforcement_enabled
+(1 row)
+
+step s2_insert_node: 
+    INSERT INTO pdb_nodes (node_id, node_type, properties, node_labels)
+    SELECT 6001, 'IsoSchema', jsonb_build_object('name', 'test_node'), ARRAY['IsoSchema']
+    WHERE NOT EXISTS (SELECT 1 FROM pdb_nodes WHERE node_id = 6001);
+ <waiting ...>
+step s1_rollback: ROLLBACK;
+step s2_insert_node: <... completed>
+step s2_count: 
+    SELECT count(*) AS nodes FROM pdb_nodes WHERE node_type = 'IsoSchema';
+
+nodes
+-----
+    1
+(1 row)
+
+
+starting permutation: s1_create_type s2_begin s2_insert_node s1_enforce s2_commit s2_validate s2_count
+step s1_create_type: 
+    SELECT pdb_create_node_type('iso_schema_person',
+        jsonb_build_object('required_properties', jsonb_build_array('name'))) ->> 'status' AS status;
+
+status 
+-------
+created
+(1 row)
+
+step s2_begin: BEGIN;
+step s2_insert_node: 
+    INSERT INTO pdb_nodes (node_id, node_type, properties, node_labels)
+    SELECT 6001, 'IsoSchema', jsonb_build_object('name', 'test_node'), ARRAY['IsoSchema']
+    WHERE NOT EXISTS (SELECT 1 FROM pdb_nodes WHERE node_id = 6001);
+
+step s1_enforce: 
+    SELECT pdb_enforce_schema(1, true) ->> 'status' AS status;
+ <waiting ...>
+step s2_commit: COMMIT;
+step s1_enforce: <... completed>
+status             
+-------------------
+enforcement_enabled
+(1 row)
+
+step s2_validate: 
+    SELECT (pdb_validate_graph_schema(1))->>'valid' AS valid;
+
+valid
+-----
+false
+(1 row)
+
+step s2_count: 
+    SELECT count(*) AS nodes FROM pdb_nodes WHERE node_type = 'IsoSchema';
+
+nodes
+-----
+    1
+(1 row)
+
+
+starting permutation: s1_create_type s1_enforce s1_begin s1_drop_constraint s2_insert_node s1_commit s2_insert_node s2_count
+step s1_create_type: 
+    SELECT pdb_create_node_type('iso_schema_person',
+        jsonb_build_object('required_properties', jsonb_build_array('name'))) ->> 'status' AS status;
+
+status 
+-------
+created
+(1 row)
+
+step s1_enforce: 
+    SELECT pdb_enforce_schema(1, true) ->> 'status' AS status;
+
+status             
+-------------------
+enforcement_enabled
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_drop_constraint: 
+    SELECT pdb_drop_schema_constraint('node_type_iso_schema_person_g1') ->> 'status' AS status;
+
+status 
+-------
+dropped
+(1 row)
+
+step s2_insert_node: 
+    INSERT INTO pdb_nodes (node_id, node_type, properties, node_labels)
+    SELECT 6001, 'IsoSchema', jsonb_build_object('name', 'test_node'), ARRAY['IsoSchema']
+    WHERE NOT EXISTS (SELECT 1 FROM pdb_nodes WHERE node_id = 6001);
+
+ERROR:  Schema violation: node_type "IsoSchema" is not allowed in graph 1. Use pdb_list_schema_constraints(1) to see allowed types.
+step s1_commit: COMMIT;
+step s2_insert_node: 
+    INSERT INTO pdb_nodes (node_id, node_type, properties, node_labels)
+    SELECT 6001, 'IsoSchema', jsonb_build_object('name', 'test_node'), ARRAY['IsoSchema']
+    WHERE NOT EXISTS (SELECT 1 FROM pdb_nodes WHERE node_id = 6001);
+
+step s2_count: 
+    SELECT count(*) AS nodes FROM pdb_nodes WHERE node_type = 'IsoSchema';
+
+nodes
+-----
+    1
+(1 row)
+

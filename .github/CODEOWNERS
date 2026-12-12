@@ -1,0 +1,64 @@
+# PlexariDB code-owner routing.
+#
+# This file documents WHO REVIEWS WHAT.  GitHub auto-requests these
+# reviewers on PRs touching the listed paths.  Even with a single
+# primary maintainer, an explicit map captures intent and makes the
+# review responsibility transferable.
+#
+# Reviewers listed here are expected to apply the relevant sections
+# of docs/security/playbook.md to their review.
+
+# Default — every PR
+* @malford
+
+# === Security-critical paths ===
+# Touching these requires reviewer who knows the playbook well.
+
+# GUC registration — see playbook SEC-03
+/src/runtime/guc/plexaridb_guc.c    @malford
+
+# Parser — see playbook SEC-04
+/src/query/cypher/cypher_parser.c   @malford
+/src/query/cypher/cypher_lexer.c    @malford
+
+# Bolt auth and sessions — see playbook SEC-06, SEC-08, SEC-09
+/bolt/src/auth.rs                   @malford
+/bolt/src/json.rs                   @malford
+/bolt/src/session.rs                @malford
+/bolt/src/config.rs                 @malford
+/bolt/src/pool.rs                   @malford
+
+# Bolt TLS, to clients and to PostgreSQL
+/bolt/src/tls.rs                    @malford
+/bolt/src/pgtls.rs                  @malford
+
+# Bolt SQL — every statement a constant, values bound (SEC-01)
+/bolt/src/sql.rs                    @malford
+
+# Bolt dependencies — a new crate is a new dependency
+/bolt/Cargo.toml                    @malford
+/bolt/Cargo.lock                    @malford
+/bolt/deps-approved.list            @malford
+
+# SQL composition — see playbook SEC-01, SEC-02, SEC-11
+/src/query/cypher/cypher_func.c     @malford
+/src/query/cypher/cypher_exec*.c    @malford
+/src/query/cypher/cypher_query.c    @malford
+/src/engine/storage/acl_traversal.c @malford
+
+# Bolt wire format and decoders — see playbook SEC-04 (depth caps)
+/bolt/src/packstream.rs             @malford
+/bolt/src/wire.rs                   @malford
+/bolt/src/values.rs                 @malford
+
+# mmap'd files — see playbook SEC-07
+/src/engine/csr/graph_store.c       @malford
+/src/engine/csr/projection_store.c  @malford
+
+# Multi-tenant RLS — see playbook SEC-13
+/sql/extension/010_sql_functions.sql @malford
+
+# The playbook itself — changes to security policy require review
+/docs/security/                     @malford
+/.github/pull_request_template.md   @malford
+/scripts/ci/audit.sh                @malford

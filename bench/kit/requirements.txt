@@ -1,0 +1,16 @@
+# Host-side Python deps for the bench harness.
+#
+# These run on the HOST, not in the engine container: bench/comparisons/
+# benchmark.py connects to the engine over TCP (psycopg2) and to Neo4j over
+# Bolt (neo4j). The kit pins the engine by image digest, so pin the client
+# drivers too -- otherwise two "identical" runs can differ by driver version,
+# which is exactly the uncontrolled variable docker-compose.yml's header says
+# this kit exists to eliminate.
+#
+# Bounds, not exact pins: the drivers/ packages already require
+# psycopg2-binary>=2.9 and neo4j>=5.0, and a client-driver minor is not a
+# result-affecting variable the way the server build is. Record the resolved
+# versions in the results JSON `conditions` field -- ./run.sh deps --versions
+# prints them in a form you can paste.
+psycopg2-binary>=2.9,<3
+neo4j>=5.0,<6

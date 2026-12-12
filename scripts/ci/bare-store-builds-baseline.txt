@@ -1,0 +1,43 @@
+# Bare pdb_graph_store_build() calls in tests, found when the rule came in:
+# scripts/check-bare-store-builds.sh.  This list only shrinks.  Build
+# through the helper, or mark the call with its reason, and lower its
+# count or remove its line in the same change; a new call never lands here.
+# What is left is isolation specs: the regress files' helper is a psql
+# include, which an isolation spec cannot load, so they wait for a helper
+# of their own.
+test/isolation/specs/base_node_memo.spec 2
+test/isolation/specs/csr_overlay_concurrent.spec 2
+test/isolation/specs/csr_rebuild_concurrent.spec 3
+test/isolation/specs/delta_full_insert.spec 3
+test/isolation/specs/delta_index_edge_tail.spec 2
+test/isolation/specs/delta_index_node_tail.spec 2
+test/isolation/specs/delta_index_release.spec 1
+test/isolation/specs/delta_rollback_phantom.spec 2
+test/isolation/specs/delta_view_reuse.spec 2
+test/isolation/specs/merge_batch_operator.spec 1
+test/isolation/specs/merge_match_native.spec 1
+test/isolation/specs/node_epoch_build_race.spec 3
+test/isolation/specs/node_pairs_snapshot.spec 2
+test/isolation/specs/node_unique_keys.spec 1
+test/isolation/specs/node_value_probe_snapshot.spec 2
+test/isolation/specs/node_writers_rr_sr.spec 3
+test/isolation/specs/payload_deferred_owner.spec 1
+test/isolation/specs/rls_store_count_snapshot.spec 3
+test/isolation/specs/rls_store_edge_overlay.spec 3
+test/isolation/specs/rls_store_membership.spec 2
+test/isolation/specs/set_row_version.spec 1
+test/isolation/specs/store_behind_reader.spec 4
+test/isolation/specs/store_build_in_scan.spec 3
+test/isolation/specs/store_build_membership.spec 3
+test/isolation/specs/store_build_mid_parallel.spec 3
+test/isolation/specs/store_fold_own_writes.spec 3
+test/isolation/specs/store_fold_prepared.spec 3
+test/isolation/specs/store_rebuild_snapshot.spec 4
+test/isolation/specs/store_snapshot_gate.spec 3
+test/isolation/specs/store_truncate_floor.spec 5
+test/isolation/specs/store_truncate_readers.spec 3
+test/isolation/specs/tam_delta_visibility.spec 2
+test/isolation/specs/tam_parallel_pinned_base.spec 3
+test/isolation/specs/tam_row_lock.spec 2
+test/isolation/specs/tam_snapshot_compaction.spec 3
+test/isolation/specs/tam_snapshot_stability.spec 3

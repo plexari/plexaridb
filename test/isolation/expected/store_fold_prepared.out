@@ -1,0 +1,199 @@
+Parsed test spec with 2 sessions
+
+starting permutation: begin upd_node prepare build read rollback_prepared read build read
+built
+-----
+t    
+(1 row)
+
+step begin: BEGIN;
+step upd_node: UPDATE pdb_nodes SET properties = jsonb_build_object('v', 10) WHERE node_id = 926201;
+step prepare: PREPARE TRANSACTION 'iso_fold_prepared';
+step build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step read: SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926200 AND 926299) AS nodes,
+                         (SELECT sum((properties->>'v')::int) FROM pdb_nodes WHERE node_id BETWEEN 926200 AND 926299) AS v_sum,
+                         (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926200 AND 926299) AS edges;
+nodes|v_sum|edges
+-----+-----+-----
+    4|    4|    2
+(1 row)
+
+step rollback_prepared: ROLLBACK PREPARED 'iso_fold_prepared';
+step read: SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926200 AND 926299) AS nodes,
+                         (SELECT sum((properties->>'v')::int) FROM pdb_nodes WHERE node_id BETWEEN 926200 AND 926299) AS v_sum,
+                         (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926200 AND 926299) AS edges;
+nodes|v_sum|edges
+-----+-----+-----
+    4|    4|    2
+(1 row)
+
+step build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step read: SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926200 AND 926299) AS nodes,
+                         (SELECT sum((properties->>'v')::int) FROM pdb_nodes WHERE node_id BETWEEN 926200 AND 926299) AS v_sum,
+                         (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926200 AND 926299) AS edges;
+nodes|v_sum|edges
+-----+-----+-----
+    4|    4|    2
+(1 row)
+
+
+starting permutation: begin upd_node prepare build read commit_prepared read build read
+built
+-----
+t    
+(1 row)
+
+step begin: BEGIN;
+step upd_node: UPDATE pdb_nodes SET properties = jsonb_build_object('v', 10) WHERE node_id = 926201;
+step prepare: PREPARE TRANSACTION 'iso_fold_prepared';
+step build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step read: SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926200 AND 926299) AS nodes,
+                         (SELECT sum((properties->>'v')::int) FROM pdb_nodes WHERE node_id BETWEEN 926200 AND 926299) AS v_sum,
+                         (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926200 AND 926299) AS edges;
+nodes|v_sum|edges
+-----+-----+-----
+    4|    4|    2
+(1 row)
+
+step commit_prepared: COMMIT PREPARED 'iso_fold_prepared';
+step read: SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926200 AND 926299) AS nodes,
+                         (SELECT sum((properties->>'v')::int) FROM pdb_nodes WHERE node_id BETWEEN 926200 AND 926299) AS v_sum,
+                         (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926200 AND 926299) AS edges;
+nodes|v_sum|edges
+-----+-----+-----
+    4|   13|    2
+(1 row)
+
+step build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step read: SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926200 AND 926299) AS nodes,
+                         (SELECT sum((properties->>'v')::int) FROM pdb_nodes WHERE node_id BETWEEN 926200 AND 926299) AS v_sum,
+                         (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926200 AND 926299) AS edges;
+nodes|v_sum|edges
+-----+-----+-----
+    4|   13|    2
+(1 row)
+
+
+starting permutation: begin ins_node prepare rollback_prepared build read
+built
+-----
+t    
+(1 row)
+
+step begin: BEGIN;
+step ins_node: INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+                  VALUES (926204, 'IsoFoldPrepared', ARRAY['IsoFoldPrepared'], jsonb_build_object('v', 1));
+step prepare: PREPARE TRANSACTION 'iso_fold_prepared';
+step rollback_prepared: ROLLBACK PREPARED 'iso_fold_prepared';
+step build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step read: SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926200 AND 926299) AS nodes,
+                         (SELECT sum((properties->>'v')::int) FROM pdb_nodes WHERE node_id BETWEEN 926200 AND 926299) AS v_sum,
+                         (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926200 AND 926299) AS edges;
+nodes|v_sum|edges
+-----+-----+-----
+    4|    4|    2
+(1 row)
+
+
+starting permutation: begin del_node prepare rollback_prepared build read
+built
+-----
+t    
+(1 row)
+
+step begin: BEGIN;
+step del_node: DELETE FROM pdb_nodes WHERE node_id = 926209;
+step prepare: PREPARE TRANSACTION 'iso_fold_prepared';
+step rollback_prepared: ROLLBACK PREPARED 'iso_fold_prepared';
+step build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step read: SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926200 AND 926299) AS nodes,
+                         (SELECT sum((properties->>'v')::int) FROM pdb_nodes WHERE node_id BETWEEN 926200 AND 926299) AS v_sum,
+                         (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926200 AND 926299) AS edges;
+nodes|v_sum|edges
+-----+-----+-----
+    4|    4|    2
+(1 row)
+
+
+starting permutation: begin ins_node prepare build epoch commit_prepared epoch build epoch read
+built
+-----
+t    
+(1 row)
+
+step begin: BEGIN;
+step ins_node: INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+                  VALUES (926204, 'IsoFoldPrepared', ARRAY['IsoFoldPrepared'], jsonb_build_object('v', 1));
+step prepare: PREPARE TRANSACTION 'iso_fold_prepared';
+step build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step epoch: SELECT live - built AS writers_since_build, live = built AS current
+                    FROM pdb_store_node_epoch;
+writers_since_build|current
+-------------------+-------
+                  1|f      
+(1 row)
+
+step commit_prepared: COMMIT PREPARED 'iso_fold_prepared';
+step epoch: SELECT live - built AS writers_since_build, live = built AS current
+                    FROM pdb_store_node_epoch;
+writers_since_build|current
+-------------------+-------
+                  2|f      
+(1 row)
+
+step build: SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt;
+rebuilt
+-------
+t      
+(1 row)
+
+step epoch: SELECT live - built AS writers_since_build, live = built AS current
+                    FROM pdb_store_node_epoch;
+writers_since_build|current
+-------------------+-------
+                  0|t      
+(1 row)
+
+step read: SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926200 AND 926299) AS nodes,
+                         (SELECT sum((properties->>'v')::int) FROM pdb_nodes WHERE node_id BETWEEN 926200 AND 926299) AS v_sum,
+                         (SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 926200 AND 926299) AS edges;
+nodes|v_sum|edges
+-----+-----+-----
+    5|    5|    2
+(1 row)
+

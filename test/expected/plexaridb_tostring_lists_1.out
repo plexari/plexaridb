@@ -1,0 +1,140 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- toString() with lists and maps
+-- Also tests stdev/stdevp aggregates
+-- Setup
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+-- toString with integer list
+SELECT pdb_cypher('RETURN toString([1, 2, 3]) AS result');
+       pdb_cypher        
+-------------------------
+ {"result": "[1, 2, 3]"}
+(1 row)
+
+-- toString with empty list
+SELECT pdb_cypher('RETURN toString([]) AS result');
+    pdb_cypher    
+------------------
+ {"result": "[]"}
+(1 row)
+
+-- toString with string list
+SELECT pdb_cypher('RETURN toString(["hello", "world"]) AS result');
+              pdb_cypher              
+--------------------------------------
+ {"result": "[\"hello\", \"world\"]"}
+(1 row)
+
+-- toString with boolean list
+SELECT pdb_cypher('RETURN toString([true, false, true]) AS result');
+            pdb_cypher             
+-----------------------------------
+ {"result": "[true, false, true]"}
+(1 row)
+
+-- toString with nested lists
+SELECT pdb_cypher('RETURN toString([[1, 2], [3, 4]]) AS result');
+           pdb_cypher           
+--------------------------------
+ {"result": "[[1, 2], [3, 4]]"}
+(1 row)
+
+-- toString with mixed-type list
+SELECT pdb_cypher('RETURN toString([1, "two", true, null]) AS result');
+               pdb_cypher               
+----------------------------------------
+ {"result": "[1, \"two\", true, null]"}
+(1 row)
+
+-- toString with map (object)
+SELECT pdb_cypher('RETURN toString({name: "Alice", age: 30}) AS result');
+                    pdb_cypher                    
+--------------------------------------------------
+ {"result": "{\"age\": 30, \"name\": \"Alice\"}"}
+(1 row)
+
+-- toString still works with scalars
+SELECT pdb_cypher('RETURN toString(42) AS result');
+    pdb_cypher    
+------------------
+ {"result": "42"}
+(1 row)
+
+SELECT pdb_cypher('RETURN toString(3.14) AS result');
+            pdb_cypher            
+----------------------------------
+ {"result": "3.1400000000000001"}
+(1 row)
+
+SELECT pdb_cypher('RETURN toString(true) AS result');
+     pdb_cypher     
+--------------------
+ {"result": "true"}
+(1 row)
+
+SELECT pdb_cypher('RETURN toString(null) AS result');
+    pdb_cypher    
+------------------
+ {"result": null}
+(1 row)
+
+-- toString with collected list
+SELECT pdb_cypher('UNWIND [1,2,3,4,5] AS x WITH collect(x) AS lst RETURN toString(lst) AS result');
+          pdb_cypher           
+-------------------------------
+ {"result": "[1, 2, 3, 4, 5]"}
+(1 row)
+
+-- stdev (sample standard deviation, N-1 denominator)
+SELECT pdb_cypher('UNWIND [1,2,3,4,5] AS x RETURN stdev(x) AS result');
+           pdb_cypher           
+--------------------------------
+ {"result": 1.5811388300841898}
+(1 row)
+
+-- stdevp (population standard deviation, N denominator)
+SELECT pdb_cypher('UNWIND [1,2,3,4,5] AS x RETURN stdevp(x) AS result');
+           pdb_cypher           
+--------------------------------
+ {"result": 1.4142135623730951}
+(1 row)
+
+-- stdev with single element (returns 0)
+SELECT pdb_cypher('UNWIND [10] AS x RETURN stdev(x) AS result');
+  pdb_cypher   
+---------------
+ {"result": 0}
+(1 row)
+
+-- stdevp with single element (returns 0)
+SELECT pdb_cypher('UNWIND [10] AS x RETURN stdevp(x) AS result');
+  pdb_cypher   
+---------------
+ {"result": 0}
+(1 row)
+
+-- stdev with empty set (returns 0)
+SELECT pdb_cypher('UNWIND range(1,0) AS x RETURN stdev(x) AS result');
+  pdb_cypher   
+---------------
+ {"result": 0}
+(1 row)
+
+-- stdev and stdevp together
+SELECT pdb_cypher('UNWIND [2, 4, 4, 4, 5, 5, 7, 9] AS x RETURN stdev(x) AS sd, stdevp(x) AS sdp');
+              pdb_cypher              
+--------------------------------------
+ {"sd": 2.1380899352993952, "sdp": 2}
+(1 row)
+
+-- stdev with identical values (should be 0)
+SELECT pdb_cypher('UNWIND [5, 5, 5, 5] AS x RETURN stdev(x) AS sd, stdevp(x) AS sdp');
+     pdb_cypher      
+---------------------
+ {"sd": 0, "sdp": 0}
+(1 row)
+

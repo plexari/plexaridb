@@ -1,0 +1,520 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- ============================================================================
+-- Regression Test: graph traversal filtered by node label per depth
+-- ============================================================================
+-- Tests: pdb_bfs_filtered, pdb_dfs_filtered, pdb_dijkstra_jsonb_weight
+-- ============================================================================
+-- Setup: a graph of four node types, with these edges (each edge's cost
+-- property equals its weight):
+--
+--   Alice(Person) --KNOWS-->    Bob(Person)    Bob   --LIVES_IN--> NYC(City)
+--   Alice         --WORKS_AT--> Acme(Company)  Bob   --KNOWS-->    Carol
+--   Alice         --LIKES-->    Jazz(Genre)    Acme  --EMPLOYS-->  Carol(Person)
+--   Carol         --LIVES_IN--> LA(City)       Carol --WORKS_AT--> BigCo(Company)
+--   BigCo         --EMPLOYS-->  Dave(Person)   Dave  --LIVES_IN--> SF(City)
+--
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+INSERT INTO pdb_nodes (node_id, node_type, properties) VALUES
+  (1,  'Person',  '{"name":"Alice"}'),
+  (2,  'Person',  '{"name":"Bob"}'),
+  (3,  'Company', '{"name":"Acme"}'),
+  (4,  'City',    '{"name":"NYC"}'),
+  (5,  'Person',  '{"name":"Carol"}'),
+  (6,  'Genre',   '{"name":"Jazz"}'),
+  (7,  'City',    '{"name":"LA"}'),
+  (8,  'Company', '{"name":"BigCo"}'),
+  (9,  'Person',  '{"name":"Dave"}'),
+  (10, 'City',    '{"name":"SF"}');
+INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type, weight, properties) VALUES
+  (1,  1, 2,  'KNOWS',    2.5, '{"cost": 2.5}'),
+  (2,  1, 3,  'WORKS_AT', 1.0, '{"cost": 1.0}'),
+  (3,  2, 4,  'LIVES_IN', 3.0, '{"cost": 3.0}'),
+  (4,  3, 5,  'EMPLOYS',  0.5, '{"cost": 0.5}'),
+  (5,  2, 5,  'KNOWS',    4.0, '{"cost": 4.0}'),
+  (6,  1, 6,  'LIKES',    1.0, '{"cost": 1.0}'),
+  (7,  5, 7,  'LIVES_IN', 2.0, '{"cost": 2.0}'),
+  (8,  5, 8,  'WORKS_AT', 1.5, '{"cost": 1.5, "meta": {"travel_time": 0.75}}'),
+  (9,  8, 9,  'EMPLOYS',  1.0, '{"cost": 1.0}'),
+  (10, 9, 10, 'LIVES_IN', 0.5, '{"cost": 0.5}');
+-- ============================================================================
+-- Section 1: pdb_bfs_filtered - Basic BFS without filter
+-- ============================================================================
+-- Test 1: BFS without filter (all nodes reachable from Alice)
+SELECT '-- Test 1: BFS no filter' AS test;
+           test           
+--------------------------
+ -- Test 1: BFS no filter
+(1 row)
+
+SELECT node_id, depth, labels FROM pdb_bfs_filtered(1, 5) ORDER BY depth, node_id;
+ node_id | depth | labels  
+---------+-------+---------
+       1 |     0 | Person
+       2 |     1 | Person
+       3 |     1 | Company
+       6 |     1 | Genre
+       4 |     2 | City
+       5 |     2 | Person
+       7 |     3 | City
+       8 |     3 | Company
+       9 |     4 | Person
+      10 |     5 | City
+(10 rows)
+
+-- Test 2: BFS with max_depth = 1 (direct neighbors only)
+SELECT '-- Test 2: BFS depth 1' AS test;
+          test          
+------------------------
+ -- Test 2: BFS depth 1
+(1 row)
+
+SELECT node_id, depth, labels FROM pdb_bfs_filtered(1, 1) ORDER BY depth, node_id;
+ node_id | depth | labels  
+---------+-------+---------
+       1 |     0 | Person
+       2 |     1 | Person
+       3 |     1 | Company
+       6 |     1 | Genre
+(4 rows)
+
+-- ============================================================================
+-- Section 2: pdb_bfs_filtered - Depth-aware label filtering
+-- ============================================================================
+-- Test 3: Only Person nodes at depth 1
+SELECT '-- Test 3: BFS Person at depth 1' AS test;
+               test               
+----------------------------------
+ -- Test 3: BFS Person at depth 1
+(1 row)
+
+SELECT node_id, depth, labels FROM pdb_bfs_filtered(1, 3,
+  '{"1": ["Person"]}') ORDER BY depth, node_id;
+ node_id | depth | labels  
+---------+-------+---------
+       1 |     0 | Person
+       2 |     1 | Person
+       4 |     2 | City
+       5 |     2 | Person
+       7 |     3 | City
+       8 |     3 | Company
+(6 rows)
+
+-- Test 4: Person at depth 1, City at depth 2
+SELECT '-- Test 4: BFS Person->City' AS test;
+            test             
+-----------------------------
+ -- Test 4: BFS Person->City
+(1 row)
+
+SELECT node_id, depth, labels FROM pdb_bfs_filtered(1, 2,
+  '{"1": ["Person"], "2": ["City"]}') ORDER BY depth, node_id;
+ node_id | depth | labels 
+---------+-------+--------
+       1 |     0 | Person
+       2 |     1 | Person
+       4 |     2 | City
+(3 rows)
+
+-- Test 5: Company at all depths (wildcard)
+SELECT '-- Test 5: BFS Company wildcard' AS test;
+              test               
+---------------------------------
+ -- Test 5: BFS Company wildcard
+(1 row)
+
+SELECT node_id, depth, labels FROM pdb_bfs_filtered(1, 3,
+  '{"*": ["Company"]}') ORDER BY depth, node_id;
+ node_id | depth | labels  
+---------+-------+---------
+       1 |     0 | Person
+       3 |     1 | Company
+(2 rows)
+
+-- Test 6: Multiple labels at same depth
+SELECT '-- Test 6: BFS Person+Company at depth 1' AS test;
+                   test                   
+------------------------------------------
+ -- Test 6: BFS Person+Company at depth 1
+(1 row)
+
+SELECT node_id, depth, labels FROM pdb_bfs_filtered(1, 2,
+  '{"1": ["Person", "Company"]}') ORDER BY depth, node_id;
+ node_id | depth | labels  
+---------+-------+---------
+       1 |     0 | Person
+       2 |     1 | Person
+       3 |     1 | Company
+       4 |     2 | City
+       5 |     2 | Person
+(5 rows)
+
+-- Test 7: Wildcard with specific depth override
+SELECT '-- Test 7: BFS wildcard + depth 1 Person' AS test;
+                   test                   
+------------------------------------------
+ -- Test 7: BFS wildcard + depth 1 Person
+(1 row)
+
+SELECT node_id, depth, labels FROM pdb_bfs_filtered(1, 3,
+  '{"1": ["Person"], "*": ["City"]}') ORDER BY depth, node_id;
+ node_id | depth | labels 
+---------+-------+--------
+       1 |     0 | Person
+       2 |     1 | Person
+       4 |     2 | City
+(3 rows)
+
+-- ============================================================================
+-- Section 3: pdb_bfs_filtered - Direction options
+-- ============================================================================
+-- Test 8: Bidirectional BFS
+SELECT '-- Test 8: BFS bidirectional' AS test;
+             test             
+------------------------------
+ -- Test 8: BFS bidirectional
+(1 row)
+
+SELECT node_id, depth, labels FROM pdb_bfs_filtered(5, 2, NULL, 'both')
+  ORDER BY depth, node_id;
+ node_id | depth | labels  
+---------+-------+---------
+       5 |     0 | Person
+       2 |     1 | Person
+       3 |     1 | Company
+       7 |     1 | City
+       8 |     1 | Company
+       1 |     2 | Person
+       4 |     2 | City
+       9 |     2 | Person
+(8 rows)
+
+-- Test 9: Incoming direction
+SELECT '-- Test 9: BFS incoming' AS test;
+          test           
+-------------------------
+ -- Test 9: BFS incoming
+(1 row)
+
+SELECT node_id, depth, labels FROM pdb_bfs_filtered(5, 2, NULL, 'incoming')
+  ORDER BY depth, node_id;
+ node_id | depth | labels  
+---------+-------+---------
+       5 |     0 | Person
+       2 |     1 | Person
+       3 |     1 | Company
+       1 |     2 | Person
+(4 rows)
+
+-- ============================================================================
+-- Section 4: pdb_bfs_filtered - Edge type filtering
+-- ============================================================================
+-- Test 10: Only follow KNOWS edges
+SELECT '-- Test 10: BFS KNOWS edges only' AS test;
+               test               
+----------------------------------
+ -- Test 10: BFS KNOWS edges only
+(1 row)
+
+SELECT node_id, depth, labels FROM pdb_bfs_filtered(1, 3, NULL, 'outgoing', ARRAY['KNOWS'])
+  ORDER BY depth, node_id;
+ node_id | depth | labels 
+---------+-------+--------
+       1 |     0 | Person
+       2 |     1 | Person
+       5 |     2 | Person
+(3 rows)
+
+-- Test 11: KNOWS + WORKS_AT edges
+SELECT '-- Test 11: BFS KNOWS+WORKS_AT' AS test;
+              test              
+--------------------------------
+ -- Test 11: BFS KNOWS+WORKS_AT
+(1 row)
+
+SELECT node_id, depth, labels FROM pdb_bfs_filtered(1, 3, NULL, 'outgoing', ARRAY['KNOWS', 'WORKS_AT'])
+  ORDER BY depth, node_id;
+ node_id | depth | labels  
+---------+-------+---------
+       1 |     0 | Person
+       2 |     1 | Person
+       3 |     1 | Company
+       5 |     2 | Person
+       8 |     3 | Company
+(5 rows)
+
+-- ============================================================================
+-- Section 5: pdb_bfs_filtered - Combined vertex + edge filtering
+-- ============================================================================
+-- Test 12: Person at depth 1 via KNOWS edges only
+SELECT '-- Test 12: BFS Person@1 via KNOWS' AS test;
+                test                
+------------------------------------
+ -- Test 12: BFS Person@1 via KNOWS
+(1 row)
+
+SELECT node_id, depth, labels FROM pdb_bfs_filtered(1, 2,
+  '{"1": ["Person"]}', 'outgoing', ARRAY['KNOWS'])
+  ORDER BY depth, node_id;
+ node_id | depth | labels 
+---------+-------+--------
+       1 |     0 | Person
+       2 |     1 | Person
+       5 |     2 | Person
+(3 rows)
+
+-- ============================================================================
+-- Section 6: pdb_dfs_filtered - DFS with filtering
+-- ============================================================================
+-- Test 13: DFS without filter
+SELECT '-- Test 13: DFS no filter' AS test;
+           test            
+---------------------------
+ -- Test 13: DFS no filter
+(1 row)
+
+SELECT node_id, depth, labels FROM pdb_dfs_filtered(1, 3) ORDER BY depth, node_id;
+ node_id | depth | labels  
+---------+-------+---------
+       1 |     0 | Person
+       2 |     1 | Person
+       3 |     1 | Company
+       6 |     1 | Genre
+       4 |     2 | City
+       5 |     2 | Person
+       7 |     3 | City
+       8 |     3 | Company
+(8 rows)
+
+-- Test 14: DFS with Person at depth 1
+SELECT '-- Test 14: DFS Person at depth 1' AS test;
+               test                
+-----------------------------------
+ -- Test 14: DFS Person at depth 1
+(1 row)
+
+SELECT node_id, depth, labels FROM pdb_dfs_filtered(1, 3,
+  '{"1": ["Person"]}') ORDER BY depth, node_id;
+ node_id | depth | labels  
+---------+-------+---------
+       1 |     0 | Person
+       2 |     1 | Person
+       4 |     2 | City
+       5 |     2 | Person
+       7 |     3 | City
+       8 |     3 | Company
+(6 rows)
+
+-- Test 15: DFS bidirectional
+SELECT '-- Test 15: DFS bidirectional' AS test;
+             test              
+-------------------------------
+ -- Test 15: DFS bidirectional
+(1 row)
+
+SELECT node_id, depth, labels FROM pdb_dfs_filtered(5, 2, NULL, 'both')
+  ORDER BY depth, node_id;
+ node_id | depth | labels  
+---------+-------+---------
+       5 |     0 | Person
+       2 |     1 | Person
+       3 |     1 | Company
+       7 |     1 | City
+       8 |     1 | Company
+       1 |     2 | Person
+       4 |     2 | City
+       9 |     2 | Person
+(8 rows)
+
+-- ============================================================================
+-- Section 7: pdb_dijkstra_jsonb_weight - JSONB weight extraction
+-- ============================================================================
+-- Test 16: Use 'cost' property as weight
+SELECT '-- Test 16: Dijkstra JSONB cost' AS test;
+              test               
+---------------------------------
+ -- Test 16: Dijkstra JSONB cost
+(1 row)
+
+SELECT node_id, distance, predecessor FROM pdb_dijkstra_jsonb_weight(1, 'cost')
+  WHERE distance < 999 ORDER BY distance;
+ node_id | distance | predecessor 
+---------+----------+-------------
+       1 |        0 |            
+       3 |        1 |           1
+       6 |        1 |           1
+       5 |      1.5 |           3
+       2 |      2.5 |           1
+       8 |        3 |           5
+       7 |      3.5 |           5
+       9 |        4 |           8
+      10 |      4.5 |           9
+       4 |      5.5 |           2
+(10 rows)
+
+-- Test 17: Use default weight column
+SELECT '-- Test 17: Dijkstra weight column' AS test;
+                test                
+------------------------------------
+ -- Test 17: Dijkstra weight column
+(1 row)
+
+SELECT node_id, distance, predecessor FROM pdb_dijkstra_jsonb_weight(1, 'weight')
+  WHERE distance < 999 ORDER BY distance;
+ node_id | distance | predecessor 
+---------+----------+-------------
+       1 |        0 |            
+       3 |        1 |           1
+       6 |        1 |           1
+       5 |      1.5 |           3
+       2 |      2.5 |           1
+       8 |        3 |           5
+       7 |      3.5 |           5
+       9 |        4 |           8
+      10 |      4.5 |           9
+       4 |      5.5 |           2
+(10 rows)
+
+-- Test 18: Nested JSONB path (meta.travel_time)
+SELECT '-- Test 18: Dijkstra nested path' AS test;
+               test               
+----------------------------------
+ -- Test 18: Dijkstra nested path
+(1 row)
+
+SELECT node_id, distance, predecessor FROM pdb_dijkstra_jsonb_weight(5, 'meta.travel_time')
+  WHERE distance < 999 ORDER BY distance;
+ node_id | distance | predecessor 
+---------+----------+-------------
+       5 |        0 |            
+       8 |     0.75 |           5
+       3 |        1 |           5
+       2 |        1 |           5
+       7 |        1 |           5
+       9 |     1.75 |           8
+       4 |        2 |           2
+       1 |        2 |           3
+      10 |     2.75 |           9
+       6 |        3 |           1
+(10 rows)
+
+-- Test 19: Dijkstra outgoing direction only
+SELECT '-- Test 19: Dijkstra outgoing' AS test;
+             test              
+-------------------------------
+ -- Test 19: Dijkstra outgoing
+(1 row)
+
+SELECT node_id, distance, predecessor FROM pdb_dijkstra_jsonb_weight(1, 'cost', NULL, 'outgoing')
+  WHERE distance < 999 ORDER BY distance;
+ node_id | distance | predecessor 
+---------+----------+-------------
+       1 |        0 |            
+       3 |        1 |           1
+       6 |        1 |           1
+       5 |      1.5 |           3
+       2 |      2.5 |           1
+       8 |        3 |           5
+       7 |      3.5 |           5
+       9 |        4 |           8
+      10 |      4.5 |           9
+       4 |      5.5 |           2
+(10 rows)
+
+-- ============================================================================
+-- Section 8: Edge deduplication audit
+-- ============================================================================
+-- Test 20: Multi-edges between same pair (verify no duplicate visits)
+INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type, weight) VALUES
+  (11, 1, 2, 'FRIEND_OF', 1.0);
+SELECT '-- Test 20: Multi-edge dedup BFS' AS test;
+               test               
+----------------------------------
+ -- Test 20: Multi-edge dedup BFS
+(1 row)
+
+SELECT count(*) AS unique_nodes FROM pdb_bfs_filtered(1, 1);
+ unique_nodes 
+--------------
+            4
+(1 row)
+
+-- Test 21: Bidirectional multi-edge dedup
+SELECT '-- Test 21: Bidirectional multi-edge dedup' AS test;
+                    test                    
+--------------------------------------------
+ -- Test 21: Bidirectional multi-edge dedup
+(1 row)
+
+SELECT count(*) AS unique_nodes FROM pdb_bfs_filtered(2, 1, NULL, 'both');
+ unique_nodes 
+--------------
+            4
+(1 row)
+
+-- Cleanup multi-edge
+DELETE FROM pdb_edges WHERE edge_id = 11;
+-- ============================================================================
+-- Section 9: Edge cases
+-- ============================================================================
+-- Test 22: Non-existent start node
+SELECT '-- Test 22: Non-existent node' AS test;
+             test              
+-------------------------------
+ -- Test 22: Non-existent node
+(1 row)
+
+SELECT count(*) FROM pdb_bfs_filtered(999, 3);
+ count 
+-------
+     0
+(1 row)
+
+-- Test 23: Empty vertex_collections (same as NULL)
+SELECT '-- Test 23: Empty vertex_collections' AS test;
+                 test                 
+--------------------------------------
+ -- Test 23: Empty vertex_collections
+(1 row)
+
+SELECT count(*) FROM pdb_bfs_filtered(1, 1, '{}');
+ count 
+-------
+     4
+(1 row)
+
+-- Test 24: Filter that excludes all neighbors
+SELECT '-- Test 24: Excluding filter' AS test;
+             test             
+------------------------------
+ -- Test 24: Excluding filter
+(1 row)
+
+SELECT node_id, depth, labels FROM pdb_bfs_filtered(1, 2,
+  '{"1": ["NonexistentLabel"]}') ORDER BY depth, node_id;
+ node_id | depth | labels 
+---------+-------+--------
+       1 |     0 | Person
+(1 row)
+
+-- Test 25: depth 0 (start node only)
+SELECT '-- Test 25: Depth 0' AS test;
+        test         
+---------------------
+ -- Test 25: Depth 0
+(1 row)
+
+SELECT node_id, depth, labels FROM pdb_bfs_filtered(1, 0) ORDER BY node_id;
+ node_id | depth | labels 
+---------+-------+--------
+       1 |     0 | Person
+(1 row)
+
+-- Cleanup
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;

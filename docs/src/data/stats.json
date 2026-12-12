@@ -1,0 +1,99 @@
+{
+  "_generated_by": "docs/scripts/generate-stats.mjs — do not edit by hand",
+  "code": {
+    "cSourceFiles": 200,
+    "headerFiles": 32,
+    "algorithmFiles": 131,
+    "algorithmsApprox": "100+",
+    "publicFunctions": 1190
+  },
+  "tests": {
+    "regressSuites": 260,
+    "isolationSpecs": 104,
+    "tapScripts": 76,
+    "restTests": 46,
+    "boltTests": 134,
+    "pgRange": "15–18"
+  },
+  "tck": {
+    "pass": 3897,
+    "total": 3897,
+    "date": "2026-11-21"
+  },
+  "bench": {
+    "sf1": {
+      "dataset": "Synthetic SF1: 1K Persons, ~8.3K KNOWS, ~11K nodes, ~70K edges",
+      "sql_geomean": "16.6x",
+      "sql_sum": "41.5x",
+      "sql_wins": "10 of 10",
+      "sql_date": "2026-06-11",
+      "bolt_geomean": "29.8x",
+      "bolt_wins": "10 of 10",
+      "bolt_date": "2026-05-03",
+      "accuracy_sql": "10 match, 0 reorder, 0 subset, 0 mismatch, 0 error"
+    },
+    "sf10": {
+      "dataset": "Synthetic SF10: 10K Persons, ~83.6K KNOWS, ~131K nodes, ~830K edges",
+      "sql_geomean": "5.6x",
+      "sql_sum": "27.1x",
+      "sql_wins": "10 of 10",
+      "sql_date": "2026-05-03",
+      "bolt_geomean": "28.2x",
+      "bolt_wins": "9 of 10",
+      "bolt_date": "2026-05-03",
+      "accuracy_sql": ""
+    },
+    "sf100": {
+      "dataset": "Synthetic SF100: 100K Persons, ~836K KNOWS, ~1.31M nodes, ~131M edges (forum-membership-heavy)",
+      "sql_geomean": "4.35x",
+      "sql_sum": "—",
+      "sql_wins": "10 of 10",
+      "sql_date": "2026-05-25",
+      "bolt_geomean": "—",
+      "bolt_wins": "—",
+      "bolt_date": "",
+      "accuracy_sql": "",
+      "geomean_excl_outlier": "3.06x"
+    },
+    "real_sf10": {
+      "dataset": "Real LDBC SNB SF10: 65,645 Persons, 21.9M Comments, 7.4M Posts, 595K Forums, 30M nodes total, 174.5M edges total.",
+      "sql_geomean": "4.23x",
+      "sql_sum": "—",
+      "sql_wins": "10 of 10",
+      "sql_date": "2026-05-05",
+      "bolt_geomean": "1.98x",
+      "bolt_wins": "3 of 4",
+      "bolt_date": "2026-05-05",
+      "accuracy_sql": ""
+    },
+    "real_sf100": {
+      "dataset": "Real LDBC SNB SF100: 448,626 Persons, 282,637,871 nodes, 1,761,409,801 edges.  On 2026-10-04, before the runs, both engines' counts were compared label by label and relationship type by type: 24 of 24 equal, so no replayed write is present; the store read back the same counts (282,637,871 nodes, 3,522,819,602 adjacency entries, two per edge).  Neo4j's copy is the 2026-09-18 record's.  Every Post and Comment carries its content or image file name on both engines.",
+      "sql_geomean": "4.03x",
+      "sql_sum": "—",
+      "sql_wins": "23 of 23",
+      "sql_date": "2026-10-04",
+      "bolt_geomean": "3.12x",
+      "bolt_wins": "23 of 23",
+      "bolt_date": "2026-10-04",
+      "accuracy_sql": "23 match, 0 reorder, 0 subset, 0 mismatch, 0 error, **1 unvalidated** (213 parameter sets, a query matches only when every set matches)",
+      "store_gb": "121.3",
+      "neo4j_gb": "146.9",
+      "footprint_ratio": "0.83x"
+    },
+    "newestDate": "2026-10-04",
+    "newestMonth": "October 2026"
+  },
+  "freshness": {
+    "mode2_record": "freshness_mode2_2026-08-16.json",
+    "mode2_date": "2026-08-16",
+    "mode2_runs": 2,
+    "mode2_us_per_row": "3.5–4.4",
+    "mode2_overhead_pct": "45–58",
+    "mode3_record": "freshness_mode3_2026-08-16.json",
+    "mode3_date": "2026-08-16",
+    "mode3_p50_n50": "13–18",
+    "mode3_p50": 29,
+    "mode3_p95": 41,
+    "mode3_p99": 45
+  }
+}

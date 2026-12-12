@@ -1,0 +1,508 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- Test: Null value handling correctness (openCypher three-valued logic)
+-- Checks null handling in existence checks, comparisons and arithmetic.
+--
+-- Covers:
+--   1. Mixed-type comparisons return null (not bool)
+--   2. Predicate functions (any/all/none/single) three-valued logic
+--   3. Arithmetic type safety (string operands return null)
+--   4. WHERE clause null filtering
+--   5. collect() aggregate null behavior
+-- ============================================================================
+-- Setup
+-- ============================================================================
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+RESET client_min_messages;
+-- ============================================================================
+-- Section 1: Mixed-type comparisons return null per openCypher
+-- ============================================================================
+-- Number vs String: should be null (incompatible types)
+SELECT pdb_cypher('RETURN 1 < "hello" AS r');
+ pdb_cypher  
+-------------
+ {"r": null}
+(1 row)
+
+SELECT pdb_cypher('RETURN 42 > "abc" AS r');
+ pdb_cypher  
+-------------
+ {"r": null}
+(1 row)
+
+SELECT pdb_cypher('RETURN 0 <= "zero" AS r');
+ pdb_cypher  
+-------------
+ {"r": null}
+(1 row)
+
+SELECT pdb_cypher('RETURN 99 >= "x" AS r');
+ pdb_cypher  
+-------------
+ {"r": null}
+(1 row)
+
+-- Boolean vs Number: should be null
+SELECT pdb_cypher('RETURN true > 1 AS r');
+ pdb_cypher  
+-------------
+ {"r": null}
+(1 row)
+
+SELECT pdb_cypher('RETURN false < 0 AS r');
+ pdb_cypher  
+-------------
+ {"r": null}
+(1 row)
+
+-- String vs Boolean: should be null
+SELECT pdb_cypher('RETURN "yes" > true AS r');
+ pdb_cypher  
+-------------
+ {"r": null}
+(1 row)
+
+-- Same-type comparisons still work correctly
+SELECT pdb_cypher('RETURN 1 < 5 AS r');
+ pdb_cypher  
+-------------
+ {"r": true}
+(1 row)
+
+SELECT pdb_cypher('RETURN "abc" < "xyz" AS r');
+ pdb_cypher  
+-------------
+ {"r": true}
+(1 row)
+
+SELECT pdb_cypher('RETURN true > false AS r');
+ pdb_cypher  
+-------------
+ {"r": true}
+(1 row)
+
+-- NULL propagates through comparisons
+SELECT pdb_cypher('RETURN null < 5 AS r');
+ pdb_cypher  
+-------------
+ {"r": null}
+(1 row)
+
+SELECT pdb_cypher('RETURN null = null AS r');
+ pdb_cypher  
+-------------
+ {"r": null}
+(1 row)
+
+SELECT pdb_cypher('RETURN null <> null AS r');
+ pdb_cypher  
+-------------
+ {"r": null}
+(1 row)
+
+-- ============================================================================
+-- Section 2: Predicate functions with three-valued logic
+-- ============================================================================
+-- all(): true when all match, null when some unknown, false when known fail
+SELECT pdb_cypher('RETURN all(x IN [1, 2, 3] WHERE x > 0) AS r');
+ pdb_cypher  
+-------------
+ {"r": true}
+(1 row)
+
+SELECT pdb_cypher('RETURN all(x IN [1, null, 3] WHERE x > 0) AS r');
+ pdb_cypher  
+-------------
+ {"r": null}
+(1 row)
+
+SELECT pdb_cypher('RETURN all(x IN [1, -1, 3] WHERE x > 0) AS r');
+  pdb_cypher  
+--------------
+ {"r": false}
+(1 row)
+
+SELECT pdb_cypher('RETURN all(x IN [] WHERE x > 0) AS r');
+ pdb_cypher  
+-------------
+ {"r": true}
+(1 row)
+
+-- any(): true when at least one match, null when none match + unknown exists
+SELECT pdb_cypher('RETURN any(x IN [1, 2, 3] WHERE x > 2) AS r');
+ pdb_cypher  
+-------------
+ {"r": true}
+(1 row)
+
+SELECT pdb_cypher('RETURN any(x IN [null, null] WHERE x > 0) AS r');
+ pdb_cypher  
+-------------
+ {"r": null}
+(1 row)
+
+SELECT pdb_cypher('RETURN any(x IN [null, 5] WHERE x > 0) AS r');
+ pdb_cypher  
+-------------
+ {"r": true}
+(1 row)
+
+SELECT pdb_cypher('RETURN any(x IN [1, 2] WHERE x > 5) AS r');
+  pdb_cypher  
+--------------
+ {"r": false}
+(1 row)
+
+-- none(): true when zero match + zero unknown, null when zero match + unknown
+SELECT pdb_cypher('RETURN none(x IN [1, 2, 3] WHERE x > 5) AS r');
+ pdb_cypher  
+-------------
+ {"r": true}
+(1 row)
+
+SELECT pdb_cypher('RETURN none(x IN [null, null] WHERE x > 0) AS r');
+ pdb_cypher  
+-------------
+ {"r": null}
+(1 row)
+
+SELECT pdb_cypher('RETURN none(x IN [1, 2, 3] WHERE x > 2) AS r');
+  pdb_cypher  
+--------------
+ {"r": false}
+(1 row)
+
+-- single(): true when exactly one match + zero unknown
+SELECT pdb_cypher('RETURN single(x IN [1, 2, 3] WHERE x > 2) AS r');
+ pdb_cypher  
+-------------
+ {"r": true}
+(1 row)
+
+SELECT pdb_cypher('RETURN single(x IN [null, 1] WHERE x > 0) AS r');
+ pdb_cypher  
+-------------
+ {"r": null}
+(1 row)
+
+SELECT pdb_cypher('RETURN single(x IN [1, 2, 3] WHERE x > 0) AS r');
+  pdb_cypher  
+--------------
+ {"r": false}
+(1 row)
+
+SELECT pdb_cypher('RETURN single(x IN [1, 2, 3] WHERE x > 5) AS r');
+  pdb_cypher  
+--------------
+ {"r": false}
+(1 row)
+
+-- Predicate on null list returns null
+SELECT pdb_cypher('RETURN any(x IN null WHERE x > 0) AS r');
+ pdb_cypher  
+-------------
+ {"r": null}
+(1 row)
+
+-- ============================================================================
+-- Section 3: Arithmetic type safety
+-- ============================================================================
+-- String in arithmetic: should return null
+SELECT pdb_cypher('RETURN "abc" - 1 AS r');
+WARNING:  Cypher type inference: arithmetic operator requires NUMBER operands, got STRING and NUMBER at line 1, column 14
+ pdb_cypher  
+-------------
+ {"r": null}
+(1 row)
+
+SELECT pdb_cypher('RETURN "abc" * 3 AS r');
+WARNING:  Cypher type inference: arithmetic operator requires NUMBER operands, got STRING and NUMBER at line 1, column 14
+ pdb_cypher  
+-------------
+ {"r": null}
+(1 row)
+
+SELECT pdb_cypher('RETURN "abc" / 2 AS r');
+WARNING:  Cypher type inference: arithmetic operator requires NUMBER operands, got STRING and NUMBER at line 1, column 14
+ pdb_cypher  
+-------------
+ {"r": null}
+(1 row)
+
+SELECT pdb_cypher('RETURN "abc" % 2 AS r');
+WARNING:  Cypher type inference: arithmetic operator requires NUMBER operands, got STRING and NUMBER at line 1, column 14
+ pdb_cypher  
+-------------
+ {"r": null}
+(1 row)
+
+SELECT pdb_cypher('RETURN "abc" ^ 2 AS r');
+WARNING:  Cypher type inference: arithmetic operator requires NUMBER operands, got STRING and NUMBER at line 1, column 14
+ pdb_cypher  
+-------------
+ {"r": null}
+(1 row)
+
+SELECT pdb_cypher('RETURN 10 + "abc" AS r');
+   pdb_cypher   
+----------------
+ {"r": "10abc"}
+(1 row)
+
+-- Numeric arithmetic still works correctly
+SELECT pdb_cypher('RETURN 10 - 3 AS r');
+ pdb_cypher 
+------------
+ {"r": 7}
+(1 row)
+
+SELECT pdb_cypher('RETURN 4 * 5 AS r');
+ pdb_cypher 
+------------
+ {"r": 20}
+(1 row)
+
+-- INT / INT -> INT (Cypher / Java semantics, truncated toward zero).
+SELECT pdb_cypher('RETURN 10 / 3 AS r');
+ pdb_cypher 
+------------
+ {"r": 3}
+(1 row)
+
+-- Either side float -> float division.
+SELECT pdb_cypher('RETURN 10.0 / 3 AS r');
+        pdb_cypher         
+---------------------------
+ {"r": 3.3333333333333335}
+(1 row)
+
+SELECT pdb_cypher('RETURN 10 / 3.0 AS r');
+        pdb_cypher         
+---------------------------
+ {"r": 3.3333333333333335}
+(1 row)
+
+-- Negative truncation toward zero.
+SELECT pdb_cypher('RETURN -10 / 3 AS r');
+ pdb_cypher 
+------------
+ {"r": -3}
+(1 row)
+
+SELECT pdb_cypher('RETURN 10 / 3 + 0.5 AS r');
+ pdb_cypher 
+------------
+ {"r": 3.5}
+(1 row)
+
+SELECT pdb_cypher('RETURN 10 % 3 AS r');
+ pdb_cypher 
+------------
+ {"r": 1}
+(1 row)
+
+SELECT pdb_cypher('RETURN 2 ^ 8 AS r');
+  pdb_cypher  
+--------------
+ {"r": 256.0}
+(1 row)
+
+-- String + String concatenation still works
+SELECT pdb_cypher('RETURN "hello" + " " + "world" AS r');
+      pdb_cypher      
+----------------------
+ {"r": "hello world"}
+(1 row)
+
+-- Unary minus on string returns null
+SELECT pdb_cypher('RETURN -"abc" AS r');
+ pdb_cypher  
+-------------
+ {"r": null}
+(1 row)
+
+-- ============================================================================
+-- Section 4: WHERE clause null filtering with mixed-type properties
+-- ============================================================================
+SELECT pdb_cypher('CREATE (a:NullTest275 {name: "Alice", score: 85}) RETURN a.name');
+     pdb_cypher      
+---------------------
+ {"a.name": "Alice"}
+(1 row)
+
+SELECT pdb_cypher('CREATE (a:NullTest275 {name: "Bob", score: "high"}) RETURN a.name');
+    pdb_cypher     
+-------------------
+ {"a.name": "Bob"}
+(1 row)
+
+SELECT pdb_cypher('CREATE (a:NullTest275 {name: "Charlie"}) RETURN a.name');
+      pdb_cypher       
+-----------------------
+ {"a.name": "Charlie"}
+(1 row)
+
+SELECT pdb_cypher('CREATE (a:NullTest275 {name: "Diana", score: 92}) RETURN a.name');
+     pdb_cypher      
+---------------------
+ {"a.name": "Diana"}
+(1 row)
+
+-- Only Alice and Diana have numeric scores > 50
+SELECT pdb_cypher('MATCH (n:NullTest275) WHERE n.score > 50 RETURN n.name ORDER BY n.name');
+     pdb_cypher      
+---------------------
+ {"n.name": "Alice"}
+ {"n.name": "Diana"}
+(2 rows)
+
+-- Bob has string score (comparison returns null, filtered out)
+-- Charlie has no score (null, filtered out)
+SELECT pdb_cypher('MATCH (n:NullTest275) WHERE n.score < 90 RETURN n.name ORDER BY n.name');
+     pdb_cypher      
+---------------------
+ {"n.name": "Alice"}
+(1 row)
+
+-- NOT with null comparison
+SELECT pdb_cypher('MATCH (n:NullTest275) WHERE NOT n.score > 90 RETURN n.name ORDER BY n.name');
+     pdb_cypher      
+---------------------
+ {"n.name": "Alice"}
+(1 row)
+
+-- ============================================================================
+-- Section 5: collect() aggregate null behavior
+-- ============================================================================
+-- collect() drops nulls (correct per openCypher spec)
+SELECT pdb_cypher('UNWIND [1, null, 3, null, 5] AS x RETURN collect(x) AS r');
+    pdb_cypher    
+------------------
+ {"r": [1, 3, 5]}
+(1 row)
+
+-- collect() with all nulls returns empty list
+SELECT pdb_cypher('UNWIND [null, null, null] AS x RETURN collect(x) AS r');
+ pdb_cypher 
+------------
+ {"r": []}
+(1 row)
+
+-- ============================================================================
+-- Section 6: ORDER BY with mixed types (total ordering still works)
+-- ============================================================================
+SELECT pdb_cypher('MATCH (n:NullTest275) RETURN n.name, n.score ORDER BY n.score');
+               pdb_cypher               
+----------------------------------------
+ {"n.name": "Bob", "n.score": "high"}
+ {"n.name": "Alice", "n.score": 85}
+ {"n.name": "Diana", "n.score": 92}
+ {"n.name": "Charlie", "n.score": null}
+(4 rows)
+
+-- ============================================================================
+-- Section 7: More null cases: null properties, NOT IN, typed filters and
+-- OPTIONAL MATCH
+-- ============================================================================
+-- Null literal properties in CREATE/MERGE
+SELECT pdb_cypher('MERGE (n {name: null}) RETURN n.name AS name');
+ERROR:  SemanticError: MergeReadOwnWrites — cannot merge a node with a null value for property 'name'
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project > MergeNode (depth 3)
+SELECT pdb_cypher('CREATE (n:NullTest518 {x: 42}) SET n.x = null RETURN n.x AS x, labels(n) AS labels');
+               pdb_cypher               
+----------------------------------------
+ {"x": null, "labels": ["NullTest518"]}
+(1 row)
+
+-- IN and NOT IN, with the null names filtered out first: two of the
+-- three named nodes are in the list, the third is not, and the unnamed
+-- one is in neither answer.
+SELECT pdb_cypher('CREATE (:T775 {name: "t775_Alice"}), (:T775 {name: "t775_Bob"}), (:T775 {name: "t775_Carol"}), (:T775)');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 4, "nodes_created": 4, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 3, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:T775) WHERE n.name IN ["t775_Alice", "t775_Bob"] RETURN count(n) AS cnt');
+ pdb_cypher 
+------------
+ {"cnt": 2}
+(1 row)
+
+SELECT pdb_cypher('
+  MATCH (n:T775) WHERE n.name IS NOT NULL AND NOT n.name IN ["t775_Alice", "t775_Bob"] RETURN count(n) AS cnt
+');
+ pdb_cypher 
+------------
+ {"cnt": 1}
+(1 row)
+
+-- Type coercion in WHERE filters
+SELECT pdb_cypher('CREATE (:T788 {name: "Alice", age: 30}), (:T788 {name: "Bob", age: 25}), (:T788 {name: "Carol", age: 35})');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 3, "nodes_created": 3, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 6, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:T788) WHERE n.name = ''Alice'' RETURN n.name');
+     pdb_cypher      
+---------------------
+ {"n.name": "Alice"}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:T788) WHERE n.age > 28 RETURN n.name ORDER BY n.name');
+     pdb_cypher      
+---------------------
+ {"n.name": "Alice"}
+ {"n.name": "Carol"}
+(2 rows)
+
+-- An OPTIONAL MATCH that finds nothing: Alice has no :NOPE edge, so m is
+-- null and the row still comes back (with no Alice there would be no row)
+SELECT pdb_cypher('CREATE (:OM808 {name:"Alice"})') IS NOT NULL AS om808_alice;
+ om808_alice 
+-------------
+ t
+(1 row)
+
+SELECT pdb_cypher('
+  MATCH (n:OM808 {name:"Alice"}) OPTIONAL MATCH (n)-[:NOPE]->(m) RETURN CASE WHEN m IS NOT NULL THEN m.name ELSE "missing" END AS result
+');
+      pdb_cypher       
+-----------------------
+ {"result": "missing"}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:OM808 {name:"Alice"}) OPTIONAL MATCH (n)-[:NOPE]->(m) RETURN type(null) AS t, id(m) AS mid');
+        pdb_cypher        
+--------------------------
+ {"t": null, "mid": null}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:OM808) DETACH DELETE n') IS NOT NULL AS om808_gone;
+ om808_gone 
+------------
+ t
+(1 row)
+
+-- Cleanup NullTest518
+SELECT pdb_cypher('MATCH (n:NullTest518) DETACH DELETE n');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 1, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+-- ============================================================================
+-- Cleanup
+-- ============================================================================
+SELECT pdb_cypher('MATCH (n:NullTest275) DETACH DELETE n RETURN count(n)');
+   pdb_cypher    
+-----------------
+ {"count(n)": 4}
+(1 row)
+

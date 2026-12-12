@@ -1,0 +1,60 @@
+Parsed test spec with 2 sessions
+
+starting permutation: t_read a_lose t_read a_reapply t_read
+step t_read: SELECT count(*) AS read FROM pdb_nodes WHERE node_type = 'W667Iso'; -- label-absent: the step shows admission or refusal, not rows
+
+read
+----
+   0
+(1 row)
+
+step a_lose: DROP POLICY pdb_node_tenant_policy ON pdb_nodes;
+step t_read: SELECT count(*) AS read FROM pdb_nodes WHERE node_type = 'W667Iso'; -- label-absent: the step shows admission or refusal, not rows
+
+ERROR:  row security recorded for this database is not in force: cannot scan "pdb_nodes"
+step a_reapply: SELECT count(*) AS unmet FROM pdb_rls_reapply();
+unmet
+-----
+    0
+(1 row)
+
+step t_read: SELECT count(*) AS read FROM pdb_nodes WHERE node_type = 'W667Iso'; -- label-absent: the step shows admission or refusal, not rows
+
+read
+----
+   0
+(1 row)
+
+
+starting permutation: t_begin t_read a_lose t_read t_end a_reapply t_read
+step t_begin: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step t_read: SELECT count(*) AS read FROM pdb_nodes WHERE node_type = 'W667Iso'; -- label-absent: the step shows admission or refusal, not rows
+
+read
+----
+   0
+(1 row)
+
+step a_lose: DROP POLICY pdb_node_tenant_policy ON pdb_nodes; <waiting ...>
+step t_read: SELECT count(*) AS read FROM pdb_nodes WHERE node_type = 'W667Iso'; -- label-absent: the step shows admission or refusal, not rows
+
+read
+----
+   0
+(1 row)
+
+step t_end: ROLLBACK;
+step a_lose: <... completed>
+step a_reapply: SELECT count(*) AS unmet FROM pdb_rls_reapply();
+unmet
+-----
+    0
+(1 row)
+
+step t_read: SELECT count(*) AS read FROM pdb_nodes WHERE node_type = 'W667Iso'; -- label-absent: the step shows admission or refusal, not rows
+
+read
+----
+   0
+(1 row)
+

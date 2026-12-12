@@ -1,0 +1,167 @@
+-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+-- Nested property/array SET and SET +=
+-- Tests: nested property paths, array subscripts, property merge
+-- Load extension
+SET client_min_messages = warning;
+CREATE EXTENSION IF NOT EXISTS plexaridb;
+RESET client_min_messages;
+-- Setup: clean slate
+SELECT pdb_cypher('MATCH (n:NestTest) DETACH DELETE n');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+-- ============================================================
+-- Section 1: Nested property path SET
+-- ============================================================
+-- Create node with nested JSONB
+SELECT pdb_cypher('CREATE (n:NestTest {name: "obj", data: {a: 1, b: 2, c: {x: 100, y: 200}}}) RETURN n.name');
+    pdb_cypher     
+-------------------
+ {"n.name": "obj"}
+(1 row)
+
+-- SET nested property: n.data.a = 42
+SELECT pdb_cypher('MATCH (n:NestTest {name: "obj"}) SET n.data.a = 42 RETURN n.data');
+                        pdb_cypher                        
+----------------------------------------------------------
+ {"n.data": {"a": 42, "b": 2, "c": {"x": 100, "y": 200}}}
+(1 row)
+
+-- SET deeply nested property: n.data.c.x = 999
+SELECT pdb_cypher('MATCH (n:NestTest {name: "obj"}) SET n.data.c.x = 999 RETURN n.data.c');
+         pdb_cypher          
+-----------------------------
+ {"c": {"x": 999, "y": 200}}
+(1 row)
+
+-- Verify both changes persisted
+SELECT pdb_cypher('MATCH (n:NestTest {name: "obj"}) RETURN n.data');
+                        pdb_cypher                        
+----------------------------------------------------------
+ {"n.data": {"a": 42, "b": 2, "c": {"x": 999, "y": 200}}}
+(1 row)
+
+-- ============================================================
+-- Section 2: Array subscript SET
+-- ============================================================
+-- Create node with array property
+SELECT pdb_cypher('CREATE (n:NestTest {name: "arr", items: [10, 20, 30, 40, 50]}) RETURN n.name');
+    pdb_cypher     
+-------------------
+ {"n.name": "arr"}
+(1 row)
+
+-- SET array element: items[0] = 111
+SELECT pdb_cypher('MATCH (n:NestTest {name: "arr"}) SET n.items[0] = 111 RETURN n.items');
+             pdb_cypher             
+------------------------------------
+ {"n.items": [111, 20, 30, 40, 50]}
+(1 row)
+
+-- SET array element: items[3] = 444
+SELECT pdb_cypher('MATCH (n:NestTest {name: "arr"}) SET n.items[3] = 444 RETURN n.items');
+             pdb_cypher              
+-------------------------------------
+ {"n.items": [111, 20, 30, 444, 50]}
+(1 row)
+
+-- Verify both changes persisted
+SELECT pdb_cypher('MATCH (n:NestTest {name: "arr"}) RETURN n.items');
+             pdb_cypher              
+-------------------------------------
+ {"n.items": [111, 20, 30, 444, 50]}
+(1 row)
+
+-- ============================================================
+-- Section 3: SET += property merge
+-- ============================================================
+-- Create a simple node
+SELECT pdb_cypher('CREATE (n:NestTest {name: "merge", age: 30}) RETURN n.name');
+     pdb_cypher      
+---------------------
+ {"n.name": "merge"}
+(1 row)
+
+-- Merge new properties
+SELECT pdb_cypher('MATCH (n:NestTest {name: "merge"}) SET n += {color: "blue", size: 10} RETURN n.color, n.size');
+            pdb_cypher             
+-----------------------------------
+ {"n.size": 10, "n.color": "blue"}
+(1 row)
+
+-- Verify original properties preserved
+SELECT pdb_cypher('MATCH (n:NestTest {name: "merge"}) RETURN n.name, n.age, n.color, n.size');
+                            pdb_cypher                             
+-------------------------------------------------------------------
+ {"n.age": 30, "n.name": "merge", "n.size": 10, "n.color": "blue"}
+(1 row)
+
+-- Override existing property via merge
+SELECT pdb_cypher('MATCH (n:NestTest {name: "merge"}) SET n += {age: 31, newprop: true} RETURN n.age, n.newprop');
+            pdb_cypher            
+----------------------------------
+ {"n.age": 31, "n.newprop": true}
+(1 row)
+
+-- ============================================================
+-- Section 4: A top-level SET beside the nested forms
+-- ============================================================
+-- A top-level SET replaces one property
+SELECT pdb_cypher('MATCH (n:NestTest {name: "merge"}) SET n.name = "simple" RETURN n.name');
+      pdb_cypher      
+----------------------
+ {"n.name": "simple"}
+(1 row)
+
+-- Verify
+SELECT pdb_cypher('MATCH (n:NestTest {name: "simple"}) RETURN n.name, n.age');
+            pdb_cypher             
+-----------------------------------
+ {"n.age": 31, "n.name": "simple"}
+(1 row)
+
+-- ============================================================
+-- Section 5: Edge cases
+-- ============================================================
+-- SET nested path where intermediate exists
+SELECT pdb_cypher('MATCH (n:NestTest {name: "obj"}) SET n.data.b = [1,2,3] RETURN n.data.b');
+    pdb_cypher    
+------------------
+ {"b": [1, 2, 3]}
+(1 row)
+
+-- SET auto-creates missing intermediate objects (single level)
+SELECT pdb_cypher('MATCH (n:NestTest {name: "obj"}) SET n.missing.deep = 42 RETURN n.missing');
+         pdb_cypher          
+-----------------------------
+ {"n.missing": {"deep": 42}}
+(1 row)
+
+-- SET auto-creates multiple missing intermediate objects (deep path)
+SELECT pdb_cypher('MATCH (n:NestTest {name: "obj"}) SET n.deep.x.y.z = "leaf" RETURN n.deep');
+               pdb_cypher                
+-----------------------------------------
+ {"n.deep": {"x": {"y": {"z": "leaf"}}}}
+(1 row)
+
+-- Adding a sibling preserves the previously created intermediate
+SELECT pdb_cypher('MATCH (n:NestTest {name: "obj"}) SET n.missing.other = "kept" RETURN n.missing');
+                  pdb_cypher                  
+----------------------------------------------
+ {"n.missing": {"deep": 42, "other": "kept"}}
+(1 row)
+
+-- Cleanup
+SELECT pdb_cypher('MATCH (n:NestTest) DETACH DELETE n');
+                                                                                       pdb_cypher                                                                                       
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 3, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+

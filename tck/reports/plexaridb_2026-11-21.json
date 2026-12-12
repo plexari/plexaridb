@@ -1,0 +1,71 @@
+{
+  "date": "2026-11-21",
+  "engine": "plexaridb",
+  "build": "8a6c70665 (the extension the dev container ran)",
+  "runner": "tck/run_tck.py --jobs 4 --report (result tables, side effects and error categories asserted; see tck/README.md)",
+  "tck_upstream_commit": "677cbafabb8c3c5eed458fd3b1ec0daec8d67d23",
+  "python": "bench/.venv-embed (tzdata before 2024b)",
+  "summary": {
+    "pass": 3897,
+    "fail": 0,
+    "skip": 0,
+    "error": 0,
+    "total": 3897,
+    "pct": 100.0
+  },
+  "by_category": {
+    "clauses": {
+      "pass": 1251,
+      "fail": 0,
+      "skip": 0,
+      "error": 0
+    },
+    "expressions": {
+      "pass": 2616,
+      "fail": 0,
+      "skip": 0,
+      "error": 0
+    },
+    "useCases": {
+      "pass": 30,
+      "fail": 0,
+      "skip": 0,
+      "error": 0
+    }
+  },
+  "failed": [],
+  "passed_with_subcode_advisory": {
+    "count": 481,
+    "note": "the error category matched; the engine emits no subcode (every parse failure is PDB.Parse.SyntaxError)",
+    "by_expected_subcode": {
+      "VariableTypeConflict": 159,
+      "VariableAlreadyBound": 91,
+      "UndefinedVariable": 68,
+      "InvalidArgumentType": 47,
+      "InvalidAggregation": 29,
+      "UnexpectedSyntax": 24,
+      "NumberOutOfRange": 11,
+      "AmbiguousAggregationExpression": 6,
+      "IntegerOverflow": 6,
+      "NoSingleRelationshipType": 5,
+      "InvalidParameterUse": 4,
+      "NonConstantExpression": 4,
+      "InvalidNumberLiteral": 4,
+      "InvalidClauseComposition": 3,
+      "RequiresDirectedRelationship": 2,
+      "CreatingVarLength": 2,
+      "InvalidDelete": 2,
+      "InvalidRelationshipPattern": 2,
+      "ColumnNameConflict": 2,
+      "DifferentColumnsInUnion": 2,
+      "DeleteConnectedNode": 1,
+      "RelationshipUniquenessViolation": 1,
+      "UnknownFunction": 1,
+      "NestedAggregation": 1,
+      "NoVariablesInScope": 1,
+      "NoExpressionAlias": 1,
+      "FloatingPointOverflow": 1,
+      "InvalidUnicodeCharacter": 1
+    }
+  }
+}

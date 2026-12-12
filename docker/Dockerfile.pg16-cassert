@@ -1,0 +1,83 @@
+# PlexariDB Testing Environment - PostgreSQL 16 built with assertions
+#
+# The packaged PostgreSQL is built without --enable-cassert, so neither
+# PostgreSQL's own Assert() checks nor the extension's are compiled in, and
+# a broken invariant shows only if it happens to change an answer.  This
+# image builds the same PostgreSQL release from source with assertions and
+# puts it ahead of the packaged one on PATH: the entrypoint's initdb and
+# postgres, and the pg_config the extension builds against, are the
+# asserting ones.  An extension built here defines USE_ASSERT_CHECKING, so
+# every Assert() in src/ is live, and PostgreSQL checks the extension's use
+# of memory contexts, locks, snapshots and tuple slots as it runs.
+#
+# scripts/ci/build-matrix.sh takes it as a version of its own:
+#
+#   bash scripts/ci/build-matrix.sh 16-cassert
+FROM postgres:16
+
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
+    build-essential \
+    make \
+    gcc \
+    clang \
+    libc6-dev \
+    libomp-dev \
+    libomp5 \
+    libgomp1 \
+    bison \
+    flex \
+    pkg-config \
+    libreadline-dev \
+    zlib1g-dev \
+    libssl-dev \
+    libicu-dev \
+    libxml2-dev \
+    liblz4-dev \
+    libzstd-dev \
+    uuid-dev \
+    ca-certificates \
+    curl \
+    bzip2 \
+    git \
+    python3 \
+    libipc-run-perl \
+    && rm -rf /var/lib/apt/lists/*
+
+# The release the base image packages (PG_VERSION is "16.x-<package
+# revision>"), so the asserting server and the packaged client libraries
+# are one release.  --enable-debug keeps symbols for a backtrace of a
+# failed assertion; the contrib modules the tests create (pgcrypto,
+# pg_trgm) are built with the server.  The features the tests use are
+# configured as the package configures them: XML for the GraphML import,
+# the compression methods, and the system's time zone data, so that a
+# test's answer does not depend on which server ran it.
+# --enable-tap-tests installs PostgreSQL's Perl test modules beside
+# pg_regress, which the TAP tests of this repository load.
+RUN set -eux; \
+    release="${PG_VERSION%%-*}"; \
+    curl -fsSL "https://ftp.postgresql.org/pub/source/v${release}/postgresql-${release}.tar.bz2" \
+        | tar -xj -C /usr/src; \
+    cd "/usr/src/postgresql-${release}"; \
+    ./configure --prefix=/usr/lib/postgresql/cassert \
+        --enable-cassert --enable-debug --enable-tap-tests --with-openssl --with-icu \
+        --with-libxml --with-lz4 --with-zstd --with-uuid=e2fs \
+        --with-system-tzdata=/usr/share/zoneinfo \
+        CFLAGS="-O1 -fno-omit-frame-pointer"; \
+    make -j"$(nproc)" world-bin; \
+    make install-world-bin; \
+    cd /; rm -rf "/usr/src/postgresql-${release}"
+
+ENV PATH=/usr/lib/postgresql/cassert/bin:$PATH
+
+# pgvector against the asserting server, at the release the other test
+# images install from the package.
+ARG PGVECTOR_VERSION=0.8.6
+RUN set -eux; \
+    git clone --depth 1 --branch "v${PGVECTOR_VERSION}" \
+        https://github.com/pgvector/pgvector.git /usr/src/pgvector; \
+    cd /usr/src/pgvector; \
+    make OPTFLAGS="" && make install; \
+    cd /; rm -rf /usr/src/pgvector
+
+ENV PGUSER=postgres
+ENV PGDATABASE=postgres

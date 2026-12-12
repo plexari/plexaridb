@@ -1,0 +1,104 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1_lock s2_nowait s2_skip s2_lock s1_commit
+step s1_lock: SELECT edge_id FROM pdb_edges_topology WHERE edge_id = 923001 FOR UPDATE;
+edge_id
+-------
+ 923001
+(1 row)
+
+step s2_nowait: SELECT edge_id FROM pdb_edges_topology WHERE edge_id = 923001 FOR UPDATE NOWAIT;
+ERROR:  could not obtain lock on row in relation "pdb_edges_topology"
+step s2_skip: SELECT edge_id FROM pdb_edges_topology WHERE edge_id IN (923001, 923002) FOR UPDATE SKIP LOCKED;
+edge_id
+-------
+ 923002
+(1 row)
+
+step s2_lock: SELECT edge_id FROM pdb_edges_topology WHERE edge_id = 923001 FOR UPDATE; <waiting ...>
+step s1_commit: COMMIT;
+step s2_lock: <... completed>
+edge_id
+-------
+ 923001
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: s1_lock s2_lock s1_delete s1_commit
+step s1_lock: SELECT edge_id FROM pdb_edges_topology WHERE edge_id = 923001 FOR UPDATE;
+edge_id
+-------
+ 923001
+(1 row)
+
+step s2_lock: SELECT edge_id FROM pdb_edges_topology WHERE edge_id = 923001 FOR UPDATE; <waiting ...>
+step s1_delete: DELETE FROM pdb_edges WHERE edge_id = 923001;
+step s1_commit: COMMIT;
+step s2_lock: <... completed>
+edge_id
+-------
+(0 rows)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: s1_rr s2_insert s1_lock_new s1_commit
+step s1_rr: COMMIT; BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT count(*) AS seen FROM pdb_edges_topology WHERE edge_id BETWEEN 923000 AND 923099;
+seen
+----
+   2
+(1 row)
+
+step s2_insert: INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type)
+                  VALUES (923050, 923002, 923004, 'iso_tam_lock');
+step s1_lock_new: SELECT edge_id FROM pdb_edges_topology WHERE edge_id = 923050 FOR UPDATE;
+edge_id
+-------
+(0 rows)
+
+step s1_commit: COMMIT;
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: s2_move s1_lock2 s1_commit
+step s2_move: UPDATE pdb_edges SET to_node = 923004 WHERE edge_id = 923002;
+step s1_lock2: SELECT edge_id, to_node FROM pdb_edges_topology WHERE edge_id = 923002 FOR UPDATE;
+edge_id|to_node
+-------+-------
+ 923002| 923004
+(1 row)
+
+step s1_commit: COMMIT;
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: s1_rr s2_move s1_lock2 s1_commit
+step s1_rr: COMMIT; BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT count(*) AS seen FROM pdb_edges_topology WHERE edge_id BETWEEN 923000 AND 923099;
+seen
+----
+   2
+(1 row)
+
+step s2_move: UPDATE pdb_edges SET to_node = 923004 WHERE edge_id = 923002;
+step s1_lock2: SELECT edge_id, to_node FROM pdb_edges_topology WHERE edge_id = 923002 FOR UPDATE;
+ERROR:  could not serialize access due to concurrent update
+step s1_commit: COMMIT;
+rebuilt
+-------
+t      
+(1 row)
+

@@ -1,0 +1,334 @@
+Parsed test spec with 3 sessions
+
+starting permutation: tb_read a_begin a_delete tb_read a_commit tb_read s_build tb_read tb_marker
+whole
+-----
+t    
+(1 row)
+
+isolation_on
+------------
+t           
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step tb_read: 
+    SELECT pdb_gai_stats_reset();
+    SELECT r AS hop FROM pdb_cypher('MATCH (a)-[:IsoTenTierK]->(b:IsoTenTier) WHERE id(a) = 961933 RETURN b.k AS k') r;
+    SELECT pdb_gai_stats_hits() > 0 AS tier_served;
+
+pdb_gai_stats_reset
+-------------------
+                   
+(1 row)
+
+hop     
+--------
+{"k": 4}
+(1 row)
+
+tier_served
+-----------
+t          
+(1 row)
+
+step a_begin: 
+    BEGIN;
+    SET LOCAL plexaridb.current_user_id = 'alice';
+    SET LOCAL ROLE v619_iso_alice;
+
+step a_delete: SELECT count(*) AS deleted FROM pdb_cypher('MATCH (n:IsoTenTier) WHERE n.k = 1 DETACH DELETE n');
+deleted
+-------
+      1
+(1 row)
+
+step tb_read: 
+    SELECT pdb_gai_stats_reset();
+    SELECT r AS hop FROM pdb_cypher('MATCH (a)-[:IsoTenTierK]->(b:IsoTenTier) WHERE id(a) = 961933 RETURN b.k AS k') r;
+    SELECT pdb_gai_stats_hits() > 0 AS tier_served;
+
+pdb_gai_stats_reset
+-------------------
+                   
+(1 row)
+
+hop     
+--------
+{"k": 4}
+(1 row)
+
+tier_served
+-----------
+t          
+(1 row)
+
+step a_commit: COMMIT;
+step tb_read: 
+    SELECT pdb_gai_stats_reset();
+    SELECT r AS hop FROM pdb_cypher('MATCH (a)-[:IsoTenTierK]->(b:IsoTenTier) WHERE id(a) = 961933 RETURN b.k AS k') r;
+    SELECT pdb_gai_stats_hits() > 0 AS tier_served;
+
+pdb_gai_stats_reset
+-------------------
+                   
+(1 row)
+
+hop     
+--------
+{"k": 4}
+(1 row)
+
+tier_served
+-----------
+f          
+(1 row)
+
+step s_build: SELECT public.iso_ten_tier_build() AS built;
+built
+-----
+t    
+(1 row)
+
+step tb_read: 
+    SELECT pdb_gai_stats_reset();
+    SELECT r AS hop FROM pdb_cypher('MATCH (a)-[:IsoTenTierK]->(b:IsoTenTier) WHERE id(a) = 961933 RETURN b.k AS k') r;
+    SELECT pdb_gai_stats_hits() > 0 AS tier_served;
+
+pdb_gai_stats_reset
+-------------------
+                   
+(1 row)
+
+hop     
+--------
+{"k": 4}
+(1 row)
+
+tier_served
+-----------
+t          
+(1 row)
+
+step tb_marker: SELECT count(*) AS marker FROM pdb_default_graph_partial;
+marker
+------
+     0
+(1 row)
+
+
+starting permutation: tb_read s_delete tb_read s_build tb_read tb_marker
+whole
+-----
+t    
+(1 row)
+
+isolation_on
+------------
+t           
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step tb_read: 
+    SELECT pdb_gai_stats_reset();
+    SELECT r AS hop FROM pdb_cypher('MATCH (a)-[:IsoTenTierK]->(b:IsoTenTier) WHERE id(a) = 961933 RETURN b.k AS k') r;
+    SELECT pdb_gai_stats_hits() > 0 AS tier_served;
+
+pdb_gai_stats_reset
+-------------------
+                   
+(1 row)
+
+hop     
+--------
+{"k": 4}
+(1 row)
+
+tier_served
+-----------
+t          
+(1 row)
+
+step s_delete: SELECT count(*) AS deleted FROM pdb_cypher('MATCH (n:IsoTenTier) WHERE n.k = 1 DETACH DELETE n');
+deleted
+-------
+      1
+(1 row)
+
+step tb_read: 
+    SELECT pdb_gai_stats_reset();
+    SELECT r AS hop FROM pdb_cypher('MATCH (a)-[:IsoTenTierK]->(b:IsoTenTier) WHERE id(a) = 961933 RETURN b.k AS k') r;
+    SELECT pdb_gai_stats_hits() > 0 AS tier_served;
+
+pdb_gai_stats_reset
+-------------------
+                   
+(1 row)
+
+hop     
+--------
+{"k": 4}
+(1 row)
+
+tier_served
+-----------
+t          
+(1 row)
+
+step s_build: SELECT public.iso_ten_tier_build() AS built;
+built
+-----
+t    
+(1 row)
+
+step tb_read: 
+    SELECT pdb_gai_stats_reset();
+    SELECT r AS hop FROM pdb_cypher('MATCH (a)-[:IsoTenTierK]->(b:IsoTenTier) WHERE id(a) = 961933 RETURN b.k AS k') r;
+    SELECT pdb_gai_stats_hits() > 0 AS tier_served;
+
+pdb_gai_stats_reset
+-------------------
+                   
+(1 row)
+
+hop     
+--------
+{"k": 4}
+(1 row)
+
+tier_served
+-----------
+t          
+(1 row)
+
+step tb_marker: SELECT count(*) AS marker FROM pdb_default_graph_partial;
+marker
+------
+     0
+(1 row)
+
+
+starting permutation: tb_read s_begin s_delete tb_read s_commit tb_read s_build tb_read tb_marker
+whole
+-----
+t    
+(1 row)
+
+isolation_on
+------------
+t           
+(1 row)
+
+built
+-----
+t    
+(1 row)
+
+step tb_read: 
+    SELECT pdb_gai_stats_reset();
+    SELECT r AS hop FROM pdb_cypher('MATCH (a)-[:IsoTenTierK]->(b:IsoTenTier) WHERE id(a) = 961933 RETURN b.k AS k') r;
+    SELECT pdb_gai_stats_hits() > 0 AS tier_served;
+
+pdb_gai_stats_reset
+-------------------
+                   
+(1 row)
+
+hop     
+--------
+{"k": 4}
+(1 row)
+
+tier_served
+-----------
+t          
+(1 row)
+
+step s_begin: BEGIN;
+step s_delete: SELECT count(*) AS deleted FROM pdb_cypher('MATCH (n:IsoTenTier) WHERE n.k = 1 DETACH DELETE n');
+deleted
+-------
+      1
+(1 row)
+
+step tb_read: 
+    SELECT pdb_gai_stats_reset();
+    SELECT r AS hop FROM pdb_cypher('MATCH (a)-[:IsoTenTierK]->(b:IsoTenTier) WHERE id(a) = 961933 RETURN b.k AS k') r;
+    SELECT pdb_gai_stats_hits() > 0 AS tier_served;
+
+pdb_gai_stats_reset
+-------------------
+                   
+(1 row)
+
+hop     
+--------
+{"k": 4}
+(1 row)
+
+tier_served
+-----------
+t          
+(1 row)
+
+step s_commit: COMMIT;
+step tb_read: 
+    SELECT pdb_gai_stats_reset();
+    SELECT r AS hop FROM pdb_cypher('MATCH (a)-[:IsoTenTierK]->(b:IsoTenTier) WHERE id(a) = 961933 RETURN b.k AS k') r;
+    SELECT pdb_gai_stats_hits() > 0 AS tier_served;
+
+pdb_gai_stats_reset
+-------------------
+                   
+(1 row)
+
+hop     
+--------
+{"k": 4}
+(1 row)
+
+tier_served
+-----------
+t          
+(1 row)
+
+step s_build: SELECT public.iso_ten_tier_build() AS built;
+built
+-----
+t    
+(1 row)
+
+step tb_read: 
+    SELECT pdb_gai_stats_reset();
+    SELECT r AS hop FROM pdb_cypher('MATCH (a)-[:IsoTenTierK]->(b:IsoTenTier) WHERE id(a) = 961933 RETURN b.k AS k') r;
+    SELECT pdb_gai_stats_hits() > 0 AS tier_served;
+
+pdb_gai_stats_reset
+-------------------
+                   
+(1 row)
+
+hop     
+--------
+{"k": 4}
+(1 row)
+
+tier_served
+-----------
+t          
+(1 row)
+
+step tb_marker: SELECT count(*) AS marker FROM pdb_default_graph_partial;
+marker
+------
+     0
+(1 row)
+

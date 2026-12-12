@@ -1,0 +1,1301 @@
+{
+ "what": "Graph reads under the core row-security policies (pdb_enable_rls) with nodes split among tenants, as a role reading one tenant at a time, against the same reads as a superuser",
+ "harness": "bench/rls/load_scale.sh builds the graph; bench/rls/scale.py installs the setup, rebuilds the store and runs the passes (run.py's reads, watchdog and memory limits)",
+ "commit": "458cdbd17",
+ "host": "AMD EPYC 7302 (16 cores / 32 threads), 251 GB RAM, NVMe storage; the development container, with the benchmark containers and Neo4j running but idle",
+ "graph_shape": "generated: 30,000,000 nodes, 6 edges each (180,000,000); labels P, Q, R a third each; tenant_id ta 1%, tb 10%, tc 50%, td 39%; seven in ten edges stay in their tenant; edge type K nine in ten, L one in ten",
+ "row_security": "pdb_enable_rls(); one NOLOGIN role given pdb_grant_tenant_access, reading with plexaridb.tenant_id set to ta, tb or tc",
+ "store": {
+  "built_with_row_security_on": true,
+  "build_seconds": 81,
+  "health": "(True, False, 1, 30000000, 360000000, 0, 250000, 0, 0, datetime.datetime(2026, 12, 5, 11, 16, 50, 673228, tzinfo=datetime.timezone.utc), 10334.937553405762)"
+ },
+ "not_measured": [
+  "the enterprise grant policies (rls_scale_grant_2026-12-05.json)",
+  "reads beside pending writes",
+  "real (non-generated) data at this size"
+ ],
+ "started": "2026-12-05 11:15:08",
+ "setup": "tenant",
+ "mem_cap_gb": 80,
+ "anchors": {
+  "ta": [
+   2100,
+   1229700,
+   6303300,
+   16500900,
+   29997300
+  ],
+  "tb": [
+   2105,
+   1229705,
+   6303305,
+   16500905,
+   29997305
+  ],
+  "tc": [
+   2130,
+   1229730,
+   6303330,
+   16500930,
+   29997330
+  ]
+ },
+ "passes": {
+  "superuser": {
+   "anchor_tenant": "ta",
+   "one hop": {
+    "median_ms": 0.35,
+    "runs": [
+     {
+      "ms": 0.34,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.36,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.29,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.38,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.35,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     }
+    ]
+   },
+   "two hops": {
+    "median_ms": 0.48,
+    "runs": [
+     {
+      "ms": 0.41,
+      "peak_anon_gb": 0.0,
+      "rows": 19
+     },
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 28
+     },
+     {
+      "ms": 0.53,
+      "peak_anon_gb": 0.0,
+      "rows": 41
+     },
+     {
+      "ms": 0.7,
+      "peak_anon_gb": 0.0,
+      "rows": 52
+     }
+    ]
+   },
+   "walk *1..3": {
+    "median_ms": 5.97,
+    "runs": [
+     {
+      "ms": 6.04,
+      "peak_anon_gb": 0.0,
+      "rows": 127
+     },
+     {
+      "ms": 5.97,
+      "peak_anon_gb": 0.0,
+      "rows": 185
+     },
+     {
+      "ms": 5.68,
+      "peak_anon_gb": 0.0,
+      "rows": 201
+     }
+    ]
+   },
+   "count P": [
+    {
+     "ms": 61.31,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    },
+    {
+     "ms": 0.24,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    },
+    {
+     "ms": 0.16,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    }
+   ],
+   "count Q": [
+    {
+     "ms": 1.9,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    },
+    {
+     "ms": 0.19,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    },
+    {
+     "ms": 0.17,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 10000000}"
+    }
+   ],
+   "pagerank": [
+    {
+     "ms": 80624.87,
+     "peak_anon_gb": 0.9,
+     "rows": 10
+    }
+   ]
+  },
+  "tenant ta (1%)": {
+   "anchor_tenant": "ta",
+   "one hop": {
+    "median_ms": 0.51,
+    "runs": [
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.51,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.56,
+      "peak_anon_gb": 0.0,
+      "rows": 7
+     },
+     {
+      "ms": 0.53,
+      "peak_anon_gb": 0.0,
+      "rows": 9
+     }
+    ]
+   },
+   "two hops": {
+    "median_ms": 0.65,
+    "runs": [
+     {
+      "ms": 0.56,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.79,
+      "peak_anon_gb": 0.0,
+      "rows": 17
+     },
+     {
+      "ms": 0.8,
+      "peak_anon_gb": 0.0,
+      "rows": 13
+     },
+     {
+      "ms": 0.63,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 0.65,
+      "peak_anon_gb": 0.0,
+      "rows": 32
+     }
+    ]
+   },
+   "walk *1..3": {
+    "median_ms": 3.91,
+    "runs": [
+     {
+      "ms": 3.91,
+      "peak_anon_gb": 0.0,
+      "rows": 29
+     },
+     {
+      "ms": 4.7,
+      "peak_anon_gb": 0.0,
+      "rows": 87
+     },
+     {
+      "ms": 3.89,
+      "peak_anon_gb": 0.0,
+      "rows": 84
+     }
+    ]
+   },
+   "count P": [
+    {
+     "ms": 1.9,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 100000}"
+    },
+    {
+     "ms": 0.3,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 100000}"
+    },
+    {
+     "ms": 0.25,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 100000}"
+    }
+   ],
+   "count Q": [
+    {
+     "ms": 1.73,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 100000}"
+    },
+    {
+     "ms": 0.25,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 100000}"
+    },
+    {
+     "ms": 0.29,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 100000}"
+    }
+   ],
+   "pagerank": [
+    {
+     "ms": 6519.11,
+     "peak_anon_gb": 2.3,
+     "rows": 10
+    }
+   ]
+  },
+  "tenant ta (1%), SQL form": {
+   "anchor_tenant": "ta",
+   "one hop": {
+    "median_ms": 2.09,
+    "runs": [
+     {
+      "ms": 2.09,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 2.16,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 4.25,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 2.0,
+      "peak_anon_gb": 0.0,
+      "rows": 7
+     },
+     {
+      "ms": 2.02,
+      "peak_anon_gb": 0.0,
+      "rows": 9
+     }
+    ]
+   },
+   "two hops": {
+    "median_ms": 3.93,
+    "runs": [
+     {
+      "ms": 3.53,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 3.88,
+      "peak_anon_gb": 0.0,
+      "rows": 17
+     },
+     {
+      "ms": 6.76,
+      "peak_anon_gb": 0.0,
+      "rows": 13
+     },
+     {
+      "ms": 3.93,
+      "peak_anon_gb": 0.0,
+      "rows": 16
+     },
+     {
+      "ms": 4.39,
+      "peak_anon_gb": 0.0,
+      "rows": 32
+     }
+    ]
+   },
+   "walk *1..3": {
+    "median_ms": 24.64,
+    "runs": [
+     {
+      "ms": 14.01,
+      "peak_anon_gb": 0.0,
+      "rows": 29
+     },
+     {
+      "ms": 31.84,
+      "peak_anon_gb": 0.0,
+      "rows": 87
+     },
+     {
+      "ms": 24.64,
+      "peak_anon_gb": 0.0,
+      "rows": 84
+     }
+    ]
+   },
+   "count P": [
+    {
+     "ms": 66021.77,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 100000}"
+    },
+    {
+     "ms": 65891.89,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 100000}"
+    },
+    {
+     "ms": 65936.19,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 100000}"
+    }
+   ],
+   "count Q": [
+    {
+     "ms": 65587.18,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 100000}"
+    },
+    {
+     "ms": 65672.95,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 100000}"
+    },
+    {
+     "ms": 65592.53,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 100000}"
+    }
+   ]
+  },
+  "superuser, tb anchors": {
+   "anchor_tenant": "tb",
+   "one hop": {
+    "median_ms": 0.35,
+    "runs": [
+     {
+      "ms": 0.33,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.31,
+      "peak_anon_gb": 0.0,
+      "rows": 7
+     },
+     {
+      "ms": 0.95,
+      "peak_anon_gb": 0.0,
+      "rows": 4
+     },
+     {
+      "ms": 0.35,
+      "peak_anon_gb": 0.0,
+      "rows": 11
+     }
+    ]
+   },
+   "two hops": {
+    "median_ms": 0.48,
+    "runs": [
+     {
+      "ms": 0.34,
+      "peak_anon_gb": 0.0,
+      "rows": 12
+     },
+     {
+      "ms": 0.53,
+      "peak_anon_gb": 0.0,
+      "rows": 33
+     },
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 42
+     },
+     {
+      "ms": 0.39,
+      "peak_anon_gb": 0.0,
+      "rows": 21
+     },
+     {
+      "ms": 0.62,
+      "peak_anon_gb": 0.0,
+      "rows": 60
+     }
+    ]
+   },
+   "walk *1..3": {
+    "median_ms": 6.7,
+    "runs": [
+     {
+      "ms": 4.89,
+      "peak_anon_gb": 0.0,
+      "rows": 81
+     },
+     {
+      "ms": 6.9,
+      "peak_anon_gb": 0.0,
+      "rows": 224
+     },
+     {
+      "ms": 6.7,
+      "peak_anon_gb": 0.0,
+      "rows": 243
+     }
+    ]
+   }
+  },
+  "tenant tb (10%)": {
+   "anchor_tenant": "tb",
+   "one hop": {
+    "median_ms": 0.47,
+    "runs": [
+     {
+      "ms": 0.48,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 11.91,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 0.47,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 11
+     }
+    ]
+   },
+   "two hops": {
+    "median_ms": 0.57,
+    "runs": [
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 0.6,
+      "peak_anon_gb": 0.0,
+      "rows": 27
+     },
+     {
+      "ms": 0.57,
+      "peak_anon_gb": 0.0,
+      "rows": 21
+     },
+     {
+      "ms": 0.54,
+      "peak_anon_gb": 0.0,
+      "rows": 13
+     },
+     {
+      "ms": 0.76,
+      "peak_anon_gb": 0.0,
+      "rows": 44
+     }
+    ]
+   },
+   "walk *1..3": {
+    "median_ms": 10.42,
+    "runs": [
+     {
+      "ms": 10.42,
+      "peak_anon_gb": 0.0,
+      "rows": 15
+     },
+     {
+      "ms": 7.33,
+      "peak_anon_gb": 0.0,
+      "rows": 146
+     },
+     {
+      "ms": 27.44,
+      "peak_anon_gb": 0.0,
+      "rows": 102
+     }
+    ]
+   },
+   "count P": [
+    {
+     "ms": 2.04,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 1000000}"
+    },
+    {
+     "ms": 0.24,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 1000000}"
+    },
+    {
+     "ms": 0.25,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 1000000}"
+    }
+   ],
+   "count Q": [
+    {
+     "ms": 1.75,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 1000000}"
+    },
+    {
+     "ms": 0.21,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 1000000}"
+    },
+    {
+     "ms": 0.21,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 1000000}"
+    }
+   ],
+   "pagerank": [
+    {
+     "ms": 14383.3,
+     "peak_anon_gb": 2.3,
+     "rows": 10
+    }
+   ]
+  },
+  "tenant tb (10%), SQL form": {
+   "anchor_tenant": "tb",
+   "one hop": {
+    "median_ms": 2.05,
+    "runs": [
+     {
+      "ms": 2.03,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 2.05,
+      "peak_anon_gb": 0.0,
+      "rows": 5
+     },
+     {
+      "ms": 4.26,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     },
+     {
+      "ms": 2.05,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 2.07,
+      "peak_anon_gb": 0.0,
+      "rows": 11
+     }
+    ]
+   },
+   "two hops": {
+    "median_ms": 4.05,
+    "runs": [
+     {
+      "ms": 3.41,
+      "peak_anon_gb": 0.0,
+      "rows": 3
+     },
+     {
+      "ms": 4.05,
+      "peak_anon_gb": 0.0,
+      "rows": 27
+     },
+     {
+      "ms": 7.4,
+      "peak_anon_gb": 0.0,
+      "rows": 21
+     },
+     {
+      "ms": 3.7,
+      "peak_anon_gb": 0.0,
+      "rows": 13
+     },
+     {
+      "ms": 4.66,
+      "peak_anon_gb": 0.0,
+      "rows": 44
+     }
+    ]
+   },
+   "walk *1..3": {
+    "median_ms": 43.78,
+    "runs": [
+     {
+      "ms": 9.74,
+      "peak_anon_gb": 0.0,
+      "rows": 15
+     },
+     {
+      "ms": 60.52,
+      "peak_anon_gb": 0.0,
+      "rows": 146
+     },
+     {
+      "ms": 43.78,
+      "peak_anon_gb": 0.0,
+      "rows": 102
+     }
+    ]
+   },
+   "count P": [
+    {
+     "ms": 66650.58,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 1000000}"
+    },
+    {
+     "ms": 66748.76,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 1000000}"
+    },
+    {
+     "ms": 66730.19,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 1000000}"
+    }
+   ],
+   "count Q": [
+    {
+     "ms": 66949.97,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 1000000}"
+    },
+    {
+     "ms": 66654.77,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 1000000}"
+    },
+    {
+     "ms": 66814.23,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 1000000}"
+    }
+   ]
+  },
+  "superuser, tc anchors": {
+   "anchor_tenant": "tc",
+   "one hop": {
+    "median_ms": 0.29,
+    "runs": [
+     {
+      "ms": 0.33,
+      "peak_anon_gb": 0.0,
+      "rows": 8
+     },
+     {
+      "ms": 0.3,
+      "peak_anon_gb": 0.0,
+      "rows": 9
+     },
+     {
+      "ms": 0.28,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.26,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.29,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     }
+    ]
+   },
+   "two hops": {
+    "median_ms": 0.43,
+    "runs": [
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 48
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 55
+     },
+     {
+      "ms": 0.3,
+      "peak_anon_gb": 0.0,
+      "rows": 11
+     },
+     {
+      "ms": 0.29,
+      "peak_anon_gb": 0.0,
+      "rows": 9
+     },
+     {
+      "ms": 0.49,
+      "peak_anon_gb": 0.0,
+      "rows": 34
+     }
+    ]
+   },
+   "walk *1..3": {
+    "median_ms": 9.67,
+    "runs": [
+     {
+      "ms": 11.88,
+      "peak_anon_gb": 0.0,
+      "rows": 341
+     },
+     {
+      "ms": 9.67,
+      "peak_anon_gb": 0.0,
+      "rows": 374
+     },
+     {
+      "ms": 1.8,
+      "peak_anon_gb": 0.0,
+      "rows": 60
+     }
+    ]
+   }
+  },
+  "tenant tc (50%)": {
+   "anchor_tenant": "tc",
+   "one hop": {
+    "median_ms": 0.43,
+    "runs": [
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 7
+     },
+     {
+      "ms": 0.46,
+      "peak_anon_gb": 0.0,
+      "rows": 7
+     },
+     {
+      "ms": 0.43,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 0.42,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 0.42,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     }
+    ]
+   },
+   "two hops": {
+    "median_ms": 0.56,
+    "runs": [
+     {
+      "ms": 0.59,
+      "peak_anon_gb": 0.0,
+      "rows": 37
+     },
+     {
+      "ms": 0.6,
+      "peak_anon_gb": 0.0,
+      "rows": 35
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 0.45,
+      "peak_anon_gb": 0.0,
+      "rows": 7
+     },
+     {
+      "ms": 0.56,
+      "peak_anon_gb": 0.0,
+      "rows": 29
+     }
+    ]
+   },
+   "walk *1..3": {
+    "median_ms": 8.21,
+    "runs": [
+     {
+      "ms": 12.13,
+      "peak_anon_gb": 0.0,
+      "rows": 242
+     },
+     {
+      "ms": 8.21,
+      "peak_anon_gb": 0.0,
+      "rows": 211
+     },
+     {
+      "ms": 2.19,
+      "peak_anon_gb": 0.0,
+      "rows": 48
+     }
+    ]
+   },
+   "count P": [
+    {
+     "ms": 1.84,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 5000000}"
+    },
+    {
+     "ms": 0.2,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 5000000}"
+    },
+    {
+     "ms": 0.2,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 5000000}"
+    }
+   ],
+   "count Q": [
+    {
+     "ms": 1.64,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 5000000}"
+    },
+    {
+     "ms": 0.21,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 5000000}"
+    },
+    {
+     "ms": 0.19,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 5000000}"
+    }
+   ],
+   "pagerank": [
+    {
+     "ms": 47006.41,
+     "peak_anon_gb": 2.3,
+     "rows": 10
+    }
+   ]
+  },
+  "tenant tc (50%), SQL form": {
+   "anchor_tenant": "tc",
+   "one hop": {
+    "median_ms": 2.08,
+    "runs": [
+     {
+      "ms": 2.1,
+      "peak_anon_gb": 0.0,
+      "rows": 7
+     },
+     {
+      "ms": 2.08,
+      "peak_anon_gb": 0.0,
+      "rows": 7
+     },
+     {
+      "ms": 4.11,
+      "peak_anon_gb": 0.0,
+      "rows": 2
+     },
+     {
+      "ms": 1.91,
+      "peak_anon_gb": 0.0,
+      "rows": 1
+     },
+     {
+      "ms": 2.0,
+      "peak_anon_gb": 0.0,
+      "rows": 6
+     }
+    ]
+   },
+   "two hops": {
+    "median_ms": 4.36,
+    "runs": [
+     {
+      "ms": 4.4,
+      "peak_anon_gb": 0.0,
+      "rows": 37
+     },
+     {
+      "ms": 4.36,
+      "peak_anon_gb": 0.0,
+      "rows": 35
+     },
+     {
+      "ms": 6.53,
+      "peak_anon_gb": 0.0,
+      "rows": 10
+     },
+     {
+      "ms": 3.51,
+      "peak_anon_gb": 0.0,
+      "rows": 7
+     },
+     {
+      "ms": 4.13,
+      "peak_anon_gb": 0.0,
+      "rows": 29
+     }
+    ]
+   },
+   "walk *1..3": {
+    "median_ms": 57.04,
+    "runs": [
+     {
+      "ms": 63.86,
+      "peak_anon_gb": 0.0,
+      "rows": 242
+     },
+     {
+      "ms": 57.04,
+      "peak_anon_gb": 0.0,
+      "rows": 211
+     },
+     {
+      "ms": 16.8,
+      "peak_anon_gb": 0.0,
+      "rows": 48
+     }
+    ]
+   },
+   "count P": [
+    {
+     "ms": 71768.92,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 5000000}"
+    },
+    {
+     "ms": 71766.17,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 5000000}"
+    },
+    {
+     "ms": 71586.5,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 5000000}"
+    }
+   ],
+   "count Q": [
+    {
+     "ms": 71532.02,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 5000000}"
+    },
+    {
+     "ms": 73322.6,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 5000000}"
+    },
+    {
+     "ms": 71794.36,
+     "peak_anon_gb": 0.0,
+     "value": "{'count(n)': 5000000}"
+    }
+   ]
+  }
+ },
+ "graph": {
+  "nodes": 30000000,
+  "edges": 180000000
+ },
+ "policies": [
+  [
+   "pdb_edge_payload",
+   "pdb_edge_default_policy"
+  ],
+  [
+   "pdb_edge_payload",
+   "pdb_edge_ops_delete"
+  ],
+  [
+   "pdb_edge_payload",
+   "pdb_edge_ops_insert"
+  ],
+  [
+   "pdb_edge_payload",
+   "pdb_edge_ops_update"
+  ],
+  [
+   "pdb_edge_payload",
+   "pdb_edge_payload_follows_delete"
+  ],
+  [
+   "pdb_edge_payload",
+   "pdb_edge_payload_follows_insert"
+  ],
+  [
+   "pdb_edge_payload",
+   "pdb_edge_payload_follows_select"
+  ],
+  [
+   "pdb_edge_payload",
+   "pdb_edge_payload_follows_update"
+  ],
+  [
+   "pdb_edge_payload",
+   "pdb_edge_tenant_insert"
+  ],
+  [
+   "pdb_edge_payload",
+   "pdb_edge_tenant_update"
+  ],
+  [
+   "pdb_edge_scope",
+   "pdb_edge_scope_follow_edge"
+  ],
+  [
+   "pdb_edge_scope",
+   "pdb_edge_scope_write_delete"
+  ],
+  [
+   "pdb_edge_scope",
+   "pdb_edge_scope_write_insert"
+  ],
+  [
+   "pdb_edge_scope",
+   "pdb_edge_scope_write_update"
+  ],
+  [
+   "pdb_edges_topology",
+   "pdb_edge_default_policy"
+  ],
+  [
+   "pdb_edges_topology",
+   "pdb_edge_endpoint_delete"
+  ],
+  [
+   "pdb_edges_topology",
+   "pdb_edge_endpoint_insert"
+  ],
+  [
+   "pdb_edges_topology",
+   "pdb_edge_endpoint_select"
+  ],
+  [
+   "pdb_edges_topology",
+   "pdb_edge_endpoint_update"
+  ],
+  [
+   "pdb_edges_topology",
+   "pdb_edge_ops_delete"
+  ],
+  [
+   "pdb_edges_topology",
+   "pdb_edge_ops_insert"
+  ],
+  [
+   "pdb_edges_topology",
+   "pdb_edge_ops_update"
+  ],
+  [
+   "pdb_edges_topology",
+   "pdb_edge_type_delete"
+  ],
+  [
+   "pdb_edges_topology",
+   "pdb_edge_type_insert"
+  ],
+  [
+   "pdb_edges_topology",
+   "pdb_edge_type_policy"
+  ],
+  [
+   "pdb_edges_topology",
+   "pdb_edge_type_update"
+  ],
+  [
+   "pdb_node_embeddings",
+   "pdb_node_embedding_write_delete"
+  ],
+  [
+   "pdb_node_embeddings",
+   "pdb_node_embedding_write_insert"
+  ],
+  [
+   "pdb_node_embeddings",
+   "pdb_node_embedding_write_update"
+  ],
+  [
+   "pdb_node_embeddings",
+   "pdb_node_embeddings_follow_node"
+  ],
+  [
+   "pdb_node_fulltext",
+   "pdb_node_fulltext_follow_node"
+  ],
+  [
+   "pdb_node_graphs",
+   "pdb_node_graphs_follow_node"
+  ],
+  [
+   "pdb_node_graphs",
+   "pdb_node_graphs_write_delete"
+  ],
+  [
+   "pdb_node_graphs",
+   "pdb_node_graphs_write_insert"
+  ],
+  [
+   "pdb_node_graphs",
+   "pdb_node_graphs_write_update"
+  ],
+  [
+   "pdb_nodes",
+   "pdb_node_default_policy"
+  ],
+  [
+   "pdb_nodes",
+   "pdb_node_label_delete"
+  ],
+  [
+   "pdb_nodes",
+   "pdb_node_label_insert"
+  ],
+  [
+   "pdb_nodes",
+   "pdb_node_label_policy"
+  ],
+  [
+   "pdb_nodes",
+   "pdb_node_label_update"
+  ],
+  [
+   "pdb_nodes",
+   "pdb_node_ops_delete"
+  ],
+  [
+   "pdb_nodes",
+   "pdb_node_ops_insert"
+  ],
+  [
+   "pdb_nodes",
+   "pdb_node_ops_update"
+  ],
+  [
+   "pdb_nodes",
+   "pdb_node_tenant_delete"
+  ],
+  [
+   "pdb_nodes",
+   "pdb_node_tenant_insert"
+  ],
+  [
+   "pdb_nodes",
+   "pdb_node_tenant_policy"
+  ],
+  [
+   "pdb_nodes",
+   "pdb_node_tenant_update"
+  ]
+ ],
+ "so_md5": "4c430fcb6731f7c6a0b90fd952d3aef3",
+ "nodes_by_tenant_and_label": {
+  "ta P": 100000,
+  "ta Q": 100000,
+  "ta R": 100000,
+  "tb P": 1000000,
+  "tb Q": 1000000,
+  "tb R": 1000000,
+  "tc P": 5000000,
+  "tc Q": 5000000,
+  "tc R": 5000000,
+  "td P": 3900000,
+  "td Q": 3900000,
+  "td R": 3900000
+ },
+ "expected_counts": {
+  "superuser": {
+   "count P": 10000000,
+   "count Q": 10000000
+  },
+  "tenant ta (1%)": {
+   "count P": 100000,
+   "count Q": 100000
+  },
+  "tenant ta (1%), SQL form": {
+   "count P": 100000,
+   "count Q": 100000
+  },
+  "superuser, tb anchors": {},
+  "tenant tb (10%)": {
+   "count P": 1000000,
+   "count Q": 1000000
+  },
+  "tenant tb (10%), SQL form": {
+   "count P": 1000000,
+   "count Q": 1000000
+  },
+  "superuser, tc anchors": {},
+  "tenant tc (50%)": {
+   "count P": 5000000,
+   "count Q": 5000000
+  },
+  "tenant tc (50%), SQL form": {
+   "count P": 5000000,
+   "count Q": 5000000
+  }
+ },
+ "finished": "2026-12-05 11:40:18"
+}

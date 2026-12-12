@@ -1,0 +1,114 @@
+Parsed test spec with 4 sessions
+
+starting permutation: x_begin t_add lk_hold t_call x_commit lk_free
+step x_begin: BEGIN; SELECT txid_current() > 0 AS has_xid;
+has_xid
+-------
+t      
+(1 row)
+
+step t_add: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9421002, 'SfoW421', ARRAY['SfoW421']);
+
+step lk_hold: SELECT pg_advisory_lock(4211);
+pg_advisory_lock
+----------------
+                
+(1 row)
+
+step t_call: SELECT sfo421_read_wait_build() AS held; <waiting ...>
+step x_commit: COMMIT;
+step lk_free: SELECT pg_advisory_unlock(4211);
+pg_advisory_unlock
+------------------
+t                 
+(1 row)
+
+step t_call: <... completed>
+held             
+-----------------
+build_fold_held=0
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: x_begin w_add lk_hold t_call x_commit lk_free
+step x_begin: BEGIN; SELECT txid_current() > 0 AS has_xid;
+has_xid
+-------
+t      
+(1 row)
+
+step w_add: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9421001, 'SfoW421', ARRAY['SfoW421']);
+
+step lk_hold: SELECT pg_advisory_lock(4211);
+pg_advisory_lock
+----------------
+                
+(1 row)
+
+step t_call: SELECT sfo421_read_wait_build() AS held; <waiting ...>
+step x_commit: COMMIT;
+step lk_free: SELECT pg_advisory_unlock(4211);
+pg_advisory_unlock
+------------------
+t                 
+(1 row)
+
+step t_call: <... completed>
+held             
+-----------------
+build_fold_held=0
+(1 row)
+
+rebuilt
+-------
+t      
+(1 row)
+
+
+starting permutation: x_begin t_add t_rr lk_hold t_call x_commit lk_free t_commit
+step x_begin: BEGIN; SELECT txid_current() > 0 AS has_xid;
+has_xid
+-------
+t      
+(1 row)
+
+step t_add: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+    VALUES (9421002, 'SfoW421', ARRAY['SfoW421']);
+
+step t_rr: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step lk_hold: SELECT pg_advisory_lock(4211);
+pg_advisory_lock
+----------------
+                
+(1 row)
+
+step t_call: SELECT sfo421_read_wait_build() AS held; <waiting ...>
+step x_commit: COMMIT;
+step lk_free: SELECT pg_advisory_unlock(4211);
+pg_advisory_unlock
+------------------
+t                 
+(1 row)
+
+step t_call: <... completed>
+held             
+-----------------
+build_fold_held=0
+(1 row)
+
+step t_commit: COMMIT;
+rebuilt
+-------
+t      
+(1 row)
+

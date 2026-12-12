@@ -1,0 +1,245 @@
+# PlexariDB benchmark kit — pinned, portable engine environment.
+#
+# The point of this file is that a benchmark run on the office VM and a run
+# on a cloud VM differ ONLY in the values of these environment variables,
+# never in what got built or how it was configured. Engine tuning is passed
+# as `postgres -c` flags right here so it is captured by `docker inspect`
+# and can be quoted verbatim in the results JSON's `conditions` field.
+#
+# Usage is via ./run.sh in this directory (or docker compose directly).
+#
+# Knobs (all optional; defaults suit an sf1/sf10 shakedown on a laptop):
+#   PDB_PORT              host port for Postgres            (default 5434 —
+#                         matches the bench runners' fallback port)
+#   PDB_BOLT_PORT         host port for the Bolt sidecar    (default 7688)
+#   PDB_BOLT_STATEMENT_TIMEOUT  sidecar statement_timeout, seconds, 0 = none
+#                         (default 1800 -- the engine's own default is 30;
+#                         a cold Bolt-side prewarm at the largest scale
+#                         factors alone runs for many minutes)
+#   PDB_BOLT_CLIENT_IDLE_TIMEOUT  sidecar client-idle reaper, seconds
+#                         (default 0 = off; the engine default 300 closes a
+#                         connection whose query is still running)
+#   PDB_SHARED_BUFFERS    e.g. 64GB for a hot run at sf100  (default 4GB)
+#   PDB_JANITOR_DB        database(s) the CSR janitor rebuilds (default *: every store)
+#   PDB_EFFECTIVE_CACHE   e.g. 160GB for a hot run at sf100 (default 12GB)
+#   PDB_MAINT_MEM         bulk-load index builds            (default 2GB)
+#   PDB_WORK_MEM                                            (default 64MB)
+#   PDB_MAX_WAL           raise for bulk loads              (default 8GB)
+#   PDB_SHM_SIZE          /dev/shm for parallel workers     (default 2gb)
+#   PDB_PRELOAD           shared_preload_libraries value    (default plexaridb;
+#                         add plexaridb_enterprise for the RBAC/audit
+#                         variant — the .so is in the image)
+#   PDB_MARCH             build arch (default x86-64-v3 — do NOT use native
+#                         for an image that leaves this machine)
+#   NEO4J_HEAP / NEO4J_PAGECACHE   Neo4j sizing (default 4G each; set both
+#                         sides' memory deliberately and record them)
+#
+# The Neo4j service is behind a profile: `--profile neo4j` (run.sh handles
+# this) so PlexariDB-only phases don't pay for an idle JVM.
+#
+# Storage note: pgdata/neo4j are named Docker volumes, which live under
+# Docker's data-root. On a benchmark host, point data-root at the fast disk
+# (daemon.json: {"data-root": "/nvme/docker"}) — bind-mounting PGDATA over
+# overlayfs or a slow disk is the classic way to benchmark the wrong thing.
+
+name: plexaridb-bench
+
+services:
+  plexaridb:
+    # SYS_PTRACE: gdb-in-container against a live backend is a recurring
+    # need (hunting store corruption, attributing a hot path, finding the
+    # cap that shortened a result) -- default seccomp blocks ptrace
+    # without it.
+    cap_add:
+      - SYS_PTRACE
+    build:
+      context: ../..
+      dockerfile: docker/Dockerfile
+      target: bench-runtime
+      args:
+        MARCH: "${PDB_MARCH:-x86-64-v3}"
+    image: plexaridb-bench:latest
+    container_name: plexaridb-bench
+    shm_size: "${PDB_SHM_SIZE:-2gb}"
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: plexaridb
+      POSTGRES_INITDB_ARGS: "--encoding=UTF-8 --lc-collate=C --lc-ctype=C"
+      # The harness runs on the HOST and connects over TCP (see
+      # bench/comparisons/runners/plexaridb.py: PLEXARIDB_HOST defaults to
+      # localhost), so the cluster must accept connections from outside the
+      # container. Without this the entrypoint writes a pg_hba.conf that
+      # rejects the Docker bridge gateway and every run dies with
+      #     FATAL: no pg_hba.conf entry for host "172.x.0.1"
+      # scram-sha-256 rather than trust: the port is published on the host,
+      # and a benchmark box is not a reason to run an unauthenticated
+      # superuser. POSTGRES_PASSWORD above is the credential.
+      POSTGRES_HOST_AUTH_METHOD: "${PDB_HOST_AUTH:-scram-sha-256}"
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=${PDB_PRELOAD:-plexaridb}
+      - -c
+      # pdb_logical must be allowlisted or a replication connection cannot
+      # load it as an output plugin: any library not named here is refused
+      # even when the pkglibdir alias is correctly installed, and freshness
+      # Mode 3 (WAL-apply, which decodes the WAL through pdb_logical) is
+      # unreachable.
+      #
+      # This flag REQUIRES a server that HAS the GUC -- an unrecognized
+      # parameter is FATAL at startup, not ignored. The backport landed in
+      # 14.24 / 15.19 / 16.15 / 17.11 / 18.6.
+      #
+      # It is a VARIABLE rather than a literal because this kit's own image
+      # is PG 16.11, four minors before the backport: a hardcoded flag
+      # crash-loops the container on `FATAL: unrecognized configuration
+      # parameter`. A comment asking for the line to come out on an older
+      # minor is not a mechanism; the variable is.
+      #
+      # On a server without the GUC, set PDB_OUTPUT_PLUGINS to a parameter
+      # that exists and is harmless to restate at its default:
+      #     PDB_OUTPUT_PLUGINS=log_min_messages=warning
+      # WAL-apply needs no allowlist on those releases, because there is none.
+      - ${PDB_OUTPUT_PLUGINS:-output_plugin_libraries=pgoutput,test_decoding,pdb_logical}
+      - -c
+      - shared_buffers=${PDB_SHARED_BUFFERS:-4GB}
+      - -c
+      # The CSR janitor rebuilds a store when its delta buffer overflows.
+      # '*' (the engine's default) follows every database with a store
+      # through a launcher and one-shot janitors; a name pins a resident
+      # worker to that database instead.  A name that holds no store
+      # ('postgres', say) leaves the janitor beside a dropped, refusing
+      # store that it never rebuilds.  PGC_POSTMASTER: a change needs
+      # `up` again.
+      - plexaridb.csr_janitor_database=${PDB_JANITOR_DB:-*}
+      - -c
+      - effective_cache_size=${PDB_EFFECTIVE_CACHE:-12GB}
+      - -c
+      - maintenance_work_mem=${PDB_MAINT_MEM:-2GB}
+      - -c
+      - work_mem=${PDB_WORK_MEM:-64MB}
+      - -c
+      - max_wal_size=${PDB_MAX_WAL:-8GB}
+      - -c
+      - wal_compression=on
+      # Load-profile knobs (run.sh load-fast sets these; defaults are the
+      # normal durable configuration). wal_level=minimal requires
+      # max_wal_senders=0 and rules out replication while set.
+      - -c
+      - wal_level=${PDB_WAL_LEVEL:-replica}
+      - -c
+      - max_wal_senders=${PDB_WAL_SENDERS:-10}
+      - -c
+      - synchronous_commit=${PDB_SYNC_COMMIT:-on}
+      - -c
+      - checkpoint_timeout=${PDB_CKPT_TIMEOUT:-5min}
+      - -c
+      - search_path=plexaridb,public
+      # Engine memory budget (MB). 0 = engine auto-detect (no pre-flight
+      # abort). Set to ~60-70% of host RAM on small hosts so oversized
+      # operations (e.g. pdb_graph_store_build's edge staging) refuse
+      # with a clean error instead of riding into the kernel OOM killer
+      # — a graph-store build re-triggered by the bench harness's
+      # post-load setup can outgrow a small host's memory.
+      - -c
+      - plexaridb.max_memory_mb=${PDB_ENGINE_MEM_MB:-0}
+      - -c
+      - listen_addresses=*
+    ports:
+      - "${PDB_PORT:-5434}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d plexaridb"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+    restart: unless-stopped
+
+  # Bolt/Cypher sidecar — a separate service (not a process inside the DB
+  # container) so its CPU shows up separately in `docker stats` and killing
+  # the DB container in a crash test doesn't take the sidecar's
+  # connection-retry behavior out of the picture.
+  bolt:
+    image: plexaridb-bench:latest
+    container_name: plexaridb-bench-bolt
+    command:
+      - plexaridb-bolt
+      - --port
+      - "7687"
+      # No credential is configured: the bench serves every client as the
+      # pool login, beyond loopback (the bench network), on purpose.
+      - --insecure-open-access
+      # Startup options: the session GUCs the native bench runner SETs
+      # per session. Bolt refuses SET, and an ALTER DATABASE only reaches
+      # backends created after it -- the pool's are created at startup and
+      # DISCARD ALL resets to their startup values -- so the parity knobs
+      # ride the connection string and every pooled backend has them from
+      # its first statement. Keep in step with BENCH_DATABASE_GUCS in
+      # bench/comparisons/runners/plexaridb_bolt.py.
+      - --pg-connstr
+      - host=plexaridb port=5432 dbname=plexaridb user=postgres password=postgres options='-c plexaridb.leiden_parallel_workers=4 -c plexaridb.cypher_supernode_degree_cap=0'
+      # The sidecar's pooled backends run under statement_timeout; the
+      # engine default (30 s) is an interactive-endpoint guard, too
+      # short for the heavier LDBC queries at large scale factors.
+      # Benchmark-sized here: the Bolt pass's setup is CALL
+      # pdb.prewarm(), which runs for many minutes at the largest scale
+      # factors on a freshly started engine. 0 disables. Record the
+      # value in the results `conditions`.
+      - --statement-timeout
+      - "${PDB_BOLT_STATEMENT_TIMEOUT:-1800}"
+      # The client-idle reaper counts a connection with a query in
+      # flight as idle: at its 300 s default it closes the harness's
+      # connection under any pdb.prewarm() longer than that, before the
+      # statement timeout above can matter. Off for benchmark runs; 0
+      # disables.
+      - --client-idle-timeout
+      - "${PDB_BOLT_CLIENT_IDLE_TIMEOUT:-0}"
+    ports:
+      - "${PDB_BOLT_PORT:-7688}:7687"
+    # The image bakes a pg_isready HEALTHCHECK for the engine; in this
+    # container there is no Postgres, so inherited it reports a
+    # permanently "unhealthy" sidecar. Probe the Bolt port instead.
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/7687' || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    depends_on:
+      plexaridb:
+        condition: service_healthy
+    restart: unless-stopped
+
+  neo4j:
+    # The baseline release, pinned by NEO4J_IMAGE and recorded in every
+    # result file's metadata.engine; default: the current 5.x LTS.
+    image: "neo4j:${NEO4J_IMAGE:-5.26-community}"
+    container_name: plexaridb-bench-neo4j
+    profiles: ["neo4j"]
+    environment:
+      NEO4J_AUTH: neo4j/benchmark
+      NEO4J_PLUGINS: '["apoc", "graph-data-science"]'
+      NEO4J_ACCEPT_LICENSE_AGREEMENT: "yes"
+      NEO4J_server_memory_heap_initial__size: "${NEO4J_HEAP:-4G}"
+      NEO4J_server_memory_heap_max__size: "${NEO4J_HEAP:-4G}"
+      NEO4J_server_memory_pagecache_size: "${NEO4J_PAGECACHE:-4G}"
+      NEO4J_server_jvm_additional: "-XX:+UseG1GC -XX:+DisableExplicitGC"
+      NEO4J_server_default__listen__address: 0.0.0.0
+    ports:
+      - "${NEO4J_HTTP_PORT:-27474}:7474"
+      - "${NEO4J_BOLT_PORT:-27687}:7687"
+    volumes:
+      - neo4jdata:/data
+      - neo4jimport:/var/lib/neo4j/import
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u neo4j -p benchmark 'RETURN 1' || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  neo4jdata:
+  neo4jimport:
