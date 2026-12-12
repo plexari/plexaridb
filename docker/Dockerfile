@@ -1,9 +1,9 @@
 # PlexariDB Development Environment
 # Multi-stage build for development and testing
 #
-# Security: Base images pinned by digest for reproducible builds.
-# Run `grype plexaridb:alpine-runtime` to scan for CVEs.
-# Known upstream CVEs in gosu (Go stdlib) are tracked in .grype.yaml.
+# Security: the base images are pinned by digest, so a build starts from
+# the same image until a pin moves.  Moving a pin to a newer digest is
+# also what brings in the base image's security fixes.
 
 FROM postgres:16@sha256:468e1f126ca5af849799cda06ac9b03d8090aae9fa5163408b3e8da44fad0702 AS base
 
