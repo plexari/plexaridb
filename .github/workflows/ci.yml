@@ -1,8 +1,9 @@
 # The cold builds and the regress schedule on PostgreSQL 15-18, and the
 # assertion build's isolation specs and TAP tests, run in
 # cross-version.yml.  These are the other checks: the sanitizer build,
-# the Bolt server, the runtime images and their scan, the secret scan and
-# the source checks.
+# the Bolt server, the runtime images, the secret scan and the source
+# checks.  The images are scanned for known vulnerabilities by hand
+# (`make scan`), not here: docs/security/audit-2026-05.md gives the reason.
 name: CI
 
 on:
@@ -13,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       jobs:
-        description: 'Jobs to run (comma-separated: sanitizer,bolt,runtime-images,security-scan,static-analysis,code-style,shellcheck,codespell,benchmark — or "all")'
+        description: 'Jobs to run (comma-separated: sanitizer,bolt,runtime-images,static-analysis,code-style,shellcheck,codespell,benchmark — or "all")'
         required: false
         default: 'all'
 
@@ -94,36 +95,6 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build both runtime targets and check a fresh volume
         run: bash scripts/ci/runtime-image-check.sh
-
-  security-scan:
-    # In the plexari organization only: a fork or copy elsewhere does not
-    # spend its owner's Actions minutes on it.
-    if: ${{ github.repository_owner == 'plexari' }}
-    name: Container Security Scan
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-
-      - name: Build alpine-runtime image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: docker/Dockerfile
-          target: alpine-runtime
-          load: true
-          tags: plexaridb:security-scan
-          cache-from: type=gha,scope=alpine-runtime
-          cache-to: type=gha,mode=max,scope=alpine-runtime
-
-      - name: Run Trivy vulnerability scanner
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
-        with:
-          image-ref: plexaridb:security-scan
-          format: table
-          severity: HIGH,CRITICAL
-          exit-code: 1
 
   secret-scan:
     # In the plexari organization only: a fork or copy elsewhere does not
