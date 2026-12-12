@@ -26,7 +26,7 @@
 # Cost: there is no layer cache here (build-matrix.sh uses plain
 # `docker build`), so every leg rebuilds its apt layer from cold.
 # Versions run as parallel jobs, so wall-clock is roughly one leg, not
-# four. Timings live in the run records, not in this comment: a cost
+# five. Timings live in the run records, not in this comment: a cost
 # figure typed into a comment is the same defect as a benchmark number
 # with no artifact behind it.
 
@@ -38,44 +38,14 @@ name: Cross-Version PG Compatibility
 # linters and CI tooling.
 "on":
   workflow_dispatch:
-  # Only when something that can plausibly break a version boundary moves.
-  # Docs-only commits do not need a four-version matrix.
-  #
-  # `test/**` is in the list and belongs there: this matrix's entire
-  # verdict is "the main pg_regress schedule passed", and that schedule
-  # plus the SQL it runs live under test/. Omitting it would leave the
-  # one directory that DEFINES green unable to trigger the check that
-  # reports it, and the check would silently stop covering what this
-  # header claims.
-  #
-  # GitHub Actions has no YAML anchors, so push: and pull_request: must
-  # repeat the list. Keep them identical; a filter that drifts between
-  # the two means a PR is gated differently from the merge.
+  # Every push to main and every pull request, with no path filter: the
+  # summary job below is a required check, and a workflow that a filter
+  # keeps from starting reports nothing, which leaves a pull request
+  # outside the filter unable to merge.  Whether the builds run is decided
+  # inside, by the first job (scripts/check-version-matrix.sh holds this).
   push:
     branches: [main]
-    paths:
-      - 'src/**'
-      - 'sql/**'
-      - 'enterprise/**'
-      - 'test/**'
-      - 'Makefile'
-      - 'docker/Dockerfile.pg*'
-      - 'scripts/ci/build-matrix.sh'
-      - 'scripts/ci/isolation.sh'
-      - 'scripts/ci/tap.sh'
-      - '.github/workflows/cross-version.yml'
   pull_request:
-    paths:
-      - 'src/**'
-      - 'sql/**'
-      - 'enterprise/**'
-      - 'test/**'
-      - 'Makefile'
-      - 'docker/Dockerfile.pg*'
-      - 'scripts/ci/build-matrix.sh'
-      - 'scripts/ci/isolation.sh'
-      - 'scripts/ci/tap.sh'
-      - '.github/workflows/cross-version.yml'
 
 concurrency:
   # Allow one matrix run at a time per ref; cancel in-flight on re-trigger.
@@ -83,10 +53,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  matrix-version:
+  # Docs-only changes do not need five builds.  This job asks
+  # scripts/ci/cross-version-needed.sh whether any changed path is one the
+  # matrix builds or tests; a run started by hand always builds.
+  changes:
     # In the plexari organization only: a fork or copy elsewhere does not
     # spend its owner's Actions minutes on it.
     if: ${{ github.repository_owner == 'plexari' }}
+    name: Changed paths
+    runs-on: ubuntu-latest
+    outputs:
+      needed: ${{ steps.decide.outputs.needed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The base commit has to be in the clone to be compared with.
+          fetch-depth: 0
+      - name: Decide whether the matrix runs
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            needed=true
+          else
+            needed=$(bash scripts/ci/cross-version-needed.sh "$BASE")
+          fi
+          echo "The version matrix is needed: $needed"
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+
+  matrix-version:
+    needs: changes
+    if: ${{ github.repository_owner == 'plexari' && needs.changes.outputs.needed == 'true' }}
     name: PostgreSQL ${{ matrix.pg }}
     runs-on: ubuntu-latest
     strategy:
@@ -124,20 +123,31 @@ jobs:
         # the job's verdict — no second run, no re-parsing of its output.
         run: bash scripts/ci/build-matrix.sh ${{ matrix.pg }}
 
-  # Aggregator job: summarizes the matrix result in one place so a
-  # branch-protection rule can require a single check name instead of
-  # one per version.
+  # The one check a branch-protection rule requires, in place of one per
+  # version.  It always reports: success when every version passed, and
+  # when the first job found nothing for the matrix to build; failure
+  # when a version failed or the first job could not decide.
   summary:
     name: Cross-version summary
-    if: always()
-    needs: matrix-version
+    if: ${{ always() && github.repository_owner == 'plexari' }}
+    needs: [changes, matrix-version]
     runs-on: ubuntu-latest
     steps:
       - name: Check matrix outcome
+        env:
+          DECIDED: ${{ needs.changes.result }}
+          NEEDED: ${{ needs.changes.outputs.needed }}
+          MATRIX: ${{ needs.matrix-version.result }}
         run: |
-          if [ "${{ needs.matrix-version.result }}" = "success" ]; then
+          if [ "$DECIDED" != "success" ]; then
+            echo "The changed paths could not be read (result: $DECIDED)."
+            exit 1
+          fi
+          if [ "$NEEDED" = "false" ]; then
+            echo "No changed path is one the matrix builds or tests; the builds were left out."
+          elif [ "$NEEDED" = "true" ] && [ "$MATRIX" = "success" ]; then
             echo "All matrix versions passed."
           else
-            echo "One or more matrix versions failed (result: ${{ needs.matrix-version.result }})"
+            echo "One or more matrix versions failed (needed: $NEEDED, result: $MATRIX)"
             exit 1
           fi
