@@ -52,6 +52,8 @@ COPY src/ src/
 COPY sql/ sql/
 COPY test/ test/
 COPY tools/ tools/
+# The build scripts in tools/ read the dev container's name from it.
+COPY scripts/pdb-env.sh scripts/
 COPY Makefile plexaridb.control ./
 
 # The install script at the repo root, where the Makefile's DATA names it.

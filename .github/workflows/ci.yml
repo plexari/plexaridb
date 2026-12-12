@@ -149,29 +149,30 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The runner's own PostgreSQL headers, whichever version its Ubuntu
-      # release packages: cppcheck reads them to resolve the server's macros
-      # and types, so their version does not matter.
-      - name: Install cppcheck and PostgreSQL headers
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq cppcheck postgresql-server-dev-all
-
+      # cppcheck runs in the PostgreSQL 18 image, whose package source has
+      # the server headers it reads to resolve the server's macros and
+      # types; the runner's own PostgreSQL packages are pinned to versions
+      # those headers conflict with.
       - name: Run cppcheck
         run: |
           mkdir -p ${{ runner.temp }}/cppcheck-output
-          PG_INCLUDE=$(pg_config --includedir-server)
-          cppcheck \
-            -j$(nproc) \
-            --enable=warning,performance,portability \
-            --suppress=unusedFunction \
-            --suppress=missingIncludeSystem \
-            -I "$PG_INCLUDE" \
-            -I src/ \
-            --error-exitcode=1 \
-            --output-file=${{ runner.temp }}/cppcheck-output/cppcheck.txt \
-            src/ 2>&1 | tee ${{ runner.temp }}/cppcheck-output/cppcheck-stderr.txt
-          exit ${PIPESTATUS[0]}
+          docker run --rm -v "$PWD:/src:ro" -v "${{ runner.temp }}/cppcheck-output:/out" \
+            -w /src postgres:18 bash -c '
+            set -euo pipefail
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends cppcheck postgresql-server-dev-18 >/dev/null
+            PG_INCLUDE=$(pg_config --includedir-server)
+            cppcheck \
+              -j$(nproc) \
+              --enable=warning,performance,portability \
+              --suppress=unusedFunction \
+              --suppress=missingIncludeSystem \
+              -I "$PG_INCLUDE" \
+              -I src/ \
+              --error-exitcode=1 \
+              --output-file=/out/cppcheck.txt \
+              src/ 2>&1 | tee /out/cppcheck-stderr.txt
+          '
 
       - name: Upload cppcheck report
         if: always()
