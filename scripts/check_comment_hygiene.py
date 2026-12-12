@@ -37,18 +37,16 @@ where a # inside a string cannot be told apart without a parser.
 A line, or the comment block that follows a line, holding `keep-id: <why>`
 is exempt: an id-shaped string that is data, such as a fixture value.
 
-Markdown is prose, not comments: every line of each Markdown file the
-public copy ships is read for citations (a changelog narrates history
-and a benchmark page measures speed by design), and for private links: a
-link whose target resolves into .internal/ or a path the public copy
-drops, or a file under .internal/ quoted in backticks, outside fenced
-code.  The reader of the public copy cannot follow either.  What ships is the tracked
-tree less the paths scripts/ci/build-public-mirror.sh keeps private, which
-it lists; a tracked path of the specs tree or one named by work order
-(_wo<n>) that the list does not cover is reported too, as [unpublished],
-since the public copy would carry it.  And a work-order number (WO-12) is
-reported on any line of any file the public copy ships -- a script's
-message, a help string -- but the benchmark records under
+Markdown is prose, not comments: every line of each tracked Markdown
+file is read for citations (a changelog narrates history and a benchmark
+page measures speed by design), and for private links: a link whose
+target resolves into .internal/, or a file under .internal/ quoted in
+backticks, outside fenced code.  A reader of this repository cannot
+follow either.  A tracked path of the specs tree or one named by work
+order (_wo<n>) is reported too, as [unpublished]: this repository is
+public and would carry it.  And a work-order number (WO-12) is reported
+on any line of any tracked file -- a script's message, a help string --
+but the benchmark records under
 bench/comparisons/, which are kept as they were taken.  Specs and generated
 files are not scanned, nor documentation that is not Markdown.
 
@@ -155,25 +153,6 @@ RECORDS = "bench/comparisons/"
 # Paths that must never ship: the specs tree and anything named by work order.
 PRIVATE = re.compile(r"^(specs/|plexari\.toml$|docs/SPECS-AND-CONTRIBUTION\.md$)"
                      r"|(^|/)[^/]*_wo\d+")
-
-
-@functools.lru_cache(maxsize=None)
-def mirror_excludes():
-    out = subprocess.run(["bash", "scripts/ci/build-public-mirror.sh", "--list-excludes"],
-                         cwd=ROOT, capture_output=True, text=True, check=True).stdout
-    return tuple(p for p in out.split("\n") if p)
-
-
-# Sources the public copy leaves out but that still ship, to the
-# enterprise extension's licensees: their comments are held to the same
-# rule.
-ALWAYS_READ = ("enterprise/sql/", "enterprise/src/")
-
-
-def excluded(rel, excludes):
-    if rel.startswith(ALWAYS_READ):
-        return False
-    return any(rel == p or rel.startswith(p + "/") for p in excludes)
 
 
 def marker_comments(lines, line_marker):
@@ -421,12 +400,11 @@ QUOTED_INTERNAL = re.compile(r"`(?:\.\./)*\.internal/[^`\s]+`")
 
 
 def private_target(rel, target):
-    """True when a link from rel resolves to a path the public copy drops."""
+    """True when a link from rel resolves into .internal/."""
     if re.match(r"^[a-z][a-z0-9+.-]*:|^#|^/", target, re.I):
         return False
     path = os.path.normpath(os.path.join(os.path.dirname(rel), target.split("#")[0]))
-    return path == ".internal" or path.startswith(".internal/") \
-        or excluded(path, mirror_excludes())
+    return path == ".internal" or path.startswith(".internal/")
 
 
 def markdown_findings(rel, text):
@@ -504,7 +482,6 @@ def main(argv):
     paths = [a for a in argv if not a.startswith("--")]
     tracked = subprocess.run(["git", "ls-files", "--"] + paths, cwd=ROOT,
                              capture_output=True, text=True, check=True).stdout.split("\n")
-    excludes = mirror_excludes()
     total = 0
 
     def report(line):
@@ -516,10 +493,8 @@ def main(argv):
     for rel in tracked:
         if not rel:
             continue
-        if excluded(rel, excludes):
-            continue
         if PRIVATE.search(rel):
-            report(f"{rel}: [unpublished] the public copy would carry it")
+            report(f"{rel}: [unpublished] this repository is public and would carry it")
             continue
         seen = set()
         if not (rel.startswith(SKIP_PREFIXES) and Path(rel).suffix not in MARKDOWN_EXTS):

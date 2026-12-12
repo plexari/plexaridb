@@ -574,7 +574,12 @@ for path, name, line, _, body in defs:
         bad.append(f"{path}:{line}: {name} asks _pdb_scope_ends_unenforced; a SQL body "
                    "cannot name the role its plan is for, so it asks _pdb_scope_nodes_hidden()")
 
+# An exemption for a file under enterprise/ can go stale only where that
+# tree is.
+have_enterprise = any(f.startswith("enterprise/") for f in files)
 for k in sorted(set(EXEMPT) - used):
+    if k.startswith("enterprise/") and not have_enterprise:
+        continue
     bad.append(f"EXEMPT lists {k}, which no longer reads a relationship relation raw: remove it")
 for k, (cls, why) in EXEMPT.items():
     if cls not in CLASSES or not why:

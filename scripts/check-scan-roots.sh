@@ -65,6 +65,10 @@ tops = sorted({f.split("/")[0] for f in tracked if "/" in f})
 
 # (file, word, reason)
 EXEMPT = [
+    ("scripts/check-definer-functions.sh", "test/sql/plexaridb_enterprise_definers.sql",
+     "the enterprise extension's test, read only where enterprise/ is"),
+    ("scripts/check-doc-counts.sh", "test/enterprise-only.txt",
+     "the list of the enterprise extension's tests, read only where it is"),
     ("scripts/check-doc-claims.sh", "sql/pgq",
      "a phrase of a retired claim (Postgres's SQL/PGQ), not a path"),
     ("scripts/check-doc-claims.sh", r"docs/UPSTREAM-PLEXARIDB\.md",

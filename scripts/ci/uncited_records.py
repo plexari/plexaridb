@@ -5,18 +5,18 @@
 # the Apache License 2.0. See LICENSE and NOTICE in the repository root.
 #
 # SPDX-License-Identifier: Apache-2.0
-"""Print the benchmark records the public copy leaves out: those nothing in it cites.
+"""Print the benchmark records nothing in the tree cites.
 
 A record is a file directly under bench/comparisons/ ending in .json or .md,
 or a run directory under bench/comparisons/results/.  It is cited when another
-shipped file (outside the record itself) names it: the file's name, or the
-run directory's.  A record cited only by records that are themselves left out
-is left out too, so the answer is computed to a fixed point.  The harness
+listed file (outside the record itself) names it: the file's name, or the
+run directory's.  A record cited only by records that are themselves uncited
+is uncited too, so the answer is computed to a fixed point.  The harness
 code beside the records (.py, .c) is not a record: it is imported, not named.
 
 usage: uncited_records.py <root> <file-list>
-  <file-list> holds one path per line, relative to <root>: the files the
-  public copy would ship before this step.
+  <file-list> holds one path per line, relative to <root>: the files to
+  read.
 """
 import os
 import sys

@@ -2397,17 +2397,11 @@ MUTATIONS = [
      "\npdb_datum_size_config\npdb_teeth_untested\n",
      "an untested module function added to the baseline",
      "pdb_teeth_untested is new to the baseline"),
-    # check-public-tree.sh: a run's logs shipped with it
-    ("scripts/check-public-tree.sh", "scripts/ci/build-public-mirror.sh",
-     "    git -C \"$src\" ls-files 'bench/comparisons/results/*/*.log'\n",
-     "",
-     "a benchmark run shipped with its console logs",
-     "[run-evidence]"),
-    # check-public-tree.sh: a loose doc beside the site ships
-    ("scripts/check-public-tree.sh", "scripts/ci/build-public-mirror.sh",
-     "paper docs/launch docs/blog docs/reports docs/benchmarks",
-     "paper docs/launch docs/blog docs/reports",
-     "a loose doc outside the site and the contributor docs shipped",
+    # check-public-tree.sh: a file under docs/ outside the site and the contributor docs
+    ("scripts/check-public-tree.sh", "scripts/check-public-tree.sh",
+     '"docs/package.json", "docs/package-lock.json", "docs/astro.config.mjs",',
+     '"docs/package-lock.json", "docs/astro.config.mjs",',
+     "a file under docs/ that is neither the site nor the contributor docs",
      "[docs-layout]"),
     # check-uncited-records.sh: a record whose only citation is removed (the
     # name is split so this file does not cite it)

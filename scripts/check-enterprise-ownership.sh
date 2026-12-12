@@ -35,6 +35,9 @@
 #     (prev_hash, row_hash): the community module knows nothing of the
 #     chain, and only the enterprise extension declares its columns.
 #
+# Rules 1 and 2 read enterprise/sql and hold where it is; rule 3 reads
+# sql/modules and holds in a tree that carries only the core too.
+#
 # The rule reads the text, by name: a statement built with EXECUTE
 # format() passes it.  test/tap/t/071_enterprise_audit_restore.pl
 # restores a dump of a database with both extensions under ON_ERROR_STOP
@@ -46,10 +49,6 @@ cd "${1:-$(dirname "${BASH_SOURCE[0]}")/..}"
 
 python3 -I - <<'PY'
 import glob, os, re, sys
-
-if not os.path.isdir("enterprise/sql"):
-    print("check-enterprise-ownership: no enterprise/sql in this tree; nothing to check")
-    sys.exit(0)
 
 CREATE = re.compile(
     r"\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:UNLOGGED\s+)?"
@@ -103,5 +102,7 @@ if bad:
     for b in bad:
         print("  " + b)
     sys.exit(1)
-print("check-enterprise-ownership: ok")
+print("check-enterprise-ownership: ok"
+      + ("" if os.path.isdir("enterprise/sql")
+         else " (no enterprise/sql in this tree: the modules name nothing of the chain)"))
 PY

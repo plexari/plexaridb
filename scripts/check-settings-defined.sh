@@ -62,7 +62,6 @@ contract_enforcement	test/sql/plexaridb_graph_store.sql
 contract_enforcement	test/expected/plexaridb_graph_store.out
 max_traversal_depth	test/sql/plexaridb_multigraph.sql
 max_traversal_depth	test/expected/plexaridb_multigraph.out
-cluster_region	docs/security/enterprise_audit.md
 swizzle_node_offset	test/sql/plexaridb_tenant_isolation.sql
 swizzle_node_offset	test/expected/plexaridb_tenant_isolation.out
 EOF

@@ -24,9 +24,8 @@
 # line that is not a comment invokes it (bash, sh, source, ".", or a ./
 # path) in docker-dev.sh, in a scripts/check-*.sh rule (the gate runs them
 # all), or in a scripts/ci/ script that is itself run by the gate and not
-# exempted (an exempted script may be called by a rule for one of its modes,
-# as check-public-tree.sh lists build-public-mirror.sh's excludes, without
-# what it calls being run).  An exemption with no reason, one naming no
+# exempted (an exempted script may be called by a rule for one of its
+# modes, without what it calls being run).  An exemption with no reason, one naming no
 # script, and one naming a script a gate step in docker-dev.sh runs (a stale
 # exemption) each fail.
 #

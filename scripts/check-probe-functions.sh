@@ -53,12 +53,24 @@ RUN_TIME = {
     "pdb_sql": "a Cypher function (src/query/cypher/cypher_exec.c), called inside Cypher text",
 }
 
-# The enterprise extension's functions that a harness calls only after it
-# finds the extension available (test/fastpath/fastpath_diff.py's grants
-# profile): undefined in the public tree, which carries no enterprise/;
-# where enterprise/ is present its SQL must define each.
-ENTERPRISE_WHERE_PRESENT = {"pdb_enable_graph_rls", "pdb_disable_graph_rls",
-                            "pdb_grant_label", "pdb_grant_relationship"}
+# The enterprise extension's functions and tables that a harness names only
+# after it finds the extension available (test/fastpath/fastpath_diff.py's
+# grants profile, and the TAP tests that skip where the extension is not
+# installed): undefined in a tree that carries no enterprise/; where
+# enterprise/ is present its SQL must define each.
+ENTERPRISE_WHERE_PRESENT = {
+    "pdb_enable_graph_rls", "pdb_disable_graph_rls",
+    "pdb_grant_label", "pdb_grant_relationship",
+    # test/tap/t/067_siem_fence_other_database.pl
+    "pdb_siem_pending_batch", "pdb_siem_register_endpoint",
+    # test/tap/t/071_enterprise_audit_restore.pl
+    "pdb_audit_chain_config", "pdb_audit_chain_reset", "pdb_audit_integrity_attach",
+    "pdb_audit_seal_export", "pdb_audit_shard_count", "pdb_audit_verify",
+    "pdb_break_glass_close", "pdb_break_glass_open", "pdb_break_glass_report",
+    # test/tap/t/078_enterprise_siem_restore.pl
+    "pdb_siem_ack_batch", "pdb_siem_confirm_endpoint", "pdb_siem_endpoint_dispatch",
+    "pdb_siem_metrics", "pdb_siem_replay", "pdb_siem_unconfirmed_endpoints",
+}
 
 def tracked(*paths):
     out = subprocess.run(["git", "ls-files", "-z", "--", *paths],
@@ -115,7 +127,7 @@ for f in tracked("scripts", "test", "enterprise/tools"):
 
 bad = []
 if os.path.isdir("enterprise"):
-    for name in sorted(ENTERPRISE_WHERE_PRESENT - defined):
+    for name in sorted(ENTERPRISE_WHERE_PRESENT - defined - relations):
         bad.append(f"ENTERPRISE_WHERE_PRESENT lists {name}, which enterprise/ does not define: drop the entry")
 for name in sorted(calls):
     if name in defined or name in RUN_TIME:
