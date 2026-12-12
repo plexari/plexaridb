@@ -4191,12 +4191,12 @@ MUTATIONS = [
      "    if (nargs < 2 || nulls[0] || nulls[1])",
      "euclideanDistance returning null on a string",
      "func_euclidean_distance must check its arguments"),
-    # check-ci-public-guard.sh, check-runtime-images.sh
-    ("scripts/check-ci-public-guard.sh", ".github/workflows/ci.yml",
-     "  bolt:\n    # Public repository only: Actions minutes are not billed there.\n    if: ${{ !github.event.repository.private }}\n",
+    # check-ci-org-guard.sh, check-runtime-images.sh
+    ("scripts/check-ci-org-guard.sh", ".github/workflows/ci.yml",
+     "  bolt:\n    # In the plexari organization only: a fork or copy elsewhere does not\n    # spend its owner's Actions minutes on it.\n    if: ${{ github.repository_owner == 'plexari' }}\n",
      "  bolt:\n",
-     "a job that runs, and dies, on the private repository",
-     "job bolt has no public-repository guard"),
+     "a job that runs outside the plexari organization",
+     "job bolt has no organization guard"),
     ("scripts/check-runtime-images.sh", "docker/Dockerfile",
      "COPY --from=production /plexaridb/sql/modules/optional /opt/plexaridb/sql/modules/optional\nCOPY --from=production /plexaridb/scripts/load_runtime_modules.sh /opt/plexaridb/scripts/load_runtime_modules.sh\n\n# A fresh volume",
      "COPY --from=production /plexaridb/scripts/load_runtime_modules.sh /opt/plexaridb/scripts/load_runtime_modules.sh\n\n# A fresh volume",

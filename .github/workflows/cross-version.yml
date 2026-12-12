@@ -77,6 +77,9 @@ concurrency:
 
 jobs:
   matrix-version:
+    # In the plexari organization only: a fork or copy elsewhere does not
+    # spend its owner's Actions minutes on it.
+    if: ${{ github.repository_owner == 'plexari' }}
     name: PostgreSQL ${{ matrix.pg }}
     runs-on: ubuntu-latest
     strategy:
