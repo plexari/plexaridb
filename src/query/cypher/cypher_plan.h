@@ -163,8 +163,8 @@ typedef struct CypherVarEntry
                                             * analyzer to flag
                                             * VariableTypeConflict when
                                             * the alias is later
-                                            * re-used as a NODE pattern
-                                            * variable.  Edge re-use
+                                            * reused as a NODE pattern
+                                            * variable.  Edge reuse
                                             * (in -[rs*]->) remains
                                             * allowed. */
     bool            scalar_is_literal; /* SCALAR from a literal source —

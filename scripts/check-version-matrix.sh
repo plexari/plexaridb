@@ -32,6 +32,10 @@
 # Dockerfile, and build-matrix.sh's default list agrees with the CI
 # matrix. Those are the two lists that decide what is actually built, so
 # a version can never be "supported" by a workflow that cannot build it.
+# The variant builds of a version (16-cassert, PostgreSQL 16 with
+# assertions) are compared the same way, each with its own Dockerfile, so
+# CI cannot drop the build that runs the isolation specs and TAP tests
+# while the script keeps it.
 # The lists that decide what ships agree with them too: the versions
 # build-release.sh builds tarballs for, the versions the release workflow
 # installs, and the Makefile's PG_MIN_VERSION (the matrix's lowest).
@@ -64,8 +68,19 @@ if [ ! -f "$WORKFLOW" ]; then
 fi
 
 # The CI matrix line, such as `pg: [15, 16, 17, 18]`
-matrix_versions=$(grep -oE '^\s*pg:\s*\[[0-9, ]+\]' "$WORKFLOW" \
-                  | grep -oE '[0-9]+' | sort -n | tr '\n' ' ' | sed 's/ $//')
+# The matrix lists versions (16) and variant builds of a version
+# (16-cassert, built from docker/Dockerfile.pg16-cassert); the script
+# lists the versions in one VERSIONS line and appends the variants in
+# another.  Each kind is compared with its own.
+matrix_entries=$(grep -oE '^\s*pg:\s*\[[0-9A-Za-z, -]+\]' "$WORKFLOW" \
+                 | sed -E 's/^[^[]*\[//; s/\]$//' | tr ',' '\n' | tr -d ' ')
+matrix_versions=$(printf '%s\n' "$matrix_entries" | grep -xE '[0-9]+' \
+                  | sort -n | tr '\n' ' ' | sed 's/ $//' || true)
+matrix_variants=$(printf '%s\n' "$matrix_entries" | grep -xE '[0-9]+-[A-Za-z0-9-]+' \
+                  | sort | tr '\n' ' ' | sed 's/ $//' || true)
+script_variants=$(grep -oE '^\s*VERSIONS="\$VERSIONS [0-9A-Za-z -]+"' "$SCRIPT" \
+                  | sed -E 's/^[^"]*"\$VERSIONS //; s/"$//' | tr ' ' '\n' \
+                  | grep -xE '[0-9]+-[A-Za-z0-9-]+' | sort | tr '\n' ' ' | sed 's/ $//' || true)
 
 # build-matrix.sh's default, such as `VERSIONS="15 16 17 18"`
 script_versions=$(grep -oE '^\s*VERSIONS="[0-9 ]+"' "$SCRIPT" \
@@ -83,8 +98,8 @@ if [ -z "$script_versions" ]; then
     exit 1
 fi
 
-echo "CI matrix:        $matrix_versions"
-echo "build-matrix.sh:  $script_versions"
+echo "CI matrix:        $matrix_versions${matrix_variants:+ + $matrix_variants}"
+echo "build-matrix.sh:  $script_versions${script_variants:+ + $script_variants}"
 
 if [ "$matrix_versions" != "$script_versions" ]; then
     echo "FAIL: the CI matrix and the local script disagree."
@@ -97,7 +112,12 @@ fi
 # Every matrixed version needs an image to build from. build-matrix.sh
 # already exits 1 on a missing Dockerfile, but only when someone runs
 # it; this catches the mismatch at commit time.
-for v in $matrix_versions; do
+if [ "$matrix_variants" != "$script_variants" ]; then
+    echo "FAIL: the CI matrix's variant builds ($matrix_variants) are not build-matrix.sh's ($script_variants)."
+    fail=1
+fi
+
+for v in $matrix_versions $matrix_variants; do
     if [ ! -f "docker/Dockerfile.pg${v}" ]; then
         echo "FAIL: PG $v is in the matrix but docker/Dockerfile.pg${v} does not exist."
         echo "      Add the Dockerfile or remove the version. A version"

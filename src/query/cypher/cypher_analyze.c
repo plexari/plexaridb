@@ -833,7 +833,7 @@ analyze_rel_pattern(CypherAnalyzer *a, CypherAstRelPattern *rp)
     if (a->in_create_pattern)
     {
         /* VariableAlreadyBound takes precedence — once the
-         * relationship variable is established as a re-use, the type /
+         * relationship variable is established as a reuse, the type /
          * direction / var-length checks are moot. */
         if (rp->variable != NULL &&
             cypher_var_table_lookup(&a->vars, rp->variable) >= 0)
@@ -3430,7 +3430,7 @@ analyze_match(CypherAnalyzer *a, CypherAstMatch *m)
                     continue;
                 /* If the variable was already bound *outside* this
                  * MATCH (existing in scope), it is not flagged — that's
-                 * intentional re-use of a known edge.  Only flag
+                 * intentional reuse of a known edge.  Only flag
                  * duplicates that originate in this pattern. */
                 if (cypher_var_table_lookup(&a->vars, rp->variable) >= 0)
                     continue;
@@ -4489,7 +4489,7 @@ analyze_with(CypherAnalyzer *a, CypherAstReturn *w)
                         is_literal_source;
                     /* LITERAL_LIST/MAP flow as scalars but using them
                      * as a NODE pattern var is VariableTypeConflict
-                     * (Match3 [30]).  Edge re-use in -[rs*]-> is
+                     * (Match3 [30]).  Edge reuse in -[rs*]-> is
                      * still allowed via the separate check. */
                     a->vars.entries[new_idx].scalar_is_list_or_map =
                         (ri->expr->tag == CYP_AST_LITERAL_LIST ||
@@ -4889,7 +4889,7 @@ analyze_call(CypherAnalyzer *a, CypherAstCall *c)
          * WITH that narrowed away an earlier binding doesn't actually
          * remove the entry.  Use prev_with_aliases to detect that the
          * most recent WITH dropped this name from the scope — in that
-         * case the binding is dead and YIELD may legitimately re-use
+         * case the binding is dead and YIELD may legitimately reuse
          * the name (Call6 [1]). */
         if (cypher_var_table_lookup(&a->vars, bind_name) >= 0)
         {

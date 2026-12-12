@@ -2058,7 +2058,7 @@ exec_scan_nodes(CypherPlanScanNodes *scan, CypherExecContext *ctx)
                 props_col);
     }
 
-    /* The mapped probe (below) re-uses the SQL's base WHERE (scope,
+    /* The mapped probe (below) reuses the SQL's base WHERE (scope,
      * labels, visibility, ACL) under a different predicate rendering:
      * record where it starts and where the pushed predicates begin. */
     probe_where_off = sql.len;

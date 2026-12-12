@@ -58,12 +58,15 @@ bash scripts/ci/upgrade-matrix.sh    # pg_upgrade 15->16->17->18 of a cluster ho
 ```
 
 **`./docker-dev.sh check` is the gate** — run it before you call a change
-done.  CI runs on pushes and pull requests to plexari/plexaridb: `ci.yml` builds,
-runs the main regress schedule and the isolation specs; `cross-version.yml`
-builds and runs the main schedule on PostgreSQL 15-18; and
-`license-boundary.yml` checks the license boundary.  The local gate covers
-more (the full regress suite, TAP, the health/metrics and Bolt suites), so CI does
-not substitute for it.  `release-artifacts.yml` only builds tarballs on
+done.  CI runs on pushes and pull requests to plexari/plexaridb:
+`cross-version.yml` runs `scripts/ci/build-matrix.sh`, one job per entry (a
+cold build and the main schedule on PostgreSQL 15-18, and the assertion
+build, which also runs the isolation specs and TAP); `ci.yml` runs the
+sanitizer build, the Bolt server's checks, the runtime images and their
+scan, the secret scan and the source checks; and `license-boundary.yml`
+checks the license boundary.  The local gate covers more (the full regress
+suite, the health/metrics and Bolt suites, the fast-path differential), so
+CI does not substitute for it.  `release-artifacts.yml` only builds tarballs on
 version tags.
 
 Test counts and how to run each tier live in `CONTRIBUTING.md` (Tiers 1–3).
