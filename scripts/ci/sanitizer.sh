@@ -9,8 +9,9 @@
 # ============================================================================
 # ASan + UBSan sanitizer build and test
 #
-# Builds the extension with clang -fsanitize=address,undefined and runs the
-# main pg_regress suite under sanitizers. Catches:
+# Builds the extension with -fsanitize=address,undefined and runs a Cypher
+# smoke test under the sanitizers, and a pg_regress schedule when one is
+# named. Catches:
 #   - heap-use-after-free, heap-buffer-overflow (ASan)
 #   - signed integer overflow, null-deref, alignment errors, OOB shifts (UBSan)
 #

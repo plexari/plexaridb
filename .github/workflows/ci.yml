@@ -24,9 +24,9 @@ concurrency:
 jobs:
   # ==========================================================================
   # The extension built with AddressSanitizer and UndefinedBehaviorSanitizer,
-  # running the main regress schedule (scripts/ci/sanitizer.sh, the same
-  # command as on a workstation).  Advisory: a finding shows as a failed job
-  # but does not fail the run.
+  # running a Cypher smoke test (scripts/ci/sanitizer.sh, the same command
+  # as on a workstation).  Advisory: a finding shows as a failed job but
+  # does not fail the run.
   # ==========================================================================
   sanitizer:
     # In the plexari organization only: a fork or copy elsewhere does not
@@ -35,10 +35,16 @@ jobs:
     name: Sanitizer (ASan+UBSan)
     runs-on: ubuntu-latest
     continue-on-error: true
+    # A server that hangs under the sanitizer runtime would otherwise hold
+    # the runner for the six hours a job is allowed.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: Build under the sanitizers and run the main schedule
-        run: bash scripts/ci/sanitizer.sh main
+      # The smoke test only.  The script can also run a regress schedule,
+      # but it runs every test in one database and without pgvector, and
+      # the tests expect a database each and pgvector.
+      - name: Build under the sanitizers and run the smoke test
+        run: bash scripts/ci/sanitizer.sh
 
   # ==========================================================================
   # The Bolt server (Rust): its pinned toolchain, a locked build, its
@@ -117,7 +123,6 @@ jobs:
           image-ref: plexaridb:security-scan
           format: table
           severity: HIGH,CRITICAL
-          trivyignores: .trivyignore
           exit-code: 1
 
   secret-scan:
@@ -136,51 +141,32 @@ jobs:
         run: bash scripts/ci/secret-scan.sh "$GITHUB_WORKSPACE"
 
   # ==========================================================================
-  # Static Analysis (cppcheck)
+  # Lint: scripts/ci/lint.sh, as the local gate runs it -- cppcheck with the
+  # flags and suppressions tuned for it, header guards, comment smells, SQL
+  # defined twice, license headers.  It runs in the image the development
+  # container is built from, so cppcheck is the same version as there.
   # ==========================================================================
   static-analysis:
     # In the plexari organization only: a fork or copy elsewhere does not
     # spend its owner's Actions minutes on it.
     if: ${{ github.repository_owner == 'plexari' }}
-    name: Static Analysis (cppcheck)
+    name: Lint (cppcheck and source checks)
     runs-on: ubuntu-latest
-    continue-on-error: true
 
     steps:
       - uses: actions/checkout@v4
 
-      # cppcheck runs in the PostgreSQL 18 image, whose package source has
-      # the server headers it reads to resolve the server's macros and
-      # types; the runner's own PostgreSQL packages are pinned to versions
-      # those headers conflict with.
-      - name: Run cppcheck
+      - name: Run scripts/ci/lint.sh
         run: |
-          mkdir -p ${{ runner.temp }}/cppcheck-output
-          docker run --rm -v "$PWD:/src:ro" -v "${{ runner.temp }}/cppcheck-output:/out" \
-            -w /src postgres:18 bash -c '
+          base=$(sed -n 's/^FROM \(postgres:16@sha256:[0-9a-f]*\) AS base$/\1/p' docker/Dockerfile)
+          test -n "$base"
+          docker run --rm -v "$PWD:/src" -w /src "$base" bash -c '
             set -euo pipefail
             apt-get update -qq
-            apt-get install -y -qq --no-install-recommends cppcheck postgresql-server-dev-18 >/dev/null
-            PG_INCLUDE=$(pg_config --includedir-server)
-            cppcheck \
-              -j$(nproc) \
-              --enable=warning,performance,portability \
-              --suppress=unusedFunction \
-              --suppress=missingIncludeSystem \
-              -I "$PG_INCLUDE" \
-              -I src/ \
-              --error-exitcode=1 \
-              --output-file=/out/cppcheck.txt \
-              src/ 2>&1 | tee /out/cppcheck-stderr.txt
+            apt-get install -y -qq --no-install-recommends cppcheck git python3 >/dev/null
+            git config --global --add safe.directory /src
+            bash scripts/ci/lint.sh
           '
-
-      - name: Upload cppcheck report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: cppcheck-report
-          path: ${{ runner.temp }}/cppcheck-output/
-          if-no-files-found: ignore
 
   # ==========================================================================
   # Code Style
