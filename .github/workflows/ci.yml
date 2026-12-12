@@ -24,8 +24,9 @@ jobs:
   # Job 1: Build + Regression Tests (PG version matrix)
   # ==========================================================================
   test:
-    # Public repository only: Actions minutes are not billed there.
-    if: ${{ !github.event.repository.private }}
+    # In the plexari organization only: a fork or copy elsewhere does not
+    # spend its owner's Actions minutes on it.
+    if: ${{ github.repository_owner == 'plexari' }}
     name: PostgreSQL ${{ matrix.pg }}
     runs-on: ubuntu-latest
     continue-on-error: ${{ matrix.experimental || false }}
@@ -258,8 +259,9 @@ jobs:
   # tests, and the rules on its statements and dependencies
   # ==========================================================================
   bolt:
-    # Public repository only: Actions minutes are not billed there.
-    if: ${{ !github.event.repository.private }}
+    # In the plexari organization only: a fork or copy elsewhere does not
+    # spend its owner's Actions minutes on it.
+    if: ${{ github.repository_owner == 'plexari' }}
     name: Bolt server
     runs-on: ubuntu-latest
     env:
@@ -291,8 +293,9 @@ jobs:
   # runtime modules and an optional module (scripts/ci/runtime-image-check.sh)
   # ==========================================================================
   runtime-images:
-    # Public repository only: Actions minutes are not billed there.
-    if: ${{ !github.event.repository.private }}
+    # In the plexari organization only: a fork or copy elsewhere does not
+    # spend its owner's Actions minutes on it.
+    if: ${{ github.repository_owner == 'plexari' }}
     name: Runtime images
     runs-on: ubuntu-latest
     steps:
@@ -301,8 +304,9 @@ jobs:
         run: bash scripts/ci/runtime-image-check.sh
 
   security-scan:
-    # Public repository only: Actions minutes are not billed there.
-    if: ${{ !github.event.repository.private }}
+    # In the plexari organization only: a fork or copy elsewhere does not
+    # spend its owner's Actions minutes on it.
+    if: ${{ github.repository_owner == 'plexari' }}
     name: Container Security Scan
     runs-on: ubuntu-latest
 
@@ -331,8 +335,9 @@ jobs:
           exit-code: 1
 
   secret-scan:
-    # Public repository only: Actions minutes are not billed there.
-    if: ${{ !github.event.repository.private }}
+    # In the plexari organization only: a fork or copy elsewhere does not
+    # spend its owner's Actions minutes on it.
+    if: ${{ github.repository_owner == 'plexari' }}
     name: Secret Scan (full history)
     runs-on: ubuntu-latest
 
@@ -348,8 +353,9 @@ jobs:
   # Job 5: Static Analysis (cppcheck)
   # ==========================================================================
   static-analysis:
-    # Public repository only: Actions minutes are not billed there.
-    if: ${{ !github.event.repository.private }}
+    # In the plexari organization only: a fork or copy elsewhere does not
+    # spend its owner's Actions minutes on it.
+    if: ${{ github.repository_owner == 'plexari' }}
     name: Static Analysis (cppcheck)
     runs-on: ubuntu-latest
     continue-on-error: true
@@ -390,8 +396,9 @@ jobs:
   # Job 6: Code Style
   # ==========================================================================
   code-style:
-    # Public repository only: Actions minutes are not billed there.
-    if: ${{ !github.event.repository.private }}
+    # In the plexari organization only: a fork or copy elsewhere does not
+    # spend its owner's Actions minutes on it.
+    if: ${{ github.repository_owner == 'plexari' }}
     name: Code Style
     runs-on: ubuntu-latest
 
@@ -409,8 +416,9 @@ jobs:
   # Job 7: Shellcheck
   # ==========================================================================
   shellcheck:
-    # Public repository only: Actions minutes are not billed there.
-    if: ${{ !github.event.repository.private }}
+    # In the plexari organization only: a fork or copy elsewhere does not
+    # spend its owner's Actions minutes on it.
+    if: ${{ github.repository_owner == 'plexari' }}
     name: Shellcheck
     runs-on: ubuntu-latest
 
@@ -429,8 +437,9 @@ jobs:
   # Job 8: Spelling Check
   # ==========================================================================
   codespell:
-    # Public repository only: Actions minutes are not billed there.
-    if: ${{ !github.event.repository.private }}
+    # In the plexari organization only: a fork or copy elsewhere does not
+    # spend its owner's Actions minutes on it.
+    if: ${{ github.repository_owner == 'plexari' }}
     name: Spelling Check
     runs-on: ubuntu-latest
 
@@ -453,7 +462,7 @@ jobs:
   benchmark:
     name: Performance Benchmark
     runs-on: ubuntu-latest
-    if: ${{ !github.event.repository.private && (inputs.jobs == 'all' || contains(inputs.jobs, 'benchmark')) }}
+    if: ${{ github.repository_owner == 'plexari' && (inputs.jobs == 'all' || contains(inputs.jobs, 'benchmark')) }}
 
     steps:
       - uses: actions/checkout@v4

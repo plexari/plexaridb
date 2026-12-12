@@ -58,7 +58,7 @@ bash scripts/ci/upgrade-matrix.sh    # pg_upgrade 15->16->17->18 of a cluster ho
 ```
 
 **`./docker-dev.sh check` is the gate** — run it before you call a change
-done.  CI runs on pushes to the public repository: `ci.yml` builds,
+done.  CI runs on pushes and pull requests to plexari/plexaridb: `ci.yml` builds,
 runs the main regress schedule and the isolation specs; `cross-version.yml`
 builds and runs the main schedule on PostgreSQL 15-18; and
 `license-boundary.yml` checks the license boundary.  The local gate covers

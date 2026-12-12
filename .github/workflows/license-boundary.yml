@@ -27,9 +27,9 @@ concurrency:
 jobs:
   check:
     name: License boundary
-    # Public repository only: a private repository's runs die at Set up
-    # job on billing.
-    if: ${{ !github.event.repository.private }}
+    # In the plexari organization only: a fork or copy elsewhere does not
+    # spend its owner's Actions minutes on it.
+    if: ${{ github.repository_owner == 'plexari' }}
     runs-on: ubuntu-latest
 
     steps:

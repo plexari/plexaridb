@@ -6,22 +6,24 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# check-ci-public-guard.sh -- the GitHub Actions workflows ci.yml and
-# license-boundary.yml run only where Actions minutes are free.
+# check-ci-org-guard.sh -- the GitHub Actions workflows ci.yml,
+# cross-version.yml and license-boundary.yml run in the plexari
+# organization only.
 #
 # THE CLASS
 #
-# Actions minutes are billed to a private repository, and a private copy
-# without working billing fails every run at "Set up job".  These workflows
-# therefore run on the public repository only, by a guard on each job.  A
-# job added without the guard runs, and dies, on every private push.
+# A fork or a private copy of this repository runs its workflows on its
+# owner's Actions minutes, and a copy without working billing fails every
+# run at "Set up job".  A job added without the guard runs there on every
+# push.
 #
 # THE RULE
 #
-# In .github/workflows/ci.yml and license-boundary.yml every job carries
-# `if: ${{ !github.event.repository.private }}` (alone or as a conjunct), or
-# needs a job that does.  The check does not read cross-version.yml or
-# release-artifacts.yml (the latter runs on version tags only).
+# In ci.yml, cross-version.yml and license-boundary.yml every job carries
+# `if: ${{ github.repository_owner == 'plexari' }}` (alone or as a
+# conjunct), or needs a job that does.  A pull request from a fork runs in
+# the organization's repository, so the guard lets it through.  The check
+# does not read release-artifacts.yml, which runs on version tags only.
 #
 # Pass a repository root to check another tree.  Exit 0 when clean, 1
 # otherwise.
@@ -31,9 +33,10 @@ cd "${1:-$(dirname "${BASH_SOURCE[0]}")/..}"
 python3 -I - <<'PY'
 import re, sys
 
-GUARD = re.compile(r"!\s*github\.event\.repository\.private")
+GUARD = re.compile(r"github\.repository_owner\s*==\s*'plexari'")
 bad = []
-for wf in (".github/workflows/ci.yml", ".github/workflows/license-boundary.yml"):
+for wf in (".github/workflows/ci.yml", ".github/workflows/cross-version.yml",
+           ".github/workflows/license-boundary.yml"):
     text = open(wf, encoding="utf-8").read()
     jm = re.search(r"^jobs:\s*$", text, re.M)
     if not jm:
@@ -60,13 +63,13 @@ for wf in (".github/workflows/ci.yml", ".github/workflows/license-boundary.yml")
         return ok
     for name in jobs:
         if not is_guarded(name):
-            bad.append(f"{wf}: job {name} has no public-repository guard and needs no guarded job")
+            bad.append(f"{wf}: job {name} has no organization guard and needs no guarded job")
 
 if bad:
-    print("check-ci-public-guard: a job runs on the private repository, where its runs die:")
+    print("check-ci-org-guard: a job runs outside the plexari organization:")
     for b in bad:
         print("  " + b)
-    print("Add `if: ${{ !github.event.repository.private }}` to the job.")
+    print("Add `if: ${{ github.repository_owner == 'plexari' }}` to the job.")
     sys.exit(1)
-print("check-ci-public-guard: ok")
+print("check-ci-org-guard: ok")
 PY
