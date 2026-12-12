@@ -11,10 +11,11 @@
 #
 # THE CLASS
 #
-# This repository is public, and development goes on beside records that
-# are not: work orders, internal notes, an earlier history.  A secret scan
-# reads the tree for keys.  This check reads it for the rest of what a
-# reader cannot follow: comments that send the reader to a private
+# This repository is the one that is published, as it stands, and
+# development goes on beside records that are not published: work orders,
+# internal notes, an earlier history.  A secret scan reads the tree for
+# keys.  This check reads it for the rest of what a reader cannot
+# follow: comments that send the reader to a private
 # document, messages that cite internal decision ids, links to commits in
 # a history this repository does not have, Markdown links to paths it does
 # not carry, and docs that name source files the tree does not have.  Each

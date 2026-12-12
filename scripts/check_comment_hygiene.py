@@ -44,7 +44,7 @@ target resolves into .internal/, or a file under .internal/ quoted in
 backticks, outside fenced code.  A reader of this repository cannot
 follow either.  A tracked path of the specs tree or one named by work
 order (_wo<n>) is reported too, as [unpublished]: this repository is
-public and would carry it.  And a work-order number (WO-12) is reported
+published as it stands and would carry it.  And a work-order number (WO-12) is reported
 on any line of any tracked file -- a script's message, a help string --
 but the benchmark records under
 bench/comparisons/, which are kept as they were taken.  Specs and generated
@@ -494,7 +494,7 @@ def main(argv):
         if not rel:
             continue
         if PRIVATE.search(rel):
-            report(f"{rel}: [unpublished] this repository is public and would carry it")
+            report(f"{rel}: [unpublished] this repository is published as it stands and would carry it")
             continue
         seen = set()
         if not (rel.startswith(SKIP_PREFIXES) and Path(rel).suffix not in MARKDOWN_EXTS):
