@@ -3,7 +3,10 @@
 # Builds plexaridb against PG 15, 16, 17, 18 and runs the main
 # pg_regress schedule on each — a cold build, CREATE EXTENSION, then
 # the real suite. Not a smoke test: a version
-# that builds and loads but fails the suite fails its job.
+# that builds and loads but fails the suite fails its job.  The fifth
+# leg, 16-cassert, is PostgreSQL 16 built with assertions: a failed
+# assertion anywhere fails it, and it also runs the isolation specs and
+# the TAP tests.
 #
 # ONE INSTRUMENT. Every step below delegates to
 # `scripts/ci/build-matrix.sh`, which is what a developer runs locally.
@@ -58,6 +61,8 @@ name: Cross-Version PG Compatibility
       - 'Makefile'
       - 'docker/Dockerfile.pg*'
       - 'scripts/ci/build-matrix.sh'
+      - 'scripts/ci/isolation.sh'
+      - 'scripts/ci/tap.sh'
       - '.github/workflows/cross-version.yml'
   pull_request:
     paths:
@@ -68,6 +73,8 @@ name: Cross-Version PG Compatibility
       - 'Makefile'
       - 'docker/Dockerfile.pg*'
       - 'scripts/ci/build-matrix.sh'
+      - 'scripts/ci/isolation.sh'
+      - 'scripts/ci/tap.sh'
       - '.github/workflows/cross-version.yml'
 
 concurrency:
@@ -88,7 +95,7 @@ jobs:
       # mode visible in one report, not just the first.
       fail-fast: false
       matrix:
-        pg: [15, 16, 17, 18]
+        pg: [15, 16, 17, 18, 16-cassert]
 
     steps:
       - uses: actions/checkout@v4

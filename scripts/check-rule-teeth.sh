@@ -4191,6 +4191,12 @@ MUTATIONS = [
      "    if (nargs < 2 || nulls[0] || nulls[1])",
      "euclideanDistance returning null on a string",
      "func_euclidean_distance must check its arguments"),
+    # check-version-matrix.sh
+    ("scripts/check-version-matrix.sh", ".github/workflows/cross-version.yml",
+     "        pg: [15, 16, 17, 18, 16-cassert]\n",
+     "        pg: [15, 16, 17, 18]\n",
+     "CI drops the assertion build the local script keeps",
+     "variant builds"),
     # check-ci-org-guard.sh, check-runtime-images.sh
     ("scripts/check-ci-org-guard.sh", ".github/workflows/ci.yml",
      "  bolt:\n    # In the plexari organization only: a fork or copy elsewhere does not\n    # spend its owner's Actions minutes on it.\n    if: ${{ github.repository_owner == 'plexari' }}\n",

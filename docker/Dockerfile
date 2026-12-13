@@ -239,11 +239,13 @@ EXPOSE 5432 7687 8080
 # Alpine-based production build (minimal image size)
 FROM postgres:16-alpine@sha256:97ff59a4e30e08d1c11bdcd9455e7832368c0572b576c9092cde2df4ae5552a3 AS alpine-builder
 
+# python3: the build generates the extension's install script with it.
 RUN apk add --no-cache \
     build-base \
     curl \
     linux-headers \
-    openssl-dev
+    openssl-dev \
+    python3
 
 ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/cargo/bin:$PATH
 COPY scripts/install-rust.sh bolt/rust-toolchain.toml /tmp/rust/

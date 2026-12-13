@@ -217,14 +217,12 @@ reference.
 
 ## Continuous Integration
 
-GitHub Actions workflow runs complete test suite:
-```yaml
-- Regression tests (make installcheck)
-- Isolation tests (make isolationcheck)
-- Memory safety (make check-asan)
-- Scale tests (10K, 100K nodes)
-- Algorithm validation (TAP)
-```
+GitHub Actions runs `scripts/ci/build-matrix.sh` one entry per job: a cold
+build and the main schedule on PostgreSQL 15-18, and the assertion build
+(PostgreSQL 16 with assertions), which also runs the isolation specs and the
+TAP tests.  The sanitizer build runs a Cypher smoke test under AddressSanitizer
+and UndefinedBehaviorSanitizer (`scripts/ci/sanitizer.sh`).  The local
+gate (`./docker-dev.sh check`) runs more, and CI does not replace it.
 
 ## Legacy Tests
 

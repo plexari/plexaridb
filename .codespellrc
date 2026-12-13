@@ -1,0 +1,16 @@
+# Spelling check (codespell), run by CI over src/, tools/ and the top-level
+# Markdown files.  test/ is left out: its queries misspell keywords and
+# option names on purpose, to test how they are refused.
+[codespell]
+skip = ./docs/node_modules,./archive,*.out,*.diffs,*.json
+# Words codespell reads as misspellings that are not:
+#   variable and field names: fof (friend of a friend), numer, ue, ot, clen,
+#     etxt, resset, eto, thi, froms, and PostgreSQL's own larg and inh;
+#   statics (static variables) and INOUT (a SQL parameter mode);
+#   authors cited beside their algorithms: Pich, Hart, Stoer;
+#   paper titles quoted as published: topologie, connexion;
+#   the misspelled keywords the Cypher parser recognizes in order to name
+#     the right one: MACTH, RETRN, RETRUN, REUTRN, RTURN, WEHRE, WHER, WHRE;
+#   re-use and its forms, an accepted spelling;
+#   iff, nd, te, fo.
+ignore-words-list = fof,numer,ue,ot,clen,etxt,resset,eto,thi,froms,larg,inh,statics,inout,pich,hart,stoer,topologie,connexion,macth,retrn,retrun,reutrn,rturn,wehre,wher,whre,re-use,re-uses,re-used,re-using,iff,nd,te,fo

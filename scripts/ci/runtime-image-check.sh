@@ -29,9 +29,15 @@ for t in "${targets[@]}"; do
     img="plexaridb-check:$t"
     name="plexaridb-check-$t-$$"
     echo "=== $t: build"
-    if ! docker build -q -f docker/Dockerfile --target "$t" -t "$img" . >/dev/null; then
+    # The build's output is kept and its end printed on failure: without it
+    # the log says only which command failed, not why.
+    blog=$(mktemp)
+    if ! docker build --progress=plain -f docker/Dockerfile --target "$t" -t "$img" . >"$blog" 2>&1; then
+        tail -n 40 "$blog"
+        rm -f "$blog"
         echo "FAIL: $t does not build"; fail=1; continue
     fi
+    rm -f "$blog"
     echo "=== $t: start on a fresh volume"
     docker run -d --name "$name" -e POSTGRES_PASSWORD=check -e PDB_OPTIONAL_MODULES=cdc "$img" >/dev/null
     # ready once the first init has finished and the server restarted

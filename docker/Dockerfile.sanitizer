@@ -15,8 +15,12 @@
 #   docker run --rm plexaridb-sanitizer        # runs the smoke test
 # ============================================================================
 
+# Debian 13, for its GCC: the AddressSanitizer runtime of the GCC in
+# Debian 12 fails to start about one run in three under the address-space
+# randomization of current kernels, and the stock server binary never gets
+# past its first locale call with that runtime preloaded.
 ARG PG_VERSION=16
-FROM postgres:${PG_VERSION}-bookworm
+FROM postgres:${PG_VERSION}-trixie
 
 ARG PG_VERSION=16
 # SANITIZER selects which runtime(s) to instrument with.  Defaults to both,
@@ -37,22 +41,16 @@ RUN case "${SANITIZER}" in \
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     postgresql-server-dev-${PG_VERSION} \
-    clang \
-    llvm \
     libgomp1 \
-    libomp-dev \
-    libomp5 \
     libpq-dev \
     libssl-dev \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy source
+# The whole tree, as the other images copy it (.dockerignore keeps out
+# build output and data): the build and `make install` read files from
+# several directories, and a list of them goes stale when one is added.
 WORKDIR /plexaridb
-COPY src/ src/
-COPY sql/ sql/
-COPY test/ test/
-COPY tools/ tools/
-COPY Makefile plexaridb.control ./
+COPY . .
 
 # The install script at the repo root, where the Makefile's DATA names it.
 RUN bash tools/build_extension_sql.sh && \
@@ -71,10 +69,12 @@ ENV ASAN_OPTIONS="detect_leaks=0:halt_on_error=0:log_path=/tmp/asan:abort_on_err
 ENV UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=0:log_path=/tmp/ubsan"
 ENV PLEXARIDB_SANITIZER=${SANITIZER}
 
+# with_llvm=no: no LLVM bitcode for JIT inlining, which a sanitizer build
+# has no use for; the image carries no clang to build it with.
 RUN PG_CONFIG=/usr/lib/postgresql/${PG_VERSION}/bin/pg_config make clean && \
-    PG_CONFIG=/usr/lib/postgresql/${PG_VERSION}/bin/pg_config make \
+    PG_CONFIG=/usr/lib/postgresql/${PG_VERSION}/bin/pg_config make with_llvm=no \
         COPT="-fsanitize=${SANITIZER} -fno-omit-frame-pointer" && \
-    PG_CONFIG=/usr/lib/postgresql/${PG_VERSION}/bin/pg_config make install \
+    PG_CONFIG=/usr/lib/postgresql/${PG_VERSION}/bin/pg_config make with_llvm=no install \
         COPT="-fsanitize=${SANITIZER} -fno-omit-frame-pointer"
 
 # Verify sanitizer symbols got linked: each runtime SANITIZER names must

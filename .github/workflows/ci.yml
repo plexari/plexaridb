@@ -1,6 +1,9 @@
-# The jobs run only once the repository is public (each carries the
-# condition, or needs a job that does): a private repository's runs die
-# at Set up job on billing.
+# The cold builds and the regress schedule on PostgreSQL 15-18, and the
+# assertion build's isolation specs and TAP tests, run in
+# cross-version.yml.  These are the other checks: the sanitizer build,
+# the Bolt server, the runtime images, the secret scan and the source
+# checks.  The images are scanned for known vulnerabilities by hand
+# (`make scan`), not here: docs/security/audit-2026-05.md gives the reason.
 name: CI
 
 on:
@@ -11,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       jobs:
-        description: 'Jobs to run (comma-separated: test,sanitizer,bolt,runtime-images,security-scan,static-analysis,code-style,shellcheck,codespell,benchmark — or "all")'
+        description: 'Jobs to run (comma-separated: sanitizer,bolt,runtime-images,static-analysis,code-style,shellcheck,codespell,benchmark — or "all")'
         required: false
         default: 'all'
 
@@ -21,241 +24,31 @@ concurrency:
 
 jobs:
   # ==========================================================================
-  # Job 1: Build + Regression Tests (PG version matrix)
+  # The extension built with AddressSanitizer and UndefinedBehaviorSanitizer,
+  # running a Cypher smoke test (scripts/ci/sanitizer.sh, the same command
+  # as on a workstation).  Advisory: a finding shows as a failed job but
+  # does not fail the run.
   # ==========================================================================
-  test:
+  sanitizer:
     # In the plexari organization only: a fork or copy elsewhere does not
     # spend its owner's Actions minutes on it.
     if: ${{ github.repository_owner == 'plexari' }}
-    name: PostgreSQL ${{ matrix.pg }}
+    name: Sanitizer (ASan+UBSan)
     runs-on: ubuntu-latest
-    continue-on-error: ${{ matrix.experimental || false }}
-    strategy:
-      fail-fast: false
-      matrix:
-        pg: [15, 16, 17, 18]
-        include:
-          - pg: 16
-            isolation: true
-          - pg: 18
-            isolation: true
-
-    steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-
-      - name: Determine Dockerfile
-        id: dockerfile
-        run: |
-          if [ "${{ matrix.pg }}" = "16" ]; then
-            echo "file=Dockerfile" >> "$GITHUB_OUTPUT"
-            echo "target=development" >> "$GITHUB_OUTPUT"
-          else
-            echo "file=Dockerfile.pg${{ matrix.pg }}" >> "$GITHUB_OUTPUT"
-            echo "target=" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Build extension
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ${{ steps.dockerfile.outputs.file }}
-          target: ${{ steps.dockerfile.outputs.target || '' }}
-          load: true
-          tags: plexaridb-test:pg${{ matrix.pg }}
-          cache-from: type=gha,scope=pg${{ matrix.pg }}
-          cache-to: type=gha,mode=max,scope=pg${{ matrix.pg }}
-
-      - name: Run main regression schedule
-        # Uses test/schedule/main.schedule so new tests are auto-picked up.
-        # The dev container needs plexaridb in shared_preload_libraries
-        # (WAL-apply pipeline) and pgcrypto installed (uuidv7 helpers).  The
-        # janitor is off, as in the dev container: the schedule drives its
-        # own store rebuilds, and a janitor rebuild beside one makes it skip.
-        run: |
-          mkdir -p ${{ runner.temp }}/test-output
-          docker run --rm \
-            -v ${{ runner.temp }}/test-output:/output \
-            plexaridb-test:pg${{ matrix.pg }} bash -c "
-              mkdir -p /var/lib/postgresql/data &&
-              chown postgres:postgres /var/lib/postgresql/data &&
-              gosu postgres initdb -D /var/lib/postgresql/data > /dev/null 2>&1 &&
-              echo \"shared_preload_libraries = 'plexaridb'\" >> /var/lib/postgresql/data/postgresql.conf &&
-              echo \"plexaridb.csr_janitor_enabled = off\" >> /var/lib/postgresql/data/postgresql.conf &&
-              echo \"plexaridb.delta_capacity = 250000\" >> /var/lib/postgresql/data/postgresql.conf &&
-              gosu postgres pg_ctl start -D /var/lib/postgresql/data -l /tmp/pglog -w &&
-              gosu postgres createdb --template=template0 --locale=C.UTF-8 contrib_regression &&
-              gosu postgres psql -d contrib_regression -c 'CREATE EXTENSION IF NOT EXISTS pgcrypto' > /dev/null &&
-              gosu postgres psql -d contrib_regression -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm' > /dev/null &&
-              gosu postgres psql -d contrib_regression -c \"ALTER DATABASE contrib_regression SET search_path = plexaridb, public, pg_catalog\" > /dev/null &&
-
-              # CREATE EXTENSION creates the modules' functions and tables.
-              # The audit log is created on first use and belongs to the
-              # database; the schedule's tests read it without enabling
-              # auditing first, so it is created here.
-              gosu postgres psql -d contrib_regression -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION IF NOT EXISTS plexaridb' > /dev/null &&
-              gosu postgres psql -d contrib_regression -v ON_ERROR_STOP=1 -c 'SELECT plexaridb.pdb_audit_log_create()' > /dev/null &&
-
-              chmod 777 /plexaridb &&
-              mkdir -p /plexaridb/results && chmod 777 /plexaridb/results &&
-
-              PG_REGRESS=\$(find /usr/lib/postgresql -name pg_regress -path '*/regress/*' | head -1) &&
-
-              cd /plexaridb &&
-              gosu postgres \$PG_REGRESS \
-                --inputdir=./test \
-                --outputdir=./test \
-                --bindir=\$(pg_config --bindir) \
-                --dbname=contrib_regression \
-                --use-existing \
-                --schedule=./test/schedule/main.schedule;
-              rc=\$?;
-              cp /plexaridb/test/regression.diffs /output/ 2>/dev/null || true;
-              cp /plexaridb/test/regression.out /output/ 2>/dev/null || true;
-              exit \$rc
-            "
-
-      - name: Run isolation tests
-        if: matrix.isolation
-        run: |
-          docker run --rm \
-            -v ${{ runner.temp }}/test-output:/output \
-            plexaridb-test:pg${{ matrix.pg }} bash -c "
-              mkdir -p /var/lib/postgresql/data &&
-              chown postgres:postgres /var/lib/postgresql/data &&
-              gosu postgres initdb -D /var/lib/postgresql/data > /dev/null 2>&1 &&
-              gosu postgres pg_ctl start -D /var/lib/postgresql/data -l /tmp/pglog -w &&
-              gosu postgres createdb --template=template0 --locale=C.UTF-8 contrib_regression &&
-
-              chmod 777 /plexaridb &&
-              mkdir -p /plexaridb/output_iso && chmod 777 /plexaridb/output_iso &&
-
-              PG_ISO_REGRESS=\$(find /usr/lib/postgresql -name pg_isolation_regress | head -1) &&
-
-              gosu postgres \$PG_ISO_REGRESS \
-                --inputdir=./ --outputdir=./output_iso \
-                --bindir=\$(pg_config --bindir) \
-                --dbname=contrib_regression \
-                --load-extension=plexaridb \
-                leiden_concurrent pagerank_concurrent graph_mutation \
-                traversal_concurrent write_conflict algorithm_mutation heavy_concurrent \
-                cypher_concurrent;
-              rc=\$?;
-              cp /plexaridb/output_iso/regression.diffs /output/isolation.diffs 2>/dev/null || true;
-              exit \$rc
-            "
-
-      - name: Upload test diffs on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-diffs-pg${{ matrix.pg }}
-          path: ${{ runner.temp }}/test-output/
-          if-no-files-found: ignore
-
-  # ==========================================================================
-  # Job 2: ASan + UBSan Sanitizer Matrix (PG 16, 17, 18)
-  # ==========================================================================
-  sanitizer:
-    name: Sanitizer (ASan+UBSan) PG${{ matrix.pg }}
-    runs-on: ubuntu-latest
-    needs: test
     continue-on-error: true
-    strategy:
-      fail-fast: false
-      matrix:
-        pg: [16, 17, 18]
-
+    # A server that hangs under the sanitizer runtime would otherwise hold
+    # the runner for the six hours a job is allowed.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install PostgreSQL ${{ matrix.pg }} + sanitizer deps
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            postgresql-${{ matrix.pg }} \
-            postgresql-server-dev-${{ matrix.pg }} \
-            clang \
-            gcc \
-            libssl-dev \
-            libpq-dev
-
-      - name: Build extension with ASan+UBSan
-        run: |
-          make clean
-          make \
-            CFLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -g -O1 -Wno-error=unused-function" \
-            LDFLAGS="-fsanitize=address,undefined" \
-            PG_CONFIG=/usr/lib/postgresql/${{ matrix.pg }}/bin/pg_config
-          sudo make PG_CONFIG=/usr/lib/postgresql/${{ matrix.pg }}/bin/pg_config install
-
-      - name: Start PostgreSQL
-        run: |
-          sudo pg_ctlcluster ${{ matrix.pg }} main start
-          sudo -u postgres createdb --template=template0 --locale=C.UTF-8 contrib_regression
-
-      - name: Run regression smoke test under ASan+UBSan
-        env:
-          ASAN_OPTIONS: "detect_leaks=0:halt_on_error=0:log_path=/tmp/asan"
-          UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=0:log_path=/tmp/ubsan"
-        run: |
-          ASAN_LIB=$(gcc -print-file-name=libasan.so)
-          sudo -u postgres \
-            env LD_PRELOAD="$ASAN_LIB" \
-                ASAN_OPTIONS="$ASAN_OPTIONS" \
-                UBSAN_OPTIONS="$UBSAN_OPTIONS" \
-            psql -d contrib_regression -c "CREATE EXTENSION plexaridb;"
-
-          sudo -u postgres \
-            env LD_PRELOAD="$ASAN_LIB" \
-                ASAN_OPTIONS="$ASAN_OPTIONS" \
-                UBSAN_OPTIONS="$UBSAN_OPTIONS" \
-            psql -d contrib_regression -c "
-              SELECT pdb_cypher('CREATE (:SanTest {name: \"Alice\"})');
-              SELECT pdb_cypher('CREATE (:SanTest {name: \"Bob\"})');
-              SELECT pdb_cypher('MATCH (a:SanTest {name: \"Alice\"}), (b:SanTest {name: \"Bob\"}) CREATE (a)-[:KNOWS]->(b)');
-              SELECT pdb_cypher('MATCH (n:SanTest)-[*1..3]->(m) RETURN count(m)');
-              SELECT pdb_cypher('MATCH (n:SanTest) RETURN collect(n.name)');
-              SELECT pdb_cypher('MATCH (n:SanTest) DETACH DELETE n RETURN count(n)');
-            "
-          echo "=== Extension smoke test passed ==="
-
-      - name: Check sanitizer output for errors
-        if: always()
-        run: |
-          ASAN_ERRORS=0
-          UBSAN_ERRORS=0
-          if ls /tmp/asan.* 2>/dev/null | head -1 | grep -q .; then
-            echo "=== ASan output ==="
-            cat /tmp/asan.* | head -200
-            # Count error reports (not just warnings)
-            ASAN_ERRORS=$(grep -l "ERROR:" /tmp/asan.* 2>/dev/null | wc -l || true)
-          else
-            echo "No ASan output (clean)"
-          fi
-          if ls /tmp/ubsan.* 2>/dev/null | head -1 | grep -q .; then
-            echo "=== UBSan output ==="
-            cat /tmp/ubsan.* | head -200
-            UBSAN_ERRORS=$(cat /tmp/ubsan.* 2>/dev/null | grep -c "runtime error:" || true)
-          else
-            echo "No UBSan output (clean)"
-          fi
-          echo "ASan error files: $ASAN_ERRORS, UBSan runtime errors: $UBSAN_ERRORS"
-          if [ "$ASAN_ERRORS" -gt 0 ] || [ "$UBSAN_ERRORS" -gt 0 ]; then
-            echo "::error::Sanitizer errors detected — see above output"
-            exit 1
-          fi
-
-      - name: Upload sanitizer reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: sanitizer-report-pg${{ matrix.pg }}
-          path: /tmp/asan.* /tmp/ubsan.*
-          if-no-files-found: ignore
+      # The smoke test only.  The script can also run a regress schedule,
+      # but it runs every test in one database and without pgvector, and
+      # the tests expect a database each and pgvector.
+      - name: Build under the sanitizers and run the smoke test
+        run: bash scripts/ci/sanitizer.sh
 
   # ==========================================================================
-  # Job 3: the Bolt server (Rust): its pinned toolchain, a locked build, its
+  # The Bolt server (Rust): its pinned toolchain, a locked build, its
   # tests, and the rules on its statements and dependencies
   # ==========================================================================
   bolt:
@@ -303,37 +96,6 @@ jobs:
       - name: Build both runtime targets and check a fresh volume
         run: bash scripts/ci/runtime-image-check.sh
 
-  security-scan:
-    # In the plexari organization only: a fork or copy elsewhere does not
-    # spend its owner's Actions minutes on it.
-    if: ${{ github.repository_owner == 'plexari' }}
-    name: Container Security Scan
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-
-      - name: Build alpine-runtime image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: Dockerfile
-          target: alpine-runtime
-          load: true
-          tags: plexaridb:security-scan
-          cache-from: type=gha,scope=alpine-runtime
-          cache-to: type=gha,mode=max,scope=alpine-runtime
-
-      - name: Run Trivy vulnerability scanner
-        uses: aquasecurity/trivy-action@0.31.0
-        with:
-          image-ref: plexaridb:security-scan
-          format: table
-          severity: HIGH,CRITICAL
-          trivyignores: .trivyignore
-          exit-code: 1
-
   secret-scan:
     # In the plexari organization only: a fork or copy elsewhere does not
     # spend its owner's Actions minutes on it.
@@ -350,50 +112,35 @@ jobs:
         run: bash scripts/ci/secret-scan.sh "$GITHUB_WORKSPACE"
 
   # ==========================================================================
-  # Job 5: Static Analysis (cppcheck)
+  # Lint: scripts/ci/lint.sh, as the local gate runs it -- cppcheck with the
+  # flags and suppressions tuned for it, header guards, comment smells, SQL
+  # defined twice, license headers.  It runs in the image the development
+  # container is built from, so cppcheck is the same version as there.
   # ==========================================================================
   static-analysis:
     # In the plexari organization only: a fork or copy elsewhere does not
     # spend its owner's Actions minutes on it.
     if: ${{ github.repository_owner == 'plexari' }}
-    name: Static Analysis (cppcheck)
+    name: Lint (cppcheck and source checks)
     runs-on: ubuntu-latest
-    continue-on-error: true
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install cppcheck and PG headers
+      - name: Run scripts/ci/lint.sh
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq cppcheck postgresql-server-dev-16 > /dev/null 2>&1
-
-      - name: Run cppcheck
-        run: |
-          mkdir -p ${{ runner.temp }}/cppcheck-output
-          PG_INCLUDE=$(pg_config --includedir-server)
-          cppcheck \
-            -j$(nproc) \
-            --enable=warning,performance,portability \
-            --suppress=unusedFunction \
-            --suppress=missingIncludeSystem \
-            -I "$PG_INCLUDE" \
-            -I src/ \
-            --error-exitcode=1 \
-            --output-file=${{ runner.temp }}/cppcheck-output/cppcheck.txt \
-            src/ 2>&1 | tee ${{ runner.temp }}/cppcheck-output/cppcheck-stderr.txt
-          exit ${PIPESTATUS[0]}
-
-      - name: Upload cppcheck report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: cppcheck-report
-          path: ${{ runner.temp }}/cppcheck-output/
-          if-no-files-found: ignore
+          base=$(sed -n 's/^FROM \(postgres:16@sha256:[0-9a-f]*\) AS base$/\1/p' docker/Dockerfile)
+          test -n "$base"
+          docker run --rm -v "$PWD:/src" -w /src "$base" bash -c '
+            set -euo pipefail
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends cppcheck git python3 >/dev/null
+            git config --global --add safe.directory /src
+            bash scripts/ci/lint.sh
+          '
 
   # ==========================================================================
-  # Job 6: Code Style
+  # Code Style
   # ==========================================================================
   code-style:
     # In the plexari organization only: a fork or copy elsewhere does not
@@ -402,18 +149,40 @@ jobs:
     name: Code Style
     runs-on: ubuntu-latest
 
+    # Only the lines a change touches are held to .clang-format: the tree
+    # predates the file, and formatting it whole would bury its history
+    # under one commit.  A run with no commit to compare with (a manual
+    # run, a branch's first push) checks nothing.
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Install clang-format
-        run: sudo apt-get install -y -qq clang-format > /dev/null 2>&1
-
-      - name: Check C formatting
         run: |
-          find src -name '*.c' -o -name '*.h' | xargs clang-format --dry-run --Werror
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang-format
+
+      - name: Check the formatting of the changed C lines
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "No commit to compare with; nothing checked."
+            exit 0
+          fi
+          out=$(git clang-format --diff --extensions c,h "$BASE" -- src || true)
+          case "$out" in
+            ""|*"no modified files to format"*|*"did not modify any files"*)
+              echo "The changed C lines follow .clang-format." ;;
+            *)
+              printf '%s\n' "$out"
+              echo "::error::Changed C lines differ from .clang-format; apply the diff above (git clang-format $BASE)."
+              exit 1 ;;
+          esac
 
   # ==========================================================================
-  # Job 7: Shellcheck
+  # Shellcheck
   # ==========================================================================
   shellcheck:
     # In the plexari organization only: a fork or copy elsewhere does not
@@ -434,7 +203,7 @@ jobs:
             -print0 | xargs -0 shellcheck --severity=warning || true
 
   # ==========================================================================
-  # Job 8: Spelling Check
+  # Spelling Check
   # ==========================================================================
   codespell:
     # In the plexari organization only: a fork or copy elsewhere does not
@@ -451,13 +220,11 @@ jobs:
 
       - name: Run codespell
         run: |
-          codespell \
-            --skip='./docs/node_modules,./archive,*.out,*.diffs,*.json' \
-            --ignore-words-list='iff,nd,te,fo' \
-            src/ test/ tools/ *.md
+          # The words and paths it leaves alone are in .codespellrc.
+          codespell src/ tools/ *.md
 
   # ==========================================================================
-  # Job 9: Performance Benchmark (main branch only)
+  # Performance Benchmark (main branch only)
   # ==========================================================================
   benchmark:
     name: Performance Benchmark
@@ -472,7 +239,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: Dockerfile
+          file: docker/Dockerfile
           target: development
           load: true
           tags: plexaridb-bench:pg16
