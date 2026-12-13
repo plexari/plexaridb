@@ -9,56 +9,56 @@
 # of docs/security/playbook.md to their review.
 
 # Default — every PR
-* @m-alford
+* @mattalford
 
 # === Security-critical paths ===
 # Touching these requires reviewer who knows the playbook well.
 
 # GUC registration — see playbook SEC-03
-/src/runtime/guc/plexaridb_guc.c    @m-alford
+/src/runtime/guc/plexaridb_guc.c    @mattalford
 
 # Parser — see playbook SEC-04
-/src/query/cypher/cypher_parser.c   @m-alford
-/src/query/cypher/cypher_lexer.c    @m-alford
+/src/query/cypher/cypher_parser.c   @mattalford
+/src/query/cypher/cypher_lexer.c    @mattalford
 
 # Bolt auth and sessions — see playbook SEC-06, SEC-08, SEC-09
-/bolt/src/auth.rs                   @m-alford
-/bolt/src/json.rs                   @m-alford
-/bolt/src/session.rs                @m-alford
-/bolt/src/config.rs                 @m-alford
-/bolt/src/pool.rs                   @m-alford
+/bolt/src/auth.rs                   @mattalford
+/bolt/src/json.rs                   @mattalford
+/bolt/src/session.rs                @mattalford
+/bolt/src/config.rs                 @mattalford
+/bolt/src/pool.rs                   @mattalford
 
 # Bolt TLS, to clients and to PostgreSQL
-/bolt/src/tls.rs                    @m-alford
-/bolt/src/pgtls.rs                  @m-alford
+/bolt/src/tls.rs                    @mattalford
+/bolt/src/pgtls.rs                  @mattalford
 
 # Bolt SQL — every statement a constant, values bound (SEC-01)
-/bolt/src/sql.rs                    @m-alford
+/bolt/src/sql.rs                    @mattalford
 
 # Bolt dependencies — a new crate is a new dependency
-/bolt/Cargo.toml                    @m-alford
-/bolt/Cargo.lock                    @m-alford
-/bolt/deps-approved.list            @m-alford
+/bolt/Cargo.toml                    @mattalford
+/bolt/Cargo.lock                    @mattalford
+/bolt/deps-approved.list            @mattalford
 
 # SQL composition — see playbook SEC-01, SEC-02, SEC-11
-/src/query/cypher/cypher_func.c     @m-alford
-/src/query/cypher/cypher_exec*.c    @m-alford
-/src/query/cypher/cypher_query.c    @m-alford
-/src/engine/storage/acl_traversal.c @m-alford
+/src/query/cypher/cypher_func.c     @mattalford
+/src/query/cypher/cypher_exec*.c    @mattalford
+/src/query/cypher/cypher_query.c    @mattalford
+/src/engine/storage/acl_traversal.c @mattalford
 
 # Bolt wire format and decoders — see playbook SEC-04 (depth caps)
-/bolt/src/packstream.rs             @m-alford
-/bolt/src/wire.rs                   @m-alford
-/bolt/src/values.rs                 @m-alford
+/bolt/src/packstream.rs             @mattalford
+/bolt/src/wire.rs                   @mattalford
+/bolt/src/values.rs                 @mattalford
 
 # mmap'd files — see playbook SEC-07
-/src/engine/csr/graph_store.c       @m-alford
-/src/engine/csr/projection_store.c  @m-alford
+/src/engine/csr/graph_store.c       @mattalford
+/src/engine/csr/projection_store.c  @mattalford
 
 # Multi-tenant RLS — see playbook SEC-13
-/sql/extension/010_sql_functions.sql @m-alford
+/sql/extension/010_sql_functions.sql @mattalford
 
 # The playbook itself — changes to security policy require review
-/docs/security/                     @m-alford
-/.github/pull_request_template.md   @m-alford
-/scripts/ci/audit.sh                @m-alford
+/docs/security/                     @mattalford
+/.github/pull_request_template.md   @mattalford
+/scripts/ci/audit.sh                @mattalford
