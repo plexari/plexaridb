@@ -65,7 +65,7 @@ jobs:
     outputs:
       needed: ${{ steps.decide.outputs.needed }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # The base commit has to be in the clone to be compared with.
           fetch-depth: 0
@@ -97,7 +97,7 @@ jobs:
         pg: [15, 16, 17, 18, 16-cassert]
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Verify the Dockerfile for this version exists
         # build-matrix.sh treats a missing Dockerfile as a failure

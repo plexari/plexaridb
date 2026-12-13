@@ -1,0 +1,24 @@
+# Dependabot proposes updates to the GitHub Actions the workflows use,
+# and to nothing else.  The workflows name each action by the commit it
+# was reviewed at (scripts/check-actions-pinned.sh holds that), so an
+# action changes only through a pull request; this file is what opens
+# those pull requests.
+#
+# A new release is proposed once it is seven days old, so that a
+# release published from a compromised account has time to be noticed
+# and withdrawn before it reaches a pull request here.  The wait covers
+# these version updates only: Dependabot's security updates, a separate
+# repository setting, are not delayed by it.  All the week's updates
+# come as one pull request.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
