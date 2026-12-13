@@ -24404,8 +24404,9 @@ static bytea *gs_props_encode(Jsonb *props, bool weight_null, float4 weight);
 
 /*
  * The record of a node the prefix wrote whole, read from the blob log into
- * the current context, and its properties: an aligned copy of the record's
- * own, or those of a version written after it, or none after a tombstone.
+ * the current context, and its properties: the record's own (the copy the
+ * record reader makes of them), or those of a version written after it, or
+ * none after a tombstone.
  */
 static void
 gs_build_record_read(const GsBuildNodeOp *op, char **rec, uint32 *reclen, Jsonb **props)
@@ -24449,13 +24450,10 @@ gs_build_record_read(const GsBuildNodeOp *op, char **rec, uint32 *reclen, Jsonb 
         pfree(bytes);
         *props = (Jsonb *) pj;
     }
-    else if (op->props == 0 && rprops != NULL)
-    {
-        Size    plen = (Size) ((*rec + *reclen) - (const char *) rprops);
-
-        *props = palloc(plen);
-        memcpy(*props, rprops, plen);
-    }
+    else if (op->props == 0)
+        *props = (Jsonb *)rprops;
+    if (rprops != NULL && *props != (Jsonb *)rprops)
+        pfree(rprops); /* a later version, or a tombstone, stands */
 }
 
 /*
@@ -25093,14 +25091,14 @@ gs_build_store_node_tuple(int32 *pos, const int64 *ids, int32 n, TupleDesc td,
         if (op != NULL && op->state == GS_BNODE_ADDED && op->has_rec)
         {
             char   *rec;
-            uint32  reclen;
-            void   *rprops;
+            uint32 reclen;
 
-            /* A record's labels are its own, an empty list included. */
+            /* A record's labels are its own, an empty list included.  Its
+             * properties came with the read above. */
             gs_build_record_read(op, &rec, &reclen, &props);
-            (void) graph_store_node_record_read(rec, reclen, &tname, &tlen, &gid, &indef,
-                                                &created, &updated, bl, bll, &bn,
-                                                PDB_STORE_MAX_NODE_LABELS, &rprops, &tnulls);
+            (void)graph_store_node_record_read(rec, reclen, &tname, &tlen, &gid, &indef, &created,
+                                               &updated, bl, bll, &bn, PDB_STORE_MAX_NODE_LABELS,
+                                               NULL, &tnulls);
             /* A node the prefix wrote whole may still be the old
              * base's (relabelled, its properties rewritten): its old index
              * is what the run carry remaps by, and its run is carried when
@@ -28906,7 +28904,9 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
                     out->src = 0;
                     out->seq = 0;
                     out->off = gs.payload_off[oi];
-                    out->len = *(const uint32 *) (gs.payload_blk + gs.payload_off[oi]);
+                    /* the payload block packs each length where the
+                     * payload before it ends, at any byte offset */
+                    memcpy(&out->len, gs.payload_blk + gs.payload_off[oi], sizeof(uint32));
                     out->bytes = NULL;
                     payload_plan_bytes += (int64) sizeof(uint32) + (int64) out->len;
                     oi++;
@@ -28965,8 +28965,14 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
                         continue;
                     pos = gs_build_node_pos(node_ids, node_count, delta_records[dr].id);
                     if (pos < 0)
+                    {
+                        if (rprops)
+                            pfree(rprops);
                         continue;
+                    }
                     cont = gs_props_encode(rprops, true, 0);
+                    if (rprops)
+                        pfree(rprops);
                     if (gs_plan_node_record(&node_slots[pos], (int32) pos, VARDATA(cont),
                                             VARSIZE(cont) - VARHDRSZ, ntype_ids_arr,
                                             refs, nrefs, &node_spill))
@@ -32731,6 +32737,10 @@ graph_store_typed_runs_pg(PG_FUNCTION_ARGS)
  * ====================================================================== */
 
 #define GS_PROPS_FLAG_WEIGHT 0x1
+/* The least a stored container can be: a Jsonb's length word and its root
+ * header.  Fewer bytes are not a container, and are read as none, so that
+ * no reader looks at a root header that is not there. */
+#define GS_JSONB_MIN_BYTES (VARHDRSZ + sizeof(uint32))
 
 typedef enum GsPropsSource
 {
@@ -32784,7 +32794,7 @@ gs_props_decode(const char *data, uint32 len, Jsonb **props, bool *weight_null,
         r += sizeof(float4);
         len -= sizeof(float4);
     }
-    if (len > 0)
+    if (len >= GS_JSONB_MIN_BYTES)
     {
         Jsonb *j = palloc(len);
 
@@ -33335,7 +33345,11 @@ gs_node_record_encode(const char *type, int32 graph_id, bool in_default,
 }
 
 /* Read a record.  Every out parameter may be NULL; the strings point into
- * the record's own bytes and live as long as it does. */
+ * the record's own bytes and live as long as it does.  The container does
+ * not: the record packs it at whatever offset the type and the labels
+ * leave, and a Jsonb is read through four-byte fields, so it is copied to
+ * allocated memory, where it is aligned, and the caller owns that copy
+ * (NULL for a record without a container). */
 static bool
 gs_node_record_decode(const char *rec, uint32 len, const char **type, int *type_len,
                       int32 *graph_id, bool *in_default,
@@ -33415,7 +33429,17 @@ gs_node_record_decode(const char *rec, uint32 len, const char **type, int *type_
     if (nlabels)
         *nlabels = n;
     if (props)
-        *props = (p < end) ? (Jsonb *) p : NULL;
+    {
+        *props = NULL;
+        if ((Size)(end - p) >= GS_JSONB_MIN_BYTES)
+        {
+            Size plen = (Size)(end - p);
+            Jsonb *copy = palloc(plen);
+
+            memcpy(copy, p, plen);
+            *props = copy;
+        }
+    }
     return true;
 }
 
@@ -34477,17 +34501,10 @@ pdb_node_props_read(PG_FUNCTION_ARGS)
 
         graph_store_delta_view_close(v);
         props = NULL;
-        if (gs_node_record_decode(bytes, len, &type, &type_len, &graph_id, &in_default,
-                                  &created_at, &updated_at, labels, label_lens, &nlabels, 0,
-                                  &props, &time_nulls) && props != NULL)
-        {
-            /* aligned, as the row reader copies it */
-            Size    plen = (Size) ((bytes + len) - (const char *) props);
-            Jsonb  *copy = palloc(plen);
-
-            memcpy(copy, props, plen);
-            props = copy;
-        }
+        if (!gs_node_record_decode(bytes, len, &type, &type_len, &graph_id, &in_default,
+                                   &created_at, &updated_at, labels, label_lens, &nlabels, 0,
+                                   &props, &time_nulls))
+            props = NULL;
         pfree(bytes);
         if (props == NULL || JB_ROOT_COUNT(props) == 0)
             PG_RETURN_NULL();
@@ -36484,11 +36501,10 @@ graph_store_view_node_type_id(int64 node_id)
     {
         const char *rt = NULL;
         int         rtl = 0;
-        bool        indef = true;
-        Jsonb      *props = NULL;
+        bool indef = true;
 
-        if (gs_node_record_decode(rec, len, &rt, &rtl, NULL, &indef, NULL, NULL,
-                                  NULL, NULL, NULL, 0, &props, NULL) &&
+        if (gs_node_record_decode(rec, len, &rt, &rtl, NULL, &indef, NULL, NULL, NULL, NULL, NULL,
+                                  0, NULL, NULL) &&
             rt != NULL && rtl > 0 && indef)
         {
             char name[NODE_TYPE_NAME_LEN + 1];
@@ -36545,6 +36561,8 @@ graph_store_view_node_col_int64(int64 node_id, const char *key, int64 *out)
                 }
             }
         }
+        if (props)
+            pfree(props);
         pfree(rec);
     }
     graph_store_delta_view_close(v);
@@ -36840,10 +36858,12 @@ gs_touched_node_value(const GsDeltaView *v, int64 node_id, const char *type_name
             rt == NULL || (size_t) rtl != strlen(type_name) ||
             memcmp(rt, type_name, (size_t) rtl) != 0 || !indef)
         {
+            if (props)
+                pfree(props);
             pfree(rec);
             return false;
         }
-        /* the record's props point into rec: keep rec alive with them */
+        pfree(rec); /* the container is a copy of its own */
     }
     else
     {
@@ -37655,6 +37675,8 @@ gs_nv_add_version(GsNvMap *m, const DeltaEntry *de)
                 gs_nv_put(m, gs_nv_hash_int(iv), de->edge_id);
         }
     }
+    if (props)
+        pfree(props);
     pfree(bytes);
 }
 
@@ -37865,6 +37887,8 @@ gs_snv_add_version(GsSnvMap *m, int32 pos)
                 gs_snv_put(m, gs_nv_hash_int(iv), sd->edge_id);
         }
     }
+    if (props)
+        pfree(props);
 }
 
 /* The map for key over the staged node versions, built or extended; NULL
@@ -38909,7 +38933,7 @@ gs_node_key_value_under(const GsDeltaView *uv, int64 node_id, const char *key, J
         if (!gs_node_record_decode(rec, reclen, NULL, NULL, NULL, NULL, NULL, NULL,
                                    NULL, NULL, NULL, 0, &props, NULL))
             props = NULL;
-        /* the record's props point into rec: rec stays alive with them */
+        pfree(rec); /* the container is a copy of its own */
     }
     else
     {

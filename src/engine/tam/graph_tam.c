@@ -940,9 +940,9 @@ pdb_tam_rel_is_node(Relation rel)
  * Columns 1 to 8 from a node record, the delta's row-wise form.  The labels
  * are the record's own, an empty list included: a node written without
  * labels reads back without them, as a heap row would.  The container is
- * the rest of the record, which the caller frees before the row is formed,
- * so it is copied out -- to an aligned home as well, since the record packs
- * it at whatever offset the labels leave.
+ * the reader's copy of the rest of the record, in allocated memory, so it
+ * is aligned and outlives the record, which the caller frees before the
+ * row is formed.
  */
 static bool
 pdb_tam_node_fill_record(TupleTableSlot *slot, const char *rec, uint32 reclen)
@@ -963,13 +963,7 @@ pdb_tam_node_fill_record(TupleTableSlot *slot, const char *rec, uint32 reclen)
     slot->tts_values[1] = PointerGetDatum(cstring_to_text_with_len(rtype, rtype_len));
     slot->tts_isnull[1] = false;
     if (rprops != NULL)
-    {
-        Size    plen = (Size) ((rec + reclen) - (const char *) rprops);
-        void   *copy = palloc(plen);
-
-        memcpy(copy, rprops, plen);
-        slot->tts_values[2] = PointerGetDatum(copy);
-    }
+        slot->tts_values[2] = PointerGetDatum(rprops);
     else
         slot->tts_values[2] = pdb_tam_empty_jsonb();
     slot->tts_isnull[2] = false;

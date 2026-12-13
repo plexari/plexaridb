@@ -175,7 +175,7 @@ make test-pg-all              # PG 15/16/17/18, cold build each
 bash scripts/ci/fastpath-diff.sh --campaign 3600
 
 # Touched memory management or a parser → sanitizers / fuzzing
-bash scripts/ci/sanitizer.sh  # ASan + UBSan
+bash scripts/ci/sanitizer.sh main  # ASan + UBSan: the smoke statements, then the main schedule (CI runs this)
 docker exec plexaridb-dev sh -c 'cd /plexaridb && make cypher-fuzz'  # the fuzz targets as the gate runs them (needs clang, ~1 min)
 bash scripts/ci/fuzz_cypher.sh  # random Cypher queries against the running server
 
