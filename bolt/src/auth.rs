@@ -10,8 +10,9 @@
 //! - basic: the credentials are an API key, compared in constant time with
 //!   every configured key (no early exit); the key proves its role.  The
 //!   principal is not read.
-//! - bearer: an HS256 JWT.  jsonwebtoken checks only the signature; the
-//!   header and claims are read here, held to these rules (exp
+//! - bearer: an HS256 JWT.  ring computes the HMAC the signature is
+//!   compared with; the token is taken apart and its header and claims
+//!   are read here, held to these rules (exp
 //!   required with no leeway, nbf with 60 s, iss and aud exact, the role claim
 //!   a valid role, no duplicate or escaped claim names, size and depth caps).
 
@@ -47,7 +48,7 @@ pub struct Auth {
 }
 
 struct Jwt {
-    key: jsonwebtoken::DecodingKey,
+    key: ring::hmac::Key,
     issuer: Option<String>,
     audience: String,
     nbf: bool,
@@ -122,6 +123,38 @@ fn b64url(s: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Encodes bytes as base64url without padding.
+fn b64url_encode(b: &[u8]) -> String {
+    const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut s = String::with_capacity(b.len().div_ceil(3) * 4);
+    for c in b.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..=c.len() {
+            s.push(A[(n >> (18 - 6 * i) & 63) as usize] as char);
+        }
+    }
+    s
+}
+
+/// Returns whether `sig` is the HS256 signature of `signed` under `key`:
+/// the base64url text, without padding, of the 32 bytes of the
+/// HMAC-SHA-256 of `signed`.  ring computes the HMAC and compares it with
+/// the bytes of `sig` in time that does not depend on where they differ.
+///
+/// A text that decodes to the right bytes without being their encoding is
+/// refused, so that a signed token has one spelling: 32 bytes take 43
+/// characters, whose last carries two bits the bytes do not use, and
+/// `b64url` does not read them.
+fn signature_ok(key: &ring::hmac::Key, signed: &str, sig: &str) -> bool {
+    let Some(bytes) = b64url(sig) else {
+        return false;
+    };
+    if bytes.len() != 32 || b64url_encode(&bytes) != sig {
+        return false;
+    }
+    ring::hmac::verify(key, signed.as_bytes(), &bytes).is_ok()
+}
+
 fn int_claim(j: &Json) -> Option<i64> {
     match j {
         Json::Number(n) if n.bytes().enumerate().all(|(i, b)| b.is_ascii_digit() || (i == 0 && b == b'-')) && n != "-" => n.parse().ok(),
@@ -156,7 +189,7 @@ impl Auth {
                     crate::warn!("auth: the JWT secret is shorter than 32 bytes; a longer one resists guessing");
                 }
                 Some(Jwt {
-                    key: jsonwebtoken::DecodingKey::from_secret(s.as_bytes()),
+                    key: ring::hmac::Key::new(ring::hmac::HMAC_SHA256, s.as_bytes()),
                     issuer: c.jwt_issuer.clone(),
                     audience: c.jwt_audience.clone().ok_or("--jwt-secret needs --jwt-audience")?,
                     nbf: c.jwt_nbf_check,
@@ -210,11 +243,8 @@ impl Auth {
         };
         // Check the signature first, over the token's own text, with the
         // algorithm pinned to HS256.
-        if b64url(sig).map(|s| s.len()) != Some(32) {
-            return Err(Refusal::Invalid);
-        }
         let signed = &token[..h.len() + 1 + p.len()];
-        if !jsonwebtoken::crypto::verify(sig, signed.as_bytes(), &jwt.key, jsonwebtoken::Algorithm::HS256).unwrap_or(false) {
+        if !signature_ok(&jwt.key, signed, sig) {
             return Err(Refusal::Invalid);
         }
         let header = b64url(h).and_then(|b| String::from_utf8(b).ok()).ok_or(Refusal::Invalid)?;
@@ -268,15 +298,11 @@ mod tests {
     use super::*;
 
     fn b64(b: &[u8]) -> String {
-        const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-        let mut s = String::new();
-        for c in b.chunks(3) {
-            let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
-            for i in 0..=c.len() {
-                s.push(A[(n >> (18 - 6 * i) & 63) as usize] as char);
-            }
-        }
-        s
+        b64url_encode(b)
+    }
+
+    fn key(secret: &[u8]) -> ring::hmac::Key {
+        ring::hmac::Key::new(ring::hmac::HMAC_SHA256, secret)
     }
 
     const SECRET: &str = "jwt-secret-for-the-unit-tests-0123456789";
@@ -285,8 +311,7 @@ mod tests {
         let h = b64(header.as_bytes());
         let p = b64(payload.as_bytes());
         let msg = format!("{h}.{p}");
-        let key = jsonwebtoken::EncodingKey::from_secret(SECRET.as_bytes());
-        let sig = jsonwebtoken::crypto::sign(msg.as_bytes(), &key, jsonwebtoken::Algorithm::HS256).unwrap();
+        let sig = b64(ring::hmac::sign(&key(SECRET.as_bytes()), msg.as_bytes()).as_ref());
         format!("{msg}.{sig}")
     }
 
@@ -294,7 +319,7 @@ mod tests {
         Auth {
             keys: vec![(b"key-a".to_vec(), "role_a".into()), (b"key-b".to_vec(), "role_b".into())],
             jwt: Some(Jwt {
-                key: jsonwebtoken::DecodingKey::from_secret(SECRET.as_bytes()),
+                key: key(SECRET.as_bytes()),
                 issuer: Some("iss1".into()),
                 audience: "aud1".into(),
                 nbf: true,
@@ -320,10 +345,61 @@ mod tests {
         assert!(same(b"abc", b"abc") && !same(b"abc", b"abd") && !same(b"abc", b"ab") && !same(b"", b"a"));
     }
 
+    /// The HS256 example of RFC 7515, appendix A.1: its key, the text it
+    /// signs and its signature, none of them made here.
+    #[test]
+    fn the_signature_is_the_one_the_standard_gives() {
+        let k = key(&b64url("AyM1SysPpbyDfgZld3umj1qzKObwVMkoqQ-EstJQLr_T-1qS0gZH75aKtMN3Yj0iPS4hcgUuTwjAzZr1Z9CAow").unwrap());
+        let signed = "eyJ0eXAiOiJKV1QiLA0KICJhbGciOiJIUzI1NiJ9.\
+                      eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ";
+        let sig = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        assert!(signature_ok(&k, signed, sig));
+        // Another text, another key, one changed character.
+        assert!(!signature_ok(&k, &signed.replace("eyJpc3", "eyJpc4"), sig));
+        assert!(!signature_ok(&key(b"another key"), signed, sig));
+        assert!(!signature_ok(&k, signed, "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXl0"));
+        assert!(!signature_ok(&k, signed, &sig[..42]));
+        assert!(!signature_ok(&k, signed, ""));
+        // The same 32 bytes spelled with another last character: "l" differs
+        // from "k" only in a bit the bytes do not use.
+        assert_eq!(b64url("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXl"), b64url(sig));
+        assert!(!signature_ok(&k, signed, "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXl"));
+    }
+
     #[test]
     fn a_good_token_proves_its_role() {
         let t = token(H, &format!(r#"{{"role":"role_a","exp":{},"iss":"iss1","aud":["x","aud1"]}}"#, NOW + 60));
         assert_eq!(auth().verify(&login("bearer", &t), NOW), Ok("role_a".into()));
+    }
+
+    /// A token is refused when its signature is not the one this server's
+    /// secret gives its own header and payload, however well formed it is.
+    #[test]
+    fn a_token_whose_signature_is_not_its_own_is_refused() {
+        let a = auth();
+        let claims = |role: &str| format!(r#"{{"role":"{role}","exp":{},"iss":"iss1","aud":"aud1"}}"#, NOW + 60);
+        let good = token(H, &claims("role_a"));
+        assert_eq!(a.verify(&login("bearer", &good), NOW), Ok("role_a".into()));
+        let parts: Vec<&str> = good.split('.').collect();
+        let (h, p, sig) = (parts[0], parts[1], parts[2]);
+        let msg = format!("{h}.{p}");
+        let other = b64(ring::hmac::sign(&key(b"another-secret-for-the-unit-tests-012345"), msg.as_bytes()).as_ref());
+        for (what, t) in [
+            ("signed with another secret", format!("{msg}.{other}")),
+            ("another payload under this signature", format!("{h}.{}.{sig}", b64(claims("role_b").as_bytes()))),
+            ("another header under this signature", format!("{}.{p}.{sig}", b64(br#"{"typ":"JWT","alg":"HS256"}"#))),
+            ("no signature", format!("{msg}.")),
+            ("two parts", msg.clone()),
+            ("four parts", format!("{good}.{sig}")),
+            ("a signature character of the standard alphabet", format!("{msg}.+{}", &sig[1..])),
+            ("another one", format!("{msg}./{}", &sig[1..])),
+            ("padding inside the signature", format!("{msg}.{}={}", &sig[..20], &sig[21..])),
+            ("a character of several bytes in the header", format!("\u{e9}{good}")),
+            ("one in the payload", format!("{h}.\u{e9}{p}.{sig}")),
+            ("one in the signature", format!("{msg}.\u{e9}{}", &sig[2..])),
+        ] {
+            assert_eq!(a.verify(&login("bearer", &t), NOW), Err(Refusal::Invalid), "{what}");
+        }
     }
 
     #[test]
@@ -357,6 +433,14 @@ mod tests {
         let good_t = token(H, &good(""));
         let padded = format!("{good_t}=");
         assert_eq!(a.verify(&login("bearer", &padded), NOW), Err(Refusal::Invalid));
+        // The same signature bytes spelled with another last character.
+        let (body, last) = good_t.split_at(good_t.len() - 1);
+        let sig_at = good_t.rfind('.').unwrap() + 1;
+        let twin = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+            .chars()
+            .find(|c| !last.starts_with(*c) && b64url(&format!("{}{c}", &body[sig_at..])) == b64url(&good_t[sig_at..]))
+            .unwrap();
+        assert_eq!(a.verify(&login("bearer", &format!("{body}{twin}")), NOW), Err(Refusal::Invalid));
         let mut tampered = good_t.clone();
         let mid = tampered.find('.').unwrap() + 2;
         tampered.replace_range(mid..mid + 1, "*");

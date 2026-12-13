@@ -191,8 +191,8 @@ such role.
 This threat model is **complete for the surfaces and adversary
 classes listed above**.  Known gaps:
 
-1. **Cryptographic primitive review** — we trust ring's HMAC (through
-   the jsonwebtoken crate) and rustls; not
+1. **Cryptographic primitive review** — we trust ring's HMAC (called
+   directly for a token's signature) and rustls; not
    independently verified for our constant-time / side-channel
    requirements.  See [open-issues.md](open-issues.md).
 2. **Side-channel timing** — no formal analysis of constant-time

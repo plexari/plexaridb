@@ -544,8 +544,9 @@ For any new auth flow:
 
 ### Fix template
 The checks in order, each refusing on failure: three base64url parts;
-the signature (32 bytes) verified over `header.payload` with
-`Algorithm::HS256`; the header's `alg` is `HS256`; the payload within
+the signature (32 bytes, in their one base64url spelling) verified over
+`header.payload` with ring's HMAC-SHA-256 (`signature_ok`); the header's
+`alg` is `HS256`; the payload within
 its size cap and parsed by `parse_claims` (no duplicate or escaped
 names, member and depth caps); `exp` an integer not in the past; `nbf`
 (when checked) an integer within the skew; `iss` and `aud` exact; the

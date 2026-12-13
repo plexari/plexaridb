@@ -22,8 +22,9 @@ Out of scope (not enumerated below):
 - Mobile (CWE-919)
 - Hardware/firmware/ICS (CWE-1191, 1207)
 - Kernel-mode
-- Cryptographic primitive design (the Bolt server uses ring, through
-  jsonwebtoken and rustls, as a library — primitive correctness is ring's)
+- Cryptographic primitive design (the Bolt server uses ring, directly
+  for a token's HMAC and through rustls for TLS, as a library — primitive
+  correctness is ring's)
 - ML/AI-specific (CWE-1039 family)
 - JavaScript / sandbox-related
 
@@ -262,7 +263,7 @@ LOW = edge cases worth checking.
 | 759 | Use of One-Way Hash without Salt | LOW | N/A | No password hashing. |
 | 760 | Use of Hash with Predictable Salt | LOW | N/A | Same. |
 | 916 | Use of Password Hash with Insufficient Effort | LOW | N/A | Same. |
-| 1240 | Use of Risky Crypto Primitive | LOW | COVERED | Library primitives only: PostgreSQL's in the extension; in the Bolt server, ring (HMAC-SHA256 through jsonwebtoken, TLS through rustls).  No hand-rolled crypto. |
+| 1240 | Use of Risky Crypto Primitive | LOW | COVERED | Library primitives only: PostgreSQL's in the extension; in the Bolt server, ring (HMAC-SHA256 called directly, `signature_ok` in `bolt/src/auth.rs`; TLS through rustls).  No hand-rolled crypto. |
 
 ### Information Disclosure
 
@@ -270,7 +271,7 @@ LOW = edge cases worth checking.
 |---|---|---|---|---|
 | 200 | Exposure of Sensitive Info to Unauthorized Actor | HIGH | COVERED | Class-level parent of CWE-201, 209, 212, 226, 244, 532 — all individually covered.  SEC-13 covers tenant data; auxiliary-table metadata addressed by multi-tenant.md Pattern A. |
 | 201 | Insertion of Sensitive Info into Sent Data | MEDIUM | COVERED | A Bolt FAILURE carries a PostgreSQL error's primary message only; DETAIL, HINT and context are not sent (`map_error`, `bolt/src/session.rs`). |
-| 203 | Observable Discrepancy | MEDIUM | COVERED | Systematic audit complete (2026-05-19): Bolt API key compare (`same`, `bolt/src/auth.rs`: every configured key compared, with no early exit, a length mismatch folded into the result), JWT signature compare (jsonwebtoken's HS256 verification, a fixed 32-byte HMAC) — all constant-time.  The REST API's compare sites in `http_auth.c` were removed on 2026-11-07 with the REST API. |
+| 203 | Observable Discrepancy | MEDIUM | COVERED | Systematic audit complete (2026-05-19): Bolt API key compare (`same`, `bolt/src/auth.rs`: every configured key compared, with no early exit, a length mismatch folded into the result), JWT signature compare (`ring::hmac::verify` over a fixed 32-byte HMAC, in `signature_ok`) — all constant-time.  The REST API's compare sites in `http_auth.c` were removed on 2026-11-07 with the REST API. |
 | 208 | Observable Timing Discrepancy | MEDIUM | COVERED | Same as 203 — all auth-secret comparisons constant-time. |
 | 209 | Generation of Error Message with Sensitive Info | MEDIUM | COVERED | (Dup of CWE-209 row in Input Validation section — see there.) |
 | 212 | Improper Removal of Sensitive Info before Storage/Transfer | MEDIUM | COVERED | The Bolt server's log lines pass client text through `sanitize` (SEC-10) and can omit query text (`--slow-log-no-query`).  pg_basebackup is operator-managed (filesystem-trusted threat model). |
@@ -389,7 +390,7 @@ LOW = edge cases worth checking.
 
 | CWE | Name | Rating | Status | Where covered / Notes |
 |---|---|---|---|---|
-| 1104 | Use of Unmaintained Third-Party Components | MEDIUM | DOC | Extension: PostgreSQL and what it links (OpenSSL, libxml2).  Bolt server: the crates in `bolt/deps-approved.list` (tokio, tokio-postgres, rustls, tokio-rustls, bytes, jsonwebtoken), versions pinned by `bolt/Cargo.lock`, held by `scripts/check-bolt-deps.sh`.  Documented in [`audit-2026-05.md`](audit-2026-05.md). |
+| 1104 | Use of Unmaintained Third-Party Components | MEDIUM | DOC | Extension: PostgreSQL and what it links (OpenSSL, libxml2).  Bolt server: the crates in `bolt/deps-approved.list` (tokio, tokio-postgres, rustls, tokio-rustls, bytes, ring), versions pinned by `bolt/Cargo.lock`, held by `scripts/check-bolt-deps.sh`.  Documented in [`audit-2026-05.md`](audit-2026-05.md). |
 | 1357 | Reliance on Insufficiently Trustworthy Component | MEDIUM | DOC | [`audit-2026-05.md`](audit-2026-05.md) supply-chain stance — vendored small tools only (pgspot pinned, cypher_smith in-tree). |
 
 ## VERIFY resolutions (May 2026)
