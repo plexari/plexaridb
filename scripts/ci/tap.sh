@@ -64,15 +64,36 @@ run_in_pg "perl -MIPC::Run -e 1 2>/dev/null || (apt-get update >/dev/null 2>&1 &
 # Fresh, postgres-owned scratch dirs for cluster data + logs.
 run_in_pg "rm -rf /tmp/tap_ci && mkdir -p /tmp/tap_ci/data /tmp/tap_ci/log && chown -R postgres:postgres /tmp/tap_ci"
 
+# prove's output is kept as well as shown, to read the failed files from.
+PROVE_OUT=$(mktemp)
+trap 'rm -f "$PROVE_OUT"' EXIT
+set +e
 run_in_pg "su - postgres -c 'cd /plexaridb && \
     PATH=$PG_BINDIR:\$PATH \
     PG_REGRESS=$PG_REGRESS \
     TESTDATADIR=/tmp/tap_ci/data \
     TESTLOGDIR=/tmp/tap_ci/log \
-    prove --timer -j ${TAP_JOBS:-8} --exec \"timeout -k 10 ${TAP_FILE_LIMIT:-600} perl -I $PERL_INC\" $TESTS'" || {
+    prove --timer -j ${TAP_JOBS:-8} --exec \"timeout -k 10 ${TAP_FILE_LIMIT:-600} perl -I $PERL_INC\" $TESTS'" | tee "$PROVE_OUT"
+prove_status=${PIPESTATUS[0]}
+set -e
+if [ "$prove_status" -ne 0 ]; then
     echo "FAIL: TAP tests failed"
-    run_in_pg "tail -n 60 /tmp/tap_ci/log/regress_log_* 2>/dev/null" || true
+    # The end of the log of each file that failed, and of no other, so that
+    # a failure is not buried under the logs of the files that passed.
+    # prove names the files that failed in its summary, one line each: the
+    # file's path, then "(Wstat: ...".  A file's log is named for the file.
+    # Without a summary (prove itself stopped) every log is shown.
+    failed=$(sed -n '/^Test Summary Report/,$p' "$PROVE_OUT" \
+             | sed -n 's|^.*/\([^/ ]*\)\.pl (Wstat:.*$|\1|p')
+    if [ -n "$failed" ]; then
+        for name in $failed; do
+            echo "==> the log of $name.pl <=="
+            run_in_pg "tail -n 60 /tmp/tap_ci/log/regress_log_$name 2>/dev/null" || true
+        done
+    else
+        run_in_pg "tail -n 60 /tmp/tap_ci/log/regress_log_* 2>/dev/null" || true
+    fi
     exit 1
-}
+fi
 
 echo "PASS: TAP tests passed"
