@@ -86,7 +86,13 @@ if [[ -n "$SCHEDULE" ]]; then
 else
     echo "--- Running Cypher smoke under sanitizers ---"
 fi
+# The stack is 64 MB: the server's stack depth limit under the sanitizers
+# is larger than the default (tools/sanitizer_smoke.sh says why), and the
+# server refuses a limit the process stack cannot hold.  The shared memory
+# is the dev container's order of size, for the parallel workers' segments.
 docker run --rm \
+    --ulimit stack=67108864 \
+    --shm-size 1gb \
     -e ASAN_OPTIONS='detect_leaks=0:halt_on_error=0:log_path=/tmp/asan:abort_on_error=0' \
     -e UBSAN_OPTIONS='print_stacktrace=1:halt_on_error=0:log_path=/tmp/ubsan' \
     -e REGRESS_MODE="$SCHEDULE" \

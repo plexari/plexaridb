@@ -25,9 +25,10 @@ concurrency:
 jobs:
   # ==========================================================================
   # The extension built with AddressSanitizer and UndefinedBehaviorSanitizer,
-  # running a Cypher smoke test (scripts/ci/sanitizer.sh, the same command
-  # as on a workstation).  Advisory: a finding shows as a failed job but
-  # does not fail the run.
+  # running a Cypher smoke test and then the main regress schedule
+  # (scripts/ci/sanitizer.sh main, the same command as on a workstation).
+  # A report from either sanitizer, or a failed test, fails the job and
+  # the run (scripts/check-sanitizer-job.sh holds the job to both).
   # ==========================================================================
   sanitizer:
     # In the plexari organization only: a fork or copy elsewhere does not
@@ -35,17 +36,13 @@ jobs:
     if: ${{ github.repository_owner == 'plexari' }}
     name: Sanitizer (ASan+UBSan)
     runs-on: ubuntu-latest
-    continue-on-error: true
     # A server that hangs under the sanitizer runtime would otherwise hold
     # the runner for the six hours a job is allowed.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The smoke test only.  The script can also run a regress schedule,
-      # but it runs every test in one database and without pgvector, and
-      # the tests expect a database each and pgvector.
-      - name: Build under the sanitizers and run the smoke test
-        run: bash scripts/ci/sanitizer.sh
+      - name: Build under the sanitizers, run the smoke test and the main schedule
+        run: bash scripts/ci/sanitizer.sh main
 
   # ==========================================================================
   # The Bolt server (Rust): its pinned toolchain, a locked build, its
