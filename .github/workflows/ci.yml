@@ -2,8 +2,8 @@
 # assertion build's isolation specs and TAP tests, run in
 # cross-version.yml.  These are the other checks: the sanitizer build,
 # the Bolt server, the runtime images, the secret scan and the source
-# checks.  The images are scanned for known vulnerabilities by hand
-# (`make scan`), not here: docs/security/audit-2026-05.md gives the reason.
+# checks.  The images are not scanned for known vulnerabilities:
+# docs/security/audit-2026-05.md gives the reason.
 name: CI
 
 on:

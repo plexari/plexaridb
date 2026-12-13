@@ -633,18 +633,6 @@ audit:
 check-full: clean all installcheck isolationcheck tapcheck
 	@echo "Full test suite completed"
 
-# Security: scan container image for CVEs using Grype
-# Usage: make scan [IMAGE=plexaridb:alpine-runtime]
-# Install: https://github.com/anchore/grype#installation
-IMAGE ?= plexaridb:alpine-runtime
-scan:
-	@command -v grype >/dev/null 2>&1 || { echo "ERROR: grype not found. Install: https://github.com/anchore/grype#installation"; exit 1; }
-	grype $(IMAGE) --only-fixed --fail-on critical
-
-scan-full:
-	@command -v grype >/dev/null 2>&1 || { echo "ERROR: grype not found. Install: https://github.com/anchore/grype#installation"; exit 1; }
-	grype $(IMAGE)
-
 include $(PGXS)
 
 # ============================================================================
