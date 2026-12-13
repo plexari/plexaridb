@@ -6,26 +6,25 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# check-public-tree.sh -- the public copy carries nothing its reader cannot
+# check-public-tree.sh -- the repository carries nothing its reader cannot
 # use or should not see.
 #
 # THE CLASS
 #
-# The public repository is built from this one
-# (scripts/ci/build-public-mirror.sh), less the paths that stay private.
-# A secret scan reads the result for keys.  This check reads it for the
-# rest of what a reader of the copy cannot follow: comments that send the
-# reader to a private document, messages that cite internal decision ids,
-# links to commits in a history that does not ship, Markdown links into
-# paths the copy drops, and docs that name source files the tree does not
-# have.  Each one is a dead end for the reader, and some name what stays
-# private.
+# This repository is the one that is published, as it stands, and
+# development goes on beside records that are not published: work orders,
+# internal notes, an earlier history.  A secret scan reads the tree for
+# keys.  This check reads it for the rest of what a reader cannot
+# follow: comments that send the reader to a private
+# document, messages that cite internal decision ids, links to commits in
+# a history this repository does not have, Markdown links to paths it does
+# not carry, and docs that name source files the tree does not have.  Each
+# one is a dead end for the reader, and some name what stays private.
 #
 # THE RULE
 #
-# Every line of every file the public copy ships (the tracked tree less
-# `build-public-mirror.sh --list-excludes`; or, given a directory, that
-# built copy's files) is read for:
+# Every line of every tracked file (or, given a directory, of that tree's
+# tracked files) is read for:
 #   personal-path  a path under a person's home directory (/home/<name>/,
 #                  /Users/<name>/); a container's own user is listed below
 #   private-doc    a file named under .internal/ or .claude/ (a bare mention
@@ -33,14 +32,14 @@
 #   tracking-id    a work-order, insight, decision, requirement or
 #                  acceptance id; the benchmark records under
 #                  bench/comparisons/ are kept as they were taken
-#   commit-link    a relative link to a commit (../../commit/<sha>): the
-#                  public history starts at one fresh commit
+#   commit-link    a relative link to a commit (../../commit/<sha>): this
+#                  history starts at one fresh commit
 #   stale-source   a src/ file the tree does not have, named as a path (in
 #                  Markdown: in backticks or a link, outside fenced code)
 # and every Markdown file, outside fenced code, for:
-#   broken-link    a relative link whose target the copy does not carry
+#   broken-link    a relative link whose target the tree does not carry
 # and every benchmark run directory (bench/comparisons/results/<run>/) for:
-#   run-evidence   a run's log (*.log), which the copy leaves out, or a run
+#   run-evidence   a run's log (*.log), which the tree leaves out, or a run
 #                  with neither a summary (comparison.md, accuracy.md) nor a
 #                  per-run JSON, the evidence a doc's figure is checked by
 # and every file under docs/ for:
@@ -51,9 +50,7 @@
 # scripts/check-public-tree.allow exempts one rule for one file, with its
 # reason.
 #
-# usage: scripts/check-public-tree.sh [<built-copy-dir>]
-#   (this repository's own root, as the gate's teeth pass it, reads the
-#   tracked tree less the excludes, as no argument does)
+# usage: scripts/check-public-tree.sh [<tree-dir>]
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 tree="${1:-}"
@@ -61,26 +58,19 @@ cd "$root"
 [ -n "$tree" ] && tree="$(cd "$tree" && pwd)"
 if [ -n "$tree" ] && [ "$tree" != "$root" ]; then
     files_cmd=(git -C "$tree" ls-files)
-    excludes=""
 else
     tree="$root"
     files_cmd=(git ls-files)
-    excludes="$(bash scripts/ci/build-public-mirror.sh --list-excludes)"
 fi
 
 list="$(mktemp)"
 trap 'rm -f "$list"' EXIT
 "${files_cmd[@]}" > "$list"
-EXCLUDES="$excludes" python3 - "$tree" scripts/check-public-tree.allow "$list" <<'PY'
+python3 - "$tree" scripts/check-public-tree.allow "$list" <<'PY'
 import os, re, sys
 
 tree, allow_path, list_path = sys.argv[1], sys.argv[2], sys.argv[3]
-excludes = [p for p in os.environ["EXCLUDES"].split("\n") if p]
-
-def dropped(rel):
-    return any(rel == p or rel.startswith(p + "/") for p in excludes)
-
-files = [f for f in open(list_path, encoding="utf-8").read().split("\n") if f and not dropped(f)]
+files = [f for f in open(list_path, encoding="utf-8").read().split("\n") if f]
 shipped = set(files)
 dirs = {os.path.dirname(f) for f in files}
 while any(d and os.path.dirname(d) not in dirs for d in dirs):
@@ -169,10 +159,10 @@ for rel in files:
 for d, names in sorted(runs.items()):
     for name in sorted(names):
         if name.endswith(".log"):
-            report("run-evidence", f"{d}/{name}", 1, "a run's log ships; the copy carries its summary and per-run JSON")
+            report("run-evidence", f"{d}/{name}", 1, "a run's log is tracked; the tree carries a run's summary and per-run JSON, not its console output")
     if not any(n in ("comparison.md", "accuracy.md") or re.match(r".+_run[0-9]+\.json$", n)
                for n in names):
-        report("run-evidence", d, 1, "a run ships without its summary or per-run JSON")
+        report("run-evidence", d, 1, "a run is tracked without its summary or per-run JSON")
 
 # docs/ ships the site and the contributor docs, nothing loose beside them.
 DOCS_SHIP = ("docs/src/", "docs/public/", "docs/scripts/", "docs/security/", "docs/assets/")
@@ -182,13 +172,13 @@ DOCS_FILES = {"docs/README.md", "docs/ARCHITECTURE.md", "docs/COMMENT_STYLE.md",
 for rel in files:
     if rel.startswith("docs/") and rel not in DOCS_FILES and not rel.startswith(DOCS_SHIP):
         report("docs-layout", rel, 1, "docs/ ships the site (docs/src/) and the contributor docs; "
-               "move this into the site or the contributor docs, or leave it out of the copy")
+               "move this into the site or the contributor docs, or leave it out")
 
 for f in findings:
     print(f)
 if findings:
-    print(f"check-public-tree: {len(findings)} finding(s) in what the public copy ships; "
+    print(f"check-public-tree: {len(findings)} finding(s) in the tracked tree; "
           "fix the text, or exempt one rule for one file in scripts/check-public-tree.allow with its reason")
     sys.exit(1)
-print(f"check-public-tree: OK ({len(files)} shipped files)")
+print(f"check-public-tree: OK ({len(files)} tracked files)")
 PY

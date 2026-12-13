@@ -15,8 +15,8 @@
 # the record each "<!-- bench-table: <kind> <record> -->" marker names, under
 # bench/comparisons/.  Raw runs (bench/comparisons/results/) are ignored by
 # git and exist only in the checkout where they were made, so a marker naming
-# one builds there and nowhere else: not in a fresh clone, a lane worktree or
-# the public mirror.
+# one builds there and nowhere else: not in a fresh clone or a lane
+# worktree.
 #
 # THE RULE
 #

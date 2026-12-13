@@ -456,7 +456,6 @@ GATE_EXEMPT_CHECKS=(
 GATE_EXEMPT_CI_SCRIPTS=(
     "benchmark:times queries against thresholds, which needs a quiet host; run it by hand"
     "build-matrix:five cold builds and the main schedule per PostgreSQL version, about 20 minutes; run it when the build or portability changes"
-    "build-public-mirror:builds the publication copy of main, at publication; the gate runs only its --list-excludes (check-public-tree)"
     "build:a cold build from a clean tree; the gate builds the tree, and build-matrix builds it cold"
     "cppcheck-determinism:runs lint's cppcheck twenty times, quiet or under load, about 15 to 75 minutes; run it when CPPCHECK_FLAGS changes"
     "crash_safety:runs each Cypher pattern in a process of its own; run it by hand, or through crash_safety_full"
@@ -473,7 +472,7 @@ GATE_EXEMPT_CI_SCRIPTS=(
     "run:an older entry point that runs build, lint, typecheck, test, tap and smoke; the gate runs each of those or a stronger form"
     "runtime-image-check:builds and starts the production images; run it when docker/ changes"
     "sanitizer:an AddressSanitizer build of its own; run it by hand"
-    "secret-scan:build-public-mirror runs it over the publication copy"
+    "secret-scan:reads the whole history for keys, in a container of its own; CI runs it"
     "smoke:a compile sanity check; the gate builds the tree"
     "test:the main regress schedule; the gate runs the full suite"
     "typecheck:compiles four files with strict flags; the gate's build and compile matrix compile every file"
@@ -998,19 +997,15 @@ gate_post_bench-harness() {
     # The bench harness's and the LDBC loader's contracts (the loader runs
     # a tiny load into a scratch database; BENCH_LOADER_DB=1 makes a
     # missing container a failure, not a skip), and the Bolt smoke test.
-    # The contributor tools' tests, and the reference SIEM worker's where
-    # enterprise/ is.
+    # The contributor tools' tests.
     # Every tracked test_*.py is named here (check-gate-python-tests.sh):
-    # test/test_bench_harness.py, test/bolt/test_bolt.py, test/test_tools.py,
-    # enterprise/tools/siem_worker/test_siem_worker.py.
+    # test/test_bench_harness.py, test/bolt/test_bolt.py, test/test_tools.py.
     if BENCH_LOADER_DB=1 python3 -m pytest test/test_bench_harness.py -q --no-header &&
             python3 -m pytest test/bolt/test_bolt.py -q --no-header &&
-            python3 -m pytest test/test_tools.py -q --no-header &&
-            { [ ! -d enterprise ] ||
-              python3 -m pytest enterprise/tools/siem_worker/test_siem_worker.py -q --no-header; }; then
-        print_success "The bench harness, loader, Bolt smoke, tools and SIEM worker tests pass"
+            python3 -m pytest test/test_tools.py -q --no-header; then
+        print_success "The bench harness, loader, Bolt smoke and tools tests pass"
     else
-        print_error "FAIL: a bench harness, loader, Bolt smoke, tools or SIEM worker test failed -- see above"
+        print_error "FAIL: a bench harness, loader, Bolt smoke or tools test failed -- see above"
         return 1
     fi
 }

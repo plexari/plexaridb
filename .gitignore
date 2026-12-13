@@ -496,5 +496,5 @@ bench/.venv-embed/
 bench/.embed_state/
 
 # Internal material: never published.  The files stay on disk for local
-# tooling; the public mirror is rewritten without them.
+# tooling.
 .internal/

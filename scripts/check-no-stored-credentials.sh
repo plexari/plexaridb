@@ -183,7 +183,11 @@ for rel, table, col in found:
     else:
         what = f"table {table}" if col is None else f"column {table}.{col}"
     bad.append(f"  {rel}: {what} is named like a credential")
+# An exemption for a file under enterprise/ can go stale only where that
+# tree is.
 for key in sorted(set(EXEMPT) - set(found), key=str):
+    if key[0].startswith("enterprise/") and not enterprise:
+        continue
     bad.append(f"  EXEMPT names {key}, which no longer exists: take the entry out")
 
 if bad:

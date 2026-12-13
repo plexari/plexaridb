@@ -22,9 +22,7 @@
 # bench/comparisons/, or a run directory under its results/) is named by a
 # file other than itself, to a fixed point.  The docs, the code and the
 # specs all count, so a record a work order's report cites as its evidence
-# stays.  A new record lands with the document that cites it.  The public
-# copy goes further and leaves out what only unshipped files cite
-# (build-public-mirror.sh).
+# stays.  A new record lands with the document that cites it.
 #
 # Pass a repository root to check another tree.  Exit 0 when clean, 1
 # otherwise.

@@ -110,14 +110,6 @@ check_in $stats "site TAP"        "$derived_tap"     '"tapScripts": [0-9]+'
 check_in $stats "site metrics"    "$derived_rest"    '"restTests": [0-9]+'
 check_in $stats "site Bolt"       "$derived_bolt"    '"boltTests": [0-9]+'
 
-plan=docs/launch/plan.md
-# docs/launch/ stays private (scripts/ci/build-public-mirror.sh)
-[ -f "$plan" ] && check_in $plan "plan regress"     "$derived_regress" '[0-9]+ pg_regress tests, '
-[ -f "$plan" ] && check_in $plan "plan isolation"   "$derived_iso"     '[0-9]+ isolation specs, '
-[ -f "$plan" ] && check_in $plan "plan TAP"         "$derived_tap"     '[0-9]+ TAP scripts'
-[ -f "$plan" ] && check_in $plan "plan metrics"     "$derived_rest"    '[0-9]+ health/metrics tests'
-[ -f "$plan" ] && check_in $plan "plan Bolt"        "$derived_bolt"    '[0-9]+ Bolt driver tests, '
-
 if [ "$fail" = 0 ]; then
     echo "check-doc-counts: OK (regress=$derived_regress main=$derived_main iso=$derived_iso tap=$derived_tap metrics=$derived_rest bolt=$derived_bolt c=$derived_c h=$derived_h funcs=$derived_funcs)"
 fi

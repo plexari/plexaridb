@@ -39,11 +39,14 @@
 #    label and a relationship type of the same name keep their masks apart.
 # 3. pdb_my_property_masks keys the masks on both current_user and
 #    session_user.
+# Rules 2 and 3 read enterprise/sql/100_rbac.sql and apply where it is; a
+# tree that holds only the core is held to rule 1.
 
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 python3 - <<'PY'
+import os
 import re
 import subprocess
 import sys
@@ -105,48 +108,58 @@ for path in files:
                        "security does not bind")
 
 RBAC = "enterprise/sql/100_rbac.sql"
-with open(RBAC, encoding="utf-8") as f:
-    rbac = f.read()
-# Each mask function, and the kind of mask it reads.
-MASK_FUNCTIONS = {"pdb_apply_property_mask": "node",
-                  "pdb_apply_relationship_mask": "relationship",
-                  "pdb_apply_relationship_weight": "relationship"}
-for fname, kind in MASK_FUNCTIONS.items():
-    defs = list(re.finditer(r"CREATE\s+OR\s+REPLACE\s+FUNCTION\s+" + fname + r"\s*\((.*?)\$\$(.*?)\$\$"
-                            r"([^;]*);", rbac, re.S | re.I))
-    if not defs:
-        bad.append(f"{RBAC}: {fname} is missing -- has it moved?")
-    for fm in defs:
-        header = fm.group(1) + fm.group(3)
-        if re.search(r"\bSECURITY\s+DEFINER\b", header, re.I):
-            bad.append(f"{RBAC}: {fname} is SECURITY DEFINER: current_user inside is "
-                       "its owner, so the masks cannot follow the caller's role")
-    reading = [fm for fm in defs if re.search(r"\bpdb_my_property_masks\b", fm.group(2))]
-    if defs and not reading:
-        bad.append(f"{RBAC}: {fname} does not read the masks through pdb_my_property_masks")
-    for fm in reading:
-        if not re.search(r"\bkind\s*=\s*'" + kind + r"'", fm.group(2)):
-            bad.append(f"{RBAC}: {fname} does not keep to the masks of kind '{kind}': a "
-                       "label and a relationship type of the same name would share masks")
-    for path in files:
-        if not path.endswith(".sql"):
-            continue
-        with open(path, encoding="utf-8", errors="replace") as f:
-            if re.search(r"ALTER\s+FUNCTION\s+(?:\w+\.)?" + fname + r"\b[^;]*\bSECURITY\s+DEFINER",
-                         f.read(), re.I):
-                bad.append(f"{path}: an ALTER FUNCTION makes {fname} SECURITY DEFINER")
-vm = re.search(r"CREATE\s+OR\s+REPLACE\s+VIEW\s+pdb_my_property_masks\b(.*?);", rbac, re.S | re.I)
-if not vm:
-    bad.append(f"{RBAC}: the view pdb_my_property_masks is missing -- has it moved?")
-else:
-    if not re.search(r"WITH\s*\(\s*security_barrier\s*\)", vm.group(0), re.I):
-        bad.append(f"{RBAC}: pdb_my_property_masks is not WITH (security_barrier): a caller's "
-                   "condition could see other roles' masks")
-    for who in ("current_user", "session_user"):
-        if not re.search(r"\b" + who + r"\b", vm.group(1)):
-            bad.append(f"{RBAC}: pdb_my_property_masks does not key the masks on {who}: "
-                       + ("SET ROLE would not add the new role's masks" if who == "current_user"
-                          else "SET ROLE to a role with fewer masks would drop the login's masks"))
+
+
+def mask_rules(rbac):
+    """Rules 2 and 3, over the text of the file that defines the mask functions."""
+    # Each mask function, and the kind of mask it reads.
+    MASK_FUNCTIONS = {"pdb_apply_property_mask": "node",
+                      "pdb_apply_relationship_mask": "relationship",
+                      "pdb_apply_relationship_weight": "relationship"}
+    for fname, kind in MASK_FUNCTIONS.items():
+        defs = list(re.finditer(r"CREATE\s+OR\s+REPLACE\s+FUNCTION\s+" + fname + r"\s*\((.*?)\$\$(.*?)\$\$"
+                                r"([^;]*);", rbac, re.S | re.I))
+        if not defs:
+            bad.append(f"{RBAC}: {fname} is missing -- has it moved?")
+        for fm in defs:
+            header = fm.group(1) + fm.group(3)
+            if re.search(r"\bSECURITY\s+DEFINER\b", header, re.I):
+                bad.append(f"{RBAC}: {fname} is SECURITY DEFINER: current_user inside is "
+                           "its owner, so the masks cannot follow the caller's role")
+        reading = [fm for fm in defs if re.search(r"\bpdb_my_property_masks\b", fm.group(2))]
+        if defs and not reading:
+            bad.append(f"{RBAC}: {fname} does not read the masks through pdb_my_property_masks")
+        for fm in reading:
+            if not re.search(r"\bkind\s*=\s*'" + kind + r"'", fm.group(2)):
+                bad.append(f"{RBAC}: {fname} does not keep to the masks of kind '{kind}': a "
+                           "label and a relationship type of the same name would share masks")
+        for path in files:
+            if not path.endswith(".sql"):
+                continue
+            with open(path, encoding="utf-8", errors="replace") as f:
+                if re.search(r"ALTER\s+FUNCTION\s+(?:\w+\.)?" + fname + r"\b[^;]*\bSECURITY\s+DEFINER",
+                             f.read(), re.I):
+                    bad.append(f"{path}: an ALTER FUNCTION makes {fname} SECURITY DEFINER")
+    vm = re.search(r"CREATE\s+OR\s+REPLACE\s+VIEW\s+pdb_my_property_masks\b(.*?);", rbac, re.S | re.I)
+    if not vm:
+        bad.append(f"{RBAC}: the view pdb_my_property_masks is missing -- has it moved?")
+    else:
+        if not re.search(r"WITH\s*\(\s*security_barrier\s*\)", vm.group(0), re.I):
+            bad.append(f"{RBAC}: pdb_my_property_masks is not WITH (security_barrier): a caller's "
+                       "condition could see other roles' masks")
+        for who in ("current_user", "session_user"):
+            if not re.search(r"\b" + who + r"\b", vm.group(1)):
+                bad.append(f"{RBAC}: pdb_my_property_masks does not key the masks on {who}: "
+                           + ("SET ROLE would not add the new role's masks" if who == "current_user"
+                              else "SET ROLE to a role with fewer masks would drop the login's masks"))
+
+
+# The mask functions are the enterprise extension's: rules 2 and 3 apply
+# where its SQL is, and rule 1 everywhere.
+have_rbac = os.path.isfile(RBAC)
+if have_rbac:
+    with open(RBAC, encoding="utf-8") as f:
+        mask_rules(f.read())
 
 for k in sorted(set(EXEMPT) - used):
     bad.append(f"EXEMPT lists {k}, which no longer reads the graph tables: remove it")
@@ -158,5 +171,7 @@ if bad:
     print("Build masking views as pdb_apply_property_mask's comment says "
           "(enterprise/sql/100_rbac.sql), and key the masks on both roles.")
     sys.exit(1)
-print(f"check-masking-views: OK -- {views} views over the graph tables, the mask keyed on both roles")
+print(f"check-masking-views: OK -- {views} views over the graph tables, "
+      + ("the mask keyed on both roles" if have_rbac
+         else "no enterprise/ in this tree, so no mask functions to check"))
 PY

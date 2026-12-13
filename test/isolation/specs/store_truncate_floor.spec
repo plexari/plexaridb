@@ -51,8 +51,14 @@ step unlock_epoch { COMMIT; }
 session builder
 step build_in_flight { SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt; }
 
+# truncate_seen is the truncating session's own next statement.  A session
+# runs one step at a time, so it starts only once the TRUNCATE has returned
+# (and the other build, which the permutation reports first).  Without it
+# the reader's step could start while both were still running, and the
+# order of the reports would depend on timing.
 session truncater
 step truncate { TRUNCATE pdb_nodes; }
+step truncate_seen { SELECT count(*) AS nodes_left FROM pdb_nodes WHERE node_id BETWEEN 926300 AND 926399; }
 
 session reader
 step read  { SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926300 AND 926399) AS nodes,
@@ -60,4 +66,4 @@ step read  { SELECT (SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 926300
 step build { SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt; }
 step build_skipped { SELECT pdb_graph_store_build() AS built_while_another_builds; }
 
-permutation lock_epoch build_in_flight build_skipped truncate(build_in_flight) unlock_epoch read build read
+permutation lock_epoch build_in_flight build_skipped truncate(build_in_flight) unlock_epoch truncate_seen read build read

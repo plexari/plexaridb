@@ -28,11 +28,10 @@
 #
 #   - a RISE in the count of comment-hygiene findings in tracked source
 #     (scripts/check_comment_hygiene.py: a comment naming an internal id,
-#     narrating past code, or asserting a measured speed; a line of the
-#     Markdown the public copy ships naming an internal id or linking into
-#     .internal/ or a path the public copy drops; a path of the
-#     specs tree or one named by work order that the public copy would
-#     carry), against
+#     narrating past code, or asserting a measured speed; a line of
+#     tracked Markdown naming an internal id or linking into .internal/;
+#     a tracked path of the specs tree or one named by work order),
+#     against
 #     scripts/ci/ticket-refs-baseline.txt.  The count may only fall: a
 #     change that removes some lowers the baseline in the same commit, and
 #     at 0 any new one fails.

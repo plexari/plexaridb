@@ -51,16 +51,9 @@ fi
 
 cd "$ROOT"
 
-# ----------------------------------------------------------------------
-# Tolerate the absence of enterprise/ (an Apache-only checkout or
-# tarball): every check below then passes trivially.  The script's job is
-# to fire when enterprise/ exists and src/ starts referencing it.
-# ----------------------------------------------------------------------
-
-if [[ ! -d enterprise ]]; then
-    echo "OK: no enterprise/ directory present; boundary trivially satisfied."
-    exit 0
-fi
+# Every check below reads the Apache 2.0 tree and looks for the enterprise
+# extension's names in it, so each one holds whether or not enterprise/
+# is present.
 
 violations=0
 

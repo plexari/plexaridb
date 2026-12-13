@@ -462,6 +462,20 @@ SELECT pdb_operation_complete('test_op') AS op_complete;
 SELECT pdb_audit_log_event('CREATE'::text, 'node'::text, 1::bigint, '{}'::jsonb) > 0 AS audit_logged;
 SELECT count(*) AS audit_query_rows FROM pdb_audit_query('CREATE'::text);
 SELECT pdb_audit_cleanup(interval '0 seconds') AS audit_cleaned;
+-- The audit log's ids: each call draws a later id, and the call gives its
+-- transaction a transaction id first, so no transaction holds an audit id
+-- while still without one.  The log's id column defaults to the call.
+SELECT pdb_audit_next_id() AS audit_id_a \gset
+SELECT pdb_audit_next_id() > :audit_id_a AS audit_ids_increase;
+BEGIN;
+SELECT pg_current_xact_id_if_assigned() IS NULL AS audit_no_xid_before;
+SELECT pdb_audit_next_id() > :audit_id_a AS audit_id_drawn;
+SELECT pg_current_xact_id_if_assigned() IS NOT NULL AS audit_xid_after;
+ROLLBACK;
+SELECT pg_get_expr(d.adbin, d.adrelid) LIKE '%pdb_audit_next_id()' AS audit_id_default
+  FROM pg_attrdef d
+  JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+ WHERE d.adrelid = 'pdb_audit_log'::regclass AND a.attname = 'id';
 
 -- ==============================================================================
 -- ID generator functions
