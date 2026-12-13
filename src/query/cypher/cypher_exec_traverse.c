@@ -17106,7 +17106,7 @@ varexpand_trail_floor(int64 src, int min_hops, int max_hops, int dir,
     /* an anchor without neighbours copies nothing, and the buffer may not
      * exist yet: memcpy takes no null pointer, even for no bytes */
     if (na_n > 0)
-        memcpy(na, st.buf, (Size) na_n * sizeof(int64));
+        memcpy(na, st.buf, (Size)na_n * sizeof(int64));
     t1 = na_n;
     tf_get(nodes, src)->deg = na_n;
     for (i = 0; i < na_n; i++)
@@ -17135,7 +17135,7 @@ varexpand_trail_floor(int64 src, int min_hops, int max_hops, int dir,
                  * may not exist yet: memcpy takes no null pointer, even
                  * for no bytes */
                 if (nv > 0)
-                    memcpy(st.pool + st.pool_len, st.buf, (Size) nv * sizeof(int64));
+                    memcpy(st.pool + st.pool_len, st.buf, (Size)nv * sizeof(int64));
                 ev->list_off = st.pool_len;
                 ev->list_len = nv;
                 st.pool_len += nv;

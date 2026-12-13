@@ -24451,9 +24451,9 @@ gs_build_record_read(const GsBuildNodeOp *op, char **rec, uint32 *reclen, Jsonb 
         *props = (Jsonb *) pj;
     }
     else if (op->props == 0)
-        *props = (Jsonb *) rprops;
-    if (rprops != NULL && *props != (Jsonb *) rprops)
-        pfree(rprops);          /* a later version, or a tombstone, stands */
+        *props = (Jsonb *)rprops;
+    if (rprops != NULL && *props != (Jsonb *)rprops)
+        pfree(rprops); /* a later version, or a tombstone, stands */
 }
 
 /*
@@ -25091,14 +25091,14 @@ gs_build_store_node_tuple(int32 *pos, const int64 *ids, int32 n, TupleDesc td,
         if (op != NULL && op->state == GS_BNODE_ADDED && op->has_rec)
         {
             char   *rec;
-            uint32  reclen;
+            uint32 reclen;
 
             /* A record's labels are its own, an empty list included.  Its
              * properties came with the read above. */
             gs_build_record_read(op, &rec, &reclen, &props);
-            (void) graph_store_node_record_read(rec, reclen, &tname, &tlen, &gid, &indef,
-                                                &created, &updated, bl, bll, &bn,
-                                                PDB_STORE_MAX_NODE_LABELS, NULL, &tnulls);
+            (void)graph_store_node_record_read(rec, reclen, &tname, &tlen, &gid, &indef, &created,
+                                               &updated, bl, bll, &bn, PDB_STORE_MAX_NODE_LABELS,
+                                               NULL, &tnulls);
             /* A node the prefix wrote whole may still be the old
              * base's (relabelled, its properties rewritten): its old index
              * is what the run carry remaps by, and its run is carried when
@@ -33431,10 +33431,10 @@ gs_node_record_decode(const char *rec, uint32 len, const char **type, int *type_
     if (props)
     {
         *props = NULL;
-        if ((Size) (end - p) >= GS_JSONB_MIN_BYTES)
+        if ((Size)(end - p) >= GS_JSONB_MIN_BYTES)
         {
-            Size    plen = (Size) (end - p);
-            Jsonb  *copy = palloc(plen);
+            Size plen = (Size)(end - p);
+            Jsonb *copy = palloc(plen);
 
             memcpy(copy, p, plen);
             *props = copy;
@@ -36501,10 +36501,10 @@ graph_store_view_node_type_id(int64 node_id)
     {
         const char *rt = NULL;
         int         rtl = 0;
-        bool        indef = true;
+        bool indef = true;
 
-        if (gs_node_record_decode(rec, len, &rt, &rtl, NULL, &indef, NULL, NULL,
-                                  NULL, NULL, NULL, 0, NULL, NULL) &&
+        if (gs_node_record_decode(rec, len, &rt, &rtl, NULL, &indef, NULL, NULL, NULL, NULL, NULL,
+                                  0, NULL, NULL) &&
             rt != NULL && rtl > 0 && indef)
         {
             char name[NODE_TYPE_NAME_LEN + 1];
@@ -36863,7 +36863,7 @@ gs_touched_node_value(const GsDeltaView *v, int64 node_id, const char *type_name
             pfree(rec);
             return false;
         }
-        pfree(rec);             /* the container is a copy of its own */
+        pfree(rec); /* the container is a copy of its own */
     }
     else
     {
@@ -38933,7 +38933,7 @@ gs_node_key_value_under(const GsDeltaView *uv, int64 node_id, const char *key, J
         if (!gs_node_record_decode(rec, reclen, NULL, NULL, NULL, NULL, NULL, NULL,
                                    NULL, NULL, NULL, 0, &props, NULL))
             props = NULL;
-        pfree(rec);             /* the container is a copy of its own */
+        pfree(rec); /* the container is a copy of its own */
     }
     else
     {
