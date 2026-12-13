@@ -314,7 +314,7 @@ Hardened-deployment one-liner is in the TL;DR of that doc.
 **Found:** session audit, May 2026.
 
 The Bolt server verifies JWT signatures with ring's HMAC-SHA256
-(through the jsonwebtoken crate) and compares API keys with a
+(`signature_ok`, `bolt/src/auth.rs`) and compares API keys with a
 hand-written constant-time loop (`same`, `bolt/src/auth.rs`).  We have
 NOT:
 

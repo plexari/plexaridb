@@ -1,4 +1,6 @@
-# The Bolt server's direct dependencies, approved by the owner on 2026-11-25.
+# The Bolt server's direct dependencies, approved by the owner on 2026-11-25
+# (ring on 2026-12-13, for the token signature's HMAC: it was already in
+# the tree through rustls).
 # scripts/check-bolt-deps.sh holds Cargo.toml and Cargo.lock to
 # these and their own dependency trees.  hyper, tracing and clap were approved
 # too, and are not used: the metrics listener, the logger and the option
@@ -8,4 +10,4 @@ tokio-postgres
 rustls
 tokio-rustls
 bytes
-jsonwebtoken
+ring
