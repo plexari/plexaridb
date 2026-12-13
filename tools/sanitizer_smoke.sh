@@ -15,8 +15,12 @@
 # 3. CREATE EXTENSION plexaridb (sanitizer-instrumented)
 # 4. Run basic CREATE/MATCH/DELETE Cypher to provoke any use after free,
 #    out-of-bounds access or undefined behavior
-# 5. Stop postmaster, dump /tmp/asan.* and /tmp/ubsan.* reports
-# 6. Exit nonzero if any sanitizer report was produced or a query failed
+# 5. With REGRESS_MODE naming a pg_regress schedule, run it, each test in
+#    a database of its own
+# 6. Stop postmaster, print the sanitizer reports: the files /tmp/asan.*
+#    and /tmp/ubsan.*, and the lines the runtimes wrote to the server log
+# 7. Exit nonzero if any sanitizer report was produced, a query failed or
+#    a test of the schedule failed
 # ============================================================================
 set -eu
 set -o pipefail
@@ -51,12 +55,44 @@ echo "[smoke] SANITIZER=$SAN  LD_PRELOAD=$PRELOAD"
 if [ ! -s "$PGDATA/PG_VERSION" ]; then
     echo "[smoke] initdb -> $PGDATA"
     "$PG_BIN/initdb" -D "$PGDATA"
-    echo "shared_preload_libraries = 'plexaridb'" >> "$PGDATA/postgresql.conf"
+    # The settings of the dev container (docker-compose.yml), which the
+    # tests' expected output was recorded under: the janitor off (the
+    # tests drive their own store rebuilds), prepared transactions (the
+    # main schedule prepares one), the dev container's buffer of pending
+    # writes, and its memory and planner settings.
+    cat >> "$PGDATA/postgresql.conf" <<'CONF'
+shared_preload_libraries = 'plexaridb'
+plexaridb.csr_janitor_enabled = off
+plexaridb.delta_capacity = 250000
+max_prepared_transactions = 8
+shared_buffers = 1GB
+work_mem = 64MB
+maintenance_work_mem = 1GB
+effective_cache_size = 4GB
+random_page_cost = 1.1
+max_parallel_workers_per_gather = 4
+max_parallel_workers = 8
+CONF
+fi
+
+# The stack depth limit.  An instrumented frame is several times the size
+# of a plain one, so at the server's default limit a query the tests nest
+# deeply stops with "stack depth limit exceeded" where the plain build
+# answers it.  The limit is raised to match where the process stack can
+# hold it: scripts/ci/sanitizer.sh asks docker for a 64 MB stack.  Under
+# a smaller stack the server would refuse the setting and not start, so
+# there the default stands, which is enough for the smoke queries.
+STACK_OPT=""
+STACK_KB=$(ulimit -s)
+if [ "$STACK_KB" = "unlimited" ] || [ "$STACK_KB" -ge 32768 ]; then
+    STACK_OPT="-c max_stack_depth=12MB"
+else
+    echo "[smoke] process stack is ${STACK_KB} kB: the server keeps its default stack depth limit"
 fi
 
 echo "[smoke] starting postmaster with LD_PRELOAD=\"$PRELOAD\""
 LD_PRELOAD="$PRELOAD" \
-    "$PG_BIN/pg_ctl" start -D "$PGDATA" -l /tmp/pglog
+    "$PG_BIN/pg_ctl" start -D "$PGDATA" -l /tmp/pglog ${STACK_OPT:+-o "$STACK_OPT"}
 echo "[smoke] pg_ctl start returned"
 
 # Wait up to 30 seconds for the server to accept connections
@@ -158,46 +194,73 @@ if [ -n "${REGRESS_MODE:-}" ]; then
     echo "[smoke] running pg_regress schedule '$REGRESS_MODE' under sanitizer"
     PG_REGRESS="/usr/lib/postgresql/${PG_VERSION}/lib/pgxs/src/test/regress/pg_regress"
     REGRESS_DB="contrib_regression"
+    REGRESS_TEMPLATE="contrib_regression_template"
     SCHEDULE_FILE="/plexaridb/test/schedule/${REGRESS_MODE}.schedule"
     if [ ! -f "$SCHEDULE_FILE" ]; then
         echo "[smoke] FAIL: schedule file not found: $SCHEDULE_FILE"
         exit 1
     fi
-    # A fresh database with the extension (pg_regress --use-existing needs both)
-    "$PG_BIN/dropdb" --if-exists "$REGRESS_DB" 2>/dev/null || true
-    "$PG_BIN/createdb" "$REGRESS_DB"
-    "$PG_BIN/psql" -d "$REGRESS_DB" -c "CREATE EXTENSION plexaridb;"
-    "$PG_BIN/psql" -d "$REGRESS_DB" -c "CREATE EXTENSION IF NOT EXISTS pgcrypto;" >/dev/null
-    "$PG_BIN/psql" -d "$REGRESS_DB" -c "CREATE EXTENSION IF NOT EXISTS pg_trgm;" >/dev/null
-    "$PG_BIN/psql" -d "$REGRESS_DB" -c "ALTER DATABASE \"$REGRESS_DB\" SET search_path = plexaridb, public, pg_catalog;" >/dev/null
-    # The optional modules and the audit log, as test/run_regress.sh sets
-    # them up: the optional modules are not part of the extension, and the
-    # audit log is created on first use, while the tests read it from their
-    # first statement.
+    # Each test runs in a database of its own, cloned from this template,
+    # as test/run_regress.sh and scripts/ci/build-matrix.sh run it: the
+    # tests assume an empty graph and leave theirs behind.  The template
+    # is created from template0 with the locale the expected output was
+    # recorded under, and holds the extension, the two extensions the
+    # tests use from its schema, the optional modules (they are not part
+    # of the extension) and the audit log (created on first use, while
+    # the tests read it from their first statement).
+    "$PG_BIN/psql" -X -q -d postgres -c "DROP DATABASE IF EXISTS $REGRESS_TEMPLATE" >/dev/null
+    "$PG_BIN/createdb" --template=template0 --locale=C.UTF-8 "$REGRESS_TEMPLATE"
+    "$PG_BIN/psql" -X -q -d postgres -c "ALTER DATABASE $REGRESS_TEMPLATE SET search_path = plexaridb, public, pg_catalog" >/dev/null
+    "$PG_BIN/psql" -X -q -d "$REGRESS_TEMPLATE" -c "CREATE EXTENSION plexaridb;"
+    "$PG_BIN/psql" -X -q -d "$REGRESS_TEMPLATE" -c "CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA plexaridb;" >/dev/null
+    "$PG_BIN/psql" -X -q -d "$REGRESS_TEMPLATE" -c "CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA plexaridb;" >/dev/null
     PATH="$PG_BIN:$PATH" PDB_OPTIONAL_MODULES=all \
-        /plexaridb/scripts/load_runtime_modules.sh local "$REGRESS_DB" /plexaridb/sql/modules
-    "$PG_BIN/psql" -d "$REGRESS_DB" -c "SELECT plexaridb.pdb_audit_log_create();" >/dev/null
+        /plexaridb/scripts/load_runtime_modules.sh local "$REGRESS_TEMPLATE" /plexaridb/sql/modules
+    "$PG_BIN/psql" -X -q -d "$REGRESS_TEMPLATE" -c "SELECT plexaridb.pdb_audit_log_create();" >/dev/null
     # Use /tmp as the output directory: /plexaridb/test/ is owned by root
     # (the image's COPY ran as root), and pg_regress writes
     # regression.out, regression.diffs and results/ there otherwise.
     REGRESS_OUT=/tmp/pg_regress_out
     mkdir -p "$REGRESS_OUT/results"
+    : > /tmp/regression.diffs
+    REGRESS_TOTAL=0
+    REGRESS_FAILED=0
     set +e
-    "$PG_REGRESS" \
-        --dbname="$REGRESS_DB" \
-        --inputdir=/plexaridb/test \
-        --outputdir="$REGRESS_OUT" \
-        --bindir="$PG_BIN" \
-        --use-existing \
-        --schedule="$SCHEDULE_FILE" 2>&1 | tee /tmp/regress.out
-    REGRESS_RC=${PIPESTATUS[0]}
+    for t in $(grep '^test:' "$SCHEDULE_FILE" | cut -d: -f2); do
+        REGRESS_TOTAL=$((REGRESS_TOTAL + 1))
+        # A server that died under the test before (the address sanitizer
+        # stops the backend at a report, and the server then restarts) is
+        # waited for, so the tests after it still run.
+        for i in $(seq 1 60); do "$PG_BIN/pg_isready" -q && break; sleep 1; done
+        "$PG_BIN/psql" -X -q -d postgres -c "DROP DATABASE IF EXISTS $REGRESS_DB WITH (FORCE)" >/dev/null 2>&1
+        "$PG_BIN/psql" -X -q -d postgres -c "CREATE DATABASE $REGRESS_DB TEMPLATE $REGRESS_TEMPLATE" >/dev/null
+        # A clone does not copy the template's search_path setting.
+        "$PG_BIN/psql" -X -q -d postgres -c "ALTER DATABASE $REGRESS_DB SET search_path = plexaridb, public, pg_catalog" >/dev/null
+        rm -f "$REGRESS_OUT/regression.diffs"
+        if "$PG_REGRESS" \
+                --dbname="$REGRESS_DB" \
+                --inputdir=/plexaridb/test \
+                --outputdir="$REGRESS_OUT" \
+                --bindir="$PG_BIN" \
+                --use-existing \
+                "$t" > /tmp/regress-one.out 2>&1; then
+            echo "ok - $t"
+        else
+            REGRESS_FAILED=$((REGRESS_FAILED + 1))
+            echo "not ok - $t"
+            cat "$REGRESS_OUT/regression.diffs" >> /tmp/regression.diffs 2>/dev/null
+        fi
+    done
     set -e
-    # Print the diffs, if any, to show what failed
-    if [ -s "$REGRESS_OUT/regression.diffs" ]; then
+    if [ "$REGRESS_FAILED" -eq 0 ]; then
+        echo "[smoke] All $REGRESS_TOTAL tests passed"
+        REGRESS_RC=0
+    else
+        echo "[smoke] $REGRESS_FAILED of $REGRESS_TOTAL tests failed"
         echo "[smoke] === regression.diffs (first 200 lines) ==="
-        head -200 "$REGRESS_OUT/regression.diffs"
+        head -200 /tmp/regression.diffs
+        REGRESS_RC=1
     fi
-    echo "[smoke] pg_regress rc=$REGRESS_RC"
 fi
 
 echo "[smoke] stopping postmaster"
@@ -225,15 +288,30 @@ else
     UBSAN_FOUND=0
 fi
 
+# A runtime that cannot write its report file, or was not told to, writes
+# the report to the server's standard error, which is the server log; a
+# report there counts as one in a file does.  Each distinct line is
+# printed once, with the number of times it was written: a schedule
+# reaches the same line of code many times over.
 echo ""
-echo "=== Postmaster log: sanitizer-relevant lines ==="
-grep -iE 'sanitizer|asan|ubsan|runtime error|stack overflow' /tmp/pglog 2>/dev/null || echo "(none)"
+echo "=== Server log: sanitizer reports (count, line) ==="
+LOG_FOUND=0
+if grep -E 'runtime error:|AddressSanitizer|LeakSanitizer|UndefinedBehaviorSanitizer' /tmp/pglog \
+        2>/dev/null | sed -E 's/0x[0-9a-f]+/0x.../g' | sort | uniq -c | sort -rn > /tmp/pglog-sanitizer; then
+    :
+fi
+if [ -s /tmp/pglog-sanitizer ]; then
+    cat /tmp/pglog-sanitizer
+    LOG_FOUND=1
+else
+    echo "(none)"
+fi
 
 REGRESS_RC=${REGRESS_RC:-0}
-if [ "$SAN_FOUND" -ne 0 ] || [ "$UBSAN_FOUND" -ne 0 ] || [ "$SMOKE_RC" -ne 0 ] || [ "$REGRESS_RC" -ne 0 ]; then
+if [ "$SAN_FOUND" -ne 0 ] || [ "$UBSAN_FOUND" -ne 0 ] || [ "$LOG_FOUND" -ne 0 ] || [ "$SMOKE_RC" -ne 0 ] || [ "$REGRESS_RC" -ne 0 ]; then
     echo ""
     echo "[smoke] FAIL: sanitizer detected issues, smoke query failed, or regress failed"
-    echo "       SMOKE_RC=$SMOKE_RC REGRESS_RC=$REGRESS_RC ASAN=$SAN_FOUND UBSAN=$UBSAN_FOUND"
+    echo "       SMOKE_RC=$SMOKE_RC REGRESS_RC=$REGRESS_RC ASAN=$SAN_FOUND UBSAN=$UBSAN_FOUND SERVER_LOG=$LOG_FOUND"
     exit 1
 fi
 

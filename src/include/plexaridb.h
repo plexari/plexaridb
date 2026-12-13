@@ -1113,6 +1113,10 @@ extern void pdb_detach_hidden_refuse(void) pg_attribute_noreturn();
 extern bool graph_store_node_attrs(int32 idx, int32 *graph_id, bool *in_default,
                                    int64 *created_at, int64 *updated_at, uint8 *time_nulls);
 extern int  graph_store_node_labels_at(int32 idx, const char **labels, int *lens, int max);
+/* A node record's fields.  The type and the labels point into rec.  The
+ * properties (*props, a Jsonb, or NULL when the record has none) do not:
+ * they are a copy in allocated memory, aligned as the record's own bytes
+ * are not, which the caller owns and whose length its own header gives. */
 extern bool graph_store_node_record_read(const char *rec, uint32 len, const char **type,
                                          int *type_len, int32 *graph_id, bool *in_default,
                                          int64 *created_at, int64 *updated_at,

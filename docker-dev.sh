@@ -471,7 +471,7 @@ GATE_EXEMPT_CI_SCRIPTS=(
     "runner-parity:runs the regress and TCK runners serially and in parallel and compares them, a long run; run it when a runner changes"
     "run:an older entry point that runs build, lint, typecheck, test, tap and smoke; the gate runs each of those or a stronger form"
     "runtime-image-check:builds and starts the production images; run it when docker/ changes"
-    "sanitizer:an AddressSanitizer build of its own; run it by hand"
+    "sanitizer:a build of its own under AddressSanitizer and UndefinedBehaviorSanitizer, with the main schedule; CI runs it"
     "secret-scan:reads the whole history for keys, in a container of its own; CI runs it"
     "smoke:a compile sanity check; the gate builds the tree"
     "test:the main regress schedule; the gate runs the full suite"

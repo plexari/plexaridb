@@ -41,6 +41,7 @@ RUN case "${SANITIZER}" in \
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     postgresql-server-dev-${PG_VERSION} \
+    postgresql-${PG_VERSION}-pgvector \
     libgomp1 \
     libpq-dev \
     libssl-dev \
