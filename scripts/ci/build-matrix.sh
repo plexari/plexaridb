@@ -331,7 +331,20 @@ for V in $VERSIONS; do
                 RESULT[$V]="fail-isolation"
             elif ! grep -q "^PASS: TAP tests passed" /tmp/tap-pg${V}.log || grep -q "TRAP" /tmp/tap-pg${V}.log; then
                 echo "  FAIL — TAP tests"
-                tail -30 /tmp/tap-pg${V}.log | sed "s/^/  /"
+                # Which files failed, as prove reports it; then the end of
+                # each failed file's log, as the TAP runner prints it; then
+                # the logs that hold a failed assertion.  The last lines of
+                # the output stand in when it has none of the three.
+                {
+                    sed -n '/^Test Summary Report/,/^Result: /p' /tmp/tap-pg${V}.log
+                    sed -n '/^FAIL: TAP tests failed/,/^failed assertions (TRAP)/p' /tmp/tap-pg${V}.log | grep -v '^failed assertions (TRAP)' | sed -n '1,300p'
+                    sed -n '/^failed assertions (TRAP)/,$p' /tmp/tap-pg${V}.log
+                } > /tmp/tap-report-pg${V}.log
+                if [ -s /tmp/tap-report-pg${V}.log ]; then
+                    sed "s/^/  /" /tmp/tap-report-pg${V}.log
+                else
+                    tail -30 /tmp/tap-pg${V}.log | sed "s/^/  /"
+                fi
                 RESULT[$V]="fail-tap"
             else
                 echo "  done — $(grep -oE "All [0-9]+ tests passed" /tmp/isolation-pg${V}.log | head -1) (isolation), $(grep -oE "Files=[0-9]+, Tests=[0-9]+" /tmp/tap-pg${V}.log | head -1) (TAP)"
