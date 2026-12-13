@@ -310,10 +310,17 @@ $fill->('fbcr');
         SELECT wait_event = 'advisory' FROM pg_stat_activity WHERE pid = $wpid})
         or die 'the first read never paused before putting its base in place';
     # The reading backend itself is killed: the server restarts every
-    # process and recovers, as after any backend's crash.
+    # process and recovers, as after any backend's crash.  The postmaster
+    # takes a moment to notice the death, and until it does the server
+    # still answers; a query that succeeds then says nothing about the
+    # recovery, and the statements after it would run into the restart.
+    # So the wait is for the restart to begin, as the server logs it, and
+    # then for a query to succeed.
+    my $crash_off = -s $node->logfile;
     kill 'KILL', $wpid;
     eval { $t->quit; };
     eval { $w->quit; };
+    $node->wait_for_log(qr/all server processes terminated; reinitializing/, $crash_off);
     $node->poll_query_until('postgres', 'SELECT true')
         or die 'the server never came back after the crash';
 }

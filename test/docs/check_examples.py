@@ -41,7 +41,10 @@ the line before its fence, and the harness checks the marker's claim:
                                          service the install does not have)
   <!-- example: needs extension <name> --> the block needs that extension,
                                          which a default install does not
-                                         create: created, then run
+                                         create: created, then run.  On a
+                                         server that does not have the
+                                         extension the block is not run, and
+                                         the output names it
   <!-- example: signature -->            the block is a function's signature,
                                          not a statement: the function exists
                                          in a default install, and each
@@ -96,6 +99,15 @@ ROLE_STMT = re.compile(r"\b(CREATE|ALTER|DROP)\s+(ROLE|USER)\b|\bGRANT\b[^;]*\bT
 AFTER = re.compile(r"<!--\s*examples:\s*after\s+(\S+)\s*-->")
 BARE = re.compile(r"<!--\s*examples:\s*bare\s*-->")
 CREATES_EXT = re.compile(r"\bCREATE\s+EXTENSION\s+(IF\s+NOT\s+EXISTS\s+)?\"?plexaridb\"?\s*(;|\s|$)", re.I)
+# The extensions the server could create (pg_available_extensions), read
+# once in main(), and the blocks left out because theirs is not among them.
+# The enterprise extension is built from a repository of its own: on a
+# server without it the pages that show it are checked for everything
+# else, and each block not run is named, so that a run which checked
+# fewer blocks says so.
+AVAILABLE_EXT = set()
+NOT_RUN = []
+
 MARKER = re.compile(r"<!--\s*example:\s*(error|not-runnable|needs|cleanup|signature)\s*(.*?)\s*-->\s*$")
 
 
@@ -374,6 +386,9 @@ def check_page(container, template, ip, path, default_ext):
                     if name in default_ext:
                         fails.append(f"{where}: says it needs extension {name}, which a default install creates")
                         continue
+                    if name not in AVAILABLE_EXT:
+                        NOT_RUN.append(f"{where}: needs extension {name}, which this server does not have")
+                        continue
                     parts.append(f'CREATE EXTENSION IF NOT EXISTS "{name}";\n')
                 elif kind == "module":
                     f = os.path.join(ROOT, "sql", "modules", "optional", f"{name}.sql")
@@ -442,6 +457,8 @@ def main():
         cur = conn.cursor()
         cur.execute("SELECT extname FROM pg_extension")
         default_ext = {r[0] for r in cur.fetchall()}
+        cur.execute("SELECT name FROM pg_available_extensions")
+        AVAILABLE_EXT.update(r[0] for r in cur.fetchall())
         cur.execute("SELECT p.proname, pg_get_function_arguments(p.oid), pg_get_function_result(p.oid)"
                     " FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace"
                     " WHERE n.nspname = 'plexaridb'")
@@ -464,7 +481,10 @@ def main():
     if fails:
         print(f"check_examples: FAIL: {len(fails)} of {total} blocks")
         return 1
-    print(f"check_examples: OK ({total} blocks on {len(todo)} pages)")
+    for n in NOT_RUN:
+        print(f"not run: {n}")
+    not_run = f"; {len(NOT_RUN)} not run for want of an extension" if NOT_RUN else ""
+    print(f"check_examples: OK ({total} blocks on {len(todo)} pages{not_run})")
     return 0
 
 

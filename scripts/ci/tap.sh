@@ -31,6 +31,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 echo "=== TAP Tests ==="
 
+# The name of a file that failed, from its line in prove's summary
+# (scripts/check-tap-failure-names.sh runs this on recorded summaries).
+TAP_FAILED_NAME_SED='s|^.*/\([^/ ]*\)\.pl  *(Wstat:.*$|\1|p'
+
 # Resolve the PG lib/bin dirs from pg_config so this is not pinned to PG 16.
 PG_LIBDIR=$(run_in_pg "pg_config --pkglibdir" 2>/dev/null | tr -d '\r')
 PG_BINDIR=$(run_in_pg "pg_config --bindir" 2>/dev/null | tr -d '\r')
@@ -81,10 +85,11 @@ if [ "$prove_status" -ne 0 ]; then
     # The end of the log of each file that failed, and of no other, so that
     # a failure is not buried under the logs of the files that passed.
     # prove names the files that failed in its summary, one line each: the
-    # file's path, then "(Wstat: ...".  A file's log is named for the file.
+    # file's path, then spaces (it pads the paths to one width), then
+    # "(Wstat: ...".  A file's log is named for the file.
     # Without a summary (prove itself stopped) every log is shown.
     failed=$(sed -n '/^Test Summary Report/,$p' "$PROVE_OUT" \
-             | sed -n 's|^.*/\([^/ ]*\)\.pl (Wstat:.*$|\1|p')
+             | sed -n "$TAP_FAILED_NAME_SED")
     if [ -n "$failed" ]; then
         for name in $failed; do
             echo "==> the log of $name.pl <=="

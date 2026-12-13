@@ -111,11 +111,14 @@ SELECT d.fn AS public_exec_mismatch, d.class
  WHERE (d.class = 'public') IS DISTINCT FROM has_function_privilege('public', c.oid, 'EXECUTE')
  ORDER BY 1;
 -- the administrative functions are granted to pdb_grant_admin and the
--- database owner
+-- database owner.  The enterprise extension creates that role, so a
+-- server without the extension has none: the role is looked up, where
+-- naming it would be an error for every row, and a function of this
+-- class on such a server is listed as not granted.
 SELECT d.fn AS admin_not_granted
   FROM public.w436_definers d JOIN public.w436_catalog c USING (fn)
  WHERE d.class = 'withheld+guarded'
-   AND NOT (has_function_privilege('pdb_grant_admin', c.oid, 'EXECUTE')
+   AND NOT (coalesce(has_function_privilege(to_regrole('pdb_grant_admin')::oid, c.oid, 'EXECUTE'), false)
             AND has_function_privilege('pg_database_owner', c.oid, 'EXECUTE'))
  ORDER BY 1;
 -- a tenant runs a granted definer and none withheld from it
