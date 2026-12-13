@@ -23,7 +23,7 @@
  *   node docs/scripts/generate-stats.mjs
  */
 
-import { readFileSync, writeFileSync, readdirSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, readdirSync, mkdirSync } from "node:fs";
 import { loadShipped } from "./shipped.mjs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -64,9 +64,11 @@ const publicFunctions = [...loadShipped().publicNames].filter((n) => n.startsWit
 // Counted as scripts/check-doc-counts.sh counts them: the tests the six
 // schedules run_regress.sh reads, and the isolation specs less the
 // enterprise-only ones (test/enterprise-only.txt), which do not ship; TAP
-// scripts likewise.
+// scripts likewise.  The list exists only in a tree that also holds the
+// enterprise extension's tests: where it is absent, every test counts.
+const enterpriseOnlyList = join(REPO, "test/enterprise-only.txt");
 const enterpriseOnly = new Set(
-  readFileSync(join(REPO, "test/enterprise-only.txt"), "utf8")
+  (existsSync(enterpriseOnlyList) ? readFileSync(enterpriseOnlyList, "utf8") : "")
     .split("\n")
     .filter((l) => l && !l.startsWith("#"))
 );

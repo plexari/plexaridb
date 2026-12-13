@@ -29,7 +29,11 @@
 #     no-op once the extension exists, so pdb_cypher_bolt and newer
 #     functions can be missing and every Bolt test fails for that one
 #     reason, reading as many protocol regressions;
-#   - a benchmark artifact older than the code it measures.
+#   - a benchmark artifact older than the code it measures;
+#   - a server that offers an enterprise extension this tree does not
+#     build: a leftover of the container's image, or of another checkout,
+#     which the tests then load in place of skipping, and fail on for a
+#     reason no change here caused.
 #
 # All are one class: an instrument reporting coverage nobody is receiving.
 # The class-fix rule in CLAUDE.md says a class is not fixed until
@@ -76,7 +80,7 @@ echo ""
 # has never once succeeded, that claim is false. Advisory: the cause is
 # usually org-level (billing, runners) and not locally fixable.
 # ---------------------------------------------------------------------
-echo "[1/6] GitHub Actions workflows"
+echo "[1/7] GitHub Actions workflows"
 if ! command -v gh >/dev/null 2>&1; then
     skip "gh not installed — cannot check workflow liveness"
 elif ! gh auth status >/dev/null 2>&1; then
@@ -130,7 +134,7 @@ echo ""
 # Rust sources under bolt/, both suites are reporting on an artifact that does
 # not contain your change -- green or red, the result is not about you.
 # ---------------------------------------------------------------------
-echo "[2/6] Bolt binary freshness"
+echo "[2/7] Bolt binary freshness"
 if ! docker ps --format '{{.Names}}' 2>/dev/null | grep -cx "$CONTAINER" >/dev/null; then
     skip "$CONTAINER not running"
 else
@@ -169,7 +173,7 @@ else
 fi
 echo ""
 
-echo "[3/6] Count store (planner cardinality inputs)"
+echo "[3/7] Count store (planner cardinality inputs)"
 if ! docker ps --format '{{.Names}}' 2>/dev/null | grep -cx "$CONTAINER" >/dev/null; then
     skip "$CONTAINER not running"
 else
@@ -206,7 +210,7 @@ echo ""
 #    cannot fail on a scoping bug. Assert the closure-split coverage
 #    still exercises a named graph.
 # ---------------------------------------------------------------------
-echo "[4/6] Membership-filtering coverage uses a named graph"
+echo "[4/7] Membership-filtering coverage uses a named graph"
 f=test/sql/plexaridb_cypher_expand_cache.sql
 if [ ! -f "$f" ]; then
     skip "$f not found"
@@ -232,7 +236,7 @@ echo ""
 # whole Bolt suite then fails for that one reason while looking like many
 # protocol regressions.
 # ---------------------------------------------------------------------
-echo "[5/6] Bolt/HTTP serving database"
+echo "[5/7] Bolt/HTTP serving database"
 if ! docker ps --format '{{.Names}}' 2>/dev/null | grep -cx "$CONTAINER" >/dev/null; then
     skip "$CONTAINER not running"
 else
@@ -291,7 +295,7 @@ echo ""
 # read-write figures describe an older engine.  A NOTICE, not a failure:
 # the run needs that dataset loaded on the benchmark host, which no CI
 # runner has.
-echo "[6/6] Read-write artifact vs the tier gates"
+echo "[6/7] Read-write artifact vs the tier gates"
 rw_artifact="bench/comparisons/snb_read_write_sf100.json"
 if [ ! -r "$rw_artifact" ]; then
     skip "$rw_artifact not present"
@@ -308,6 +312,45 @@ else
         WARNED=1
     else
         ok "the read-write artifact ($rw_date) is not older than the tier gates' last commit ($gate_commit_date)"
+    fi
+fi
+echo ""
+
+# ---------------------------------------------------------------------
+# 7. The enterprise extension the server offers is one this tree builds.
+#
+# The enterprise extension is built from enterprise/, where a tree has
+# it, and the gate then builds and installs it with the rest.  A tree
+# without that directory builds none, and its tests that need the
+# extension skip.  They skip only where the server does not offer it: a
+# build left in the container by its image or by another checkout is
+# offered, was compiled against another version of this extension, and
+# fails on load, so those tests fail instead of skipping, and so does
+# every statement that tries to create it.  A run on such a server also
+# hides the opposite fault: a test of this tree that quietly depends on
+# what the enterprise extension creates passes there, and fails on a
+# server that has only what this tree installs.
+# ---------------------------------------------------------------------
+echo "[7/7] Enterprise extension on the server vs this tree"
+if ! docker ps --format '{{.Names}}' 2>/dev/null | grep -cx "$CONTAINER" >/dev/null; then
+    skip "container '$CONTAINER' not running"
+elif [ -d enterprise ]; then
+    ok "this tree builds the enterprise extension; the gate installs its build"
+else
+    offered="$(docker exec "$CONTAINER" psql -U postgres -d postgres -tAc \
+        "SELECT count(*) FROM pg_available_extensions WHERE name = 'plexaridb_enterprise'" 2>/dev/null || true)"
+    if [ "${offered:-}" = "0" ]; then
+        ok "no enterprise extension on the server, and this tree builds none"
+    elif [ "${offered:-}" = "1" ]; then
+        fail "the server offers plexaridb_enterprise, which this tree does not build"
+        echo "            It is a build left by the container's image or by another checkout."
+        echo "            In the container, remove plexaridb_enterprise.control and"
+        echo "            plexaridb_enterprise--*.sql from the extension directory"
+        echo "            (pg_config --sharedir) and plexaridb_enterprise.so from the"
+        echo "            library directory (pg_config --pkglibdir): the tests that need"
+        echo "            the extension then skip."
+    else
+        skip "could not ask the server which extensions it offers"
     fi
 fi
 echo ""

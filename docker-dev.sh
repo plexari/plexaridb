@@ -530,8 +530,10 @@ gate_restart_server() {
 }
 
 # The servers of their own some steps run on: a container each, from the
-# dev container's image, the same tree mounted, the library and SQL the
-# build just installed copied in, a fresh cluster on tmpfs with the dev
+# dev container's image, the same tree mounted, the dev container's
+# library and share directories in place of the image's (so each holds
+# the build just installed, and no extension the dev server does not
+# offer), a fresh cluster on tmpfs with the dev
 # server's locale and command-line settings (shared_buffers capped, as four
 # run at once).  A step on a server of its own meets no other step's
 # databases, sessions, delta slots or checkpoints: on one shared server a
@@ -573,11 +575,25 @@ gate_server_start() {
     esac
     settings="$settings -c shared_buffers=4GB"
     docker rm -f -v "$name" >/dev/null 2>&1 || true
+    # The library and share directories are empty mounts, filled from the
+    # dev container below, and not the image's copies with the dev
+    # container's files written over them: copying adds and replaces files
+    # and removes none, so a file the image holds and the dev container
+    # does not (an extension built into the image and since removed there)
+    # would stay, and a step on this server would be offered an extension
+    # the dev server does not have.  The library mount allows execution,
+    # which a tmpfs mount does not by default and loading a library needs.
     docker run -d --name "$name" --network none --shm-size 4g \
         --tmpfs /var/lib/postgresql/data:rw,size=32g \
+        --tmpfs "$lib:rw,exec,size=2g" --tmpfs "$share:rw,size=1g" \
         -v "$repo:/plexaridb" --entrypoint sleep "$img" infinity >/dev/null || return 1
     docker exec "$GATE_DEV_CONTAINER" tar -C / -cf - "${lib#/}" "${share#/}" |
         docker exec -i "$name" tar -C / -xf - || return 1
+    if [ "$(docker exec "$GATE_DEV_CONTAINER" ls "$lib" "$share/extension")" != \
+         "$(docker exec "$name" ls "$lib" "$share/extension")" ]; then
+        print_error "$name does not hold the libraries and extensions $GATE_DEV_CONTAINER holds"
+        return 1
+    fi
     docker exec "$name" chown postgres:postgres /var/lib/postgresql/data || return 1
     docker exec -u postgres "$name" bash -c "
         initdb -D /var/lib/postgresql/data -U postgres --auth=trust --locale='$locale' \
