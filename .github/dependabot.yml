@@ -1,15 +1,20 @@
-# Dependabot proposes updates to the GitHub Actions the workflows use,
-# and to nothing else.  The workflows name each action by the commit it
-# was reviewed at (scripts/check-actions-pinned.sh holds that), so an
-# action changes only through a pull request; this file is what opens
-# those pull requests.
+# This file has Dependabot propose updates to the GitHub Actions the
+# workflows use, and to nothing else.  The workflows name each action by
+# the commit it was reviewed at (scripts/check-actions-pinned.sh holds
+# that), so an action changes only through a pull request; this file is
+# what opens those pull requests.
 #
 # A new release is proposed once it is seven days old, so that a
 # release published from a compromised account has time to be noticed
-# and withdrawn before it reaches a pull request here.  The wait covers
-# these version updates only: Dependabot's security updates, a separate
-# repository setting, are not delayed by it.  All the week's updates
-# come as one pull request.
+# and withdrawn before it reaches a pull request here.  All the week's
+# updates come as one pull request.
+#
+# Dependabot's security updates are a separate repository setting that
+# this file does not govern.  Where that setting is on, a dependency
+# with a published vulnerability and a fixed release gets a pull request
+# of its own without the seven-day wait, whether it is an action or a
+# package one of the lock files names, such as a crate of the Bolt
+# server.
 version: 2
 updates:
   - package-ecosystem: github-actions
