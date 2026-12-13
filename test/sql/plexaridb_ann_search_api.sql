@@ -216,7 +216,14 @@ ORDER BY similarity ASC;
 -- Test 18: pdb_ann_configure - set probes
 -- ==============================================================================
 SELECT 'Test 18: ANN configure probes' as test_description;
-SELECT pdb_ann_configure(p_probes := 10) AS config_result;
+-- The value the setting had before the call is pgvector's own default,
+-- which is not the same in every pgvector version.  It is read from the
+-- server here and compared with what the function reports, not written
+-- down as a literal.
+SELECT current_setting('ivfflat.probes', true) AS probes_before \gset
+SELECT r - 'previous_probes' AS config_result,
+       r->>'previous_probes' = :'probes_before' AS previous_is_the_setting_before
+FROM (SELECT pdb_ann_configure(p_probes := 10) AS r) AS c;
 
 -- ==============================================================================
 -- Test 19: pdb_ann_search - default metric (cosine when NULL)

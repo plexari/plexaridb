@@ -379,10 +379,17 @@ SELECT 'Test 18: ANN configure probes' as test_description;
  Test 18: ANN configure probes
 (1 row)
 
-SELECT pdb_ann_configure(p_probes := 10) AS config_result;
-               config_result                
---------------------------------------------
- {"new_probes": 10, "previous_probes": "1"}
+-- The value the setting had before the call is pgvector's own default,
+-- which is not the same in every pgvector version.  It is read from the
+-- server here and compared with what the function reports, not written
+-- down as a literal.
+SELECT current_setting('ivfflat.probes', true) AS probes_before \gset
+SELECT r - 'previous_probes' AS config_result,
+       r->>'previous_probes' = :'probes_before' AS previous_is_the_setting_before
+FROM (SELECT pdb_ann_configure(p_probes := 10) AS r) AS c;
+   config_result    | previous_is_the_setting_before 
+--------------------+--------------------------------
+ {"new_probes": 10} | t
 (1 row)
 
 -- ==============================================================================
