@@ -39,6 +39,16 @@
 # The lists that decide what ships agree with them too: the versions
 # build-release.sh builds tarballs for, the versions the release workflow
 # installs, and the Makefile's PG_MIN_VERSION (the matrix's lowest).
+# And the workflow always reports.  Its summary job is the check a pull
+# request must pass to merge, and a workflow that a `paths:` filter keeps
+# from starting reports nothing, so a pull request outside the filter
+# could never merge.  The workflow therefore starts on every pull request
+# and its first job decides whether the builds run, by asking
+# scripts/ci/cross-version-needed.sh.  The check refuses a path filter on
+# the workflow's triggers, holds the summary job to waiting for both
+# other jobs whatever their result, and runs the script on paths whose
+# answer is known: the builds may be left out only for paths the matrix
+# neither builds nor tests.
 #
 # WHAT IT DELIBERATELY DOES NOT CHECK
 #
@@ -174,10 +184,59 @@ if [ "$min_version" != "${matrix_versions%% *}" ]; then
     fail=1
 fi
 
+# The workflow always starts, and decides inside whether the builds run.
+if sed -n '/^"\{0,1\}on"\{0,1\}:/,/^jobs:/p' "$WORKFLOW" | grep -cE '^\s*paths(-ignore)?:' >/dev/null; then
+    echo "FAIL: $WORKFLOW filters its triggers by path.  Its summary job is a"
+    echo "      required check: outside the filter the workflow does not start,"
+    echo "      reports nothing, and the pull request cannot merge.  Leave the"
+    echo "      choice to its first job (scripts/ci/cross-version-needed.sh)."
+    fail=1
+fi
+summary_job=$(sed -n '/^  summary:/,$p' "$WORKFLOW")
+if ! printf '%s\n' "$summary_job" | grep -cE '^\s*if:.*always\(\)' >/dev/null ||
+   ! printf '%s\n' "$summary_job" | grep -cE '^\s*needs:\s*\[changes, matrix-version\]' >/dev/null; then
+    echo "FAIL: the summary job of $WORKFLOW must run always() and need both"
+    echo "      the changes job and matrix-version, or it reports before they end"
+    echo "      or not at all."
+    fail=1
+fi
+if ! grep -qF "bash scripts/ci/cross-version-needed.sh" "$WORKFLOW"; then
+    echo "FAIL: $WORKFLOW does not ask scripts/ci/cross-version-needed.sh"
+    echo "      whether the builds run."
+    fail=1
+fi
+# The arguments: a list of paths separated by spaces, and the answer the
+# script must give for a change to exactly those paths.
+needed_case() {
+    local got
+    got=$(printf '%s\n' "$1" | tr ' ' '\n' | bash scripts/ci/cross-version-needed.sh --paths 2>&1)
+    if [ "$got" != "$2" ]; then
+        echo "FAIL: scripts/ci/cross-version-needed.sh answers '$got' for the"
+        echo "      paths ($1), not '$2'."
+        fail=1
+    fi
+}
+needed_case "src/engine/csr/graph_store.c" true
+needed_case "sql/modules/utilities/audit.sql" true
+needed_case "test/sql/plexaridb_edge_cases.sql" true
+needed_case "test/isolation/specs/store_truncate_floor.spec" true
+needed_case "test/tap/t/013_streaming_replica.pl" true
+needed_case "Makefile" true
+needed_case "plexaridb.control" true
+needed_case "docker/Dockerfile.pg16" true
+needed_case "tools/build_extension_sql.sh" true
+needed_case "scripts/ci/build-matrix.sh" true
+needed_case "scripts/load_runtime_modules.sh" true
+needed_case ".github/workflows/cross-version.yml" true
+needed_case "docs/src/content/docs/index.mdx src/include/plexaridb.h" true
+needed_case "docs/src/content/docs/index.mdx README.md .github/workflows/ci.yml" false
+needed_case "bench/README.md drivers/python/tests/test_driver.py" false
+
 if [ "$fail" -eq 0 ]; then
     echo "OK: every matrixed PG version has a Dockerfile, and the CI matrix"
     echo "    agrees with build-matrix.sh, build-release.sh, the release"
-    echo "    workflow and the Makefile's PG_MIN_VERSION."
+    echo "    workflow and the Makefile's PG_MIN_VERSION.  The workflow always"
+    echo "    starts, and leaves the builds out only for paths they do not read."
 fi
 
 exit "$fail"
