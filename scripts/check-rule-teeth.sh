@@ -5667,20 +5667,26 @@ MUTATIONS = [
      "title: Adaptive Graph\n",
      "a page that calls a mapped graph by its old name",
      "these lines use the old name"),
+    # check-gate-python-tests.sh: the gate runs the enterprise tree's tests it finds
+    ("scripts/check-gate-python-tests.sh", "docker-dev.sh",
+     '              python3 -m pytest "${enterprise_tests[@]}" -q --no-header; }; then\n',
+     '              true; }; then\n',
+     "the gate finding the enterprise tree's Python tests and running none of them",
+     "no longer finds and runs the test_*.py files under enterprise/"),
 ]
-# The public tree carries no enterprise/ (core only) nor the tests that need
-# it (test/enterprise-only.txt): there the mutations of those files go, each
-# with the helper mutations applied with it.
-if not os.path.isdir(os.path.join(root, "enterprise")):
-    kept, group = [], []
-    for m in MUTATIONS:
-        group.append(m)
-        if m[4] is not None:
-            if not any(g[1].startswith("enterprise/")
-                       or not os.path.exists(os.path.join(root, g[1])) for g in group):
-                kept.extend(group)
-            group = []
-    MUTATIONS = kept + group
+# Not every tree holds every file a mutation names.  The core alone carries
+# no enterprise/ nor the tests that need it (test/enterprise-only.txt), and
+# with the enterprise extension's tree laid over it there are still files
+# only the tree both came from held.  A mutation of a file that is not here
+# goes, with the helper mutations applied with it.
+kept, group = [], []
+for m in MUTATIONS:
+    group.append(m)
+    if m[4] is not None:
+        if all(os.path.exists(os.path.join(root, g[1])) for g in group):
+            kept.extend(group)
+        group = []
+MUTATIONS = kept + group
 # The copy of the tree, and its working copies beside it (<copy>.w), are
 # about a gigabyte and a half.  A run removes them when it ends, however it
 # ends: normally, on an error, or on SIGTERM, SIGINT or SIGHUP, which a gate

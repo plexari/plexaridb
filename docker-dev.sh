@@ -1016,12 +1016,21 @@ gate_post_bench-harness() {
     # The contributor tools' tests.
     # Every tracked test_*.py is named here (check-gate-python-tests.sh):
     # test/test_bench_harness.py, test/bolt/test_bolt.py, test/test_tools.py.
+    # Where the enterprise extension's tree is laid over this one, its
+    # Python tests run too.  They are found, not named: this tree does not
+    # hold them, and this script names no file the tree does not hold.
+    local enterprise_tests=()
+    if [ -d enterprise ]; then
+        mapfile -t enterprise_tests < <(git ls-files -- enterprise | grep -E '(^|/)test_[^/]*\.py$')
+    fi
     if BENCH_LOADER_DB=1 python3 -m pytest test/test_bench_harness.py -q --no-header &&
             python3 -m pytest test/bolt/test_bolt.py -q --no-header &&
-            python3 -m pytest test/test_tools.py -q --no-header; then
-        print_success "The bench harness, loader, Bolt smoke and tools tests pass"
+            python3 -m pytest test/test_tools.py -q --no-header &&
+            { [ "${#enterprise_tests[@]}" -eq 0 ] ||
+              python3 -m pytest "${enterprise_tests[@]}" -q --no-header; }; then
+        print_success "The bench harness, loader, Bolt smoke and tools tests pass (enterprise test files: ${#enterprise_tests[@]})"
     else
-        print_error "FAIL: a bench harness, loader, Bolt smoke or tools test failed -- see above"
+        print_error "FAIL: a bench harness, loader, Bolt smoke, tools or enterprise Python test failed -- see above"
         return 1
     fi
 }
