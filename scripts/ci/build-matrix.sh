@@ -13,7 +13,8 @@
 # using the existing
 # docker/Dockerfile.pgN images.  Per version: cold build, install,
 # CREATE EXTENSION, then the real main pg_regress
-# schedule, each test in a database of its own.  Not a smoke test — a
+# schedule and every test that installs pgvector, each test in a
+# database of its own.  Not a smoke test — a
 # version that builds and loads but fails the suite fails here.  The last
 # entry is PostgreSQL 16 built with assertions (docker/Dockerfile.pg16-cassert):
 # there a failed assertion anywhere in the schedule fails the entry too,
@@ -32,6 +33,16 @@
 #   bash scripts/ci/build-matrix.sh           # every supported version
 #   bash scripts/ci/build-matrix.sh 15 17     # subset
 #   bash scripts/ci/build-matrix.sh 16-cassert   # the assertion build alone
+#
+# pgvector is covered at two points, on purpose.  The packaged images
+# install the release the PostgreSQL package archive carries on the day
+# they are built, which is what a user who installs pgvector today gets.
+# The assertion image builds the release its Dockerfile names
+# (PGVECTOR_VERSION), the oldest one tested: an entry whose pgvector is
+# older than that release fails.  The two points are one release when
+# the archive carries the named one.  pgvector's defaults and limits
+# differ between releases, so the tests that install it run on every
+# entry, and each entry prints the release it ran on.
 #
 # Output: one section per version + summary table at end.
 #
@@ -56,6 +67,12 @@ else
 fi
 
 declare -A RESULT
+declare -A PGVECTOR
+PGVECTOR_OLDEST=$(sed -n 's/^ARG PGVECTOR_VERSION=//p' docker/Dockerfile.pg16-cassert)
+if [ -z "$PGVECTOR_OLDEST" ]; then
+    echo "docker/Dockerfile.pg16-cassert names no PGVECTOR_VERSION, the oldest pgvector release tested" >&2
+    exit 1
+fi
 
 echo "============================================================"
 echo "Multi-PG-version build matrix"
@@ -259,7 +276,14 @@ for V in $VERSIONS; do
         failed=0; total=0
         db=contrib_regression
         : > /tmp/regression.diffs
-        for t in $(grep "^test:" schedule/main.schedule | cut -d: -f2); do
+        # After the main schedule, each test that installs pgvector and is
+        # not in it already: the test files say so with one line, which
+        # scripts/check-pgvector-versions.sh holds them to.
+        main=$(grep "^test:" schedule/main.schedule | cut -d: -f2)
+        with_pgvector=$(grep -lE "^CREATE EXTENSION IF NOT EXISTS vector SCHEMA public;" sql/*.sql \
+            | sed -e "s|^sql/||" -e "s|\.sql\$||")
+        also=$(for v in $with_pgvector; do case " $(echo $main) " in *" $v "*) ;; *) echo "$v" ;; esac; done)
+        for t in $main $also; do
             total=$((total + 1))
             for i in $(seq 1 60); do pg_isready -U postgres -q && break; sleep 1; done
             # The clone takes the locale of the template: C.UTF-8, from template0.
@@ -287,11 +311,19 @@ for V in $VERSIONS; do
         cat /tmp/traps-pg${V}.log >> /tmp/regress-pg${V}.log
     fi
 
-    if grep -qE "All [0-9]+ tests passed" /tmp/regress-pg${V}.log && [ ! -s /tmp/traps-pg${V}.log ]; then
-        echo "  done — $(grep -oE 'All [0-9]+ tests passed' /tmp/regress-pg${V}.log | head -1) (main schedule)"
+    PGVECTOR[$V]=$(docker exec "$CONTAINER" psql -U postgres -X -Atc \
+        "SELECT default_version FROM pg_available_extensions WHERE name = 'vector'" 2>/dev/null)
+    if [ -z "${PGVECTOR[$V]}" ]; then
+        echo "  FAIL — the image offers no pgvector, so the tests that install it proved nothing"
+        RESULT[$V]="fail-no-pgvector"
+    elif [ "$(printf '%s\n' "$PGVECTOR_OLDEST" "${PGVECTOR[$V]}" | sort -V | sed -n 1p)" != "$PGVECTOR_OLDEST" ]; then
+        echo "  FAIL — pgvector ${PGVECTOR[$V]} is older than $PGVECTOR_OLDEST, the oldest release the tests are said to run on"
+        RESULT[$V]="fail-pgvector-older-than-named"
+    elif grep -qE "All [0-9]+ tests passed" /tmp/regress-pg${V}.log && [ ! -s /tmp/traps-pg${V}.log ]; then
+        echo "  done — $(grep -oE 'All [0-9]+ tests passed' /tmp/regress-pg${V}.log | head -1) (main schedule and the tests that install pgvector, on pgvector ${PGVECTOR[$V]})"
         RESULT[$V]="pass"
     else
-        echo "  FAIL — main schedule regress"
+        echo "  FAIL — regress (main schedule and the tests that install pgvector, on pgvector ${PGVECTOR[$V]})"
         tail -30 /tmp/regress-pg${V}.log | sed 's/^/  /'
         RESULT[$V]="fail-regress"
     fi
@@ -365,9 +397,9 @@ ANY_FAIL=0
 for V in $VERSIONS; do
     STATUS="${RESULT[$V]:-unknown}"
     if [ "$STATUS" = "pass" ]; then
-        echo "  PG $V: ✓ pass"
+        echo "  PG $V: ✓ pass (pgvector ${PGVECTOR[$V]:-unknown})"
     else
-        echo "  PG $V: ✗ $STATUS"
+        echo "  PG $V: ✗ $STATUS (pgvector ${PGVECTOR[$V]:-unknown})"
         ANY_FAIL=1
     fi
 done

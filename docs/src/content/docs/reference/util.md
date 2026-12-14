@@ -1630,18 +1630,6 @@ SELECT pdb_percentile('pdb_nodes', 'score', 0.95, 'Student');
 
 ---
 
-### pdb_pgvector_schema
-
-
-**Signature:**
-```sql
-pdb_pgvector_schema() RETURNS TEXT
-```
-
-**Returns:** `TEXT`
-
----
-
 ### pdb_pick_random_nodes
 
 > Pick N random nodes efficiently.
@@ -8352,6 +8340,43 @@ pdb_parse_coordinates(p_input TEXT) RETURNS TABLE(latitude FLOAT, longitude FLOA
 | latitude | `FLOAT` |
 | longitude | `FLOAT` |
 | format | `TEXT` |
+
+---
+
+## Pgvector
+
+### pdb_pgvector_schema
+
+
+**Signature:**
+```sql
+pdb_pgvector_schema() RETURNS TEXT
+```
+
+**Returns:** `TEXT`
+
+### pdb_pgvector_setting
+
+
+**Signature:**
+```sql
+pdb_pgvector_setting(p_name TEXT) RETURNS TABLE (setting TEXT, boot_val TEXT, min_val TEXT, max_val TEXT)
+```
+
+**Parameters:**
+
+| Name | Type | Default | Description |
+|------|------|---------|-------------|
+| p_name | `TEXT` |  |  |
+
+**Returns:** `TABLE`
+
+| Column | Type |
+|--------|------|
+| setting | `TEXT` |
+| boot_val | `TEXT` |
+| min_val | `TEXT` |
+| max_val | `TEXT` |
 
 ---
 
