@@ -35,3 +35,5 @@ indent_size = 2
 
 [Makefile]
 indent_style = tab
+
+# Fork rule rehearsal: a change with no effect on any build or test.
