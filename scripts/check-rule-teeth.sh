@@ -5667,20 +5667,47 @@ MUTATIONS = [
      "title: Adaptive Graph\n",
      "a page that calls a mapped graph by its old name",
      "these lines use the old name"),
+    # check-gate-python-tests.sh: the gate runs the enterprise tree's tests it finds
+    ("scripts/check-gate-python-tests.sh", "docker-dev.sh",
+     '              python3 -m pytest "${enterprise_tests[@]}" -q --no-header; }; then\n',
+     '              true; }; then\n',
+     "the gate finding the enterprise tree's Python tests and running none of them",
+     "no longer finds and runs the test_*.py files under enterprise/"),
 ]
-# The public tree carries no enterprise/ (core only) nor the tests that need
-# it (test/enterprise-only.txt): there the mutations of those files go, each
-# with the helper mutations applied with it.
-if not os.path.isdir(os.path.join(root, "enterprise")):
-    kept, group = [], []
-    for m in MUTATIONS:
-        group.append(m)
-        if m[4] is not None:
-            if not any(g[1].startswith("enterprise/")
-                       or not os.path.exists(os.path.join(root, g[1])) for g in group):
-                kept.extend(group)
-            group = []
-    MUTATIONS = kept + group
+# Not every tree holds every file a mutation names.  The core alone carries
+# no enterprise/ nor the tests that need it, and with the enterprise
+# extension's tree laid over it there are still files only the tree both
+# came from held (its specs/).  A mutation of such a file goes, with the
+# helper mutations applied with it.  Only such a file may be missing: a
+# mutation of any other file that is not here is an error, since a file of
+# this tree that was renamed or removed would otherwise take its rule's
+# test with it and no one would be told.
+MAY_BE_ABSENT = ("enterprise/", "specs/")
+MAY_BE_ABSENT_FILES = {
+    "bench/micro/bench_siem_forward_throughput.sh",
+    "test/isolation/expected/break_glass_cap.out",
+    "test/sql/plexaridb_enterprise_capabilities.sql",
+    "test/sql/plexaridb_enterprise_definers.sql",
+    "test/sql/plexaridb_license_ungated.sql",
+    "test/sql/plexaridb_rbac.sql",
+}
+kept, group, lost = [], [], set()
+for m in MUTATIONS:
+    group.append(m)
+    if m[4] is not None:
+        gone = [g[1] for g in group if not os.path.exists(os.path.join(root, g[1]))]
+        lost.update(f for f in gone
+                    if not f.startswith(MAY_BE_ABSENT) and f not in MAY_BE_ABSENT_FILES)
+        if not gone:
+            kept.extend(group)
+        group = []
+if lost:
+    print("check-rule-teeth: a mutation names a file this tree does not hold "
+          "(renamed or removed? move the mutation with it):")
+    for f in sorted(lost):
+        print(f"  {f}")
+    sys.exit(1)
+MUTATIONS = kept + group
 # The copy of the tree, and its working copies beside it (<copy>.w), are
 # about a gigabyte and a half.  A run removes them when it ends, however it
 # ends: normally, on an error, or on SIGTERM, SIGINT or SIGHUP, which a gate
