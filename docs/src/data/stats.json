@@ -5,7 +5,7 @@
     "headerFiles": 32,
     "algorithmFiles": 131,
     "algorithmsApprox": "100+",
-    "publicFunctions": 1190
+    "publicFunctions": 1191
   },
   "tests": {
     "regressSuites": 260,

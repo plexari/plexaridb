@@ -148,8 +148,8 @@ per-query index tuning and **method reporting**. `options` keys:
 
 | Key | Type | Effect |
 |-----|------|--------|
-| `ef_search` | integer (1–10000) | `SET LOCAL hnsw.ef_search` for this query (HNSW recall knob) |
-| `probes` | integer (1–10000) | `SET LOCAL ivfflat.probes` for this query |
+| `ef_search` | integer, from 1 up to the most the installed pgvector accepts for `hnsw.ef_search` | `SET LOCAL hnsw.ef_search` before the search (HNSW recall knob); it stays in force until the transaction ends |
+| `probes` | integer, from 1 up to the most the installed pgvector accepts for `ivfflat.probes` | `SET LOCAL ivfflat.probes` before the search; it stays in force until the transaction ends |
 | `force_exact` | boolean | Skip indexes; brute-force SIMD even if pgvector is set up |
 
 `search_method` tells you which path actually executed: `hnsw`,

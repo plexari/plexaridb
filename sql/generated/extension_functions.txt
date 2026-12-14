@@ -1605,6 +1605,7 @@ pdb_personalized_pagerank(source_id bigint, damping double precision, max_iterat
 pdb_personalized_pagerank_safe(p_source_id bigint, p_damping double precision, p_max_iterations integer, p_tolerance double precision, p_top_k integer)
 pdb_pgq_to_cypher(match_clause text, columns_clause text)
 pdb_pgvector_schema()
+pdb_pgvector_setting(p_name text)
 pdb_pick_random_nodes(p_count integer, p_node_type text)
 pdb_plan_bottleneck(p_query text)
 pdb_plan_cache_status()

@@ -2332,13 +2332,18 @@ BEGIN
     RETURN true;
 END $$;
 CREATE VIEW ow.people AS SELECT id, name FROM ow.people_t WHERE ow.peek(id);
+-- Registering a source analyzes one of the extension's tables as the caller.
+-- A role that does not own that table may not analyze it, and PostgreSQL says
+-- so in a warning whose words differ from one major version to the next, so
+-- the registrations these roles run keep warnings out of the output.
+SET client_min_messages TO error;
 SELECT nodes_synced FROM pdb_mapped_graph_create('ow_g', 'ow.people', ARRAY['id'], 'OwPerson');
-WARNING:  permission denied to analyze "pdb_mapped_node_map", skipping it
  nodes_synced 
 --------------
             2
 (1 row)
 
+RESET client_min_messages;
 RESET ROLE;
 SELECT o.owner_name FROM pdb_mapped_graph_owner o
   JOIN pdb_graphs g ON g.graph_id = o.graph_id WHERE g.graph_name = 'ow_g';
@@ -2371,25 +2376,26 @@ SELECT who, count(*) > 0 AS ran FROM ow.seen GROUP BY who ORDER BY who;
 (1 row)
 
 -- The refresh's own steps over the extension's tables run as whoever started
--- it: the owner's registration may not analyze the relationships, and a
--- superuser's refresh analyzes them with no warning.
+-- it: the owner's registration may not analyze the relationships, which is the
+-- warning kept out of the output here, and a superuser's refresh analyzes them
+-- with no warning.
 SET ROLE ow_owner;
 CREATE TABLE ow.pets (id INT PRIMARY KEY, person_id INT REFERENCES ow.people_t (id));
 INSERT INTO ow.pets VALUES (10, 1);
+SET client_min_messages TO error;
 SELECT nodes_synced FROM pdb_mapped_graph_create('ow_g', 'ow.pets', ARRAY['id'], 'OwPet');
-WARNING:  permission denied to analyze "pdb_mapped_node_map", skipping it
  nodes_synced 
 --------------
             1
 (1 row)
 
 SELECT pdb_mapped_graph_add_relation('ow_g', 'ow.pets', ARRAY['person_id'], 'ow.people', 'OW_PET_OF') AS edges;
-WARNING:  permission denied to analyze "pdb_edges_topology", skipping it
  edges 
 -------
      1
 (1 row)
 
+RESET client_min_messages;
 RESET ROLE;
 SELECT source_table, nodes_synced, edges_synced FROM pdb_mapped_graph_refresh('ow_g');
  source_table | nodes_synced | edges_synced 
@@ -2460,13 +2466,14 @@ RESET ROLE;
 -- on, and a superuser names a new owner.
 GRANT SELECT ON public.ow_other_t TO ow_gone, ow_heir;
 SET ROLE ow_gone;
+SET client_min_messages TO error;
 SELECT nodes_synced FROM pdb_mapped_graph_create('ow_g2', 'public.ow_other_t', ARRAY['id'], 'OwGone');
-WARNING:  permission denied to analyze "pdb_mapped_node_map", skipping it
  nodes_synced 
 --------------
             1
 (1 row)
 
+RESET client_min_messages;
 RESET ROLE;
 SET client_min_messages TO warning;
 DROP OWNED BY ow_gone;

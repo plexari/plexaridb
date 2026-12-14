@@ -9,8 +9,38 @@
 -- Tests explicit ANN search functions, masked similarity, configuration, and status
 SET client_min_messages = warning;
 CREATE EXTENSION IF NOT EXISTS plexaridb;
+RESET client_min_messages;
+
+-- ==============================================================================
+-- Before pgvector is installed in this database
+-- ==============================================================================
+-- There is no setting to configure yet.  The call says so and leaves
+-- nothing behind, and the status reports no value where it once
+-- reported numbers that were pgvector's defaults at the time.
+SELECT 'Without pgvector' as test_description;
+SELECT count(*) AS pgvector_extensions FROM pg_extension WHERE extname = 'vector';
+SELECT count(*) AS settings_reported FROM pdb_pgvector_setting('hnsw.ef_search');
+DO $$
+BEGIN
+    PERFORM pdb_ann_configure(p_ef_search := 100, p_probes := 10);
+    RAISE NOTICE 'WRONG: configured a setting that does not exist';
+EXCEPTION WHEN raise_exception THEN
+    RAISE NOTICE 'OK: %', SQLERRM;
+END $$;
+DO $$
+BEGIN
+    PERFORM pdb_ann_configure(p_probes := 10);
+    RAISE NOTICE 'WRONG: configured a setting that does not exist';
+EXCEPTION WHEN raise_exception THEN
+    RAISE NOTICE 'OK: %', SQLERRM;
+END $$;
+SELECT current_setting('hnsw.ef_search', true) IS NULL AS ef_search_left_unset,
+       current_setting('ivfflat.probes', true) IS NULL AS probes_left_unset;
+SELECT pgvector_installed, ef_search, probes FROM pdb_ann_status();
+
+SET client_min_messages = warning;
 -- Load pgvector explicitly so pdb_ann_status()->'pgvector_installed'
--- is 't' whatever ran before.
+-- is 't' from here on.
 -- pgvector in public, outside the extension functions' search path:
 -- the suite proves every pgvector-dependent function names the type,
 -- operators and operator classes through pgvector's schema.
@@ -162,7 +192,12 @@ FROM pdb_ann_status();
 -- Test 13: pdb_ann_configure - set ef_search
 -- ==============================================================================
 SELECT 'Test 13: ANN configure ef_search' as test_description;
-SELECT pdb_ann_configure(p_ef_search := 100) AS config_result;
+-- The earlier value is pgvector's own, so it is read from the server
+-- and compared, not written down: see Test 18.
+SELECT current_setting('hnsw.ef_search', true) AS ef_before \gset
+SELECT r - 'previous_ef_search' AS config_result,
+       r->>'previous_ef_search' = :'ef_before' AS previous_is_the_setting_before
+FROM (SELECT pdb_ann_configure(p_ef_search := 100) AS r) AS c;
 
 -- ==============================================================================
 -- Test 14: pdb_ann_configure - invalid ef_search should error
@@ -280,6 +315,101 @@ SELECT count(*) AS embeddings_left FROM pdb_node_embeddings WHERE nid = 960101;
 SELECT count(*) AS still_found
 FROM pdb_ann_search(ARRAY[0.9, 0.3, 0.2, 0.1]::REAL[], 10, 'cosine')
 WHERE node_id = 960101;
+
+-- ==============================================================================
+-- Test 22: the limits are pgvector's, read from the server
+-- ==============================================================================
+-- The most each setting accepts differs between pgvector versions, so
+-- the test asks the server for it: that value is accepted, and one more
+-- is refused with a message that names it.
+SELECT 'Test 22: limits come from pgvector' as test_description;
+DO $$
+DECLARE
+    top INTEGER;
+    setting_name TEXT;
+    arg TEXT;
+BEGIN
+    FOR setting_name, arg IN VALUES ('hnsw.ef_search', 'ef_search'), ('ivfflat.probes', 'probes') LOOP
+        SELECT max_val::INTEGER INTO top FROM pg_settings WHERE name = setting_name;
+        EXECUTE format('SELECT pdb_ann_configure(p_%s := %s)', arg, top);
+        IF current_setting(setting_name)::INTEGER = top THEN
+            RAISE NOTICE 'OK: % takes the most pgvector accepts', arg;
+        ELSE
+            RAISE NOTICE 'WRONG: % is % after setting it to %', arg, current_setting(setting_name), top;
+        END IF;
+        BEGIN
+            EXECUTE format('SELECT pdb_ann_configure(p_%s := %s)', arg, top + 1);
+            RAISE NOTICE 'WRONG: % took one more than pgvector accepts', arg;
+        EXCEPTION WHEN raise_exception THEN
+            IF SQLERRM = format('%s must be between 1 and %s, got %s', arg, top, top + 1) THEN
+                RAISE NOTICE 'OK: % refuses one more, naming the limit', arg;
+            ELSE
+                RAISE NOTICE 'WRONG: %', SQLERRM;
+            END IF;
+        END;
+        BEGIN
+            EXECUTE format('SELECT pdb_ann_configure(p_%s := 0)', arg);
+            RAISE NOTICE 'WRONG: % took 0', arg;
+        EXCEPTION WHEN raise_exception THEN
+            RAISE NOTICE 'OK: % refuses 0', arg;
+        END;
+    END LOOP;
+END $$;
+
+-- ==============================================================================
+-- Test 23: a session that has not touched a vector yet
+-- ==============================================================================
+-- pgvector defines its settings when its library is loaded, which a new
+-- session has not done: PostgreSQL does not know the settings there.
+-- The status and the earlier value the configuration reports must still
+-- be pgvector's own, so each is compared with the value pgvector's
+-- settings start with, read from the server once the call has run.
+SELECT 'Test 23: a session new to pgvector' as test_description;
+\c -
+SELECT current_setting('hnsw.ef_search', true) IS NULL AS ef_search_unknown_to_the_session,
+       current_setting('ivfflat.probes', true) IS NULL AS probes_unknown_to_the_session;
+SELECT ef_search AS status_ef_search, probes AS status_probes FROM pdb_ann_status() \gset
+SELECT :status_ef_search = (SELECT boot_val::INTEGER FROM pg_settings WHERE name = 'hnsw.ef_search')
+           AS status_ef_search_is_pgvectors,
+       :status_probes = (SELECT boot_val::INTEGER FROM pg_settings WHERE name = 'ivfflat.probes')
+           AS status_probes_is_pgvectors;
+\c -
+SELECT current_setting('hnsw.ef_search', true) IS NULL AS ef_search_unknown_to_the_session;
+SELECT pdb_ann_configure(p_ef_search := 77, p_probes := 7) AS configured \gset
+SELECT :'configured'::jsonb - 'previous_ef_search' - 'previous_probes' AS config_result,
+       :'configured'::jsonb->>'previous_ef_search' = (SELECT boot_val FROM pg_settings WHERE name = 'hnsw.ef_search')
+           AS previous_ef_search_is_pgvectors,
+       :'configured'::jsonb->>'previous_probes' = (SELECT boot_val FROM pg_settings WHERE name = 'ivfflat.probes')
+           AS previous_probes_is_pgvectors;
+
+-- ==============================================================================
+-- Test 24: a role that may not use the schema pgvector is in
+-- ==============================================================================
+-- Loading pgvector's library takes a read of the vector type, which
+-- this role is refused.  The status still answers, with no value for
+-- the two settings, and the configuration says why it sets nothing.
+SELECT 'Test 24: no access to the schema of pgvector' as test_description;
+SET client_min_messages = warning;
+DROP ROLE IF EXISTS ann_api_no_vector_schema;
+RESET client_min_messages;
+CREATE ROLE ann_api_no_vector_schema NOLOGIN;
+GRANT USAGE ON SCHEMA plexaridb TO ann_api_no_vector_schema;
+REVOKE USAGE ON SCHEMA public FROM PUBLIC;
+\c -
+SET ROLE ann_api_no_vector_schema;
+SELECT has_schema_privilege('public', 'USAGE') AS may_use_the_schema;
+SELECT pgvector_installed, ef_search, probes FROM pdb_ann_status();
+DO $$
+BEGIN
+    PERFORM pdb_ann_configure(p_ef_search := 100);
+    RAISE NOTICE 'WRONG: configured a setting the session cannot load';
+EXCEPTION WHEN raise_exception THEN
+    RAISE NOTICE 'OK: %', SQLERRM;
+END $$;
+RESET ROLE;
+GRANT USAGE ON SCHEMA public TO PUBLIC;
+REVOKE USAGE ON SCHEMA plexaridb FROM ann_api_no_vector_schema;
+DROP ROLE ann_api_no_vector_schema;
 
 -- ==============================================================================
 -- Cleanup

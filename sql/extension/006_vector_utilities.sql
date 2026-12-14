@@ -175,6 +175,54 @@ AS $$
     WHERE e.extname = 'vector';
 $$ LANGUAGE sql STABLE;
 
+-- What pgvector itself says about one of its settings, such as
+-- hnsw.ef_search or ivfflat.probes: the value in force in this session,
+-- the value a session starts with, and the range pgvector accepts.  No
+-- row comes back when the session cannot learn it: pgvector is not
+-- installed in the database, it has no setting of that name, or its
+-- library cannot be loaded here.
+--
+-- pgvector defines its settings when its library is loaded, and that
+-- happens the first time a session touches the vector type.  Before
+-- then PostgreSQL has never heard of the setting, so this function
+-- reads a vector constant first.  That read runs as the caller, so it
+-- is left out when the caller may not use the schema pgvector is in,
+-- and it can fail for a reason that is the installation's: the library
+-- file is missing, or the extension named vector has no such type.
+-- Those two failures are not passed on, since the functions that call
+-- this one report state and must still answer.  In each of these cases
+-- the settings are read as they are, which finds them if an earlier
+-- statement loaded the library.  Every default and limit the functions
+-- below report or enforce comes from here: the numbers are pgvector's,
+-- and they differ from one pgvector version to the next.
+CREATE OR REPLACE FUNCTION pdb_pgvector_setting(p_name TEXT)
+RETURNS TABLE (setting TEXT, boot_val TEXT, min_val TEXT, max_val TEXT)
+SET search_path = plexaridb, pg_catalog, pg_temp
+AS $$
+DECLARE
+    vschema TEXT := pdb_pgvector_schema();
+BEGIN
+    IF vschema IS NULL THEN
+        RETURN;
+    END IF;
+    IF has_schema_privilege(
+           (SELECT e.extnamespace FROM pg_extension e WHERE e.extname = 'vector'),
+           'USAGE') THEN
+        BEGIN
+            EXECUTE format('SELECT ''[0]''::%I.vector', vschema);
+        EXCEPTION
+            WHEN undefined_object OR undefined_file THEN
+                NULL;
+        END;
+    END IF;
+    RETURN QUERY
+        SELECT s.setting, s.boot_val, s.min_val, s.max_val
+        FROM pg_settings s
+        WHERE s.name = p_name
+          AND (s.name LIKE 'hnsw.%' OR s.name LIKE 'ivfflat.%');
+END;
+$$ LANGUAGE plpgsql;
+
 -- ============================================================================
 -- pgvector Integration: Approximate Nearest Neighbor (ANN) Indexing
 -- ============================================================================
@@ -753,12 +801,20 @@ $$ LANGUAGE plpgsql;
 -- which silently falls back, this function:
 --   1. Reports the search method used (hnsw, ivfflat, brute_force)
 --   2. Accepts per-query options (ef_search, probes)
---   3. Restores GUCs after the query completes
+--   3. Applies them with SET LOCAL, so they stay in force until the
+--      transaction ends
 
--- Configure ANN search parameters for the current session.
--- ef_search: HNSW recall parameter (higher = better recall, slower; default 40)
--- probes: IVFFLAT probes parameter (higher = better recall, slower; default 1)
--- Returns JSON with previous and new settings.
+-- Set pgvector's two search-time settings for the rest of the session.
+-- ef_search is the size of the candidate list an HNSW index scan keeps,
+-- and probes is the number of lists an IVFFlat index scan visits; a
+-- higher value of either finds more of the true neighbours and takes
+-- longer.  Each is given as a count: at least 1, and at most what the
+-- installed pgvector accepts for the setting.
+--
+-- Returns, for each setting given, the value it had before the call and
+-- the value it has now.  The earlier value is pgvector's own and is not
+-- always a count: pgvector may start a session with a value below 1
+-- that means it chooses for each index.
 CREATE OR REPLACE FUNCTION pdb_ann_configure(
     p_ef_search INTEGER DEFAULT NULL,
     p_probes INTEGER DEFAULT NULL
@@ -766,30 +822,35 @@ CREATE OR REPLACE FUNCTION pdb_ann_configure(
 SET search_path = plexaridb, pg_catalog, pg_temp
 AS $$
 DECLARE
-    prev_ef TEXT;
-    prev_probes TEXT;
+    cur RECORD;
     result JSONB := '{}'::jsonb;
 BEGIN
     IF p_ef_search IS NOT NULL THEN
-        IF p_ef_search < 1 OR p_ef_search > 10000 THEN
-            RAISE EXCEPTION 'ef_search must be between 1 and 10000, got %', p_ef_search;
+        SELECT * INTO cur FROM pdb_pgvector_setting('hnsw.ef_search');
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'there is no hnsw.ef_search to set: pgvector is not installed in this database, or this session cannot load it';
         END IF;
-        SELECT current_setting('hnsw.ef_search', true) INTO prev_ef;
+        IF p_ef_search < 1 OR p_ef_search > cur.max_val::INTEGER THEN
+            RAISE EXCEPTION 'ef_search must be between 1 and %, got %', cur.max_val, p_ef_search;
+        END IF;
         EXECUTE format('SET hnsw.ef_search = %s', p_ef_search);
         result := result || jsonb_build_object(
-            'previous_ef_search', COALESCE(prev_ef, '40'),
+            'previous_ef_search', cur.setting,
             'new_ef_search', p_ef_search
         );
     END IF;
 
     IF p_probes IS NOT NULL THEN
-        IF p_probes < 1 OR p_probes > 10000 THEN
-            RAISE EXCEPTION 'probes must be between 1 and 10000, got %', p_probes;
+        SELECT * INTO cur FROM pdb_pgvector_setting('ivfflat.probes');
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'there is no ivfflat.probes to set: pgvector is not installed in this database, or this session cannot load it';
         END IF;
-        SELECT current_setting('ivfflat.probes', true) INTO prev_probes;
+        IF p_probes < 1 OR p_probes > cur.max_val::INTEGER THEN
+            RAISE EXCEPTION 'probes must be between 1 and %, got %', cur.max_val, p_probes;
+        END IF;
         EXECUTE format('SET ivfflat.probes = %s', p_probes);
         result := result || jsonb_build_object(
-            'previous_probes', COALESCE(prev_probes, '1'),
+            'previous_probes', cur.setting,
             'new_probes', p_probes
         );
     END IF;
@@ -855,22 +916,10 @@ BEGIN
         WHERE ne.pgvector_embedding IS NOT NULL;
     END IF;
 
-    -- Get current GUC values
-    BEGIN
-        _ef := current_setting('hnsw.ef_search', true)::INTEGER;
-    EXCEPTION
-        WHEN insufficient_privilege OR query_canceled OR transaction_rollback THEN RAISE;
-        WHEN OTHERS THEN
-        _ef := 40;  -- pgvector default
-    END;
-
-    BEGIN
-        _probes := current_setting('ivfflat.probes', true)::INTEGER;
-    EXCEPTION
-        WHEN insufficient_privilege OR query_canceled OR transaction_rollback THEN RAISE;
-        WHEN OTHERS THEN
-        _probes := 1;  -- pgvector default
-    END;
+    -- The two settings as pgvector reports them for this session; both
+    -- stay NULL when pgvector is not installed.
+    SELECT s.setting::INTEGER INTO _ef FROM pdb_pgvector_setting('hnsw.ef_search') s;
+    SELECT s.setting::INTEGER INTO _probes FROM pdb_pgvector_setting('ivfflat.probes') s;
 
     -- Determine effective search method
     IF _hnsw THEN
@@ -889,8 +938,10 @@ $$ LANGUAGE plpgsql;
 
 -- Explicit ANN search with per-query tuning and method reporting.
 -- options: JSONB with optional keys:
---   ef_search (integer): HNSW recall parameter for this query
---   probes (integer): IVFFLAT probes for this query
+--   ef_search (integer): HNSW recall parameter for this query, from 1
+--     up to the most the installed pgvector accepts
+--   probes (integer): IVFFLAT probes for this query, within the same
+--     kind of range
 --   force_exact (boolean): force brute-force even if index exists
 CREATE OR REPLACE FUNCTION pdb_ann_search(
     query_vector REAL[],
@@ -906,8 +957,8 @@ DECLARE
     has_ivfflat BOOLEAN := FALSE;
     m TEXT;
     _method TEXT;
-    prev_ef TEXT;
-    prev_probes TEXT;
+    max_ef INTEGER;
+    max_probes INTEGER;
     opt_ef INTEGER;
     opt_probes INTEGER;
     opt_force_exact BOOLEAN := FALSE;
@@ -951,18 +1002,26 @@ BEGIN
 
     -- Set per-query GUCs if requested
     IF opt_ef IS NOT NULL AND has_hnsw THEN
-        IF opt_ef < 1 OR opt_ef > 10000 THEN
-            RAISE EXCEPTION 'ef_search must be between 1 and 10000, got %', opt_ef;
+        SELECT s.max_val::INTEGER INTO max_ef
+        FROM pdb_pgvector_setting('hnsw.ef_search') s;
+        IF max_ef IS NULL THEN
+            RAISE EXCEPTION 'there is no hnsw.ef_search to set: this session cannot load pgvector';
         END IF;
-        SELECT current_setting('hnsw.ef_search', true) INTO prev_ef;
+        IF opt_ef < 1 OR opt_ef > max_ef THEN
+            RAISE EXCEPTION 'ef_search must be between 1 and %, got %', max_ef, opt_ef;
+        END IF;
         EXECUTE format('SET LOCAL hnsw.ef_search = %s', opt_ef);
     END IF;
 
     IF opt_probes IS NOT NULL AND has_ivfflat THEN
-        IF opt_probes < 1 OR opt_probes > 10000 THEN
-            RAISE EXCEPTION 'probes must be between 1 and 10000, got %', opt_probes;
+        SELECT s.max_val::INTEGER INTO max_probes
+        FROM pdb_pgvector_setting('ivfflat.probes') s;
+        IF max_probes IS NULL THEN
+            RAISE EXCEPTION 'there is no ivfflat.probes to set: this session cannot load pgvector';
         END IF;
-        SELECT current_setting('ivfflat.probes', true) INTO prev_probes;
+        IF opt_probes < 1 OR opt_probes > max_probes THEN
+            RAISE EXCEPTION 'probes must be between 1 and %, got %', max_probes, opt_probes;
+        END IF;
         EXECUTE format('SET LOCAL ivfflat.probes = %s', opt_probes);
     END IF;
 

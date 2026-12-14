@@ -1555,6 +1555,7 @@ pdb_personalized_pagerank	record
 pdb_personalized_pagerank_safe	record
 pdb_pgq_to_cypher	text
 pdb_pgvector_schema	text
+pdb_pgvector_setting	record
 pdb_pick_random_nodes	plexaridb.pdb_nodes
 pdb_plan_bottleneck	record
 pdb_plan_cache_status	jsonb

@@ -82,7 +82,7 @@ Rebuilding the extension after a change, running the tests and the other develop
 ### Prerequisites
 
 - PostgreSQL %%tests.pgRange%% with its development headers, and a C toolchain.
-- [pgvector](https://github.com/pgvector/pgvector), for the setup script and hybrid search. The engine itself does not need it.
+- [pgvector](https://github.com/pgvector/pgvector), for the setup script and hybrid search. The engine itself does not need it. The tests that use it run on two releases: pgvector 0.8.6, built from source, and the release the PostgreSQL package archive carries when the test images are built.
 - On x86_64, a CPU with AVX2 (Intel since Haswell, AMD since Excavator).
 - For the Bolt server only, the Rust toolchain that `bolt/rust-toolchain.toml` pins: `scripts/install-rust.sh` installs it (rustup checked against pinned hashes). The server needs neither libpq nor OpenSSL headers.
 

@@ -929,6 +929,7 @@ pdb_parse_admin_header(text)	not-run	-
 pdb_parse_coordinates(text)	not-run	-
 pdb_percentile(text, text, double precision, text)	not-run	-
 pdb_pgq_to_cypher(text, text)	not-run	-
+pdb_pgvector_setting(text)	not-run	-
 pdb_pick_random_nodes(integer, text)	not-run	-
 pdb_plan_bottleneck(text)	sql-text	p_query (EXPLAIN)
 pdb_plan_columns(text)	sql-text	p_query (EXPLAIN)
