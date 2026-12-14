@@ -33,6 +33,12 @@
 #   ./tools/build_extension_sql.sh --info    # List the inputs and their line counts
 
 set -e
+# The files are taken in code-point order whatever the caller's locale.  A
+# shell pattern sorts its matches by the locale's collation, and locales
+# disagree about a name that goes on with an underscore where another
+# ends, so without this the script built on one machine is not the script
+# another machine builds from the same sources.
+export LC_ALL=C
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUTPUT="$ROOT/sql/extension/versions/plexaridb--0.1.0.sql"
 . "$ROOT/scripts/pdb-env.sh"

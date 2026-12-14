@@ -32,7 +32,16 @@
 #    edited enterprise source is built and installed with the old
 #    definition, and every test that creates the extension tests the old
 #    code.
-# A tree without enterprise/ (the public one) has only the first to hold.
+# 4. The bundle does not depend on the locale of whoever builds it.
+#    tools/build_extension_sql.sh joins its sources in the order a shell
+#    pattern gives, which is the locale's collation: two locales put a
+#    file whose name goes on with an underscore on different sides of the
+#    file whose name ends there, so a machine in another locale built a
+#    different script, and (1) failed there on an unchanged tree.  The
+#    build script and scripts/load_runtime_modules.sh, which loads the
+#    modules in the same order, each set LC_ALL=C before they list a file.
+# A tree without enterprise/ (the public one) has only the first and the
+# last to hold.
 set -euo pipefail
 root="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 bad=0
@@ -42,6 +51,15 @@ if ! out=$("$root/tools/build_extension_sql.sh" --check 2>&1); then
     echo "  Run ./tools/build_extension_sql.sh and commit the bundle with the source."
     bad=1
 fi
+for f in tools/build_extension_sql.sh scripts/load_runtime_modules.sh; do
+    if ! awk '/^export LC_ALL=C$/ { pinned = 1 }
+              /\*\.sql/ && $0 !~ /^[[:space:]]*#/ && !listed { listed = 1; ok = pinned }
+              END { exit !(listed && ok) }' "$root/$f"; then
+        echo "check-extension-bundle: $f does not set LC_ALL=C before it lists the SQL files,"
+        echo "  so the order it takes them in depends on the caller's locale"
+        bad=1
+    fi
+done
 if [ -d "$root/enterprise/sql" ]; then
     if ! ent=$("$root/tools/build_enterprise_sql.sh" --check 2>&1); then
         echo "check-extension-bundle: enterprise/plexaridb_enterprise--0.1.0.sql is not what enterprise/sql/ builds:"

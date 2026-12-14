@@ -50,6 +50,11 @@ set +e
 
 CONTAINER="${1:?usage: load_runtime_modules.sh <container> <database> [modules_dir]}"
 DB="${2:?usage: load_runtime_modules.sh <container> <database> [modules_dir]}"
+# The module files are loaded in code-point order whatever the caller's
+# locale, the order tools/build_extension_sql.sh gives the install script:
+# a shell pattern sorts its matches by the locale's collation, and locales
+# disagree about a name that goes on with an underscore where another ends.
+export LC_ALL=C
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODULES_DIR="${3:-$ROOT/sql/modules}"
 
