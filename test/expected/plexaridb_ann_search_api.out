@@ -700,7 +700,40 @@ EXCEPTION WHEN raise_exception THEN
     RAISE NOTICE 'OK: %', SQLERRM;
 END $$;
 NOTICE:  OK: there is no hnsw.ef_search to set: pgvector is not installed in this database, or this session cannot load it
+-- PostgreSQL lets a session set hnsw.ef_search before the library that
+-- defines it is loaded, and holds what it was given as text, with no
+-- default and no range.  That text is not pgvector's answer: the status
+-- still reports no value, and the configuration still refuses, where
+-- accepting it would set a number pgvector never checked.
+SET hnsw.ef_search = 'not a number';
+SELECT count(*) AS rows_from_pgvector FROM pdb_pgvector_setting('hnsw.ef_search');
+ rows_from_pgvector 
+--------------------
+                  0
+(1 row)
+
+SELECT pgvector_installed, ef_search, probes FROM pdb_ann_status();
+ pgvector_installed | ef_search | probes 
+--------------------+-----------+--------
+ t                  |           |       
+(1 row)
+
+DO $$
+BEGIN
+    PERFORM pdb_ann_configure(p_ef_search := 99999999);
+    RAISE NOTICE 'WRONG: configured a setting pgvector has not defined';
+EXCEPTION WHEN raise_exception THEN
+    RAISE NOTICE 'OK: %', SQLERRM;
+END $$;
+NOTICE:  OK: there is no hnsw.ef_search to set: pgvector is not installed in this database, or this session cannot load it
+SELECT current_setting('hnsw.ef_search') AS left_as_it_was;
+ left_as_it_was 
+----------------
+ not a number
+(1 row)
+
 RESET ROLE;
+\c -
 GRANT USAGE ON SCHEMA public TO PUBLIC;
 REVOKE USAGE ON SCHEMA plexaridb FROM ann_api_no_vector_schema;
 DROP ROLE ann_api_no_vector_schema;
