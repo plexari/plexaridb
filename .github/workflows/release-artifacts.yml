@@ -4,9 +4,15 @@
 # Deliberately NOT a CI gate: this runs only on version tags or manual
 # dispatch. `./docker-dev.sh check` remains the pre-PR gate.
 #
-# Built inside debian:11 (glibc 2.31) so the .so runs on any distro from
-# Ubuntu 20.04 / RHEL 9 onward. -march is pinned to x86-64-v3 / armv8-a by
-# build-release.sh — never the runner's own CPU.
+# Built inside ubuntu:22.04, the oldest release that both its vendor and
+# the PostgreSQL package repository still serve.  build-release.sh refuses a
+# binary that asks for a C library newer than 2.34, so the tarballs run from
+# RHEL 9, Ubuntu 22.04 and Debian 12 onward.  -march is pinned to x86-64-v3 /
+# armv8-a by build-release.sh — never the runner's own CPU.
+#
+# Pushing the tag is the whole release: the GitHub release takes its notes
+# from the tag's message, which scripts/release.sh tag wrote from the
+# changelog.
 
 name: Release artifacts
 
@@ -26,7 +32,9 @@ jobs:
   build:
     name: ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
-    container: debian:11
+    container: ubuntu:22.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
     strategy:
       fail-fast: false
       matrix:
@@ -42,14 +50,13 @@ jobs:
             libssl-dev libpq-dev
           curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
             | gpg --dearmor -o /usr/share/keyrings/pgdg.gpg
-          echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] http://apt.postgresql.org/pub/repos/apt bullseye-pgdg main" \
+          echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] http://apt.postgresql.org/pub/repos/apt jammy-pgdg main" \
             > /etc/apt/sources.list.d/pgdg.list
           apt-get update
-          # Install every major version pgdg still publishes for bullseye;
-          # build-release.sh skips the ones that are absent.
+          # Every supported major version: a release with one missing is
+          # not a release, so a version the repository lacks fails the job.
           for v in 15 16 17 18; do
-            apt-get install -y --no-install-recommends "postgresql-server-dev-$v" \
-              || echo "postgresql-server-dev-$v not available on bullseye — skipped"
+            apt-get install -y --no-install-recommends "postgresql-server-dev-$v"
           done
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -72,8 +79,9 @@ jobs:
           echo "/usr/local/cargo/bin" >> "$GITHUB_PATH"
 
       - name: Build tarballs
-        # NO_BITCODE: bullseye's clang/llvm don't match pgdg's newer PG
-        # builds; skipping bitcode only costs JIT inlining.
+        # NO_BITCODE: the image's clang and LLVM are not the ones the
+        # PostgreSQL packages were built with; skipping bitcode only costs
+        # JIT inlining.
         run: NO_BITCODE=1 ./build-release.sh "${{ steps.ver.outputs.version }}"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -82,10 +90,25 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+      - name: Release notes from the tag's message
+        if: github.ref_type == 'tag'
+        # The checkout leaves a plain reference where the annotated tag
+        # was, so the tag is fetched again as it is on the server.
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          [ "$(git cat-file -t "$GITHUB_REF_NAME")" = tag ] || {
+            echo "::error::$GITHUB_REF_NAME is not an annotated tag; cut it with scripts/release.sh tag"; exit 1; }
+          # The message is what follows the tag object's first empty line
+          # (scripts/check-release-script.sh holds this reading to the notes).
+          git cat-file tag "$GITHUB_REF_NAME" | sed '1,/^$/d' > "$RUNNER_TEMP/notes.md"
+          [ -s "$RUNNER_TEMP/notes.md" ]
+
       - name: Attach to release
         if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
+          body_path: ${{ runner.temp }}/notes.md
           files: |
             dist/plexaridb-*.tar.gz
             dist/SHA256SUMS-*

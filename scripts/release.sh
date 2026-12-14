@@ -261,10 +261,13 @@ def tag():
     path = os.path.join(root, "dist", f"release-notes-v{version}.md")
     with open(path, "w", encoding="utf-8") as f:
         f.write(notes)
-    git("tag", "-a", f"v{version}", "-F", path)
+    # Verbatim: git would otherwise drop every line that starts with "#",
+    # which is every heading of the notes, and the release workflow takes
+    # the GitHub release's text from this message.
+    git("tag", "-a", "--cleanup=verbatim", f"v{version}", "-F", path)
     print(f"release: tagged v{version} here; notes in dist/release-notes-v{version}.md.")
     print("release: publishing is the owner's: git push origin v" + version +
-          " starts the tarball build; the GitHub release takes the notes file.")
+          " starts the tarball build, and the GitHub release takes the tag's message.")
     return 0
 
 
