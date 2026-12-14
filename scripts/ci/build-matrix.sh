@@ -34,13 +34,15 @@
 #   bash scripts/ci/build-matrix.sh 15 17     # subset
 #   bash scripts/ci/build-matrix.sh 16-cassert   # the assertion build alone
 #
-# Two releases of pgvector are covered between the entries, on purpose.
-# The packaged images install the release the PostgreSQL package archive
-# carries on the day they are built, which is what a user who installs
-# pgvector today gets.  The assertion image builds the release its
-# Dockerfile names (PGVECTOR_VERSION), the oldest one tested.  pgvector's
-# defaults and limits differ between releases, so the tests that install
-# it run on every entry, and each entry prints the release it ran on.
+# pgvector is covered at two points, on purpose.  The packaged images
+# install the release the PostgreSQL package archive carries on the day
+# they are built, which is what a user who installs pgvector today gets.
+# The assertion image builds the release its Dockerfile names
+# (PGVECTOR_VERSION), the oldest one tested: an entry whose pgvector is
+# older than that release fails.  The two points are one release when
+# the archive carries the named one.  pgvector's defaults and limits
+# differ between releases, so the tests that install it run on every
+# entry, and each entry prints the release it ran on.
 #
 # Output: one section per version + summary table at end.
 #
@@ -66,6 +68,11 @@ fi
 
 declare -A RESULT
 declare -A PGVECTOR
+PGVECTOR_OLDEST=$(sed -n 's/^ARG PGVECTOR_VERSION=//p' docker/Dockerfile.pg16-cassert)
+if [ -z "$PGVECTOR_OLDEST" ]; then
+    echo "docker/Dockerfile.pg16-cassert names no PGVECTOR_VERSION, the oldest pgvector release tested" >&2
+    exit 1
+fi
 
 echo "============================================================"
 echo "Multi-PG-version build matrix"
@@ -309,6 +316,9 @@ for V in $VERSIONS; do
     if [ -z "${PGVECTOR[$V]}" ]; then
         echo "  FAIL — the image offers no pgvector, so the tests that install it proved nothing"
         RESULT[$V]="fail-no-pgvector"
+    elif [ "$(printf '%s\n' "$PGVECTOR_OLDEST" "${PGVECTOR[$V]}" | sort -V | sed -n 1p)" != "$PGVECTOR_OLDEST" ]; then
+        echo "  FAIL — pgvector ${PGVECTOR[$V]} is older than $PGVECTOR_OLDEST, the oldest release the tests are said to run on"
+        RESULT[$V]="fail-pgvector-older-than-named"
     elif grep -qE "All [0-9]+ tests passed" /tmp/regress-pg${V}.log && [ ! -s /tmp/traps-pg${V}.log ]; then
         echo "  done — $(grep -oE 'All [0-9]+ tests passed' /tmp/regress-pg${V}.log | head -1) (main schedule and the tests that install pgvector, on pgvector ${PGVECTOR[$V]})"
         RESULT[$V]="pass"

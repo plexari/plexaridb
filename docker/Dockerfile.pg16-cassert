@@ -70,10 +70,10 @@ RUN set -eux; \
 ENV PATH=/usr/lib/postgresql/cassert/bin:$PATH
 
 # pgvector against the asserting server, built from source at a named
-# release: the oldest one the tests run on.  The other test images
-# install whatever release the package archive carries when they are
-# built, so between them the tests cover both.  docker/Dockerfile names
-# the same release for its Alpine image.
+# release: the oldest one the tests run on (the cross-version run fails
+# an entry whose pgvector is older).  The other test images install
+# whatever release the package archive carries when they are built.
+# docker/Dockerfile names the same release for its Alpine image.
 ARG PGVECTOR_VERSION=0.8.6
 RUN set -eux; \
     git clone --depth 1 --branch "v${PGVECTOR_VERSION}" \

@@ -26,7 +26,8 @@
 #
 #   1. The images that build pgvector from source name one release
 #      between them (PGVECTOR_VERSION in docker/Dockerfile and in
-#      docker/Dockerfile.pg16-cassert): the oldest one tested.
+#      docker/Dockerfile.pg16-cassert): the oldest one tested, which
+#      scripts/ci/build-matrix.sh holds every entry to.
 #   2. The images the cross-version run builds for each PostgreSQL
 #      version install the package with no version given, so they hold
 #      the release a user installing today gets.
@@ -75,6 +76,9 @@ if ! grep -qF "grep -lE \"^$LINE\" sql/*.sql" scripts/ci/build-matrix.sh; then
 fi
 if ! grep -qF 'for t in $main $also; do' scripts/ci/build-matrix.sh; then
     bad "scripts/ci/build-matrix.sh does not run the tests that install pgvector after its main schedule"
+fi
+if ! grep -qF '"$(printf '"'"'%s\n'"'"' "$PGVECTOR_OLDEST" "${PGVECTOR[$V]}" | sort -V | sed -n 1p)" != "$PGVECTOR_OLDEST"' scripts/ci/build-matrix.sh; then
+    bad "scripts/ci/build-matrix.sh does not fail an entry whose pgvector is older than the release named as the oldest tested"
 fi
 n=0
 while IFS=: read -r f line text; do

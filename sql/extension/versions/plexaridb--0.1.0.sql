@@ -16640,7 +16640,8 @@ BEGIN
     END IF;
 
     -- The two settings as pgvector reports them for this session; both
-    -- stay NULL when pgvector is not installed.
+    -- stay NULL when pgvector is not installed or this session cannot
+    -- load it.
     SELECT s.setting::INTEGER INTO _ef FROM pdb_pgvector_setting('hnsw.ef_search') s;
     SELECT s.setting::INTEGER INTO _probes FROM pdb_pgvector_setting('ivfflat.probes') s;
 
