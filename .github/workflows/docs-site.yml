@@ -1,0 +1,79 @@
+# Builds the documentation site (docs/) and publishes it to GitHub Pages,
+# where it is served at https://docs.plexari.com/plexaridb/ (the address is
+# defined once, in docs/scripts/site.mjs).
+#
+# The build is the gate's own (scripts/ci/docs.sh): generated pages
+# current, every internal link resolving under the site's base path,
+# llms.txt complete, no advisory against the lockfile.
+#
+# Publishing is off until the repository variable DOCS_PUBLISH is "true".
+# A Pages site is readable by anyone, whatever the repository's visibility,
+# so it is switched on when the documentation is meant to be read; until
+# then every run stops after the build.
+#
+# Who holds the host decides the shape of what is published.  When an
+# organization site (<organization>.github.io) holds docs.plexari.com,
+# GitHub serves this repository's site below /<repository>/ by itself, and
+# the built site is published as it is.  When this repository's own Pages
+# site holds the host (a site published privately must: the organization's
+# path does not reach it), set the variable DOCS_SITE_HOLDS_HOST to "true"
+# and the built site is published inside a directory named for the base
+# path, so that the address is the same either way.
+
+name: Docs site
+
+on:
+  push:
+    branches: [main]
+    paths: ['docs/**', 'sql/**', 'scripts/ci/docs.sh', '.github/workflows/docs-site.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-site
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build and check the site
+        run: bash scripts/ci/docs.sh
+
+      - name: Lay the site out for the host
+        if: vars.DOCS_PUBLISH == 'true'
+        env:
+          HOLDS_HOST: ${{ vars.DOCS_SITE_HOLDS_HOST }}
+        run: |
+          base="$(sed -n 's/^export const BASE = "\(.*\)";$/\1/p' docs/scripts/site.mjs)"
+          case "$base" in /[a-z0-9-]*) ;; *) echo "::error::docs/scripts/site.mjs names no base path"; exit 1 ;; esac
+          mkdir -p "$RUNNER_TEMP/site"
+          if [ "$HOLDS_HOST" = true ]; then
+            cp -r docs/dist "$RUNNER_TEMP/site$base"
+          else
+            cp -r docs/dist/. "$RUNNER_TEMP/site/"
+          fi
+
+      - name: Upload the site
+        if: vars.DOCS_PUBLISH == 'true'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: ${{ runner.temp }}/site
+
+  publish:
+    needs: build
+    if: vars.DOCS_PUBLISH == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write      # publish the site
+      id-token: write   # prove to Pages which workflow publishes
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

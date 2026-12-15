@@ -2,8 +2,14 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import { unified } from '@astrojs/markdown-remark';
 import remarkStats from './scripts/remark-stats.mjs';
+import remarkBase from './scripts/remark-base.mjs';
+import { SITE, BASE } from './scripts/site.mjs';
 
 export default defineConfig({
+  // Where the site is served (scripts/site.mjs): one product's pages
+  // below a path of the host that holds every product's documentation.
+  site: SITE,
+  base: BASE,
   markdown: {
     // Substitutes %%dot.path%% tokens from src/data/stats.json so counts
     // and benchmark numbers are computed from the repo, never hand-typed.
@@ -12,7 +18,7 @@ export default defineConfig({
     // processor from @astrojs/markdown-remark (a direct dependency for
     // this reason) instead of Astro's default, Satteri.
     processor: unified({
-      remarkPlugins: [remarkStats],
+      remarkPlugins: [remarkStats, remarkBase],
     }),
   },
   integrations: [

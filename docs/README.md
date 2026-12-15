@@ -35,8 +35,10 @@ docs/
     ├── shipped.mjs               # what an install defines and the reference documents
     ├── generate-stats.mjs        # src/data/stats.json
     ├── remark-stats.mjs          # fills %%stats%% tokens in the pages
+    ├── site.mjs                  # where the site is served: its host and base path
+    ├── remark-base.mjs           # puts the base path in front of the pages' root links
     ├── llms.mjs                  # llms.txt and a Markdown copy of every page (postbuild)
-    └── check-site.mjs            # internal links resolve; llms.txt lists every page
+    └── check-site.mjs            # internal links resolve and carry the base path; llms.txt lists every page
 ```
 
 ## Building
@@ -52,6 +54,21 @@ so does a registry it cannot reach.  The gate runs it.
 bash scripts/ci/docs.sh                 # what the gate runs; output in docs/dist/
 python3 test/docs/check_examples.py     # every SQL and Cypher example, on a fresh install
 ```
+
+## Where it is served
+
+The site is served at `https://docs.plexari.com/plexaridb/`: one
+product's pages below a path of the host that holds every product's
+documentation.  `scripts/site.mjs` is the one definition of that address.
+Write a link to another page from the site's root
+(`[Querying](/cypher/querying/)`); the build puts the base path in front,
+and `check-site.mjs` fails on a built link that lacks it.  The one place
+the base is written by hand is a link in a page's front matter (the home
+page's hero actions).
+
+`.github/workflows/docs-site.yml` builds the site on every change to it
+and publishes it to GitHub Pages once the repository variable
+`DOCS_PUBLISH` is `true`.
 
 ## Rules
 
