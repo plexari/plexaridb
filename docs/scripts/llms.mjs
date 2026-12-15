@@ -19,6 +19,8 @@ import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "n
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { BASE, withBase } from "./site.mjs";
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CONTENT = resolve(HERE, "../src/content/docs");
 const STATS = JSON.parse(readFileSync(resolve(HERE, "../src/data/stats.json"), "utf8"));
@@ -92,6 +94,15 @@ function toMarkdown(body, isMdx) {
       })
       .join("\n");
   }
+  // Links from the site's root get its base path, outside fenced code.
+  let inFence = false;
+  out = out
+    .split("\n")
+    .map((l) => {
+      if (/^\s*```/.test(l)) inFence = !inFence;
+      return inFence ? l : l.replace(/\]\((\/[^)\s]*)\)/g, (_, u) => `](${withBase(u)})`);
+    })
+    .join("\n");
   return out.replace(/\n{3,}/g, "\n\n").trim() + "\n";
 }
 
@@ -115,7 +126,7 @@ lines.push(
   "Each link below is the Markdown copy of a page; drop the `.md` and add a trailing",
   "slash for its HTML.  Start with getting-started/for-agents.md.",
   "",
-  `- [Overview](/index.md): ${home ? home.fm.description : ""}`,
+  `- [Overview](${BASE}/index.md): ${home ? home.fm.description : ""}`,
   ""
 );
 const known = new Set(SECTIONS.map(([d]) => d));
@@ -127,7 +138,7 @@ for (const [dir, label] of SECTIONS) {
     .sort((a, b) => (a.order ?? 1e9) - (b.order ?? 1e9) || a.fm.title.localeCompare(b.fm.title));
   if (!inSection.length) continue;
   lines.push(`## ${label}`, "");
-  for (const p of inSection) lines.push(`- [${p.fm.title}](/${p.slug}.md): ${p.fm.description}`);
+  for (const p of inSection) lines.push(`- [${p.fm.title}](${BASE}/${p.slug}.md): ${p.fm.description}`);
   lines.push("");
 }
 writeFileSync(join(DIST, "llms.txt"), lines.join("\n"));
