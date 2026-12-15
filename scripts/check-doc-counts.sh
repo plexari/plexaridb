@@ -14,7 +14,7 @@
 # is never typed, only regenerated.
 #
 # Scope: the suite and source counts asserted in CONTRIBUTING.md,
-# CLAUDE.md, docs/ARCHITECTURE.md, docs/launch/plan.md (when present), and
+# AGENTS.md, docs/ARCHITECTURE.md, docs/launch/plan.md (when present), and
 # the docs site's generated figures in docs/src/data/stats.json, which its
 # pages template in as %%stats.*%%.  A count that names a directory is
 # derived from the whole directory: the Bolt figure counts every
@@ -78,15 +78,15 @@ check "TAP"            "$derived_tap"     '[0-9]+ TAP tests'
 check "metrics"        "$derived_rest"    '[0-9]+ Python health/metrics tests'
 check "Bolt"           "$derived_bolt"    '[0-9]+ Bolt driver tests'
 
-check_in CLAUDE.md "CLAUDE smoke"     "$derived_main" '[0-9]+ core tests'
-check_in CLAUDE.md "CLAUDE isolation" "$derived_iso"  '[0-9]+ concurrency specs'
-check_in CLAUDE.md "CLAUDE Bolt"      "$derived_bolt" '[0-9]+ Bolt-driver tests'
-check_in CLAUDE.md "CLAUDE metrics"   "$derived_rest" '[0-9]+ health/metrics tests'
+check_in AGENTS.md "AGENTS smoke"     "$derived_main" '[0-9]+ core tests'
+check_in AGENTS.md "AGENTS isolation" "$derived_iso"  '[0-9]+ concurrency specs'
+check_in AGENTS.md "AGENTS Bolt"      "$derived_bolt" '[0-9]+ Bolt-driver tests'
+check_in AGENTS.md "AGENTS metrics"   "$derived_rest" '[0-9]+ health/metrics tests'
 
 arch=docs/ARCHITECTURE.md
 check_in $arch "ARCH C files"     "$derived_c"       '\*\*[0-9]+\*\* C source files'
 check_in $arch "ARCH headers"     "$derived_h"       '\*\*[0-9]+\*\* headers'
-check_in $arch "ARCH functions"   "$derived_funcs"   '\*\*[0-9]+\*\* distinct public'
+check_in $arch "ARCH functions"   "$derived_funcs"   '\*\*[0-9]+\*\* distinct `pdb_'
 check_in $arch "ARCH regress"     "$derived_regress" '\*\*[0-9]+\*\* pg_regress tests'
 check_in $arch "ARCH isolation"   "$derived_iso"     '\*\*[0-9]+\*\* isolation specs'
 check_in $arch "ARCH TAP"         "$derived_tap"     '\*\*[0-9]+\*\* TAP tests'

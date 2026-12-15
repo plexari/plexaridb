@@ -30,8 +30,8 @@ full pattern.
 2. For each SEC-NN it lists, read the matching section of `playbook.md`.
 3. Apply the tier-2 questions.  These are the prompts on the
    `.github/pull_request_template.md` checklist.
-4. If tier-3 (data-flow / cross-file) feels relevant, invoke
-   `Agent(subagent_type="security-auditor")` for an AI second opinion.
+4. If tier-3 (data-flow / cross-file) feels relevant, ask an AI
+   reviewer for a second opinion (see below).
 
 ## If you're adding new code
 
@@ -49,23 +49,19 @@ But the short version: for each new file you touch, ask:
 | Does this parse JSON / packstream maps by key into out-params? | [SEC-09](playbook.md#sec-09) |
 | Does this log user-controlled text? | [SEC-10](playbook.md#sec-10) |
 
-## If you're an AI agent (or future Claude session)
+## If you review with an AI agent
 
-Read this file, then `playbook.md` in full.  Then invoke
-`Agent(subagent_type="security-auditor")` on the diff.  The subagent
-is configured to apply the playbook's tier-2 and tier-3 questions
-mechanically and return a structured report.
-
-The playbook is the source of truth.  Memory notes I (Claude) saved
-in past sessions are *summaries* of what's in the playbook; if memory
-and playbook disagree, the playbook is authoritative.
+Give the agent this file, `playbook.md` in full and the diff, and have
+it answer the playbook's tier-2 and tier-3 questions for every path the
+diff touches.  The playbook is the source of truth: where an agent's
+summary of it and the playbook disagree, the playbook wins.
 
 ## How the three tiers compose
 
 ```
 Tier 1 (automated)             Tier 2 (reviewer)            Tier 3 (AI / threat-model)
 ──────────────────             ─────────────────            ──────────────────────────
-scripts/ci/audit.sh        ↘                                ↗  Agent(security-auditor)
+scripts/ci/audit.sh        ↘                                ↗  an AI reviewer that
 make audit-deep            ↘   .github/pull_request_      ↗   reads playbook + diff,
 scripts/ci/pre-commit-     →   template.md surfaces      →    correlates cross-file,
   audit.sh                 ↗   tier-2 questions per PR    ↘   asks tier-3 questions

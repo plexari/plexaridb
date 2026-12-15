@@ -66,7 +66,7 @@ BANNED_FIGURES='86\.3x|(^|[^0-9.])86x\b|23x less|196 ?MB|4\.5 ?GB|25\.8x|\b25x f
 # Every Markdown file (.md, .mdx) that is tracked or untracked but not
 # ignored, minus paths that do not ship prose to a user:
 #   specs/          — a requirement must QUOTE the banned claim to forbid it
-#   .internal/      — not shipped, a declared context boundary (CLAUDE.md)
+#   .internal/      — not shipped, a declared context boundary (AGENTS.md)
 #   node_modules/, dist/ — third-party packages and build output
 #   docs/UPSTREAM-PLEXARIDB.md — ONE exempt file: untracked working notes
 #                     that quote the retired claims as evidence

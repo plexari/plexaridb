@@ -16,8 +16,8 @@ For each class, three tiers tell you who catches it:
   a human reviewer answers a yes/no question against the diff. The PR
   template surfaces these questions.
 - **Tier 3 — AI-agent / threat-model**. Requires understanding intent
-  across files, languages, or design docs. `Agent(subagent_type=
-  "security-auditor")` runs the same checks against arbitrary changes.
+  across files, languages, or design docs. An AI reviewer given this
+  playbook and the diff runs the same checks against arbitrary changes.
 
 **If you have 5 minutes:** read the [TL;DR table](#tldr-by-severity) and
 check whether your change touches any of the listed paths.
@@ -25,9 +25,8 @@ check whether your change touches any of the listed paths.
 **If you are reviewing a PR:** open this playbook and the diff in
 parallel. The PR template's checklist points at specific sections here.
 
-**If you are an AI agent:** invoke `Agent(subagent_type="security-auditor")`
-with the diff; it parses the headings of this file as bug-class records
-and applies the matching tier-2 / tier-3 questions.
+**If you are an AI agent:** read the headings of this file as bug-class
+records and apply the matching tier-2 / tier-3 questions to the diff.
 
 ---
 
@@ -1005,8 +1004,8 @@ the extension SQL.  pgspot's own documentation confirms these are
 > statement would replace an object not belonging to the extension
 > which will prevent exploitation in an extension context."
 
-PlexariDB targets PG 14-18.  All currently supported PG branches are
-well past 14.5, so PS011/12/15 are not exploitable in any release
+PlexariDB targets PG 15-18, all of them past the releases that fixed
+this, so PS011/12/15 are not exploitable in any release
 the operator can install.  No code change needed; documented here
 so future audits don't relitigate.
 
@@ -2092,8 +2091,8 @@ each way.
   make fuzz-all`.
 - **Tier 2** = `.github/pull_request_template.md` surfaces these
   questions on every PR.
-- **Tier 3** = `Agent(subagent_type="security-auditor")` reads this
-  playbook + diff and applies tier-2 + tier-3 questions.
+- **Tier 3** = an AI reviewer reads this playbook + diff and applies
+  tier-2 + tier-3 questions.
 
 ### How to add a new bug class
 1. Find / fix the bug in code; commit normally.

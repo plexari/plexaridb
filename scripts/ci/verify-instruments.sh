@@ -36,7 +36,7 @@
 #     reason no change here caused.
 #
 # All are one class: an instrument reporting coverage nobody is receiving.
-# The class-fix rule in CLAUDE.md says a class is not fixed until
+# The class-fix rule in AGENTS.md says a class is not fixed until
 # recurrence is a failure. This script is that rule.
 #
 # WHAT IT IS NOT
@@ -274,7 +274,7 @@ else
                 echo "            transaction (psql -1) and ALTER EXTENSION plexaridb ADD"
                 echo "            each one.  If it is empty and disposable, recreate the"
                 echo "            database and CREATE EXTENSION plexaridb in it instead."
-                echo "            Not DROP EXTENSION ... CASCADE (CLAUDE.md forbids it)."
+                echo "            Not DROP EXTENSION ... CASCADE (AGENTS.md forbids it)."
             else
                 ok "database '$bolt_db' serves the tree's full function inventory"
             fi

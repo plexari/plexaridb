@@ -10,7 +10,7 @@
 #
 # THE CLASS
 #
-# Ticket numbers belong in commit messages (CLAUDE.md).  In text the
+# Ticket numbers belong in commit messages (AGENTS.md).  In text the
 # engine hands to users they read as noise at best and as stale history at
 # worst: a GUC description in pg_settings that names the work order before
 # which a default differed, an errhint that says a feature is dark until a

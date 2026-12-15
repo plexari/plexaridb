@@ -183,9 +183,12 @@ recorded **2026-10-04**, against Neo4j **5.26 Community** on the same host:
 
 | Path | Geomean vs Neo4j | Detail |
 | --- | --- | --- |
-| SQL (`pdb_cypher`) | 4.03× | Faster on 23 / 23 queries in that record |
-| Bolt | 3.12× | Faster on 23 / 23 queries in that record |
-| On-disk store | 121.3 GB vs 146.9 GB | — |
+| SQL (`pdb_cypher`) | 4.03× | Faster on 23 / 23 queries Neo4j answered by median, 22 / 23 at p95 |
+| Bolt | 3.12× | Faster on 23 / 23 queries Neo4j answered by median, 22 / 23 at p95 |
+| On-disk store | 121.3 GB vs 146.9 GB | PlexariDB's store file against Neo4j's whole database directory |
+
+The record runs 24 queries; Neo4j passed the run's 300 s per-call cap on
+IC14, so the ratios cover the other 23.
 
 - Artifact: [`bench/comparisons/ldbc_real_sf100_comparison.json`](./bench/comparisons/ldbc_real_sf100_comparison.json)
 - Reproduce: `bench/run_ldbc.sh real_sf100 3 all` against a loaded SF100

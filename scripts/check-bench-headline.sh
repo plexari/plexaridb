@@ -14,8 +14,9 @@
 # comparison.json drifts from the record each time the record is re-taken,
 # and can keep leading with an older run while newer records exist.  This
 # gate derives each figure from the record and fails on any the README
-# states differently: the date, the dataset's size, both paths' geomeans
-# and wins, the footprint, and the record's path.  Every figure must be
+# states differently: the date, the dataset's size, both paths' geomeans,
+# median and p95 wins, the number of queries, the footprint, and the
+# record's path.  Every figure must be
 # found: a lead reworded so a pattern no longer matches fails rather than
 # passing unread.
 set -u
@@ -47,10 +48,15 @@ expect = {
                     num(lead, r"\| SQL \(`pdb_cypher`\) \| ([\d.]+)× \|")),
     "SQL wins": (wins(tot["sql_wins"]),
                  num(lead, r"\| SQL \(`pdb_cypher`\) \|[^|]*\| Faster on (\d+ / \d+) ")),
+    "SQL p95 wins": (wins(tot["sql_p95_wins"]),
+                     num(lead, r"\| SQL \(`pdb_cypher`\) \|[^|]*\|[^|]*, (\d+ / \d+) at p95 \|")),
     "Bolt geomean": (tot["bolt_geomean_speedup_vs_neo4j"].rstrip("x"),
                      num(lead, r"\| Bolt \| ([\d.]+)× \|")),
     "Bolt wins": (wins(tot["bolt_wins"]),
                   num(lead, r"\| Bolt \|[^|]*\| Faster on (\d+ / \d+) ")),
+    "Bolt p95 wins": (wins(tot["bolt_p95_wins"]),
+                      num(lead, r"\| Bolt \|[^|]*\|[^|]*, (\d+ / \d+) at p95 \|")),
+    "queries": (str(tot["plexaridb_queries_run"]), num(lead, r"The record runs (\d+) queries")),
     "store GB": (f"{store_bytes / 1e9:.1f}", num(lead, r"\| On-disk store \| ([\d.]+) GB vs")),
     "Neo4j GB": (f"{neo4j_bytes / 1e9:.1f}", num(lead, r"GB vs ([\d.]+) GB \|")),
     "nodes": (f"{int(num(rec['dataset'], r'([\d,]+) nodes').replace(',', '')) / 1e6:.1f}M",
