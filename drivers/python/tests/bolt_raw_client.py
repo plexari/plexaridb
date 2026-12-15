@@ -18,6 +18,7 @@ FAILURE, its code.  A closed connection is the reply "CLOSED".
 """
 import json
 import socket
+import time
 import struct
 import sys
 
@@ -237,6 +238,10 @@ def scripted(c, st):
     logon carry the auth map given, run the query given, pull returns the
     records' values."""
     op = st["op"]
+    if op == "sleep":
+        # Holds the connection, and whatever the server keeps for it, open.
+        time.sleep(st["seconds"])
+        return ["slept"]
     if op == "hello":
         c.send(HELLO, dict({"user_agent": "auth-test/1"}, **st.get("auth", {})))
     elif op == "logon":

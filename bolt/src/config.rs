@@ -36,6 +36,8 @@ Options:
   --max-connections N  Maximum concurrent connections (default: 100)
   --pool-min N         Minimum idle pool connections (default: 2)
   --pool-max N         Maximum pool connections (default: max-connections)
+  --pool-wait-ms N     How long a login waits for a pool connection when
+                       none is free; 0 refuses at once (default: 3000)
   --log-level LEVEL    Log level: error, warn, info, debug, trace
                        (default: info)
   --api-key KEY        Static API key for Bolt authentication (basic scheme)
@@ -163,6 +165,7 @@ const OPTIONS: &[(&str, Option<char>, bool, Option<&str>)] = &[
     ("max-connections", Some('m'), true, None),
     ("pool-min", Some('n'), true, None),
     ("pool-max", Some('x'), true, None),
+    ("pool-wait-ms", None, true, None),
     ("log-level", Some('l'), true, None),
     ("api-key", Some('a'), true, Some("PLEXARIDB_API_KEY")),
     ("api-key-file", None, true, Some("PLEXARIDB_API_KEY_FILE")),
@@ -229,6 +232,9 @@ pub struct Config {
     pub max_connections: u32,
     pub pool_min: u32,
     pub pool_max: u32,
+    /// How long a login waits for a pool connection when none is free, in
+    /// milliseconds.
+    pub pool_wait_ms: u64,
     pub log_level: crate::log::Level,
     pub api_key: Option<String>,
     pub api_key_from_command_line: bool,
@@ -417,6 +423,7 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Co
     let max_connections = g.number("max-connections", 1, 1_000_000, 100)? as u32;
     let pool_min = g.number("pool-min", 0, 1_000_000, 2)? as u32;
     let pool_max = g.number("pool-max", 1, 1_000_000, max_connections as u64)? as u32;
+    let pool_wait_ms = g.number("pool-wait-ms", 0, 60_000, 3000)?;
     let threads = match g.text("threads") {
         None => 0,
         Some((v, _)) => match v.trim().parse::<u64>() {
@@ -524,6 +531,7 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Co
         max_connections,
         pool_min: pool_min.min(pool_max),
         pool_max,
+        pool_wait_ms,
         log_level,
         api_key,
         api_key_from_command_line,

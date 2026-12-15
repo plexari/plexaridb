@@ -7,7 +7,7 @@ are taken from the tree as of this writing.
 - **1326** distinct public `pdb_*` SQL functions (registered by the install script, from `sql/extension/` and `sql/modules/`)
 - **~100** graph algorithms across 10 families (`src/engine/algorithms/`)
 - **260** pg_regress tests · **104** isolation specs · **76** TAP tests ·
-  **46** Python health/metrics tests · **134** Bolt-driver tests · green on PG 15–18
+  **46** Python health/metrics tests · **136** Bolt-driver tests · green on PG 15–18
 
 ---
 
@@ -197,7 +197,7 @@ test/
 ├── tap/                     76 TAP lifecycle / crash-recovery tests
 ├── test_rest_api.py         46 Python health/metrics tests
 └── run_regress.sh           runner: `main` (smoke) | `all` (full)
-drivers/python/tests/        134 Bolt-driver conformance tests
+drivers/python/tests/        136 Bolt-driver conformance tests
 ```
 
 ### 3.5 `bench/`
