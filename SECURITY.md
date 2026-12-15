@@ -4,7 +4,7 @@
 
 | Version | PostgreSQL | Supported |
 |---------|-----------|-----------|
-| Latest  | 14-18     | Yes       |
+| Latest  | 15-18     | Yes       |
 
 ## Reporting a Vulnerability
 

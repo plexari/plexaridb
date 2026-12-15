@@ -1,11 +1,11 @@
 # What PlexariDB Is Worth
 
 A one-page statement of the project's value. Written for someone deciding
-whether to adopt, invest in, or position the product — not a feature list.
+whether to adopt it — not a feature list.
 
 ## The one line
 
-> A Postgres extension that gives you Neo4j-grade graph (Cypher + Bolt) plus
+> A Postgres extension that gives you Neo4j-compatible Cypher and Bolt plus
 > vector and full-text search, all running against a **single MVCC snapshot**,
 > on the self-managed Postgres you already run, and already packaged with the
 > licensing, tests, and ops to ship.
@@ -135,9 +135,10 @@ refresh brings them in.
   graph store, an access method; embeddings, labels and counts are ordinary
   heap tables.  ACID transactions, `pg_dump`, streaming replication and
   pgBackRest or WAL-G work, and point-in-time recovery carries the store through
-  its journal (`test/tap/t/018_store_recovery.pl`).  Operator-managed HA
-  (CloudNativePG, Crunchy PGO) runs on self-hosted Postgres.  Managed services
-  (RDS, Aurora, Cloud SQL) cannot run PlexariDB: they allow only
+  its journal (`test/tap/t/018_store_recovery.pl`), and a streaming replica
+  serves graph reads (`test/tap/t/013_streaming_replica.pl`).
+  Operator-managed HA (CloudNativePG, Crunchy PGO) is not tested here.
+  Managed services (RDS, Aurora, Cloud SQL) cannot run PlexariDB: they allow only
   provider-approved extensions, and it needs `shared_preload_libraries`.
   (Distributed graph queries across Citus-style shards are not implemented:
   single-node Postgres is the supported topology.)  Helm chart and K8s manifests
@@ -155,6 +156,7 @@ competitor can optimize their way to parity. The value is the combination:
    them, plus
 2. **a Neo4j application's Cypher and drivers on your own Postgres**, with
    Mapped Graph as the on-ramp for data already in tables, plus
-3. **a finished commercial package** (licensing, tests, ops) ready to ship.
+3. **the licensing, tests and operations tooling** a production deployment
+   needs.
 
 Together they are the product.

@@ -25,7 +25,6 @@ stopwords = [
     "fuzz_secret_0123456789",
     "test-secret-key-551",
     "neo4j/plexaridb",
-    "neo4j/quantumpg",
 ]
 regexes = [
     '''^eyJhbGciOiJIUzI1NiIs\.\.\.$''',

@@ -4,7 +4,7 @@ A single reference for *what PlexariDB does* and *where the code lives*. Counts
 are taken from the tree as of this writing.
 
 - **200** C source files, **32** headers (`src/`)
-- **1326** distinct public `pdb_*` SQL functions (registered by the install script, from `sql/extension/` and `sql/modules/`)
+- **1326** distinct `pdb_*` SQL functions (registered by the install script, from `sql/extension/` and `sql/modules/`; internal helpers included, the reference documents the public ones)
 - **~100** graph algorithms across 10 families (`src/engine/algorithms/`)
 - **260** pg_regress tests · **104** isolation specs · **76** TAP tests ·
   **46** Python health/metrics tests · **136** Bolt-driver tests · green on PG 15–18
