@@ -21,8 +21,10 @@
 # plexaridb_enterprise (BSL 1.1) is deliberately not packaged here; it ships
 # through its own licensed channel.
 #
-# Build on the OLDEST supported distro (e.g. Debian 11 / Ubuntu 20.04) so the
-# resulting .so does not require a newer glibc than your users have.
+# Build on the oldest system still served by its vendor and by the
+# PostgreSQL package repository (Ubuntu 22.04 today), so that the binaries
+# do not ask for a newer C library than users have.  The build checks it:
+# a binary that needs a C library newer than GLIBC_FLOOR stops the release.
 #
 # Usage: ./build-release.sh [version]
 # Output: dist/plexaridb-<ver>-pg<pgver>-<os>-<arch>.tar.gz + dist/SHA256SUMS-<os>-<arch>
@@ -64,6 +66,10 @@ OS=$(uname -s | tr '[:upper:]' '[:lower:]')
 # JIT inlining of extension functions.
 EXTRA_MAKEFLAGS="${NO_BITCODE:+with_llvm=no}"
 
+# The newest C library version a released binary may ask for: the one RHEL 9
+# ships, the oldest among the systems the tarballs are meant for.
+GLIBC_FLOOR="${GLIBC_FLOOR:-2.34}"
+
 mkdir -p dist
 BUILT=0
 
@@ -79,6 +85,10 @@ for PG_VER in $PG_VERSIONS; do
     make clean >/dev/null 2>&1 || true
     make -j"$(nproc)" PG_CONFIG="$PG_CONFIG" MARCH="$MARCH" $EXTRA_MAKEFLAGS
     make bolt PG_CONFIG="$PG_CONFIG" MARCH="$MARCH" $EXTRA_MAKEFLAGS
+
+    if [ "$OS" = linux ]; then
+        bash scripts/glibc-floor.sh "$GLIBC_FLOOR" plexaridb.so plexaridb-bolt
+    fi
 
     STAGING=$(mktemp -d)
 

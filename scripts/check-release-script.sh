@@ -78,6 +78,12 @@ PY
     git rev-parse -q --verify "refs/tags/v$expect" >/dev/null || fail "no tag v$expect"
     grep -q "A release cut by check-release-script.sh." "dist/release-notes-v$expect.md" \
         || fail "the notes file does not open with the summary"
+    # The release workflow takes the GitHub release's text from the tag's
+    # message, read this way; it must be the notes, headings included.
+    git cat-file tag "v$expect" | sed '1,/^$/d' | cmp -s - "dist/release-notes-v$expect.md" \
+        || fail "the message of tag v$expect is not the notes file"
+    grep -q "cat-file tag \"\$GITHUB_REF_NAME\" | sed '1,/^\$/d'" .github/workflows/release-artifacts.yml \
+        || fail "the release workflow no longer reads the tag's message the way this check does"
 }
 
 old=$(ctl)

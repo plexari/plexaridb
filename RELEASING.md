@@ -83,12 +83,12 @@ scripts/release.sh plan                  # the next version, and why
    text to `dist/release-notes-v<version>.md`.
 
 The tag stays local.  Publishing it is a separate decision, made by the
-maintainer: pushing the tag starts `.github/workflows/release-artifacts.yml`,
-which builds the tarballs, and the GitHub release takes the notes file:
+maintainer, and one command: pushing the tag starts
+`.github/workflows/release-artifacts.yml`, which builds the tarballs and
+creates the GitHub release with the tag's message as its notes.
 
 ```bash
 git push origin v<version>
-gh release create v<version> --notes-file dist/release-notes-v<version>.md
 ```
 
 `scripts/check-release-script.sh` cuts a release candidate and then the
