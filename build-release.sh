@@ -47,6 +47,15 @@ if [ -n "${1:-}" ] && [ "$1" != "$VERSION" ]; then
     exit 1
 fi
 
+# The build generates the extension's install script with tools that read
+# TOML through Python's own library, which Python has had since 3.11.  Said
+# here, at the start, where the other way to learn it is a traceback from
+# the middle of make.
+if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+    echo "Error: the build needs python3 to be Python 3.11 or newer; it is $(python3 --version 2>&1 || echo missing)" >&2
+    exit 1
+fi
+
 # The PostgreSQL major versions a release is built for: the supported ones,
 # the same list as the CI matrix (scripts/check-version-matrix.sh).
 PG_VERSIONS="15 16 17 18"
