@@ -38,26 +38,33 @@ if [ -z "$files" ]; then
 fi
 
 # Path → playbook-section map.  Update when adding new bug classes.
-# Format: 'pattern|SEC-IDs|short-prompt'
+# Format: 'pattern|SEC-IDs|short-prompt'.  The entry is split at its
+# first '|', so a pattern holds no '|' of its own: an alternation is
+# written as one entry per alternative.
 checks=(
-    'src/.*/cypher_func\.c|SEC-01 SEC-02 SEC-11|SQL composition + temporal literals'
-    'src/.*/cypher_exec.*\.c|SEC-01 SEC-11|SQL composition'
-    'src/.*/cypher_query\.c|SEC-01 SEC-11|SQL composition'
-    'src/.*/cypher_parser\.c|SEC-04|Recursive-descent parser'
-    'src/.*/cypher_lexer\.c|SEC-04|Lexer (less common, but watch state machines)'
+    'src/.*/cypher_func\.c|SEC-01 SEC-02 SEC-11 SEC-24 SEC-26|SQL composition, temporal literals, caught errors, CALLable procedures'
+    'src/.*/cypher_exec.*\.c|SEC-01 SEC-11 SEC-24|SQL composition, caught errors'
+    'src/.*/cypher_query\.c|SEC-01 SEC-11 SEC-23|SQL composition, the plan-cache key'
+    'src/.*/cypher_parser\.c|SEC-04 SEC-12|Recursive-descent parser, allocation checks'
+    'src/.*/cypher_lexer\.c|SEC-04 SEC-12|Lexer (less common, but watch state machines)'
+    'src/.*/cypher_packed\.c|SEC-27|Decoder of the packed Bolt parameters'
+    'src/.*/cypher_visibility\.c|SEC-13 SEC-20|Row security over graph reads'
+    'src/.*/apoc_periodic\.c|SEC-24|Batches that catch errors'
     'bolt/src/auth\.rs|SEC-06 SEC-08|API keys, JWT validation'
     'bolt/src/metrics\.rs|SEC-09|Metrics listener request parsing'
-    'bolt/src/session\.rs|SEC-08 SEC-09|Auth gate, HELLO/LOGON, request queue'
+    'bolt/src/session\.rs|SEC-08 SEC-09 SEC-15|Auth gate, HELLO/LOGON, request queue, error text'
     'bolt/src/main\.rs|SEC-08|Server startup, credential files'
-    'bolt/src/pool\.rs|SEC-08|Role switch and reset'
-    'bolt/src/sql\.rs|SEC-01 SEC-11|Every statement the server sends'
-    'bolt/src/(packstream|wire|values|json)\.rs|SEC-04 SEC-05|Decoders: depth caps, value budget'
+    'bolt/src/pool\.rs|SEC-08 SEC-23|Role switch and reset, cached statements'
+    'bolt/src/sql\.rs|SEC-01 SEC-11 SEC-23|Every statement the server sends'
+    'bolt/src/packstream\.rs|SEC-04 SEC-05|Decoders: depth caps, value budget'
+    'bolt/src/wire\.rs|SEC-04 SEC-05|Decoders: depth caps, value budget'
+    'bolt/src/values\.rs|SEC-04 SEC-05|Decoders: depth caps, value budget'
+    'bolt/src/json\.rs|SEC-04 SEC-05|Decoders: depth caps, value budget'
     'bolt/src/log\.rs|SEC-10|Log sanitizer'
     'src/.*/plexaridb\.c|SEC-03|GUC registration'
     'src/.*/plexaridb_guc\.c|SEC-03|GUC registration'
-    'enterprise/sql/050_license\.sql|SEC-03 SEC-16|License key setting + SECURITY DEFINER install'
     'src/.*/acl_traversal\.c|SEC-01 SEC-03|Raw-SQL GUC interpolation'
-    'src/.*/graph_store\.c|SEC-07|CSR mmap header walk'
+    'src/.*/graph_store\.c|SEC-07 SEC-21|CSR mmap header walk, relations opened by name'
     'src/.*/graph_store_segment\.c|SEC-07|Fold-segment mmap walk'
     'src/.*/graph_journal\.c|SEC-07 SEC-20|Journal file parsing, torn tails'
     'src/.*/graph_tam\.c|SEC-07 SEC-20|TID resolution over the store; advisory row locks'
@@ -66,9 +73,25 @@ checks=(
     'src/.*/projection_store\.c|SEC-07|Projection mmap header walk'
     'src/.*/batch_import\.c|SEC-11|Hand-rolled escape (use quote_literal_cstr)'
     'src/.*/graph_traversal_filtered\.c|SEC-11|Hand-rolled escape'
+    'src/.*\.c|SEC-22 SEC-25|Any C file: search_path set by SPI, SQL run as another role (check-spi-search-path.sh)'
     'sql/extension/010_sql_functions\.sql|SEC-03 SEC-13|RLS policies + tenant model'
+    'sql/extension/.*\.sql|SEC-14 SEC-16 SEC-19|SQL functions: search_path, SECURITY DEFINER, dynamic SQL'
+    'sql/modules/.*\.sql|SEC-14 SEC-16 SEC-19|SQL functions: search_path, SECURITY DEFINER, dynamic SQL'
+    '^drivers/|SEC-17|Drivers and the MCP server'
+    '^deploy/|SEC-17|Deployment manifests'
     'docs/security/playbook\.md|SEC-ALL|You are editing the playbook itself'
 )
+
+# Each entry is exactly three fields.  A '|' inside a pattern would cut it
+# short and leave a broken expression that matches nothing, so the map
+# fails here instead of silently skipping those files.
+for check in "${checks[@]}"; do
+    pipes="${check//[^|]/}"
+    if [ "${#pipes}" -ne 2 ]; then
+        echo "pre-commit-audit: FAIL -- the entry '$check' is not 'pattern|SEC-IDs|prompt'" >&2
+        exit 1
+    fi
+done
 
 echo "============================================================"
 echo "Pre-commit security audit"
@@ -118,4 +141,4 @@ echo "  1. Read each section above (TL;DR + Tier-2 questions)."
 echo "  2. Answer the checklist questions for your diff."
 echo "  3. Run 'make audit-deep' to confirm grep-detectable patterns are clean."
 echo "  4. If parser / decoder / network: 'make X-fuzz' or 'make X-libfuzz'."
-echo "  5. Run 'bash test/run_regress.sh main' (23/23 must pass)."
+echo "  5. Run 'bash test/run_regress.sh main' (every test must pass)."

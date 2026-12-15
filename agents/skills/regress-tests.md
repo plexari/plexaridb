@@ -9,7 +9,7 @@ A regression test is a SQL file, `test/sql/<name>.sql`, and the output it
 must print, `test/expected/<name>.out`.  pg_regress runs the file and
 compares the output line by line: the expected file *is* the assertion.
 Schedules in `test/schedule/*.schedule` name the tests (`test: <name>`);
-`test/run_regress.sh all` runs every schedule but `destructive`.
+`test/run_regress.sh all` runs every schedule.
 
 `test/run_regress.sh` builds a template database once per run
 (`contrib_regression_template`: the extension, every optional module,
@@ -49,7 +49,7 @@ on every extension table (both explained below).
 
 ```bash
 ./test/run_regress.sh                 # the main schedule (also: make test-main)
-./test/run_regress.sh all             # every schedule but destructive
+./test/run_regress.sh all             # every schedule
 ./test/run_regress.sh full            # every file in test/sql
 ./test/run_regress.sh algorithms      # one schedule
 ./test/run_regress.sh --jobs 8 all    # N at a time (default REGRESS_JOBS or 4)

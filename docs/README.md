@@ -59,7 +59,7 @@ python3 test/docs/check_examples.py     # every SQL and Cypher example, on a fre
 2. **`reference/` is generated.** Edit the `COMMENT ON FUNCTION` text in the
    SQL, then run `bash scripts/ci/docs.sh` and commit what it regenerates.
    A function an install defines is documented there, or classed internal by
-   a rule in `scripts/reference-internal.tsv`
+   a rule in `docs/scripts/reference-internal.tsv`
    (`scripts/check-reference-coverage.sh`); after adding or removing a
    function, `bash scripts/check-reference-coverage.sh --regenerate` first.
 3. **Every example runs.** `test/docs/check_examples.py` runs each page's

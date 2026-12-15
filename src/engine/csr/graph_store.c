@@ -20879,10 +20879,13 @@ graph_store_node_type_name_at(int32 idx)
  * reading the node's property container.  A build captures each column
  * from the node scan.  A column is clean when every slot answers as the
  * SQL path would for that node, and dirty once one value could not be
- * held exactly (gs_nodecol_capture_impl's rule); readers serve only clean
- * columns.  A node all of whose properties its type's clean columns hold
- * is covered by them: the base keeps no property record for it, and a
- * reader assembles its properties from the columns.  Any other node keeps
+ * held exactly (gs_nodecol_capture_impl's rule).  A non-null slot is an
+ * exact value either way, so readers serve it from a dirty column too
+ * (gs_assemble_pairs); only a predicate pushed down to a column needs it
+ * clean, since a dirty column cannot answer for every node.  A node all
+ * of whose properties its type's clean columns hold is covered by them:
+ * the base keeps no property record for it, and a reader assembles its
+ * properties from the columns.  Any other node keeps
  * a remainder record, the properties the columns do not hold.
  */
 

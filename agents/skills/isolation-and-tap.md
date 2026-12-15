@@ -28,7 +28,7 @@ under `test/isolation/` and `test/tap/`, or the runners
 2. Run it alone (from the repository root; this recreates the suite's
    database, `contrib_regression_iso`, and loads the modules):
    ```bash
-   bash -c 'source scripts/ci/lib.sh && run_isolation <name>'
+   bash scripts/ci/isolation.sh <name>
    ```
 3. Read `test/isolation/output_iso/results/<name>.out`, then copy it
    inside the container (the file is root-owned):
@@ -88,17 +88,13 @@ under `test/isolation/` and `test/tap/`, or the runners
    $node->safe_psql('postgres', 'CREATE EXTENSION plexaridb');
    $node->safe_psql('postgres', 'ALTER DATABASE postgres SET search_path = plexaridb, public');
    ```
-2. Run one file inside the container as the `postgres` user (`initdb`
-   refuses root), with scratch directories of its own:
+2. Run it alone (it runs as the `postgres` user inside the container,
+   since `initdb` refuses root, and finds the server version's tools
+   itself):
    ```bash
-   docker exec plexaridb-dev sh -c 'mkdir -p /tmp/tap_one/data /tmp/tap_one/log && chown -R postgres:postgres /tmp/tap_one'
-   docker exec plexaridb-dev su - postgres -c 'cd /plexaridb && \
-     PATH=/usr/lib/postgresql/16/bin:$PATH \
-     PG_REGRESS=/usr/lib/postgresql/16/lib/pgxs/src/test/regress/pg_regress \
-     TESTDATADIR=/tmp/tap_one/data TESTLOGDIR=/tmp/tap_one/log \
-     prove -v --exec "perl -I /usr/lib/postgresql/16/lib/pgxs/src/test/perl" test/tap/t/<file>.pl'
+   bash scripts/ci/tap.sh <file>
    ```
-   The log is `/tmp/tap_one/log/regress_log_<file>`.
+   The log is `/tmp/tap_ci/log/regress_log_<file>` in the container.
 3. Run the suite, `bash scripts/ci/tap.sh` (files side by side,
    `TAP_JOBS`, default 8; a file past `TAP_FILE_LIMIT` seconds, default
    600, fails; `EVAL_FAST=1` runs three).  On failure it prints the end of

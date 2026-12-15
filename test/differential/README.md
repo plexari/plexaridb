@@ -6,9 +6,9 @@ server) and a **real Neo4j + APOC** instance using the same official
 speak Bolt to the same client, no translation layer can hide divergences —
 if a value, type, row count, or multiplicity differs, the case fails.
 
-This complements the openCypher TCK (which covers the Cypher language spec,
-`tck/`, 3897/3897 as of the dated 2026-08-12 run) for everything the TCK does *not* cover: APOC,
-result typing over Bolt, aggregation numerics, and engine-specific surface.
+This complements the openCypher TCK (`tck/`, which covers the Cypher
+language) for everything the TCK does *not* cover: APOC, result typing over
+Bolt, aggregation numerics, and engine-specific surface.
 
 ## Running
 
@@ -27,14 +27,14 @@ docker compose -f docker-compose.benchmark.yml up -d neo4j   # if not running
 
 Connection overrides: `PDB_BOLT`, `PDB_AUTH`, `NEO4J_BOLT`, `NEO4J_AUTH`.
 
-## Status (2026-06-10, vs Neo4j 5.15 / APOC 5.15)
+## Expected divergences
 
-148 pass · 0 fail · 11 xfail (documented divergences) · 3 skip
-(nondeterministic). The xfails are either PlexariDB *supersets* (functions
-absent in APOC/Neo4j 5.15: `apoc.coll.reverse`, `apoc.math.round`,
-`apoc.meta.type`, `apoc.text.isEmpty`, `characterLength`), the Bolt
-temporal-type gap (temporals serialize as component maps, see the bug
-inventory), or cosmetic JSON text spacing.
+The runner prints the tally (pass, fail, xfail, skip) at the end of a run;
+`--report` writes it as JSON.  The cases marked xfail, each with its
+reason in the case file, are PlexariDB *supersets* (functions the Neo4j and
+APOC versions in `docker-compose.benchmark.yml` do not have, such as
+`apoc.coll.reverse` or `characterLength`), the Bolt temporal-type gap
+(temporals serialize as component maps), or cosmetic JSON text spacing.
 
 ## Writing cases
 

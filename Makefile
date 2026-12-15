@@ -147,12 +147,10 @@ REGRESS = plexaridb_basic plexaridb_types plexaridb_traversal plexaridb_algorith
 # test/run_regress.sh uses the same --inputdir=test.
 REGRESS_OPTS = --inputdir=test
 
-# Isolation tests for concurrency
-ISOLATION = leiden_concurrent pagerank_concurrent graph_mutation \
-            traversal_concurrent write_conflict algorithm_mutation heavy_concurrent \
-            cypher_concurrent \
-            cypher_sort_concurrent cypher_mvcc \
-            apoc_do_concurrent
+# Isolation specs: not listed here.  PGXS runs a set ISOLATION list from
+# the repository root under `make installcheck`, where no specs/ directory
+# is, and a hand-kept list leaves new specs unrun; `make isolationcheck`
+# runs every spec under test/isolation/specs/ instead.
 
 # TAP tests for server lifecycle and resilience
 # Note: TAP_TESTS not set here because pgxs uses 'ifdef' (not ifeq 1),
@@ -404,21 +402,14 @@ check: installcheck
 installcheck: all
 	@echo "Running PostgreSQL regression tests..."
 
+# The isolation specs and the TAP files, through the same scripts the gate
+# runs: they find the PostgreSQL version's tools themselves.  ISOLATION or
+# TAP names a subset (ISOLATION="cypher_mvcc", TAP="001_extension_lifecycle").
 isolationcheck: all
-	@echo "Running isolation tests for concurrency..."
-	/usr/lib/postgresql/16/lib/pgxs/src/test/isolation/pg_isolation_regress \
-		--inputdir=./ --outputdir=./output_iso \
-		--bindir='/usr/lib/postgresql/16/bin' \
-		--dbname=plexaridb --load-extension=plexaridb \
-		$(ISOLATION)
+	bash scripts/ci/isolation.sh $(ISOLATION)
 
 tapcheck: all
-	@echo "Running TAP tests for server lifecycle validation..."
-	@if [ "$$(id -u)" = "0" ]; then \
-		su - postgres -c "cd /plexaridb && PATH=/usr/lib/postgresql/16/bin:\$$PATH PG_REGRESS=/usr/lib/postgresql/16/lib/pgxs/src/test/regress/pg_regress prove -I /usr/lib/postgresql/16/lib/pgxs/src/test/perl test/tap/t/*.pl"; \
-	else \
-		prove -I /usr/lib/postgresql/16/lib/pgxs/src/test/perl test/tap/t/*.pl; \
-	fi
+	bash scripts/ci/tap.sh $(TAP)
 
 check-asan: CFLAGS += -fsanitize=address -fno-omit-frame-pointer
 check-asan: clean all installcheck

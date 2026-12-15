@@ -13,5 +13,5 @@
 # gate; a skipped one does not run.  The run prints any held statement that
 # no longer differs: remove it.  scripts/check-fastpath-manifest.sh fails on
 # a cause origin/main does not hold, so this list only shrinks.  Each cause is
-# filed with its reproduction and its verdict on which side is right:
-#
+# an open issue with its reproduction and its verdict on which side is
+# right; the cause names it.
