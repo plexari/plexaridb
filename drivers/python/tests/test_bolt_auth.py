@@ -1114,13 +1114,16 @@ def _beside_a_held_connection(held_seconds):
         assert held["steps"][2] == "logon: SUCCESS", held
 
 
-def test_a_login_waits_for_the_connection_the_last_client_is_handing_back(settings_server):
-    """A client that closes hands its connection back after the reset, so
-    the next login can arrive while the pool still counts it as taken.  The
-    login waits for it and does not refuse.  The second client is started
-    while the first one must still hold the connection; were its own start
-    slower than the rest of the hold it would find the connection free,
-    and the test would pass without a wait."""
+def test_a_login_waits_for_the_connection_another_client_holds(settings_server):
+    """A login that finds the pool's only connection held by another
+    client waits for it and is not refused.  This is the wait itself, with
+    the connection held for seconds; the case it exists for, a client
+    that has closed and whose connection the server is still resetting,
+    lasts a few statements and cannot be held open from outside.  The
+    second client is started while the first one must still hold the
+    connection; were its own start slower than the rest of the hold it
+    would find the connection free, and the test would pass without a
+    wait."""
     steps, began, _, closes = _beside_a_held_connection(2.5)
     assert began < closes, "the second client was started after the first could have closed"
     assert steps[2] == "logon: SUCCESS", steps

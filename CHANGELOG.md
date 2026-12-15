@@ -637,7 +637,7 @@ Each entry names the test that proves it.
   `Neo.TransientError.General.DatabaseUnavailable` at once.  It now waits up to
   `--pool-wait-ms` (new; default 3000, and 0 refuses at once as before) for a connection to
   come back.  A pool that stays full still refuses, with the same error.
-  - **Test:** `test_a_login_waits_for_the_connection_the_last_client_is_handing_back` and
+  - **Test:** `test_a_login_waits_for_the_connection_another_client_holds` and
     `test_a_login_is_refused_when_the_pool_stays_full` in `drivers/python/tests/test_bolt_auth.py`.
 - **A shortest path to a target written with an `id` finds it inside a named graph.**  With
   `id` registered as a store column for the target's node type,
