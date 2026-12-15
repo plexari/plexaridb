@@ -312,10 +312,10 @@ benchmark records, not the C file.
   flags the regex-decidable smells — untracked TODO/FIXME, HACK/XXX,
   and `.internal/` references — in `src/`, `sql/`, and `tools/`.  Run
   it with `--staged` for a pre-commit check.
-- The `code-reviewer` subagent loads the `comment-style` skill and applies
-  this guide on pre-commit review, covering the judgement smells the linter
-  can't decide (shorthand, notes without a verb, session narrative, bug
-  archaeology, benchmark numbers, hedges).
+- Review covers the judgement smells the linter can't decide (shorthand,
+  notes without a verb, session narrative, bug archaeology, benchmark
+  numbers, hedges): [`agents/skills/comment-style.md`](../agents/skills/comment-style.md)
+  is the procedure, for a person or an agent.
 
 When in doubt: **delete the comment**.  Code with no comment is
 better than code with a misleading or stale one.

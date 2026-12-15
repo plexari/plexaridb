@@ -40,8 +40,8 @@ fi
 # preconditions (`TODO(#123)` / `TODO: ... once PG 18 ...` are allowed), and
 # covers .internal/ scope-doc references.  Fails the build, so a clean tree
 # stays clean.  The judgement smells
-# (session narrative, bench numbers, hedges) stay with the code-reviewer
-# subagent; this only enforces what a regex decides without false positives.
+# (session narrative, bench numbers, hedges) stay with review
+# (agents/skills/comment-style.md); this only enforces what a regex decides without false positives.
 echo ""
 echo "--- Comment smells (docs/COMMENT_STYLE.md) ---"
 if command -v python3 >/dev/null 2>&1; then
