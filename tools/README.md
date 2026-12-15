@@ -9,7 +9,7 @@ to run it; this README is just the index. Open the file for the details.
 
 Most scripts assume the dev container -- the one `PDB_CONTAINER` names, as for
 every test runner and `./docker-dev.sh check` -- and a running PG with the
-`plexaridb` database. See `CLAUDE.md` → "Dev workflow (Docker)" for the
+`plexaridb` database. See `AGENTS.md` → "Dev workflow (Docker)" for the
 container/build conventions.
 
 ---

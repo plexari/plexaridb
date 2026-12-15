@@ -139,7 +139,7 @@ plexaridb/
 ├── Dockerfile*          dev image + per-PG-version + sanitizer/valgrind variants
 ├── docker-compose.yml    dev stack (Postgres :5432, Bolt :7687)
 ├── plexaridb.control     extension control file
-├── README.md  CLAUDE.md  CHANGELOG.md
+├── README.md  AGENTS.md  CLAUDE.md  CHANGELOG.md
 ├── VALUE.md              one-page value / positioning statement
 └── LICENSE* / NOTICE     Apache 2.0 + BSL 1.1 boundary
 ```
