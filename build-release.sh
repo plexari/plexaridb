@@ -69,9 +69,6 @@ EXTRA_MAKEFLAGS="${NO_BITCODE:+with_llvm=no}"
 # The newest C library version a released binary may ask for: the one RHEL 9
 # ships, the oldest among the systems the tarballs are meant for.
 GLIBC_FLOOR="${GLIBC_FLOOR:-2.34}"
-needs_glibc() {
-    objdump -T "$1" | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/^GLIBC_//' | sort -V | tail -1
-}
 
 mkdir -p dist
 BUILT=0
@@ -90,13 +87,7 @@ for PG_VER in $PG_VERSIONS; do
     make bolt PG_CONFIG="$PG_CONFIG" MARCH="$MARCH" $EXTRA_MAKEFLAGS
 
     if [ "$OS" = linux ]; then
-        for bin in plexaridb.so plexaridb-bolt; do
-            need=$(needs_glibc "$bin")
-            if [ -z "$need" ] || [ "$(printf '%s\n%s\n' "$need" "$GLIBC_FLOOR" | sort -V | tail -1)" != "$GLIBC_FLOOR" ]; then
-                echo "Error: $bin needs C library ${need:-(unreadable)}, newer than $GLIBC_FLOOR; build on an older system" >&2
-                exit 1
-            fi
-        done
+        bash scripts/glibc-floor.sh "$GLIBC_FLOOR" plexaridb.so plexaridb-bolt
     fi
 
     STAGING=$(mktemp -d)
