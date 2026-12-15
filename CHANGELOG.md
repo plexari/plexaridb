@@ -631,6 +631,14 @@ Each entry names the test that proves it.
 
 ### Fixed
 
+- **A Bolt login waits for a pooled connection before it is refused.**  A client that closes
+  hands its PostgreSQL connection back only after the server has reset it.  A login arriving in
+  that moment, with the pool at its maximum, was answered
+  `Neo.TransientError.General.DatabaseUnavailable` at once.  It now waits up to
+  `--pool-wait-ms` (new; default 3000, and 0 refuses at once as before) for a connection to
+  come back.  A pool that stays full still refuses, with the same error.
+  - **Test:** `test_a_login_waits_for_the_connection_another_client_holds` and
+    `test_a_login_is_refused_when_the_pool_stays_full` in `drivers/python/tests/test_bolt_auth.py`.
 - **A shortest path to a target written with an `id` finds it inside a named graph.**  With
   `id` registered as a store column for the target's node type,
   `MATCH p = shortestPath((a)-[*]->(b:L {id: 5}))` run in a named graph returned no row when

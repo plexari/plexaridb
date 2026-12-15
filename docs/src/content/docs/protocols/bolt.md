@@ -56,6 +56,7 @@ Key options (see `plexaridb-bolt --help` for the full list):
 | `--bind-address ADDR` | `::` (dual-stack) | Bind address for the Bolt socket |
 | `--max-connections N` | `100` | Maximum concurrent client connections |
 | `--pool-min N` / `--pool-max N` | `2` / max-connections | PostgreSQL connection pool bounds |
+| `--pool-wait-ms N` | `3000` | How long a login waits for a pool connection when none is free, before it is refused with a retryable error; `0` refuses at once |
 | `--threads N` | `0` (a quarter of the processors, at least 1 and at most 4) | Worker threads serving Bolt connections, 0 to 64; see [Threads](#threads) |
 | `--eager-begin` | off | Send a transaction's `BEGIN` to PostgreSQL when it arrives; see [When a transaction starts](#when-a-transaction-starts) |
 | `--packed-params on\|off` | `on` | Send all-scalar/list/map parameters in PackStream form rather than JSON text; see below |

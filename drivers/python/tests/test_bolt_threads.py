@@ -52,7 +52,9 @@ SERVERS = {
     "main": (7801, f"--threads {LOOPS} --metrics-port 7802"),
     "total": (7803, f"--threads {LOOPS} --max-connections 8"),
     "per_ip": (7804, f"--threads {LOOPS} --max-conns-per-ip 5"),
-    "pool": (7805, f"--threads {LOOPS} --max-connections 6 --pool-min 0 --pool-max 2"),
+    # No wait for a pool connection: the test counts fifty refusals, one
+    # after another, and each would otherwise take the whole wait.
+    "pool": (7805, f"--threads {LOOPS} --max-connections 6 --pool-min 0 --pool-max 2 --pool-wait-ms 0"),
     "term": (7806, f"--threads {LOOPS}"),
     "one": (7807, "--threads 1 --metrics-port 7808"),
 }

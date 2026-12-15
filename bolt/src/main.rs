@@ -361,6 +361,7 @@ async fn serve(cfg: Config, threads: usize) -> i32 {
         init,
         cfg.pool_min,
         cfg.pool_max,
+        std::time::Duration::from_millis(cfg.pool_wait_ms),
     );
     let made = pool.fill().await;
     info!("pool: created (min={}, max={}, pre-created={made})", cfg.pool_min, cfg.pool_max);

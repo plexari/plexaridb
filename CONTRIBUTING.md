@@ -57,7 +57,7 @@ TAP           — 76 TAP tests: server lifecycle, crash recovery, multi-DB
                                                    (test/tap/t/)
 Python HTTP   — 46 Python health/metrics tests: the metrics port
                                                    (test/test_rest_api.py)
-Bolt driver   — 134 Bolt driver tests: protocol conformance and the Neo4j
+Bolt driver   — 136 Bolt driver tests: protocol conformance and the Neo4j
                 import tools via the neo4j driver  (drivers/python/tests/)
 README        — the README's "Try it" examples, run in order against a fresh
                 database                           (test/readme/check_readme.py)

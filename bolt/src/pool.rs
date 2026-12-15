@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use tokio::sync::Notify;
 use tokio_postgres::types::Type;
 use tokio_postgres::{Client, SimpleQueryMessage};
 
@@ -92,7 +93,18 @@ pub struct Pool {
     init: Init,
     pub min: u32,
     pub max: u32,
+    /// How long a login waits for a connection when the pool is at its
+    /// maximum with none idle (--pool-wait-ms).  A client that closes hands
+    /// its connection back only after the reset has run, which takes a few
+    /// statements, so the next client can arrive while the pool still
+    /// counts that connection as taken.  The wait covers that, and short
+    /// bursts above the maximum; a pool that stays full still refuses the
+    /// login, with an error the client may retry.
+    wait: Duration,
     inner: Mutex<Inner>,
+    /// Signalled whenever a connection goes back on the idle list or leaves
+    /// the count: either lets a waiting checkout go on.
+    freed: Notify,
     pub stats: Stats,
 }
 
@@ -152,6 +164,7 @@ impl Drop for Backend {
             if let Ok(mut i) = self.pool.inner.lock() {
                 i.total = i.total.saturating_sub(1);
             }
+            self.pool.freed.notify_waiters();
         }
     }
 }
@@ -162,13 +175,16 @@ impl Pool {
         init: Init,
         min: u32,
         max: u32,
+        wait: Duration,
     ) -> Arc<Pool> {
         Arc::new(Pool {
             connect,
             init,
             min,
             max,
+            wait,
             inner: Mutex::new(Inner { idle: Vec::new(), total: 0 }),
+            freed: Notify::new(),
             stats: Stats { checkouts: AtomicU64::new(0) },
         })
     }
@@ -214,10 +230,18 @@ impl Pool {
     }
 
     /// Returns a connection for one client: an idle one, or a new one while
-    /// the pool is below its maximum.  Returns None when the pool is at its
-    /// maximum with none idle, and an error when a new one fails to open.
+    /// the pool is below its maximum.  At its maximum with none idle it
+    /// waits, as long as the pool was told to, for one to come back or leave the count,
+    /// and returns None when none does.  Returns an error when a new one
+    /// fails to open.
     pub async fn checkout(self: &Arc<Self>) -> Result<Option<Backend>, String> {
+        let deadline = tokio::time::Instant::now() + self.wait;
         loop {
+            // Registered before the pool is looked at, so that a connection
+            // freed between the look and the wait still ends the wait.
+            let freed = self.freed.notified();
+            tokio::pin!(freed);
+            freed.as_mut().enable();
             let reserve;
             {
                 let mut i = self.inner.lock().unwrap();
@@ -235,7 +259,10 @@ impl Pool {
                 }
             }
             if !reserve {
-                return Ok(None);
+                if tokio::time::timeout_at(deadline, freed).await.is_err() {
+                    return Ok(None);
+                }
+                continue;
             }
             return match self.open().await {
                 Ok(client) => {
@@ -244,6 +271,7 @@ impl Pool {
                 }
                 Err(e) => {
                     self.inner.lock().unwrap().total -= 1;
+                    self.freed.notify_waiters();
                     Err(e)
                 }
             };
@@ -255,8 +283,8 @@ impl Pool {
     pub async fn release(self: &Arc<Self>, mut b: Backend) {
         if b.created.elapsed() < MAX_LIFETIME && b.reset().await {
             let client = b.client.take().unwrap();
-            let mut i = self.inner.lock().unwrap();
-            i.idle.push(Idle { client, created: b.created, since: Instant::now() });
+            self.inner.lock().unwrap().idle.push(Idle { client, created: b.created, since: Instant::now() });
+            self.freed.notify_waiters();
         }
         // Otherwise dropping `b` closes the connection and takes it out of
         // the count.
@@ -288,6 +316,9 @@ impl Pool {
             i.idle = keep;
             gone
         };
+        if !doomed.is_empty() {
+            self.freed.notify_waiters();
+        }
         drop(doomed);
         self.fill().await;
     }

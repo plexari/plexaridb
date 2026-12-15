@@ -47,7 +47,7 @@ make test-main                       # inner loop: 25 core tests, ~7s
 ./test/run_regress.sh all            # full pg_regress suite, 4 tests at a time (--jobs N, --serial)
 ./test/run_regress.sh <name>         # one test (or several)
 ./scripts/ci/isolation.sh            # 104 concurrency specs (core; the enterprise-only ones run where enterprise/ is)
-cd drivers/python && pytest tests/   # 134 Bolt-driver tests (conformance, Neo4j import)
+cd drivers/python && pytest tests/   # 136 Bolt-driver tests (conformance, Neo4j import)
 pytest test/test_rest_api.py         # 46 health/metrics tests (the metrics port)
 ./scripts/ci/tck-diff.sh             # openCypher TCK vs tck/baseline_pass.txt, 4 shards (TCK_JOBS; --serial), ~2 min on a quiet host (the gate runs it when src/query/ changes)
 ./scripts/ci/fastpath-diff.sh        # generated Cypher, defaults vs every switch's fallback (test/fastpath; in the gate)

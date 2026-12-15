@@ -925,9 +925,9 @@ SELECT pdb_graph_store_build() IS NOT NULL;
     _psql(f"DROP DATABASE IF EXISTS {S_DB} WITH (FORCE);\n" + _settings_roles_sql(drop_only=True))
 
 
-def _as(role, queries):
+def _as(role, queries, then=()):
     return script([5, 4], [{"op": "hello"}, {"op": "logon", "auth": basic(S_KEYS[role])}] +
-                  [st for q in queries for st in _read(q)], S_BOLT)
+                  [st for q in queries for st in _read(q)] + list(then), S_BOLT)
 
 
 def _login_count(role):
@@ -1071,3 +1071,71 @@ def test_a_scope_stored_for_the_whole_database_serves_no_one(settings_server):
         _exec("pkill -f '[m]etrics-port 8098' 2>/dev/null; exit 0")
         _psql(f"ALTER DATABASE {S_DB} RESET plexaridb.tenant_id;")
 
+
+def _pool_idle():
+    """The idle connections of the size-one pool, from the server's own
+    metrics."""
+    out = _exec(f"python3 -c \"import urllib.request as u; "
+                f"print(u.urlopen('http://127.0.0.1:{S_METRICS}/metrics', timeout=5).read().decode())\"")
+    for line in out.stdout.splitlines():
+        if line.startswith("plexaridb_pool_idle"):
+            return int(float(line.split()[-1]))
+    raise AssertionError("no plexaridb_pool_idle in the metrics: " + out.stderr[-300:])
+
+
+def _wait_for_idle(n, what):
+    deadline = time.time() + 20
+    while _pool_idle() != n:
+        assert time.time() < deadline, what
+        time.sleep(0.1)
+
+
+def _beside_a_held_connection(held_seconds):
+    """What a second client's login and count get from the size-one pool
+    while a first client holds the pool's only connection for the seconds
+    given and then closes.  The second client is started once the server
+    itself reports the connection taken.  Returns the second client's
+    steps, when it was started and when it was answered, and the earliest
+    moment the first client can have closed."""
+    import threading
+    _wait_for_idle(1, "the pool's connection never came back from the test before")
+    held = {}
+    first = threading.Thread(target=lambda: held.update(steps=_as(
+        "w498_a", [], [{"op": "sleep", "seconds": held_seconds}])))
+    started = time.time()
+    first.start()
+    try:
+        _wait_for_idle(0, "the first client never took the pool's connection")
+        began = time.time()
+        steps = _as("w498_b", [S_COUNT])
+        return steps, began, time.time(), started + held_seconds
+    finally:
+        first.join()
+        assert held["steps"][2] == "logon: SUCCESS", held
+
+
+def test_a_login_waits_for_the_connection_another_client_holds(settings_server):
+    """A login that finds the pool's only connection held by another
+    client waits for it and is not refused.  This is the wait itself, with
+    the connection held for seconds; the case it exists for, a client
+    that has closed and whose connection the server is still resetting,
+    lasts a few statements and cannot be held open from outside.  The
+    second client is started while the first one must still hold the
+    connection; were its own start slower than the rest of the hold it
+    would find the connection free, and the test would pass without a
+    wait."""
+    steps, began, _, closes = _beside_a_held_connection(2.5)
+    assert began < closes, "the second client was started after the first could have closed"
+    assert steps[2] == "logon: SUCCESS", steps
+    assert count_of(steps) == _login_count("w498_b"), steps
+
+
+def test_a_login_is_refused_when_the_pool_stays_full(settings_server):
+    """The wait has an end: a pool that stays full refuses the login with
+    an error the client may retry, and the connection closes, while the
+    first client still holds the connection."""
+    steps, began, answered, closes = _beside_a_held_connection(12)
+    assert "logon: FAILURE:Neo.TransientError.General.DatabaseUnavailable" in steps, steps
+    assert steps[-1] == "CLOSED", steps
+    assert answered < closes, "the refusal came only after the first client could have closed"
+    assert answered - began > 2.5, "the login was refused without its wait"
