@@ -8,12 +8,23 @@ around it.
 
 ## Task guides
 
-Read the matching guide before starting:
+Procedures for specific kinds of work live in `agents/skills/`.  Read the
+matching guide before starting:
 
-- [`CONTRIBUTING.md`](CONTRIBUTING.md) - the project layout, test tiers and "adding a new function"
-- [`docs/COMMENT_STYLE.md`](docs/COMMENT_STYLE.md) - writing or changing any comment
-- [`docs/security/README.md`](docs/security/README.md) and [`docs/security/playbook.md`](docs/security/playbook.md) - a change to a parser, authentication, SQL composition, row security or a store reader
-- [`docs/src/content/docs/getting-started/for-agents.md`](docs/src/content/docs/getting-started/for-agents.md) - *using* PlexariDB from an agent, rather than changing it
+- [`agents/skills/regress-tests.md`](agents/skills/regress-tests.md) - adding or changing a pg_regress test under `test/sql/` and `test/expected/`
+- [`agents/skills/isolation-and-tap.md`](agents/skills/isolation-and-tap.md) - concurrency specs under `test/isolation/` and Perl TAP tests under `test/tap/`
+- [`agents/skills/sql-functions.md`](agents/skills/sql-functions.md) - adding, changing or removing a `pdb_*` SQL function, and the generated files it drifts
+- [`agents/skills/fast-paths.md`](agents/skills/fast-paths.md) - a fast path that answers instead of the plain SQL path: its switch, the differential, row security
+- [`agents/skills/cypher-planner.md`](agents/skills/cypher-planner.md) - the Cypher parser, planner or executor under `src/query/`
+- [`agents/skills/store-format.md`](agents/skills/store-format.md) - the graph store under `src/engine/`: its file format, delta, rebuilds and caches
+- [`agents/skills/security-review.md`](agents/skills/security-review.md) - reviewing a change to a parser, authentication, SQL composition, row security or a store reader
+- [`agents/skills/comment-style.md`](agents/skills/comment-style.md) - writing or auditing any comment
+
+Reference rather than procedure: [`CONTRIBUTING.md`](CONTRIBUTING.md) (layout,
+test tiers, "adding a new function"), [`docs/COMMENT_STYLE.md`](docs/COMMENT_STYLE.md),
+[`docs/security/playbook.md`](docs/security/playbook.md), and, for *using*
+PlexariDB from an agent rather than changing it,
+[`docs/src/content/docs/getting-started/for-agents.md`](docs/src/content/docs/getting-started/for-agents.md).
 
 ## What this is
 
@@ -183,7 +194,8 @@ out. No work-order ids, store-version tags, fixture or benchmark names, or
 run figures; those belong in commit messages. Words you picked up from an
 issue or an earlier session are not the reader's words. When you
 touch a comment, check its claims against the code: a stale comment
-misleads more than a missing one. The full rule: `docs/COMMENT_STYLE.md`.
+misleads more than a missing one. The full rule: `docs/COMMENT_STYLE.md`;
+the procedure: `agents/skills/comment-style.md`.
 
 ## When to stop and ask
 

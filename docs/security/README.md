@@ -8,7 +8,7 @@ patterns to look for, and the tools we run.
 
 | File | Purpose | Read when |
 |---|---|---|
-| [`playbook.md`](playbook.md) | Catalog of 14 bug classes, each with TL;DR + tier-1/2/3 audit instructions + fix template | Reviewing a PR.  Adding code in a security-sensitive area.  Onboarding. |
+| [`playbook.md`](playbook.md) | Catalog of the bug classes (SEC-NN), each with TL;DR + tier-1/2/3 audit instructions + fix template | Reviewing a PR.  Adding code in a security-sensitive area.  Onboarding. |
 | [`threat-model.md`](threat-model.md) | STRIDE matrix per surface (SQL / Bolt / the metrics port / mmap'd CSR) | New surface introduced.  Reviewing customer-specific threat assumptions. |
 | [`cwe-coverage.md`](cwe-coverage.md) | CWE Base-level weakness matrix (165 entries) mapping each applicable CWE → SEC-NN class | Compliance review.  Ensuring no whole class of weakness is missed. |
 | [`multi-tenant.md`](multi-tenant.md) | Multi-tenant deployment guide — RLS setup, APOC revocation, role layout | Before exposing a PlexariDB instance to multiple tenants. |
@@ -20,8 +20,8 @@ patterns to look for, and the tools we run.
 ## If you have 5 minutes
 
 Read the **TL;DR table** at the top of [`playbook.md`](playbook.md).
-That's the index — 13 rows, each pointing at a section with the
-full pattern.
+That's the index — one row per bug class, each pointing at a section
+with the full pattern.
 
 ## If you're reviewing a PR
 
@@ -70,8 +70,8 @@ make audit-smith           ↗                                  (random-Cypher f
 make audit-matrix          ↗                                  (multi-PG-version build)
 ```
 
-The PR template links to playbook sections.  The subagent reads the
-playbook.  The audit script prints playbook anchors.  Every artifact
+The PR template links to playbook sections.  An AI reviewer reads the
+playbook ([`agents/skills/security-review.md`](../../agents/skills/security-review.md)).  The audit script prints playbook anchors.  Every artifact
 points at the same canonical source.
 
 ## Available make targets
@@ -81,7 +81,7 @@ points at the same canonical source.
 | `make audit-deep` | Grep-based pattern scan (audit.sh) | Pre-commit |
 | `make audit-precommit [REV=...]` | Map changed files to playbook sections | Before commit |
 | `make audit-codeql` | Run CodeQL queries (x86_64 only) | Pre-merge on x86 host |
-| `make audit-matrix [VERS=...]` | Cold build + main pg_regress schedule against PG 14/15/16/17/18 | Before release |
+| `make audit-matrix [VERS=...]` | Cold build + main pg_regress schedule against PG 15/16/17/18 | Before release |
 | `make audit-smith [N=...]` | Random-Cypher executor fuzz | Weekly; pre-release |
 | `make audit-pgspot` | pgspot SQL safety scanner | Before SQL changes; pre-release |
 | `make audit-diff` | PlexariDB ↔ Neo4j differential | When testing parser/semantic changes |
@@ -103,8 +103,8 @@ points at the same canonical source.
   threat models.  See `open-issues.md` for the NEEDS_REVIEW items
   that depend on deployment context.
 - **A finished audit.**  The playbook is *living*.  New code can
-  introduce new bug classes.  The 13 currently listed are the ones
-  we've encountered; the next one will require adding SEC-14.
+  introduce new bug classes.  The ones listed are the ones
+  we've encountered; the next one gets the next SEC number.
 
 ## Maintenance
 

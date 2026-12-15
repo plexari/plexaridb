@@ -11,7 +11,7 @@ comment_smell.py — flag comment smells per docs/COMMENT_STYLE.md.
 
 Catches the part of the style guide a regex can decide.  Judgement calls
 (session narrative, failed-attempt postmortems, hedges) are left to the
-code-reviewer subagent; this tool covers only what a
+reviewer (agents/skills/comment-style.md); this tool covers only what a
 regex can decide without false positives in normal source.
 
 Smells detected (R4 and R5 are this tool's labels for two of the smells the
@@ -31,7 +31,7 @@ are deliberately not linted here, to keep the signal clean:
      duration example ("400ms normalizes to ...", domain math).  On the real
      tree most of its hits are false positives.  Leave R3 (plus
      session-narrative, bug-archaeology, postmortems, hedges) to the
-     code-reviewer subagent, which applies judgement.
+     reviewer (agents/skills/comment-style.md), who applies judgement.
 
 Only text *inside comments* is scanned.  The extractor skips string and
 char literals, so a `'TODO'` in a SQL string never trips the linter; only

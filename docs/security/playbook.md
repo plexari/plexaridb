@@ -2101,8 +2101,9 @@ each way.
 4. If grep-detectable: add to `scripts/ci/audit.sh` with a comment
    pointing at the playbook anchor (`# See playbook.md#sec-NN`).
 5. If reviewer-question: add to `.github/pull_request_template.md`.
-6. Done. The subagent picks up new sections automatically (it parses
-   this file's headings).
+6. Done. A reviewer following `agents/skills/security-review.md` reads
+   this file's headings, so a new section is picked up without other
+   changes.
 
 ### When this playbook is wrong
 The playbook is a **living document**. If you find a bug class that
