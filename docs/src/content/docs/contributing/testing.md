@@ -116,16 +116,16 @@ then runs each test in a database of its own cloned from it, four at a time:
 
 ```bash
 bash test/run_regress.sh              # the main schedule
-bash test/run_regress.sh all          # every schedule but destructive
+bash test/run_regress.sh all          # every schedule
 bash test/run_regress.sh <test_name>  # one or more specific tests
 bash test/run_regress.sh algorithms   # a single schedule
 bash test/run_regress.sh all --jobs 8 # more at a time (--serial for one)
 ```
 
 Tests are grouped into schedules under `test/schedule/`:
-`main`, `hardening`, `extended`, `cypher_extra`, `algorithms`, `features`
-(plus `destructive`, which is excluded from `all` because its tests drop and
-recreate the extension).
+`main`, `hardening`, `extended`, `cypher_extra`, `algorithms`, `features`.
+A regress test never drops the extension (`scripts/check-drop-extension.sh`);
+a test that must is a TAP test, against a cluster of its own.
 
 On failure, the diff between actual and expected output is written to
 `test/regression.diffs`. **The diff is the assertion** — pg_regress compares

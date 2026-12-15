@@ -116,31 +116,28 @@ psqlc -d postgres -c "ALTER DATABASE $TEMPLATE SET search_path = plexaridb, publ
 psqlc -d "$TEMPLATE" -c "CREATE EXTENSION plexaridb;" >/dev/null 2>&1
 psqlc -d "$TEMPLATE" -c "CREATE EXTENSION IF NOT EXISTS pgcrypto;" >/dev/null 2>&1
 psqlc -d "$TEMPLATE" -c "CREATE EXTENSION IF NOT EXISTS pg_trgm;" >/dev/null 2>&1
-# (Skip module loading for 'destructive' schedule — those tests DROP/recreate extension)
-if [[ "${SCHEDULE}" != "destructive" ]]; then
-    # CREATE EXTENSION created the default modules' objects.  The optional
-    # modules are loaded here: what ships opt-in is still tested.
-    PDB_OPTIONAL_MODULES=all \
-        "$ROOT"/scripts/load_runtime_modules.sh "$CONTAINER" "$TEMPLATE" >/dev/null
-    # The audit log is created on first use and belongs to the database.
-    # The tests read and write it from their first statement, and the
-    # enterprise extension attaches its hash chain to the log it finds.
-    psqlc -d "$TEMPLATE" -v ON_ERROR_STOP=1 -c "SELECT plexaridb.pdb_audit_log_create();" >/dev/null
-    # Enterprise (BSL 1.1) — installed exactly like a customer would,
-    # via CREATE EXTENSION plexaridb_enterprise.  This exercises the
-    # .control's `requires = 'plexaridb'` line, the .so's ABI handshake at
-    # _PG_init, and the SQL bundle in one shot.  A failed install stops the
-    # run: an enterprise .so built against another ABI version refuses to
-    # load (plexaridb_abi.h), and every enterprise test would fail for it.
-    # The public tree carries no enterprise/ (core only): there the template
-    # has no enterprise extension and the enterprise schedule is not run.
-    # PDB_REGRESS_ENTERPRISE=0 runs the private tree the same way.
-    if [ "$ENTERPRISE" = 1 ] && ! ent_err=$(psqlc -d "$TEMPLATE" -v ON_ERROR_STOP=1 -c "CREATE EXTENSION plexaridb_enterprise;" 2>&1); then
-        echo "run_regress: plexaridb_enterprise did not install in $TEMPLATE:" >&2
-        echo "$ent_err" >&2
-        echo "run_regress: build and install it (make enterprise enterprise-install)" >&2
-        exit 1
-    fi
+# CREATE EXTENSION created the default modules' objects.  The optional
+# modules are loaded here: what ships opt-in is still tested.
+PDB_OPTIONAL_MODULES=all \
+    "$ROOT"/scripts/load_runtime_modules.sh "$CONTAINER" "$TEMPLATE" >/dev/null
+# The audit log is created on first use and belongs to the database.
+# The tests read and write it from their first statement, and the
+# enterprise extension attaches its hash chain to the log it finds.
+psqlc -d "$TEMPLATE" -v ON_ERROR_STOP=1 -c "SELECT plexaridb.pdb_audit_log_create();" >/dev/null
+# Enterprise (BSL 1.1) — installed exactly like a customer would,
+# via CREATE EXTENSION plexaridb_enterprise.  This exercises the
+# .control's `requires = 'plexaridb'` line, the .so's ABI handshake at
+# _PG_init, and the SQL bundle in one shot.  A failed install stops the
+# run: an enterprise .so built against another ABI version refuses to
+# load (plexaridb_abi.h), and every enterprise test would fail for it.
+# The public tree carries no enterprise/ (core only): there the template
+# has no enterprise extension and the enterprise schedule is not run.
+# PDB_REGRESS_ENTERPRISE=0 runs the private tree the same way.
+if [ "$ENTERPRISE" = 1 ] && ! ent_err=$(psqlc -d "$TEMPLATE" -v ON_ERROR_STOP=1 -c "CREATE EXTENSION plexaridb_enterprise;" 2>&1); then
+    echo "run_regress: plexaridb_enterprise did not install in $TEMPLATE:" >&2
+    echo "$ent_err" >&2
+    echo "run_regress: build and install it (make enterprise enterprise-install)" >&2
+    exit 1
 fi
 # The graph tables are analyzed by autovacuum once enough of them changed,
 # at a moment no test chooses: a plan a test asserts would follow whatever
@@ -199,7 +196,7 @@ case "$SCHEDULE" in
     full)
         TESTS=$(ls "$ROOT"/test/sql/*.sql | xargs -I{} basename {} .sql | sort | tr '\n' ' ')
         ;;
-    main|hardening|extended|destructive|cypher_extra|algorithms|features|enterprise)
+    main|hardening|extended|cypher_extra|algorithms|features|enterprise)
         sched_file="$ROOT/test/schedule/${SCHEDULE}.schedule"
         TESTS=$(grep '^test:' "$sched_file" | sed 's/^test: *//' | tr '\n' ' ')
         ;;

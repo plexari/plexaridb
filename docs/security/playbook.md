@@ -32,35 +32,35 @@ records and apply the matching tier-2 / tier-3 questions to the diff.
 
 ## TL;DR by severity
 
-| ID | Title | Severity | CWE | Tier 1 | Last regression |
-|---|---|---|---|---|---|
-| SEC-01 | SQL injection via raw `%s` to SPI | high | [CWE-89](https://cwe.mitre.org/data/definitions/89.html) | partial | af2f7cf6 |
-| SEC-02 | SQL injection via Cypher temporal literal `timezone` | high | [CWE-89](https://cwe.mitre.org/data/definitions/89.html) | no | af2f7cf6 |
-| SEC-03 | PGC_USERSET on a security-enforcement GUC | critical | [CWE-732](https://cwe.mitre.org/data/definitions/732.html) | no | c6f6485c, b141c59f |
-| SEC-04 | Parser self-recursion stack overflow | medium | [CWE-674](https://cwe.mitre.org/data/definitions/674.html) | no | d02fb5a4, 7038581b, 2aa7f731 |
-| SEC-05 | `cap *= 2` integer-overflow / `void`-returning ensure() + direct write | high | [CWE-190](https://cwe.mitre.org/data/definitions/190.html), [CWE-787](https://cwe.mitre.org/data/definitions/787.html) | yes | 9f66ae01, 1f187e2f, 32fdc397, fc84117e, fecea6c4 + 95d4bd3d |
-| SEC-06 | JWT validator: oversize-payload bypass + missing alg check | high | [CWE-345](https://cwe.mitre.org/data/definitions/345.html), [CWE-347](https://cwe.mitre.org/data/definitions/347.html) | no | 1d0566ec |
-| SEC-07 | mmap'd file header offset > mmap_size | low (DoS) | [CWE-125](https://cwe.mitre.org/data/definitions/125.html) | no | 08a9cd45, 154e3f03 |
-| SEC-08 | strdup-OOM auth-bypass at server startup | critical (rare) | [CWE-755](https://cwe.mitre.org/data/definitions/755.html), [CWE-287](https://cwe.mitre.org/data/definitions/287.html) | no | 32cf2cce |
-| SEC-09 | JSON dup-key out-param leak | low | [CWE-401](https://cwe.mitre.org/data/definitions/401.html) | no | fec9ce7a, 223719a3 |
-| SEC-10 | Log injection via control chars in user input | low | [CWE-117](https://cwe.mitre.org/data/definitions/117.html) | no | e5719ab1 |
-| SEC-11 | Hand-rolled `'`-doubler instead of quote_literal_cstr | low | [CWE-89](https://cwe.mitre.org/data/definitions/89.html) | partial | edce7ec3, 152cb688 |
-| SEC-12 | malloc/calloc with no NULL check (parser path) | low | [CWE-690](https://cwe.mitre.org/data/definitions/690.html) | yes | ce3d5055, 0eb50387 |
-| SEC-13 | Multi-tenant RLS coverage gaps | NEEDS_REVIEW | [CWE-1230](https://cwe.mitre.org/data/definitions/1230.html) | doc'd | [multi-tenant.md](multi-tenant.md) |
-| SEC-14 | Function without explicit `SET search_path` (pgspot PS005) | medium | [CWE-426](https://cwe.mitre.org/data/definitions/426.html) | yes | (full sweep — 837 extension + 1970 module functions) |
-| SEC-15 | Sensitive info leak via errors + heap-release hygiene | medium | [CWE-209](https://cwe.mitre.org/data/definitions/209.html), [CWE-226](https://cwe.mitre.org/data/definitions/226.html), [CWE-244](https://cwe.mitre.org/data/definitions/244.html) | yes | 9968bbe3 |
-| SEC-16 | SECURITY DEFINER admin function w/o caller-privilege check | critical | [CWE-862](https://cwe.mitre.org/data/definitions/862.html), [CWE-269](https://cwe.mitre.org/data/definitions/269.html), [CWE-639](https://cwe.mitre.org/data/definitions/639.html) | yes | 16f9f0b8 |
-| SEC-17 | Driver / MCP / k8s — Cypher+SQL injection via f-string, plaintext password in container args | high | [CWE-89](https://cwe.mitre.org/data/definitions/89.html), [CWE-94](https://cwe.mitre.org/data/definitions/94.html), [CWE-798](https://cwe.mitre.org/data/definitions/798.html), [CWE-319](https://cwe.mitre.org/data/definitions/319.html) | yes | 58b811d9, 21f15601 |
-| SEC-18 | JWT nbf/iss/aud + TLS context hardening (CRIME, downgrade, renego) | medium | [CWE-294](https://cwe.mitre.org/data/definitions/294.html), [CWE-310](https://cwe.mitre.org/data/definitions/310.html), [CWE-326](https://cwe.mitre.org/data/definitions/326.html) | yes | fea35fd5 |
-| SEC-19 | sql/modules — `%s` SQL injection + `quote_literal()`-as-shell-quote OS-command injection | high | [CWE-89](https://cwe.mitre.org/data/definitions/89.html), [CWE-78](https://cwe.mitre.org/data/definitions/78.html) | partial | (this commit) |
-| SEC-20 | Integrity / authz control fails OPEN on an edge case (NULL field, missing record, unknown version) | high | [CWE-636](https://cwe.mitre.org/data/definitions/636.html), [CWE-754](https://cwe.mitre.org/data/definitions/754.html) | no | (this commit) |
-| SEC-21 | A relation the engine opens by name resolved outside the extension's schema (`public`, namespace 0, a session-set schema name) | high | [CWE-427](https://cwe.mitre.org/data/definitions/427.html) | yes | (this commit) |
-| SEC-22 | A C path sets `search_path` with `public` ahead of `pg_catalog`, or re-paths a function whose declaration pins it | high | [CWE-426](https://cwe.mitre.org/data/definitions/426.html) | yes | (this commit) |
-| SEC-23 | A cache key built from statement text written bare (the Cypher plan-cache fingerprint) | high (shared backend), medium | [CWE-116](https://cwe.mitre.org/data/definitions/116.html) | yes | (this commit) |
-| SEC-24 | A catch that swallows a privilege refusal or a cancel (CALL IN TRANSACTIONS ON ERROR, apoc.periodic) | high | [CWE-390](https://cwe.mitre.org/data/definitions/390.html), [CWE-778](https://cwe.mitre.org/data/definitions/778.html) | yes | (this commit) |
-| SEC-25 | SQL run as another role (a table's owner) resolves names through the caller's `search_path` | high | [CWE-426](https://cwe.mitre.org/data/definitions/426.html), [CWE-250](https://cwe.mitre.org/data/definitions/250.html) | yes | 9384069e |
-| SEC-26 | A procedure a restricted session may CALL reads more than the caller, or cannot be stopped | high | [CWE-863](https://cwe.mitre.org/data/definitions/863.html), [CWE-400](https://cwe.mitre.org/data/definitions/400.html) | yes | 964fe700 |
-| SEC-27 | A decoder of a binary argument any role can pass (the packed Bolt parameters) trusts a count, a length or the nesting | high | [CWE-130](https://cwe.mitre.org/data/definitions/130.html), [CWE-674](https://cwe.mitre.org/data/definitions/674.html) | yes | (this commit) |
+| ID | Title | Severity | CWE | Tier 1 |
+|---|---|---|---|---|
+| SEC-01 | SQL injection via raw `%s` to SPI | high | [CWE-89](https://cwe.mitre.org/data/definitions/89.html) | partial |
+| SEC-02 | SQL injection via Cypher temporal literal `timezone` | high | [CWE-89](https://cwe.mitre.org/data/definitions/89.html) | no |
+| SEC-03 | PGC_USERSET on a security-enforcement GUC | critical | [CWE-732](https://cwe.mitre.org/data/definitions/732.html) | no |
+| SEC-04 | Parser self-recursion stack overflow | medium | [CWE-674](https://cwe.mitre.org/data/definitions/674.html) | no |
+| SEC-05 | `cap *= 2` integer-overflow / `void`-returning ensure() + direct write | high | [CWE-190](https://cwe.mitre.org/data/definitions/190.html), [CWE-787](https://cwe.mitre.org/data/definitions/787.html) | yes |
+| SEC-06 | JWT validator: oversize-payload bypass + missing alg check | high | [CWE-345](https://cwe.mitre.org/data/definitions/345.html), [CWE-347](https://cwe.mitre.org/data/definitions/347.html) | no |
+| SEC-07 | mmap'd file header offset > mmap_size | low (DoS) | [CWE-125](https://cwe.mitre.org/data/definitions/125.html) | no |
+| SEC-08 | strdup-OOM auth-bypass at server startup | critical (rare) | [CWE-755](https://cwe.mitre.org/data/definitions/755.html), [CWE-287](https://cwe.mitre.org/data/definitions/287.html) | no |
+| SEC-09 | JSON dup-key out-param leak | low | [CWE-401](https://cwe.mitre.org/data/definitions/401.html) | no |
+| SEC-10 | Log injection via control chars in user input | low | [CWE-117](https://cwe.mitre.org/data/definitions/117.html) | no |
+| SEC-11 | Hand-rolled `'`-doubler instead of quote_literal_cstr | low | [CWE-89](https://cwe.mitre.org/data/definitions/89.html) | partial |
+| SEC-12 | malloc/calloc with no NULL check (parser path) | low | [CWE-690](https://cwe.mitre.org/data/definitions/690.html) | yes |
+| SEC-13 | Multi-tenant RLS coverage gaps | NEEDS_REVIEW | [CWE-1230](https://cwe.mitre.org/data/definitions/1230.html) | doc'd |
+| SEC-14 | Function without explicit `SET search_path` (pgspot PS005) | medium | [CWE-426](https://cwe.mitre.org/data/definitions/426.html) | yes |
+| SEC-15 | Sensitive info leak via errors + heap-release hygiene | medium | [CWE-209](https://cwe.mitre.org/data/definitions/209.html), [CWE-226](https://cwe.mitre.org/data/definitions/226.html), [CWE-244](https://cwe.mitre.org/data/definitions/244.html) | yes |
+| SEC-16 | SECURITY DEFINER admin function w/o caller-privilege check | critical | [CWE-862](https://cwe.mitre.org/data/definitions/862.html), [CWE-269](https://cwe.mitre.org/data/definitions/269.html), [CWE-639](https://cwe.mitre.org/data/definitions/639.html) | yes |
+| SEC-17 | Driver / MCP / k8s — Cypher+SQL injection via f-string, plaintext password in container args | high | [CWE-89](https://cwe.mitre.org/data/definitions/89.html), [CWE-94](https://cwe.mitre.org/data/definitions/94.html), [CWE-798](https://cwe.mitre.org/data/definitions/798.html), [CWE-319](https://cwe.mitre.org/data/definitions/319.html) | yes |
+| SEC-18 | JWT nbf/iss/aud + TLS context hardening (CRIME, downgrade, renego) | medium | [CWE-294](https://cwe.mitre.org/data/definitions/294.html), [CWE-310](https://cwe.mitre.org/data/definitions/310.html), [CWE-326](https://cwe.mitre.org/data/definitions/326.html) | yes |
+| SEC-19 | sql/modules — `%s` SQL injection + `quote_literal()`-as-shell-quote OS-command injection | high | [CWE-89](https://cwe.mitre.org/data/definitions/89.html), [CWE-78](https://cwe.mitre.org/data/definitions/78.html) | partial |
+| SEC-20 | Integrity / authz control fails OPEN on an edge case (NULL field, missing record, unknown version) | high | [CWE-636](https://cwe.mitre.org/data/definitions/636.html), [CWE-754](https://cwe.mitre.org/data/definitions/754.html) | no |
+| SEC-21 | A relation the engine opens by name resolved outside the extension's schema (`public`, namespace 0, a session-set schema name) | high | [CWE-427](https://cwe.mitre.org/data/definitions/427.html) | yes |
+| SEC-22 | A C path sets `search_path` with `public` ahead of `pg_catalog`, or re-paths a function whose declaration pins it | high | [CWE-426](https://cwe.mitre.org/data/definitions/426.html) | yes |
+| SEC-23 | A cache key built from statement text written bare (the Cypher plan-cache fingerprint) | high (shared backend), medium | [CWE-116](https://cwe.mitre.org/data/definitions/116.html) | yes |
+| SEC-24 | A catch that swallows a privilege refusal or a cancel (CALL IN TRANSACTIONS ON ERROR, apoc.periodic) | high | [CWE-390](https://cwe.mitre.org/data/definitions/390.html), [CWE-778](https://cwe.mitre.org/data/definitions/778.html) | yes |
+| SEC-25 | SQL run as another role (a table's owner) resolves names through the caller's `search_path` | high | [CWE-426](https://cwe.mitre.org/data/definitions/426.html), [CWE-250](https://cwe.mitre.org/data/definitions/250.html) | yes |
+| SEC-26 | A procedure a restricted session may CALL reads more than the caller, or cannot be stopped | high | [CWE-863](https://cwe.mitre.org/data/definitions/863.html), [CWE-400](https://cwe.mitre.org/data/definitions/400.html) | yes |
+| SEC-27 | A decoder of a binary argument any role can pass (the packed Bolt parameters) trusts a count, a length or the nesting | high | [CWE-130](https://cwe.mitre.org/data/definitions/130.html), [CWE-674](https://cwe.mitre.org/data/definitions/674.html) | yes |
 
 Cross-references: this table is the index. Each row links to the full
 section below. If you have time for only one thing, scan the **critical**
@@ -74,8 +74,6 @@ and **high** severities for any code path your change touches.
 **CWE:** [CWE-89](https://cwe.mitre.org/data/definitions/89.html) (SQL injection).
 **Affects:** anything that builds SQL via `appendStringInfo` / `snprintf` and
 hands it to `SPI_execute` / `SPI_exec` / `PQexec`.
-**Last regression:** `af2f7cf6` (and earlier).
-
 ### TL;DR
 A user-controlled string interpolated as raw `%s` into a SQL fragment
 that ends up in `SPI_execute` is a SQL injection. The fix is always
@@ -129,7 +127,7 @@ Note the format string is `%s` (no surrounding quotes); `quote_literal_cstr`
 returns a string that already includes its own `'...'`.
 
 ### Where this is currently safe
-- All `cypher_func.c` temporal sites — fixed in `af2f7cf6`.
+- All `cypher_func.c` temporal sites — fixed.
 - All `cypher_exec*.c` sites that use `q = quote_literal_cstr(...)` — convention.
 - The Bolt server (`bolt/`) sends only the constant statements in
   `bolt/src/sql.rs`, every client or credential value bound as a
@@ -152,13 +150,12 @@ returns a string that already includes its own `'...'`.
 name (`current_setting`, `GetConfigOption`): a name no library defines
 is a placeholder any session can set, whatever context it was meant to
 have.
-**Last regression:** `c6f6485c` (ACL predicates),
-`b141c59f` (tenant_id, current_user_id, allowed_operations);
-the license key and the count-store switch, read by name and never
-defined, until the core defined them and reserved the prefix; the six
-`PGC_USERSET` scope settings behind a check hook, which PostgreSQL never
-calls on a reset, so `RESET plexaridb.tenant_id` cleared a tenant's own
-scope (2026-10-09).
+**Seen here before:** ACL predicates, tenant_id, current_user_id,
+allowed_operations; the license key and the count-store switch, read by
+name and never defined, until the core defined them and reserved the
+prefix; the six `PGC_USERSET` scope settings behind a check hook, which
+PostgreSQL never calls on a reset, so `RESET plexaridb.tenant_id`
+cleared a tenant's own scope.
 
 ### TL;DR
 `PGC_USERSET` lets any user `SET <guc> = <value>` for their own session.
@@ -267,7 +264,7 @@ the June 2026 audit, locked in the same commit.
 **Severity:** high (heap corruption / OOB write of attacker-controlled bytes).
 **CWE:** [CWE-787](https://cwe.mitre.org/data/definitions/787.html) (Out-of-bounds Write); related [CWE-754](https://cwe.mitre.org/data/definitions/754.html) (Improper Check for Exceptional Conditions).
 **Affects:** anything implementing a grow-on-demand byte buffer.
-**Last regression:** `95d4bd3d` (packstream).
+**Seen here before:** Packstream.
 
 ### TL;DR
 A `void ensure(buf, n)` helper that "grows the buffer" looks safe but
@@ -384,8 +381,6 @@ is a complete unit. The TL;DR table above is the index. -->
 **Severity:** high.
 **CWE:** [CWE-89](https://cwe.mitre.org/data/definitions/89.html).
 **Affects:** `src/query/cypher/cypher_func.c` temporal-type handlers.
-**Last regression:** `af2f7cf6`.
-
 *Specific instance of SEC-01.* The data-flow chain is:
 `PG_GETARG_JSONB_P` → `cypher_jsonb_get_field("timezone")` →
 `cypher_jsonb_to_cstring()` → embedded as raw `%s` into
@@ -398,9 +393,6 @@ is a complete unit. The TL;DR table above is the index. -->
 **CWE:** [CWE-674](https://cwe.mitre.org/data/definitions/674.html) (Uncontrolled Recursion); related [CWE-400](https://cwe.mitre.org/data/definitions/400.html) (Uncontrolled Resource Consumption).
 **Affects:** any recursive-descent parser function that recurses *directly*
 into itself rather than going through a depth-counter.
-**Last regression:** `d02fb5a4`, `7038581b`,
-`2aa7f731`, `b5679394`.
-
 ### TL;DR
 `parse_unary()` calling `parse_unary()` directly on consecutive `-`/`+`
 operators recurses unbounded. `check_stack_depth()` in
@@ -496,8 +488,8 @@ p->clause_depth--;
 **Affects:** `Auth::verify_jwt` in `bolt/src/auth.rs` (Bolt bearer
 authentication) and the claims parser `parse_claims` in
 `bolt/src/json.rs`.
-**Last regression:** `1d0e89b4` (strict
-JSON-claim parser closing 4 bypass classes in iss/aud/exp/nbf).
+**Seen here before:** Strict JSON-claim parser closing 4 bypass classes
+in iss/aud/exp/nbf.
 
 ### TL;DR
 JWT validators accumulate several bug classes that substring-based
@@ -564,8 +556,7 @@ its tests refuse each bad token in turn and feed it mutated tokens.
 **Severity:** low (DoS / crash from corrupted file).
 **CWE:** [CWE-125](https://cwe.mitre.org/data/definitions/125.html) (Out-of-bounds Read); related [CWE-129](https://cwe.mitre.org/data/definitions/129.html) (Improper Validation of Array Index).
 **Affects:** anywhere we mmap a server-written file and walk its header.
-**Last regression:** `08a9cd45` (CSR),
-`154e3f03` (projection_store).
+**Seen here before:** CSR, projection_store.
 
 ### TL;DR
 Walking a corrupted on-disk header field (e.g. `hdr->node_count *
@@ -611,8 +602,6 @@ if (offset > mmap_size) {
 **Affects:** the Bolt server's startup (`bolt/src/config.rs`,
 `Auth::from_config` in `bolt/src/auth.rs`), and any code that loads auth
 secrets or config where a failed load could read as "none configured".
-**Last regression:** `32cf2cce`.
-
 ### TL;DR
 `auth_api_key = strdup(auth_api_key)` overwrites the global pointer.
 If strdup fails (OOM), the global is NULL. Downstream check
@@ -639,8 +628,8 @@ then grants unauthenticated access. **Auth-bypass-via-OOM.**
 **Affects:** hand-rolled JSON-body parsers in C that assign by-key to
 `char **` out-params; in the Rust Bolt server, any code that reads a key
 from a client's map.
-**Last regression:** `fec9ce7a` (an HTTP request
-parser since removed), `223719a3` (Bolt HELLO/LOGON).
+**Seen here before:** An HTTP request parser since removed, Bolt
+HELLO/LOGON.
 
 ### TL;DR
 Repeated keys in attacker-controlled JSON / packstream maps overwrite
@@ -677,8 +666,6 @@ one of those two rules, never "the last one wins" in one place and
 **Severity:** low (operational confusion).
 **CWE:** [CWE-117](https://cwe.mitre.org/data/definitions/117.html) (Improper Output Neutralization for Logs).
 **Affects:** any log line that includes attacker-controlled text.
-**Last regression:** `e5719ab1`.
-
 ### TL;DR
 User-controlled strings written into a log line (a query, a principal,
 a scheme name) can contain `\n`, `\r`, etc., letting an attacker
@@ -698,9 +685,6 @@ in length).
 **CWE:** [CWE-89](https://cwe.mitre.org/data/definitions/89.html) (specifically the standard_conforming_strings=off variant).
 **Affects:** older code paths that pre-date the `quote_literal_cstr`
 convention.
-**Last regression:** `edce7ec3`,
-`152cb688`.
-
 ### TL;DR
 Hand-rolled `if (*p == '\'') append("''"); else append(*p)` loops are
 correct under `standard_conforming_strings = on` (default since PG 9.1)
@@ -714,9 +698,8 @@ but fragile if a DBA turns that GUC off. Always use `quote_literal_cstr`.
 **CWE:** [CWE-690](https://cwe.mitre.org/data/definitions/690.html) (Unchecked Return Value to NULL Pointer Dereference).
 **Tier 1:** `scripts/ci/audit.sh § 7` covers this with the awk-deep-window
 sweep.
-**Last regression:** `ce3d5055` (calloc in an HTTP
-parser since removed), `0eb50387` (5 sites in the same
-removed code).
+**Seen here before:** Calloc in an HTTP parser since removed, 5 sites in
+the same removed code.
 
 Mostly handled by the audit script. New parser code should always check
 malloc/calloc returns or use `palloc` (which raises ERROR on OOM in PG
@@ -1019,7 +1002,7 @@ SQL or pinning the minimum PG version.
 
 **Severity:** medium (information disclosure to authenticated low-privilege client).
 **CWE:** [CWE-209](https://cwe.mitre.org/data/definitions/209.html) (Sensitive Info in Errors), [CWE-226](https://cwe.mitre.org/data/definitions/226.html) (Sensitive Info Not Removed Before Reuse), [CWE-244](https://cwe.mitre.org/data/definitions/244.html) (Improper Clearing of Heap Memory Before Release).
-**Status:** fixed in commit 9968bbe3.
+**Status:** fixed.
 
 ### TL;DR
 Two failure modes:

@@ -263,7 +263,7 @@ and the project's own words only as the
 Follow this checklist when adding a new SQL-callable function:
 
 1. **C implementation** -- Add the function in the appropriate `src/engine/`,
-   `src/query/`, or `src/protocol/` subdirectory
+   `src/query/`, `src/runtime/` or `src/services/` subdirectory
 2. **SQL definition** -- Add the `CREATE FUNCTION` statement under
    `sql/extension/` or a default directory of `sql/modules/` (both are
    built into the script `CREATE EXTENSION` runs; `make` rebuilds it). To

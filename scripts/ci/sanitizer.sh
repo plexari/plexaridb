@@ -50,13 +50,13 @@ fi
 
 # Parse args: --rebuild forces image rebuild; any other positional arg names
 # a pg_regress schedule to run (main/hardening/extended/cypher_extra/algorithms/
-# features/destructive).  Default: basic Cypher smoke only.
+# features).  Default: basic Cypher smoke only.
 REBUILD=0
 SCHEDULE=""
 for arg in "$@"; do
     case "$arg" in
         --rebuild) REBUILD=1 ;;
-        main|hardening|extended|cypher_extra|algorithms|features|destructive)
+        main|hardening|extended|cypher_extra|algorithms|features)
             SCHEDULE="$arg" ;;
         "") ;;
         *) echo "WARN: unknown arg '$arg' (use --rebuild or a schedule name)" ;;

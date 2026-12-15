@@ -26,6 +26,10 @@
 # wall time.  A file still running after TAP_FILE_LIMIT seconds (default
 # 600, well above the slowest file's time alone) is stopped and fails,
 # so a hang fails the suite instead of holding it.
+#
+# usage: scripts/ci/tap.sh [<file>...]
+# With no argument every file under test/tap/t/ runs; with names
+# (024_xxx, 024_xxx.pl or test/tap/t/024_xxx.pl) only those run.
 set -e
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -41,9 +45,21 @@ PG_BINDIR=$(run_in_pg "pg_config --bindir" 2>/dev/null | tr -d '\r')
 PG_REGRESS="$PG_LIBDIR/pgxs/src/test/regress/pg_regress"
 PERL_INC="$PG_LIBDIR/pgxs/src/test/perl"
 
+if [[ $# -gt 0 ]]; then
+    # Named files only, each checked to exist so a typo fails instead of
+    # running nothing.
+    TESTS=""
+    for name in "$@"; do
+        name=$(basename "$name" .pl)
+        if [[ ! -f "$PROJECT_ROOT/test/tap/t/$name.pl" ]]; then
+            echo "FAIL: no TAP file test/tap/t/$name.pl"
+            exit 1
+        fi
+        TESTS="$TESTS /plexaridb/test/tap/t/$name.pl"
+    done
 # --fast mode: the quick, high-signal lifecycle tests only.  Full mode runs the
 # whole suite.
-if [[ "${EVAL_FAST:-0}" == "1" ]]; then
+elif [[ "${EVAL_FAST:-0}" == "1" ]]; then
     TESTS="/plexaridb/test/tap/t/001_extension_lifecycle.pl /plexaridb/test/tap/t/003_server_restart.pl /plexaridb/test/tap/t/012_single_snapshot_cross_store.pl"
     echo "Fast mode: running 3 of $(run_in_pg 'ls /plexaridb/test/tap/t/*.pl 2>/dev/null | wc -l' | tr -d '[:space:]') TAP tests"
 else

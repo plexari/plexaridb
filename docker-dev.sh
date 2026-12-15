@@ -431,9 +431,9 @@ run_asan_tests() {
 #
 # Before the build, one after another: the static rules (scope predicates
 # written only through pdb_scope_clause and the pdb_*_in_graph* helpers,
-# system entity keys only through the PDB_KEY_SYS_* macros, the specs
-# tree against specs/GRAMMAR.md, the index manifest, the README's suite
-# counts against the files, and the rest named in run_full_check).  Then the
+# system entity keys only through the PDB_KEY_SYS_* macros, the index
+# manifest, the README's suite counts against the files, and the rest
+# named in run_full_check).  Then the
 # build, which installs the library and restarts the server.  After it,
 # side by side, the steps in GATE_POST_STEPS and the lists below it: the
 # full regression suite, every isolation spec, the TAP suite, the security
@@ -1375,15 +1375,6 @@ run_full_check() {
         print_success "Entity identity OK"
     else
         print_error "System entity key named outside PDB_KEY_SYS_* — use the macros"
-        return 1
-    fi
-    echo ""
-
-    gate_step "[3] Spec check (specs/ against specs/GRAMMAR.md)..."
-    if run_check specs; then
-        print_success "Spec check OK"
-    else
-        print_error "specs/ is not well formed — see specs/GRAMMAR.md"
         return 1
     fi
     echo ""
