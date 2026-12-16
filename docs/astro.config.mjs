@@ -32,7 +32,7 @@ export default defineConfig({
         replacesTitle: true,
       },
       description:
-        'PlexariDB is a full graph database inside PostgreSQL: Cypher, Neo4j drivers over Bolt, 100+ graph algorithms, and vector and full-text search, read under the snapshot your SQL reads.',
+        'PlexariDB is a full graph database inside PostgreSQL: Cypher, Neo4j drivers over Bolt, 100+ graph algorithms, and vector and full-text search: one engine, one MVCC snapshot.',
       social: [
         { icon: 'github', label: 'GitHub', href: 'https://github.com/plexari/plexaridb' },
       ],
