@@ -14,7 +14,6 @@
 -- scope settings' definitions.
 --
 -- Companion doc: docs/security/multi-tenant.md
--- Findings:      docs/security/open-issues.md § SEC-13a / SEC-13b / SEC-13c
 --
 -- Usage:
 --   docker cp test/manual_audits/multi_tenant_isolation.sql plexaridb-dev:/tmp/
@@ -204,7 +203,7 @@ SELECT pdb_enable_rls(true, true, true, true,
 -- tenant data themselves — RLS on pdb_nodes/pdb_edges is what enforces
 -- isolation.  Granting at schema level is OK for this test; production
 -- deployments should grant only the auxiliary tables their workload
--- actually touches (see open-issues.md § SEC-13a for the structural
+-- actually touches (see docs/security/multi-tenant.md for the structural
 -- information disclosure that broad grants imply).
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA plexaridb
     TO "tenant_A", "tenant_B", mt_middleware;

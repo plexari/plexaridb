@@ -547,7 +547,7 @@ its tests refuse each bad token in turn and feed it mutated tokens.
 ### Related
 - SEC-08 (auth-related: a secret that fails to load at startup)
 - nbf/iss/aud claim parsing — the strict claims parser in
-  `bolt/src/json.rs`; see open-issues.md.
+  `bolt/src/json.rs`.
 
 ---
 
@@ -712,8 +712,7 @@ context).
 **Severity:** NEEDS_HUMAN_REVIEW (deployment decision).
 **CWE:** [CWE-1230](https://cwe.mitre.org/data/definitions/1230.html) (Exposure of Sensitive Information Through Metadata); related [CWE-200](https://cwe.mitre.org/data/definitions/200.html), [CWE-639](https://cwe.mitre.org/data/definitions/639.html) (Authorization Bypass Through User-Controlled Key).
 **Status:** partial — deployment guidance written in
-[`multi-tenant.md`](multi-tenant.md); per-table RLS still tracked in
-[`open-issues.md`](open-issues.md) (SEC-13a residual).
+[`multi-tenant.md`](multi-tenant.md).
 
 ### TL;DR
 `pdb_enable_rls()` only adds RLS to `pdb_nodes` and `pdb_edges`. Other
@@ -739,8 +738,7 @@ multi-tenant must follow [`docs/security/multi-tenant.md`](multi-tenant.md):
 3. Prefer "Pattern A — middleware-only" so tenants never connect
    directly to PostgreSQL (sidesteps the auxiliary-table leak).
 
-Per-table RLS (option (a) in `open-issues.md`) is the architectural
-fix and remains tracked as future work.
+Per-table RLS is the architectural fix.
 
 ---
 
@@ -771,7 +769,6 @@ SECURITY INVOKER functions have reduced impact but real risk.
 ### Tier 1 — automated
 - `make audit-pgspot` runs pgspot against the extension SQL.  PS005
   is the search_path warning.
-- 200+ hits currently outstanding — see open-issues.md.
 
 ### The exception: a C function that resolves no name, called per row
 A `SET` clause on a function makes every call go through
@@ -2091,6 +2088,5 @@ each way.
 ### When this playbook is wrong
 The playbook is a **living document**. If you find a bug class that
 isn't here, add it. If a section's advice is no longer true (better
-fix exists), update it. The commit message + audit-history.md is the
-authoritative record of past fixes; this playbook is the
+fix exists), update it. The commit history is the record of past fixes; this playbook is the
 forward-looking guidance.

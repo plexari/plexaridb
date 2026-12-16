@@ -9,7 +9,7 @@ docker access) and are run by hand during security reviews.
 
 | Script | What it tests | Findings doc |
 |---|---|---|
-| `multi_tenant_isolation.sql` | RLS + per-role-GUC isolation across two tenants; cross-tenant read/write attempts, `SET ROLE` bypass, APOC bypass, auxiliary-table leaks | [`docs/security/open-issues.md` § SEC-13a/b/c](../../docs/security/open-issues.md) |
+| `multi_tenant_isolation.sql` | RLS + per-role-GUC isolation across two tenants; cross-tenant read/write attempts, `SET ROLE` bypass, APOC bypass, auxiliary-table leaks | [`docs/security/multi-tenant.md`](../../docs/security/multi-tenant.md) |
 
 ## Running
 

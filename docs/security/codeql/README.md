@@ -5,8 +5,7 @@ CodeQL CLI against a built database of the project.
 
 ## Why CodeQL (and why not Semgrep / Snyk / Trivy)
 
-We deliberately avoid SaaS scanners (see `SECURITY_AUDIT.md` supply-chain
-section).  CodeQL is special-cased because:
+We deliberately avoid SaaS scanners (see [`../tooling.md`](../tooling.md)).  CodeQL is special-cased because:
 
 - Queries are version-pinnable to a specific QL ruleset hash.
 - Queries can be self-written and self-audited (these are < 100 lines each).

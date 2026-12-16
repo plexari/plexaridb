@@ -30,8 +30,10 @@ PlexariDB from an agent rather than changing it,
 
 **PlexariDB** — a Postgres extension that adds Cypher + the Bolt protocol, and
 runs graph queries under the *same MVCC snapshot* as pgvector, full-text
-search, and ordinary SQL. The moat is that single snapshot, not raw speed
-(see `VALUE.md`). It ships as **two extensions** over a versioned C ABI:
+search, and ordinary SQL. That single snapshot, not raw speed, is what sets it
+apart from a stack of separate stores
+(see `docs/src/content/docs/concepts/snapshot-consistency.md`). It ships as
+**two extensions** over a versioned C ABI:
 
 - `plexaridb` (Apache 2.0) — the engine: Cypher, Bolt, ~100 graph algorithms
 - `plexaridb_enterprise` (BSL 1.1) — audit, SIEM export, field encryption,
@@ -206,7 +208,7 @@ crossing the license boundary, or irreversible ops (data deletion, force push).
 
 ## Pointers
 
-- `VALUE.md` — positioning / the moat
+- `docs/src/content/docs/concepts/snapshot-consistency.md` — what one snapshot across graph, vector and SQL covers
 - `CONTRIBUTING.md` — build, test tiers, layout, code style, comment style
 - `docs/security/playbook.md` — security review for parser/auth/SQL-composition diffs
 - `docs/` — architecture, deployment, protocols, benchmarks

@@ -136,6 +136,15 @@ Under `pdb_sql`, none of these can occur within one statement. The Cypher walk a
 
 A reader is insulated from a concurrent writer's revoke, embedding swap, or edge delete for the duration of the statement. Under `REPEATABLE READ` it is insulated for the duration of the transaction, if you need multiple statements to agree with each other too.
 
+### Why checking again and fetching more do not close the gap
+
+A team running separate stores usually ships two repairs, and both work up to a point:
+
+- **Checking each returned row again** against the graph store keeps revoked data out of the answer, but the page comes back short.
+- **Fetching more candidates** than the page needs (`M*k` for a page of `k`), checking them and cutting back to `k` fills the page again.
+
+A full page survives only while `M*k` is at least the number of candidates a concurrent writer invalidated, plus `k`. `M` cannot be chosen ahead of time, because it depends on how much another session revoked while the query was running. Below that line the page is short and still correctly ranked, so nothing looks wrong; well below it the page is empty. An aggregate has no row to check again at all. `examples/stitched_vs_snapshot_demo.sh` measures the whole curve in one run.
+
 This covers graph data written natively and the values of a graph registered in [topology mode](/concepts/topology-mode/). A graph registered as a copy, and a topology graph's connections, answer as of the last refresh ([Mapped Graph](/concepts/mapped-graph/#freshness)).
 
 ## When the graph store is rebuilt

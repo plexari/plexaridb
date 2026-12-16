@@ -1960,9 +1960,9 @@ MUTATIONS = [
      "the writer's row put onto indexes nothing examined",
      "opened the table's indexes"),
     # check-doc-claims.sh: a self-run comparison sold as the benchmark's result
-    ("scripts/check-doc-claims.sh", "VALUE.md",
-     "**These are self-run, unaudited figures, not official LDBC Benchmark Results.**\n",
-     "These figures are faster than Neo4j on the LDBC benchmark.\n",
+    ("scripts/check-doc-claims.sh", "docs/src/content/docs/performance/benchmarks.md",
+     "unaudited figures, not official LDBC Benchmark Results. Every figure on this\n",
+     "figures, faster than Neo4j on the LDBC benchmark. Every figure on this\n",
      "a comparison claimed as the LDBC benchmark's",
      "on the LDBC benchmark"),
     # check-doc-claims.sh: the page leading with the comparison drops the disclaimer
@@ -2405,11 +2405,11 @@ MUTATIONS = [
      "[docs-layout]"),
     # check-uncited-records.sh: a record whose only citation is removed (the
     # name is split so this file does not cite it)
-    ("scripts/check-uncited-records.sh", "bench/comparisons/pg_matrix_2026_07_25b.md",
-     "Supersedes pg_matrix_2026_07_25" ".md (smoke-level run).",
-     "Supersedes the smoke-level run.",
+    ("scripts/check-uncited-records.sh", "CONTRIBUTING.md",
+     "matrix, `bench/comparisons/pg_matrix_2026" "_10_08.md`); PG 16 carries the full\n",
+     "matrix); PG 16 carries the full\n",
      "a benchmark record nothing in the repository cites",
-     "pg_matrix_2026_07_25"),
+     "pg_matrix_2026_10_08"),
     # check-reference-coverage.sh: one function's reference entry deleted, and
     # an entry for a function no install defines
     ("scripts/check-reference-coverage.sh", "docs/src/content/docs/reference/traversal.md",

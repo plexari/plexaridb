@@ -509,7 +509,7 @@ audit-smith:
 # pgspot — PostgreSQL-extension-specific SQL safety checker.
 # Catches SECURITY DEFINER misuse, missing SET search_path,
 # unsafe permissions, etc.  Documented as acceptable third-party in
-# docs/security/audit-2026-05.md ("Tools we DO use" section).
+# docs/security/tooling.md ("What is used").
 #
 # pgspot is pip-installable.  First run:
 #   pip install --user pgspot

@@ -95,9 +95,9 @@ function.  A function the reference should not document is matched by a
 rule in `docs/scripts/reference-internal.tsv` instead.  The sweep calls
 every graph-data function as a role that may read less; one it cannot call
 meaningfully gets a row in its `rr_unexercised` list with the reason.
-`scripts/check-doc-counts.sh` holds the distinct `pdb_` function count in
-`docs/ARCHITECTURE.md` (and the test counts in AGENTS.md and
-CONTRIBUTING.md); fix the stated number, never type one by hand elsewhere.
+`scripts/check-doc-counts.sh` holds the test counts in AGENTS.md and
+CONTRIBUTING.md and the docs site's generated figures; fix the stated
+number, never type one by hand elsewhere.
 
 `sql/generated/released_surface.txt` is the surface of the last release.
 `scripts/release.sh` writes it; never edit it.

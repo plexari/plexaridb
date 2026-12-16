@@ -308,7 +308,7 @@ def main() -> int:
     print()
 
     if crashes:
-        print("CRASHES (each is a bug — file in audit-history.md):")
+        print("CRASHES (each is a bug: report it):")
         for c in crashes:
             print(f"  query: {c['query']}")
             print(f"  stderr: {c['stderr']}")

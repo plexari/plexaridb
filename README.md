@@ -201,8 +201,7 @@ IC14, so the ratios cover the other 23.
   `pdb_enable_rls` writes and, for a label whose nodes carry no other, under
   the enterprise grant policies. The other graph algorithms, reads on a standby
   and statements that write fall back to SQL and run far slower
-  ([known issues](./docs/src/content/docs/reference/known-issues.md),
-  [`VALUE.md`](./VALUE.md)). The SF100 record under row security times
+  ([known issues](./docs/src/content/docs/reference/known-issues.md)). The SF100 record under row security times
   hops, label counts and PageRank as a role against the same reads as a
   superuser:
   [`bench/comparisons/rls_sf100_2026-12-04.json`](./bench/comparisons/rls_sf100_2026-12-04.json).
