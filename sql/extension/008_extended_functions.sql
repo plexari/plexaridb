@@ -23,7 +23,7 @@
 --   a semantic SQL layer for large language model (LLM) and
 --   retrieval-augmented generation (RAG) clients    batch import + bulk load
 --
--- The enterprise tier as VALUE.md defines it — RBAC, RLS, SIEM audit — lives
+-- The enterprise tier — RBAC, RLS, SIEM audit — lives
 -- in enterprise/ under BSL 1.1.  None of it is here.  If you are reading this
 -- file to decide whether a change crosses the license boundary, the answer is
 -- no; scripts/check-license-boundary.sh is the check, not the filename.

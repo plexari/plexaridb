@@ -45,7 +45,7 @@
 # and every file under docs/ for:
 #   docs-layout    a file outside the site (docs/src/, docs/public/, its
 #                  build files and docs/scripts/) and the contributor docs
-#                  (docs/README.md, ARCHITECTURE.md, COMMENT_STYLE.md,
+#                  (docs/README.md, COMMENT_STYLE.md,
 #                  security/, assets/)
 # scripts/check-public-tree.allow exempts one rule for one file, with its
 # reason.
@@ -166,7 +166,7 @@ for d, names in sorted(runs.items()):
 
 # docs/ ships the site and the contributor docs, nothing loose beside them.
 DOCS_SHIP = ("docs/src/", "docs/public/", "docs/scripts/", "docs/security/", "docs/assets/")
-DOCS_FILES = {"docs/README.md", "docs/ARCHITECTURE.md", "docs/COMMENT_STYLE.md",
+DOCS_FILES = {"docs/README.md", "docs/COMMENT_STYLE.md",
               "docs/package.json", "docs/package-lock.json", "docs/astro.config.mjs",
               "docs/tsconfig.json", "docs/Dockerfile"}
 for rel in files:

@@ -36,7 +36,7 @@
 #
 # Scan strategy: EXCLUDE known-irrelevant trees rather than allow-list a
 # few roots.  An inclusion list fails open -- a gate scanning only
-# README.md, VALUE.md and docs/ passes a claim planted in CONTRIBUTING.md
+# README.md and docs/ passes a claim planted in CONTRIBUTING.md
 # or examples/README.md.  Any Markdown file in the tree is shipped prose
 # until proven otherwise.
 
@@ -109,7 +109,7 @@ hits=$( { git ls-files -- '*.md' '*.mdx' 2>/dev/null; \
 # benchmark's fair-use policy only audited runs may be called LDBC Benchmark
 # Results, and an unaudited one must say so.  Each page that leads with the
 # comparison says it.
-for page in README.md VALUE.md docs/src/content/docs/index.mdx \
+for page in README.md docs/src/content/docs/index.mdx \
             docs/src/content/docs/performance/benchmarks.md; do
     if ! tr '\n' ' ' < "$page" | tr -s ' ' | grep -qi 'not official ldbc benchmark results\|official LDBC Benchmark Result'; then
         note "$page: a self-run comparison must say it is not an official LDBC Benchmark Result"

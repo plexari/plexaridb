@@ -80,7 +80,7 @@ Per-session workflow:
      decision and where (e.g., "multi-tenant.md Step 2").
    - **GAP** — propose ONE of: (a) new SEC-NN in playbook, (b) code
      fix with audit-deep addition, (c) accepted-risk note in
-     `open-issues.md`.  Don't try to fix everything in one session.
+     this matrix.  Don't try to fix everything in one session.
    - **N/A** — short reason (e.g., "no LDAP path").
 3. Update the family table's status column.
 4. Commit per family ("docs(cwe): classify Memory Safety family").
@@ -223,7 +223,7 @@ LOW = edge cases worth checking.
 | 276 | Incorrect Default Permissions | MEDIUM | COVERED | The extension withholds from PUBLIC every function that runs its caller's SQL text, and `pdb_grant_tenant_access` grants no function (`scripts/check-sql-text-runners.sh`; [`multi-tenant.md`](multi-tenant.md) Step 2). |
 | 280 | Improper Handling of Insufficient Permissions | MEDIUM | COVERED | Variant of 274 — same coverage. |
 | 281 | Improper Preservation of Permissions | LOW | COVERED | mmap'd CSR files use 0600 perms (verified in `projection_store.c`); no chmod of objects after creation. |
-| 285 | Improper Authorization | HIGH | COVERED | SEC-13 (RLS).  Auxiliary tables: SEC-13a documents that they leak structural metadata; resolution is multi-tenant.md Pattern A (middleware-only deployment).  This is a known *architectural* limitation acknowledged in [`open-issues.md`](open-issues.md), not an unaddressed bug — code path is fully audited and behaves as designed. |
+| 285 | Improper Authorization | HIGH | COVERED | SEC-13 (RLS).  Auxiliary tables: SEC-13a documents that they leak structural metadata; resolution is multi-tenant.md Pattern A (middleware-only deployment).  This is a known *architectural* limitation acknowledged in [`multi-tenant.md`](multi-tenant.md), not an unaddressed bug — code path is fully audited and behaves as designed. |
 | 425 | Direct Request / Forced Browsing | MEDIUM | COVERED | The metrics port matches `/health` and `/metrics` exactly (a query string allowed) and answers 404 for every other path; there is no other HTTP route.  The REST routes were removed on 2026-11-07 with the REST API. |
 | 470 | Use of Externally-Controlled Input to Select Class/Code | MEDIUM | COVERED | No dlopen() / dispatch-by-user-string in extension; Cypher CALL routes through allow-list of procedure names.  apoc functions take user SQL (intentional surface — see SEC-13b). |
 | 552 | Files or Directories Accessible to External Parties | MEDIUM | COVERED | No file-serving in extension; backup/dump output uses PG's standard file paths under datadir (PG-protected). |
@@ -390,8 +390,8 @@ LOW = edge cases worth checking.
 
 | CWE | Name | Rating | Status | Where covered / Notes |
 |---|---|---|---|---|
-| 1104 | Use of Unmaintained Third-Party Components | MEDIUM | DOC | Extension: PostgreSQL and what it links (OpenSSL, libxml2).  Bolt server: the crates in `bolt/deps-approved.list` (tokio, tokio-postgres, rustls, tokio-rustls, bytes, ring), versions pinned by `bolt/Cargo.lock`, held by `scripts/check-bolt-deps.sh`.  Documented in [`audit-2026-05.md`](audit-2026-05.md). |
-| 1357 | Reliance on Insufficiently Trustworthy Component | MEDIUM | DOC | [`audit-2026-05.md`](audit-2026-05.md) supply-chain stance — vendored small tools only (pgspot pinned, cypher_smith in-tree). |
+| 1104 | Use of Unmaintained Third-Party Components | MEDIUM | DOC | Extension: PostgreSQL and what it links (OpenSSL, libxml2).  Bolt server: the crates in `bolt/deps-approved.list` (tokio, tokio-postgres, rustls, tokio-rustls, bytes, ring), versions pinned by `bolt/Cargo.lock`, held by `scripts/check-bolt-deps.sh`. |
+| 1357 | Reliance on Insufficiently Trustworthy Component | MEDIUM | DOC | [`tooling.md`](tooling.md) supply-chain stance — vendored small tools only (pgspot pinned, cypher_smith in-tree). |
 
 ## VERIFY resolutions (May 2026)
 
@@ -420,6 +420,5 @@ Effective Base-level enumeration: **162** entries (was 165).
 ## Cross-references
 
 - [`playbook.md`](playbook.md) — the SEC-NN catalog this matrix maps to
-- [`open-issues.md`](open-issues.md) — items marked DOC that need deployment-pattern decisions
 - [`threat-model.md`](threat-model.md) — STRIDE matrix; this CWE matrix is the orthogonal weakness-class view
-- [`audit-2026-05.md`](audit-2026-05.md) — the May 2026 audit
+- [`tooling.md`](tooling.md) — the audit tools and the supply-chain stance

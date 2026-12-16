@@ -8,8 +8,8 @@
 
 # Project-internal security audit — pure grep/awk, no external tools.
 #
-# Scans src/ for the bug-class patterns recorded in the cross-cutting
-# security audit (see docs/security/audit-2026-05.md).  Each pattern that
+# Scans src/ for the bug-class patterns the security playbook records
+# (docs/security/playbook.md).  Each pattern that
 # has triggered a real bug gets a check here, so a recurrence is caught.
 #
 # Output: one section per category, listing every match.  Manual review
@@ -142,7 +142,7 @@ echo
 #-----------------------------------------------------------------------
 # 9. Path traversal: file ops with format-string %s
 #-----------------------------------------------------------------------
-echo "=== 9. Filesystem ops with %s name  [playbook: not in playbook yet — see docs/security/audit-2026-05.md] ==="
+echo "=== 9. Filesystem ops with %s name  [playbook: no section yet] ==="
 grep -rnE 'snprintf\([a-z_]+, *[a-z_]+, *"[^"]*%s[^"]*\.bin"|snprintf\([a-z_]+, *[a-z_]+, *"[^"]*/%s' $C_FILES 2>/dev/null \
   | head -10
 echo "  Known-safe (validated upstream): src/engine/sampling/subgraph.c, src/engine/csr/projection_store.c"
@@ -221,6 +221,6 @@ bash scripts/check-error-swallow.sh 2>&1 || true
 echo
 
 echo "============================================================"
-echo "Audit complete.  Review each hit per the FIX/VALIDATE/CONTEXT"
-echo "/FEATURE categorization in docs/security/audit-2026-05.md."
+echo "Audit complete.  Review each hit against its section of"
+echo "docs/security/playbook.md."
 echo "============================================================"

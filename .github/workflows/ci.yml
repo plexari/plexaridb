@@ -3,7 +3,7 @@
 # cross-version.yml.  These are the other checks: the sanitizer build,
 # the Bolt server, the runtime images, the secret scan and the source
 # checks.  The images are not scanned for known vulnerabilities:
-# docs/security/audit-2026-05.md gives the reason.
+# docs/security/tooling.md gives the reason.
 name: CI
 
 on:

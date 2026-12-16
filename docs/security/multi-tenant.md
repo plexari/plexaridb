@@ -5,8 +5,7 @@ not a default. This document covers the setup steps and known
 limitations a deployment must accept before exposing one PlexariDB
 instance to multiple tenants.
 
-This guide is the canonical resolution for two open issues from
-[`docs/security/open-issues.md`](open-issues.md):
+It answers two questions every multi-tenant deployment raises:
 
 - **SEC-13a** — auxiliary tables lack RLS (structural information disclosure)
 - **SEC-13b** — APOC functions execute user SQL with caller privileges
@@ -1625,7 +1624,5 @@ If you are converting an existing single-tenant deployment:
 
 - [playbook SEC-03 — locked GUCs](playbook.md#sec-03)
 - [playbook SEC-13 — RLS coverage](playbook.md#sec-13)
-- [open-issues SEC-13a — auxiliary tables](open-issues.md#sec-13a)
-- [open-issues SEC-13b — APOC grants](open-issues.md#sec-13b)
 - `pdb_enable_rls()` source: [`sql/extension/versions/plexaridb--0.1.0.sql`](../../sql/extension/versions/plexaridb--0.1.0.sql)
 - `pdb_check_operation_allowed()` source: same file, search for the function name

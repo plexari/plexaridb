@@ -184,7 +184,7 @@ server's side too.
 - **Application-layer authentication.**  TLS confirms channel
   integrity and peer identity (with mTLS); it does not authenticate
   the *application user*.  Pair with JWT (`--jwt-issuer` /
-  `--jwt-audience`, see [open-issues.md](open-issues.md#jwt--nbf--iss--aud-validation))
+  `--jwt-audience`)
   or API-key auth for application-layer identity.
 
 ## Cross-references

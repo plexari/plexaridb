@@ -14,8 +14,7 @@ patterns to look for, and the tools we run.
 | [`multi-tenant.md`](multi-tenant.md) | Multi-tenant deployment guide — RLS setup, APOC revocation, role layout | Before exposing a PlexariDB instance to multiple tenants. |
 | [`tls.md`](tls.md) | TLS hardening guide — cipher list, min-version, mTLS, compliance cross-reference | Hardening for SOC 2 / FedRAMP / PCI-DSS / HIPAA deployments. |
 | [`codeql/`](codeql/) | CodeQL queries for the bug classes grep can't catch | Running `make audit-codeql`.  Adding a data-flow check. |
-| `open-issues.md` | NEEDS_HUMAN_REVIEW items (deployment-pattern decisions) | Before a customer engagement.  Planning multi-tenant deployments. |
-| [`audit-2026-05.md`](audit-2026-05.md) | The May 2026 audit and its findings | Looking up "when was this bug class introduced / fixed?" |
+| [`tooling.md`](tooling.md) | Which audit tools are used, which are left out, and why | Adding a tool, a GitHub Action or a base image. |
 
 ## If you have 5 minutes
 
@@ -100,8 +99,8 @@ points at the same canonical source.
 - **Customer-specific threat models.**  The playbook documents the
   *codebase's* attack surface.  Specific deployments (multi-tenant
   SaaS vs single-tenant on-prem vs air-gapped) bring their own
-  threat models.  See `open-issues.md` for the NEEDS_REVIEW items
-  that depend on deployment context.
+  threat models.  [`multi-tenant.md`](multi-tenant.md) covers the
+  multi-tenant one.
 - **A finished audit.**  The playbook is *living*.  New code can
   introduce new bug classes.  The ones listed are the ones
   we've encountered; the next one gets the next SEC number.

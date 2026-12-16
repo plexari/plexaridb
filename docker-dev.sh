@@ -923,7 +923,7 @@ gate_post_tap() {
 gate_post_audit() {
     # Advisory only: audit.sh is a heuristic grep scan that always exits 0
     # and prints pattern hits for manual review (per
-    # docs/security/audit-2026-05.md).  It never fails the gate -- read its
+    # docs/security/tooling.md).  It never fails the gate -- read its
     # output after a change to parsers, SQL composition or authentication.
     bash scripts/ci/audit.sh || true
 }
