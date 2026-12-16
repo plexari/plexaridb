@@ -11,11 +11,11 @@
   --sl-color-accent-high: #bfdbfe;
   --sl-color-white: #f5f3ef;
   --sl-color-gray-1: #e7e3da;
-  --sl-color-gray-2: #c2bdb4;
+  --sl-color-gray-2: #cfcac2;
   --sl-color-gray-3: #8a837d;
   --sl-color-gray-4: #4a443c;
   --sl-color-gray-5: #3a352e;
-  --sl-color-gray-6: #1c1a17;
+  --sl-color-gray-6: #211e1a;
   --sl-color-black: #141311;
 }
 
@@ -108,4 +108,15 @@ h1#_top {
 /* The home page has no picture, so its headline needs less room above it. */
 .hero {
   padding-block: clamp(2rem, 6vmin, 4.5rem);
+}
+
+/*
+ * The current page in the sidebar: a quiet tint with the text colour, not
+ * Starlight's bright pill, so the page's own heading stays the loudest thing.
+ */
+:root .sidebar-content a[aria-current='page'],
+:root .sidebar-content a[aria-current='page']:hover,
+:root .sidebar-content a[aria-current='page']:focus {
+  background-color: var(--sl-color-accent-low);
+  color: var(--sl-color-white);
 }
