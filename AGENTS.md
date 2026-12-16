@@ -36,7 +36,7 @@ apart from a stack of separate stores
 **two extensions** over a versioned C ABI:
 
 - `plexaridb` (Apache 2.0) — the engine: Cypher, Bolt, ~100 graph algorithms
-- `plexaridb_enterprise` (BSL 1.1) — audit, SIEM export, field encryption,
+- `plexaridb_enterprise` (commercially licensed) — audit, SIEM export, field encryption,
   graph-aware access control; a separate extension, not in this repository
 
 The core builds and runs without it, and Apache code never depends on BSL
@@ -171,11 +171,11 @@ writes a change and its test shares one set of mistakes; a reference does not.
 
 ## Gotchas that actually bite
 
-- **`src/cypher/`, `src/bolt/`, `src/apoc/`, etc. are build cruft** — untracked
-  `.o`/`.bc` dirs from an old layout. The *real* tracked source is only
-  `src/engine/ services/ query/ runtime/`, plus the Rust Bolt server in `bolt/` (count them with
-  `git ls-files`; the number drifts and nothing gates it). Don't grep
-  or edit the flat dirs; they're stale.
+- **The tracked source is `src/engine/`, `src/services/`, `src/query/` and
+  `src/runtime/`, plus the Rust Bolt server in `bolt/`.** Any other
+  directory under `src/` in a working copy holds objects left by an old
+  build, not source: check with `git ls-files` before reading or editing
+  there.
 - **Double `'` to escape an apostrophe** in `COMMENT`/string literals
   (`Node2Vec''s`). `make` won't catch a lone `'`; execute against the live DB.
 - **SPI: extension DML must use `tcount = 0`** — a positive tcount skips AFTER

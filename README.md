@@ -234,14 +234,12 @@ Crunchy PGO, and the rest). PlexariDB does not replace them.
 
 Building, testing and contributing: [`CONTRIBUTING.md`](./CONTRIBUTING.md).
 
-## Design partners
+## Early users
 
-If you already run Neo4j next to Postgres, or GraphRAG on data that lives
-in Postgres, we take a few paid design partners: 8–12 weeks,
-credited toward an annual enterprise license. You bring a real workload (topology or Bolt);
-we write up the gaps.
-
-**Matthew Alford** · PlexariDB · [partners@plexari.com](mailto:partners@plexari.com)
+PlexariDB is in preview, and the next work goes where real workloads
+point. If you run Neo4j next to Postgres, or GraphRAG on data that lives
+in Postgres, tell us what you are running and what it would take to move
+it: [partners@plexari.com](mailto:partners@plexari.com).
 
 ## License
 

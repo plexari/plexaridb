@@ -37,7 +37,7 @@ sourced by the others — not run directly.
 
 | Script | Purpose |
 |--------|---------|
-| [`ci/build-matrix.sh`](ci/build-matrix.sh) | Multi-PG-version build matrix (PG 14, 15, 16, 17, 18): cold build + main pg_regress schedule per version. Same instrument the CI matrix runs. |
+| [`ci/build-matrix.sh`](ci/build-matrix.sh) | Multi-PG-version build matrix (PG 15, 16, 17, 18): cold build + main pg_regress schedule per version. Same instrument the CI matrix runs. |
 | [`ci/isolation.sh`](ci/isolation.sh) | PostgreSQL isolation (concurrency) tests — discovers all spec files. |
 | [`ci/sanitizer.sh`](ci/sanitizer.sh) | ASan + UBSan sanitizer build and test. |
 | [`ci/memleak_check.sh`](ci/memleak_check.sh) | Memory leak detection (two strategies). |

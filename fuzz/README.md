@@ -1,15 +1,16 @@
-# Fuzzing — OSS-Fuzz integration
+# Fuzzing
 
-This directory holds PlexariDB's [OSS-Fuzz](https://google.github.io/oss-fuzz/)
-integration: continuous, coverage-guided fuzz harnesses for the Cypher
-lexer, parser, expression grammar and packed parameters. These are the libFuzzer entry points
-Google's OSS-Fuzz infrastructure builds and runs continuously.
+This directory holds coverage-guided libFuzzer harnesses for the Cypher
+lexer, parser, expression grammar and packed parameters. They are laid
+out the way [OSS-Fuzz](https://google.github.io/oss-fuzz/) expects a
+project, so the same build serves there; the project is not enrolled in
+OSS-Fuzz, and the gate is what runs them today.
 
-> **Two fuzzing systems, don't confuse them.** This folder is the *OSS-Fuzz*
-> setup (libFuzzer harnesses, continuous fuzzing). The repo *also* has quick,
-> generator at `scripts/ci/fuzz_cypher.sh`.  `make cypher-fuzz` (below) runs
-> these harnesses as the gate does; use this folder's build directly when
-> working on a target or reproducing a finding from the OSS-Fuzz dashboard.
+> **Two fuzzers.** These harnesses mutate raw bytes. The repository also
+> has a generator of well-formed Cypher at `scripts/ci/fuzz_cypher.sh`.
+> `make cypher-fuzz` (below) runs these harnesses as the gate does; use
+> this folder's build directly when working on a target or reproducing a
+> crash.
 
 ## Targets
 

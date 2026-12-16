@@ -33,8 +33,7 @@ psql -c "CREATE EXTENSION plexaridb;"
 ### Docker Build
 
 ```bash
-docker build -t plexaridb-dev .
-docker run -d --name plexaridb-dev plexaridb-dev
+docker compose up -d --build
 ```
 
 ## Running Tests
@@ -245,7 +244,7 @@ and the project's own words only as the
 | `bolt/` | The Bolt server `plexaridb-bolt` (Rust), with its HTTP port serving `/health` and `/metrics` |
 | `sql/extension/` | SQL bundled into `CREATE EXTENSION plexaridb` (Apache 2.0) |
 | `sql/modules/` | SQL modules (Apache 2.0): the default ones are appended to the same install script, the ones under `optional/` are loaded on request |
-| `enterprise/` | BSL 1.1 enterprise extension (audit, SIEM export, field encryption, graph-aware access control); not in the public repository |
+| `enterprise/` | The commercially licensed enterprise extension (audit, SIEM export, field encryption, graph-aware access control); not in this repository |
 | `test/sql/` | pg_regress SQL tests |
 | `test/expected/` | Expected pg_regress output |
 | `test/isolation/` | Concurrent-safety specs (`pg_isolation_regress`) |
@@ -330,8 +329,8 @@ docs(readme): update benchmark numbers for LDBC SF1
 code, never a ticket.  The body says what changed and why, for a reader
 who has only the diff: the defect or the need, what the change does
 about it, and how it was verified (the test that pins it, a measurement
-with its conditions).  A tracking reference -- an issue, or an internal
-work-order number -- goes in a trailer at the end, where a copy of the
+with its conditions).  A tracking reference, such as an issue number,
+goes in a trailer at the end, where a copy of the
 history can drop it without losing the message:
 
 ```
@@ -349,45 +348,22 @@ Measurements belong in the body, not in code comments: a number in a
 comment goes stale on the next machine, and the commit records the
 conditions it was taken under.
 
-## License boundary — no code migration
+## License boundary
 
-This repository contains two separately-licensed tiers.  The boundary
-is firm in both directions.
+This repository is Apache 2.0.  The enterprise extension is separate,
+commercially licensed and not in this repository.  The policy is in
+[LICENSE-BOUNDARY.md](LICENSE-BOUNDARY.md); the short version:
 
-| Tier | License | Location |
-|---|---|---|
-| Community | Apache 2.0 | `src/`, `bolt/`, `sql/`, `drivers/`, `test/`, `tools/`, `scripts/`, `bench/`, `tck/`, `fuzz/`, `docs/`, `deploy/`, `examples/`, repo root |
-| Enterprise | BSL 1.1 | `enterprise/` |
+- A feature that is Apache 2.0 here stays Apache 2.0.  Nothing moves out
+  of the core into the enterprise extension.
+- The core does not depend on the enterprise extension.  It builds and
+  runs without it; the dependency runs the other way only.
 
-**Code does not migrate across the boundary** — not from Apache to
-BSL, and not from BSL to Apache.  The full policy and the rationale
-are in [LICENSE-BOUNDARY.md](LICENSE-BOUNDARY.md); the short version:
-
-- A feature that is Apache 2.0 today stays Apache forever.  We made
-  that commitment publicly in [LICENSE-BOUNDARY.md](LICENSE-BOUNDARY.md)
-  and the directory structure enforces it.
-- A feature that is BSL 1.1 today converts to Apache 2.0 four years
-  after it was published, automatically and on a public schedule.
-  Manually accelerating the conversion for a single feature is also
-  banned, because predictability is what paid customers are buying.
-- Apache code does not depend on BSL code.  The community extension
-  builds and runs with `enterprise/` entirely absent.  BSL code is
-  allowed to depend on Apache code (BSL needs to call into the graph
-  engine); the reverse is forbidden.
-
-The boundary is enforced mechanically by
-[`scripts/check-license-boundary.sh`](scripts/check-license-boundary.sh),
-which runs on every PR via
+[`scripts/check-license-boundary.sh`](scripts/check-license-boundary.sh)
+enforces the second rule on every pull request, through
 [`.github/workflows/license-boundary.yml`](.github/workflows/license-boundary.yml).
-If you cross the boundary in a PR, the CI check fails and the PR
-cannot merge until the dependency direction is fixed.
-
-If you believe a feature has been miscategorized — for example, a
-function in `enterprise/` that really belongs in `src/` — the correct
-remedy is **a new Apache implementation in `src/`**, not a license
-downgrade of the existing BSL code.  This rule is non-negotiable
-because the alternative ("we'll just move it back") is the move that
-loses community trust at every open-core company.
+A pull request that crosses the boundary fails that check until the
+dependency points the other way.
 
 ## Security review for sensitive paths
 
@@ -399,7 +375,7 @@ playbook](docs/security/playbook.md) section(s) before opening the PR:
 |---|---|
 | `src/query/cypher/cypher_parser.c` | [SEC-04](docs/security/playbook.md#sec-04) parser self-recursion |
 | `src/query/cypher/cypher_func.c` | [SEC-01](docs/security/playbook.md#sec-01), [SEC-02](docs/security/playbook.md#sec-02), [SEC-11](docs/security/playbook.md#sec-11) SQL composition |
-| `src/cypher/cypher_exec*.c` | [SEC-01](docs/security/playbook.md#sec-01), [SEC-11](docs/security/playbook.md#sec-11) SQL composition |
+| `src/query/cypher/cypher_exec*.c` | [SEC-01](docs/security/playbook.md#sec-01), [SEC-11](docs/security/playbook.md#sec-11) SQL composition |
 | `bolt/src/auth.rs` / `json.rs` | [SEC-06](docs/security/playbook.md#sec-06) JWT validation |
 | `bolt/src/session.rs` | [SEC-09](docs/security/playbook.md#sec-09) duplicate keys in HELLO/LOGON, the login gate |
 | `bolt/src/config.rs` / `auth.rs` (startup) | [SEC-08](docs/security/playbook.md#sec-08) a secret that fails to load must stop the server |
