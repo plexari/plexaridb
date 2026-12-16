@@ -24,8 +24,15 @@ export default defineConfig({
   integrations: [
     starlight({
       title: 'PlexariDB',
+      // The wordmark stands in for the title text in the header; the title
+      // above still names the site in the browser tab and to screen readers.
+      logo: {
+        dark: './src/assets/plexaridb-lockup-dark.svg',
+        light: './src/assets/plexaridb-lockup-light.svg',
+        replacesTitle: true,
+      },
       description:
-        'Cypher, 100+ graph algorithms, vector search, and full-text search inside PostgreSQL — one engine, one MVCC snapshot.',
+        'PlexariDB is a full graph database inside PostgreSQL: Cypher, Neo4j drivers over Bolt, 100+ graph algorithms, and vector and full-text search, read under the snapshot your SQL reads.',
       social: [
         { icon: 'github', label: 'GitHub', href: 'https://github.com/plexari/plexaridb' },
       ],

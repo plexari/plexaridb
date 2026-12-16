@@ -1,57 +1,39 @@
 ---
 title: PlexariDB
-description: Cypher, 100+ graph algorithms, vector search, and full-text search inside PostgreSQL — one engine, one MVCC snapshot.
+description: PlexariDB is a full graph database inside PostgreSQL. Cypher, Neo4j drivers over Bolt, 100+ graph algorithms, and vector and full-text search, read under the snapshot your SQL reads.
 template: splash
 hero:
-  tagline: Cypher and the Bolt wire protocol, graph algorithms, vector and full-text search, all inside PostgreSQL and all reading one MVCC snapshot. No second database and no sync pipeline; your existing tables can be the graph.
+  title: A full graph database, inside Postgres.
+  tagline: Cypher, Neo4j drivers over Bolt, graph algorithms, and vector and full-text search, as a PostgreSQL extension. Your existing tables can be the graph, and every read sees the snapshot your SQL sees.
   actions:
-    - text: Get Started
+    - text: Quickstart
       link: /plexaridb/getting-started/quickstart/
       icon: right-arrow
       variant: primary
-    - text: View on GitHub
+    - text: Moving from Neo4j
+      link: /plexaridb/getting-started/neo4j-migration/
+      variant: secondary
+    - text: GitHub
       link: https://github.com/plexari/plexaridb
       icon: external
+      variant: minimal
 ---
 
 import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 import stats from '../../data/stats.json';
 
-## Why PlexariDB?
+## Start where you are
 
 <CardGrid>
-  <Card title="One snapshot across graph, vector, and SQL" icon="approve-check">
-    A single statement can mix a Cypher traversal, a pgvector similarity
-    search, a full-text match and a SQL filter, all read under one MVCC
-    snapshot. Separate graph and vector databases each answer from their own
-    moment, so a change can be in one answer and missing from the other.
-  </Card>
-  <Card title="Neo4j drivers over Bolt" icon="rocket">
-    A built-in Bolt protocol server accepts Neo4j drivers, with Cypher
-    queries, parameters and transactions. The official Python driver is
-    tested; the JavaScript, Java, Go and .NET drivers speak the same
-    protocol but are not tested yet.
-  </Card>
-  <Card title="Adopt without migrating" icon="setting">
-    Mapped Graph registers your existing tables and foreign keys as a
-    graph. In topology mode every value is read from your tables as they
-    are now; a new row or foreign key joins the graph at the next refresh.
-  </Card>
-  <Card title={`${stats.code.algorithmsApprox} graph algorithms`} icon="list-format">
-    PageRank, Dijkstra, A*, Leiden, Louvain, betweenness, label propagation,
-    link prediction, max-flow, and more — exposed as ordinary SQL functions
-    you can join, filter, and aggregate.
-  </Card>
-  <Card title="Row security on the graph" icon="seti:lock">
-    PostgreSQL row-level security applies to Cypher reads and writes.
-    `pdb_enable_rls()` scopes what a role sees by label, relationship type
-    and tenant. The enterprise extension (BSL 1.1) adds policies built from
-    role grants, role-based access control and audit logging. The
-    [benchmarks page](/performance/benchmarks/) times reads with it on.
-  </Card>
+  <LinkCard title="I want to try it" description="Install, create a graph, query it with Cypher and run PageRank: about five minutes." href="/getting-started/quickstart/" />
+  <LinkCard title="I run Neo4j today" description="Point your driver at the Bolt server, load your data, and see what differs." href="/getting-started/neo4j-migration/" />
+  <LinkCard title="My data is already in Postgres" description="Register tables and foreign keys as a graph and query them where they are." href="/concepts/mapped-graph/" />
+  <LinkCard title="I am building retrieval for an LLM" description="Rank by text, vector and graph signals in one query, then walk the graph from the hits." href="/hybrid/hybrid-search/" />
+  <LinkCard title="I need a graph algorithm" description="Centrality, paths, communities and more as SQL functions, with a worked example." href="/tutorials/network-analysis/" />
+  <LinkCard title="I am putting it in production" description="Deployment, backups, upgrades, and what the graph store needs from you." href="/operations/deployment/" />
 </CardGrid>
 
-## Quick example
+## A first look
 
 ```sql
 -- Cypher, from psql or any PostgreSQL client
@@ -76,7 +58,46 @@ SELECT * FROM pdb_cypher('
 
 The [Quickstart](/getting-started/quickstart/) runs these step by step.
 
-## Performance, measured and reproducible
+## What is in it
+
+<CardGrid>
+  <Card title="Cypher, and Neo4j drivers over Bolt" icon="rocket">
+    Cypher runs from SQL through `pdb_cypher()` and from Neo4j drivers
+    through the built-in Bolt server. The official Python driver is tested;
+    the JavaScript, Java, Go and .NET drivers speak the same protocol but
+    are not tested yet.
+  </Card>
+  <Card title="A graph over the tables you have" icon="setting">
+    Mapped Graph registers your existing tables and foreign keys as a
+    graph. In topology mode every value is read from your tables as they
+    are now; a new row or foreign key joins the graph at the next refresh.
+  </Card>
+  <Card title={`${stats.code.algorithmsApprox} graph algorithms`} icon="list-format">
+    PageRank, Dijkstra, A*, Leiden, Louvain, betweenness, label propagation,
+    link prediction, max-flow and more, as ordinary SQL functions you can
+    join, filter and aggregate.
+  </Card>
+  <Card title="One snapshot for graph, vector and SQL" icon="approve-check">
+    A single statement can mix a Cypher traversal, a pgvector similarity
+    search, a full-text match and a SQL filter, all read under one MVCC
+    snapshot. Separate graph and vector databases each answer from their
+    own moment.
+  </Card>
+  <Card title="Row security on the graph" icon="seti:lock">
+    PostgreSQL row-level security applies to Cypher reads and writes.
+    `pdb_enable_rls()` scopes what a role sees by label, relationship type
+    and tenant. The enterprise extension (BSL 1.1) adds policies built from
+    role grants, role-based access control and audit logging. The
+    [benchmarks page](/performance/benchmarks/) times reads with it on.
+  </Card>
+  <Card title="Postgres operations, unchanged" icon="document">
+    Physical backups, point-in-time recovery and streaming replication
+    cover the graph with no extra tooling. See
+    [Backups](/operations/backups/) for what `pg_dump` carries.
+  </Card>
+</CardGrid>
+
+## Measured, and yours to rerun
 
 A workload derived from the LDBC Social Network Benchmark, on the real SF100
 dataset (282.6M nodes, 1.76B edges), against Neo4j 5.26 Community on one host,
@@ -88,17 +109,11 @@ official LDBC Benchmark Results (details on the
 |-------------------|--------------------|----------|
 | %%bench.real_sf100.sql_geomean%% geomean | %%bench.real_sf100.bolt_geomean%% geomean | %%bench.real_sf100.sql_wins%% |
 
-Speed is not the main advantage, though. The main advantage is that graph,
-vector and SQL reads share one snapshot, which separate graph and vector
-databases do not share with each other or with your tables.
-
-## Explore
+## Look something up
 
 <CardGrid>
-  <LinkCard title="Quickstart" description="Your first graph in five minutes: create, query, run PageRank" href="/getting-started/quickstart/" />
-  <LinkCard title="Cypher support" description="What works today: MATCH, MERGE, variable-length paths, aggregation, APOC" href="/cypher/overview/" />
-  <LinkCard title="Mapped Graph" description="Query your existing tables as a graph with zero data migration" href="/concepts/mapped-graph/" />
-  <LinkCard title="Hybrid search" description="Fuse graph traversal, vector ANN, and full-text with Reciprocal Rank Fusion" href="/hybrid/hybrid-search/" />
-  <LinkCard title="Bolt protocol" description="Connect Neo4j drivers: Python tested, JavaScript, Java and Go untested" href="/protocols/bolt/" />
-  <LinkCard title="API reference" description="Every pdb_* function, generated from the extension SQL" href="/reference/core/" />
+  <LinkCard title="Cypher support" description="What works today: MATCH, MERGE, variable-length paths, aggregation, APOC." href="/cypher/overview/" />
+  <LinkCard title="Function reference" description="Every pdb_* function, generated from the extension SQL." href="/reference/core/" />
+  <LinkCard title="Bolt protocol" description="Versions, authentication, TLS and driver examples." href="/protocols/bolt/" />
+  <LinkCard title="Known issues" description="Slower paths, refusals and limits, each with its workaround." href="/reference/known-issues/" />
 </CardGrid>

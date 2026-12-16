@@ -1,17 +1,111 @@
-/* PlexariDB docs theme accents */
+/*
+ * The docs wear the same colours as plexari.com: warm stone neutrals and
+ * one blue.  Starlight draws everything from the variables below, so the
+ * two themes are set here and nowhere else.
+ */
+
+/* Dark theme, Starlight's default: stone-black ground, bone text. */
 :root {
-  --sl-color-accent-low: #102a43;
-  --sl-color-accent: #2f80ed;
-  --sl-color-accent-high: #bcdcff;
+  --sl-color-accent-low: #172b4d;
+  --sl-color-accent: #3b82f6;
+  --sl-color-accent-high: #bfdbfe;
+  --sl-color-white: #f5f3ef;
+  --sl-color-gray-1: #e7e3da;
+  --sl-color-gray-2: #c2bdb4;
+  --sl-color-gray-3: #8a837d;
+  --sl-color-gray-4: #4a443c;
+  --sl-color-gray-5: #3a352e;
+  --sl-color-gray-6: #1c1a17;
+  --sl-color-black: #141311;
 }
 
+/*
+ * Light theme.  Starlight keeps the names and turns the scale over: here
+ * "white" is the ink and "black" is the paper.
+ */
 :root[data-theme='light'] {
-  --sl-color-accent-low: #d6e9ff;
-  --sl-color-accent: #1c6fd6;
-  --sl-color-accent-high: #102a43;
+  --sl-color-accent-low: #dbeafe;
+  --sl-color-accent: #2563eb;
+  --sl-color-accent-high: #1e3a8a;
+  --sl-color-white: #1c1917;
+  --sl-color-gray-1: #292524;
+  --sl-color-gray-2: #44403c;
+  --sl-color-gray-3: #78716c;
+  --sl-color-gray-4: #a8a29e;
+  --sl-color-gray-5: #d6d0c4;
+  --sl-color-gray-6: #ebe7df;
+  --sl-color-gray-7: #f3f1ec;
+  --sl-color-black: #faf9f6;
+}
+
+/* The lockup is wide and short; Starlight's default height crowds it. */
+.site-title img {
+  height: 1.75rem;
+}
+
+/* Headings sit tighter, as on plexari.com. */
+.sl-markdown-content :is(h1, h2, h3),
+.hero h1,
+h1#_top {
+  letter-spacing: -0.02em;
+}
+
+/* The home page's headline: large, tight, with room under it. */
+.hero h1 {
+  font-size: clamp(2.4rem, 1.4rem + 3.6vw, 4rem);
+  line-height: 1.04;
+  letter-spacing: -0.035em;
+}
+.hero .tagline {
+  max-width: 44rem;
+  color: var(--sl-color-gray-2);
+}
+
+/* Cards: a hairline and a flat surface, not Starlight's coloured corners. */
+.card {
+  border-color: var(--sl-color-gray-5);
+  background: var(--sl-color-gray-6);
+  border-radius: 0.5rem;
+}
+:root[data-theme='light'] .card {
+  background: var(--sl-color-black);
+}
+.card .icon {
+  border-color: var(--sl-color-gray-5);
+  background: transparent;
+  color: var(--sl-color-accent-high);
+}
+.sl-link-card {
+  border-color: var(--sl-color-gray-5);
+  border-radius: 0.5rem;
+  box-shadow: none;
+}
+.sl-link-card:hover {
+  border-color: var(--sl-color-accent);
+  background: var(--sl-color-gray-6);
 }
 
 /* Slightly tighter code blocks for SQL-heavy pages */
 .expressive-code .frame {
   --ec-codeFontSize: 0.85rem;
+}
+
+/*
+ * The main button is the plain high-contrast one plexari.com uses: ink on
+ * paper in the dark theme, paper on ink in the light one.
+ */
+.sl-link-button.primary {
+  background: var(--sl-color-white);
+  border-color: var(--sl-color-white);
+  color: var(--sl-color-black);
+  border-radius: 0.375rem;
+}
+.sl-link-button.secondary {
+  border-color: var(--sl-color-gray-4);
+  border-radius: 0.375rem;
+}
+
+/* The home page has no picture, so its headline needs less room above it. */
+.hero {
+  padding-block: clamp(2rem, 6vmin, 4.5rem);
 }
