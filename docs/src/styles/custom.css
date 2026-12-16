@@ -120,3 +120,24 @@ h1#_top {
   background-color: var(--sl-color-accent-low);
   color: var(--sl-color-white);
 }
+
+/*
+ * Icons take the text colours, as on plexari.com, where blue is kept for
+ * links and the one highlighted word.  Starlight tints these with the pale
+ * accent, which reads cold against the stone ground.
+ */
+:root .social-icons a {
+  color: var(--sl-color-gray-2);
+}
+:root .sl-markdown-content .sl-anchor-link {
+  color: var(--sl-color-gray-3);
+}
+:root .social-icons a:hover,
+:root .sl-markdown-content .sl-anchor-link:hover {
+  color: var(--sl-color-white);
+}
+
+/* A link card's description is a sentence to read, so it takes the body text colour. */
+:root .sl-link-card .description {
+  color: var(--sl-color-gray-2);
+}
