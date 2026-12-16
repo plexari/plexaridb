@@ -25,7 +25,10 @@ absent, which is the only way this repository can build it at all:
 
 - no C file under `src/` includes an enterprise header;
 - no SQL file under `sql/` names an enterprise function;
-- nothing under `bolt/`, `drivers/`, `tools/` or `scripts/` needs it.
+- nothing under `bolt/` refers to it.
+
+The drivers, tools and scripts do not need it either; the check below
+warns about a reference there without failing.
 
 The dependency runs one way.  The enterprise extension calls the core
 through the exported functions declared in
@@ -36,9 +39,9 @@ that interface it was not built for.
 ## How it is checked
 
 - [`scripts/check-license-boundary.sh`](scripts/check-license-boundary.sh)
-  fails when a file in the core refers to the enterprise extension's
-  source.  [`.github/workflows/license-boundary.yml`](.github/workflows/license-boundary.yml)
-  runs it on every push and pull request, and the local gate runs it too.
+  fails when a file under `src/`, `sql/` or `bolt/` refers to the
+  enterprise extension's source.  [`.github/workflows/license-boundary.yml`](.github/workflows/license-boundary.yml)
+  runs it on every push and pull request, and the local gate runs it with every other `scripts/check-*.sh`.
 - The pull request template
   ([`.github/pull_request_template.md`](.github/pull_request_template.md))
   asks whether a change reaches across the boundary.

@@ -76,7 +76,7 @@ will fail to find the parser sources/headers.
 
 ## Build & run locally
 
-**With libFuzzer** (coverage-guided, what OSS-Fuzz runs):
+**With libFuzzer** (coverage-guided, what the gate and OSS-Fuzz use):
 
 ```bash
 cd fuzz
@@ -129,7 +129,7 @@ back under `corpus/<target>/`.
 
 ## Reproducing a crash
 
-OSS-Fuzz reports come with a testcase file. To reproduce locally:
+A crash leaves a testcase file. To reproduce it:
 
 ```bash
 cd fuzz
@@ -137,7 +137,7 @@ CC=clang CFLAGS="-fsanitize=fuzzer,address,undefined -g" \
   LIB_FUZZING_ENGINE="" OUT=./out SRC=.. ./build.sh
 
 # Run the single crashing input through the relevant target:
-./out/fuzz_cypher_parse /path/to/oss-fuzz-testcase
+./out/fuzz_cypher_parse /path/to/testcase
 ```
 
 The sanitizer (ASan/UBSan/MSan, per the report) prints the stack at the point
@@ -146,7 +146,8 @@ file the same way.
 
 ## OSS-Fuzz project config
 
-`project.yaml` is the project definition that lives at
+The project is not enrolled; these files are what an enrolment would
+use.  `project.yaml` is the project definition that would live at
 `projects/plexaridb/project.yaml` in the upstream `oss-fuzz` repo:
 
 - **Sanitizers:** address, undefined, memory
