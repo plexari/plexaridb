@@ -14,7 +14,7 @@ A separately licensed enterprise extension, plexaridb_enterprise, is
 available on request. Where its source is present, under enterprise/, it
 is licensed under the Business Source License 1.1 (LICENSE.enterprise);
 the public repository does not carry it.  The boundary between the two
-is documented in LICENSE-BOUNDARY.md and enforced by
+is documented in LICENSE-BOUNDARY.md and searched for crossings by
 scripts/check-license-boundary.sh.
 
 This product is built as an extension to PostgreSQL. PostgreSQL is

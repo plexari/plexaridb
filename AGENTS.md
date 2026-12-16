@@ -40,8 +40,8 @@ apart from a stack of separate stores
   graph-aware access control; a separate extension, not in this repository
 
 The core builds and runs without it, and the core never depends on the
-enterprise extension: `scripts/check-license-boundary.sh` checks that
-boundary on every change.  Don't move code across it.
+enterprise extension: `scripts/check-license-boundary.sh` searches every
+change for the usual forms of such a dependency.  Don't move code across it.
 
 ## Dev workflow (Docker)
 

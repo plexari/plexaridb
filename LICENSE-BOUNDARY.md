@@ -40,8 +40,8 @@ that interface it was not built for.
   function-name prefixes the script lists as the enterprise extension's,
   and on a line of `bolt/` outside a comment that names `enterprise/` or
   `plexaridb_enterprise`.
-  It warns, without failing, about such a line under `drivers/`,
-  `tools/` or `scripts/`.  It is a search, not a proof: a dependency
+  It warns, without failing, about a line outside a comment that names
+  `enterprise/` under `drivers/`, `tools/` or `scripts/`.  It is a search, not a proof: a dependency
   written some other way is for review to catch.
   [`.github/workflows/license-boundary.yml`](.github/workflows/license-boundary.yml)
   runs it on every push and pull request, and the local gate runs it

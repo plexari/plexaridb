@@ -11,7 +11,7 @@ pipeline (and reproducible locally).
 | [`setup_db.sh`](setup_db.sh) | Set up a PlexariDB database in the dev container: the extension, its optional companions, the search path and the audit log. Usage: `./scripts/setup_db.sh [database_name]`. |
 | [`load_runtime_modules.sh`](load_runtime_modules.sh) | Load SQL modules that `CREATE EXTENSION plexaridb` does not: the optional modules (`PDB_OPTIONAL_MODULES=cdc scripts/load_runtime_modules.sh <container> <db>`), or a reload of edited default modules into a development database (`PDB_RELOAD_DEFAULT_MODULES=1 scripts/load_runtime_modules.sh <container> <db>`). With neither variable set it loads nothing. |
 | [`install-hooks.sh`](install-hooks.sh) | One-time git hook installer for contributors. |
-| [`check-license-boundary.sh`](check-license-boundary.sh) | Enforce the Apache↔BSL license boundary: fail if the Apache tier (`src/`, `sql/`, `drivers/`, `tools/`) references the BSL 1.1 enterprise tier (`enterprise/`). Runs on every commit. |
+| [`check-license-boundary.sh`](check-license-boundary.sh) | Search for the usual ways the core could come to depend on the enterprise extension: fails on an enterprise include under `src/`, an enterprise script or function-name prefix under `sql/`, or a reference under `bolt/`; warns under `drivers/`, `tools/` and `scripts/`. Runs on every push and pull request. |
 
 ## CI checks (`ci/`)
 

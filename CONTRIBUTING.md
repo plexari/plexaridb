@@ -190,7 +190,7 @@ make bolt-test                # the server's Rust tests, decoders fed generated 
 cd drivers/python && python -m pytest tests/ -v
 python -m pytest test/test_rest_api.py -v
 
-# Moved code across the Apache ↔ BSL license boundary
+# Touched anything near the license boundary
 bash scripts/check-license-boundary.sh
 ```
 
@@ -360,10 +360,11 @@ commercially licensed and not in this repository.  The policy is in
   runs without it; the dependency runs the other way only.
 
 [`scripts/check-license-boundary.sh`](scripts/check-license-boundary.sh)
-enforces the second rule on every pull request, through
-[`.github/workflows/license-boundary.yml`](.github/workflows/license-boundary.yml).
-A pull request that crosses the boundary fails that check until the
-dependency points the other way.
+searches every pull request for the usual forms of such a dependency,
+through
+[`.github/workflows/license-boundary.yml`](.github/workflows/license-boundary.yml);
+LICENSE-BOUNDARY.md lists what it fails on.  It is a search, not a
+proof, so review covers the rest.
 
 ## Security review for sensitive paths
 
