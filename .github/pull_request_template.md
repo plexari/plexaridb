@@ -56,8 +56,8 @@
 - [ ] Does any new code refer to the enterprise extension (an
       `#include`, a `\i`, a function call or a symbol)?  If yes, rework
       it so the dependency points the other way.  The `License boundary`
-      check fails on such a reference under `src/`, `sql/` or `bolt/`
-      and warns about one elsewhere.
+      check catches the usual forms (LICENSE-BOUNDARY.md lists them),
+      not every one.
 
 ## Verification
 <!-- What you ran.  At minimum: -->

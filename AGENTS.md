@@ -39,9 +39,9 @@ apart from a stack of separate stores
 - `plexaridb_enterprise` (commercially licensed) — audit, SIEM export, field encryption,
   graph-aware access control; a separate extension, not in this repository
 
-The core builds and runs without it, and Apache code never depends on BSL
-code: `scripts/check-license-boundary.sh` enforces that boundary on every
-change.  Don't move code across it.
+The core builds and runs without it, and the core never depends on the
+enterprise extension: `scripts/check-license-boundary.sh` checks that
+boundary on every change.  Don't move code across it.
 
 ## Dev workflow (Docker)
 

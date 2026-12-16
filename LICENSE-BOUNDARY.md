@@ -21,14 +21,9 @@ that belongs in the core is written in the core.
 ## Rule 2: the core never depends on the enterprise extension
 
 `plexaridb` builds, installs and runs with the enterprise extension
-absent, which is the only way this repository can build it at all:
-
-- no C file under `src/` includes an enterprise header;
-- no SQL file under `sql/` names an enterprise function;
-- nothing under `bolt/` refers to it.
-
-The drivers, tools and scripts do not need it either; the check below
-warns about a reference there without failing.
+absent, which is the only way this repository can build it at all.
+Nothing in the core includes an enterprise header, calls an enterprise
+function or reads an enterprise file.
 
 The dependency runs one way.  The enterprise extension calls the core
 through the exported functions declared in
@@ -39,9 +34,18 @@ that interface it was not built for.
 ## How it is checked
 
 - [`scripts/check-license-boundary.sh`](scripts/check-license-boundary.sh)
-  fails when a file under `src/`, `sql/` or `bolt/` refers to the
-  enterprise extension's source.  [`.github/workflows/license-boundary.yml`](.github/workflows/license-boundary.yml)
-  runs it on every push and pull request, and the local gate runs it with every other `scripts/check-*.sh`.
+  searches for the usual ways of breaking rule 2.  It fails on a C file
+  under `src/` that includes a header from `enterprise/`, on a SQL file
+  under `sql/` that includes a script from there or uses one of the
+  function-name prefixes the script lists as the enterprise extension's,
+  and on a line of `bolt/` outside a comment that names `enterprise/` or
+  `plexaridb_enterprise`.
+  It warns, without failing, about such a line under `drivers/`,
+  `tools/` or `scripts/`.  It is a search, not a proof: a dependency
+  written some other way is for review to catch.
+  [`.github/workflows/license-boundary.yml`](.github/workflows/license-boundary.yml)
+  runs it on every push and pull request, and the local gate runs it
+  with every other `scripts/check-*.sh`.
 - The pull request template
   ([`.github/pull_request_template.md`](.github/pull_request_template.md))
   asks whether a change reaches across the boundary.

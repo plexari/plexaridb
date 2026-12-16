@@ -10,7 +10,7 @@ From a checkout of the repository:
 pip install ./drivers/python
 ```
 
-Or install from source:
+To work on the driver itself, install it in editable mode:
 
 ```bash
 cd drivers/python
