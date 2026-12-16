@@ -812,6 +812,11 @@ GATE_LAST_STEPS=(
 # regenerates the reference pages in place (each page removed and written
 # again) and the docs examples read every page: one after the other.
 GATE_STEP_AFTER="tap:fastpath,tck,rules,compile-matrix,fuzz docs-examples:docs-build"
+# The steps after the build that the documentation gate runs (check
+# --docs): the rules, which read the prose for claims, counts and links,
+# and the three steps that run the examples in the README and on the
+# documentation site and build the site.
+GATE_DOCS_STEPS="rules readme docs-examples docs-build"
 # The delta slots the steps side by side hold at most at once on the dev
 # server: the rules', the inventory's and the examples' scratch databases,
 # with room to spare.  The steps on servers of their own (GATE_OWN_SERVERS)
@@ -1327,17 +1332,47 @@ PY
 # server of its own's log to servers/.  Two gates, on two containers or on
 # one, never write the same files; scripts/ci/gate-modes.sh compares two
 # runs' verdicts.
+#
+# --docs is the documentation gate, for a change that touches prose only.
+# It runs the steps up to the build and the build as the whole gate does,
+# then only the steps in GATE_DOCS_STEPS, on the dev server.  It refuses
+# to start unless scripts/ci/gate-scope.sh says every path that differs
+# from the base (GATE_BASE, origin/main by default) is prose, so it cannot
+# stand in for the whole gate on a change to code or tests.
 run_full_check() {
     local mode=parallel jobs="${GATE_JOBS:-6}" need="$GATE_SLOTS_NEEDED" order
     local conns_need="$GATE_CONNECTIONS_NEEDED"
+    local -a docs_steps=()
+    local entry scope
     case "${1:-}" in
         --serial) mode=serial; jobs=1; need=8; conns_need=100 ;;
+        --docs) mode=docs ;;
         '') ;;
-        *) print_error "check takes --serial or nothing"; return 2 ;;
+        *) print_error "check takes --serial, --docs or nothing"; return 2 ;;
     esac
+    if [ "$mode" = docs ]; then
+        scope=$(cd "$(dirname "$GATE_SELF")" && bash scripts/ci/gate-scope.sh "${GATE_BASE:-origin/main}")
+        if [ "$scope" != docs ]; then
+            print_error "check --docs is for a change to prose only.  This tree differs from"
+            print_error "${GATE_BASE:-origin/main} in other files, or in none (scripts/ci/gate-scope.sh):"
+            print_error "run the whole gate"
+            return 2
+        fi
+        for entry in "${GATE_POST_STEPS[@]}"; do
+            case " $GATE_DOCS_STEPS " in *" ${entry%%;*} "*) docs_steps+=("$entry") ;; esac
+        done
+        if [ "${#docs_steps[@]}" -ne "$(echo $GATE_DOCS_STEPS | wc -w)" ]; then
+            print_error "GATE_DOCS_STEPS names a step that GATE_POST_STEPS does not list"
+            return 2
+        fi
+    fi
     case "$jobs" in ''|*[!0-9]*|0) print_error "GATE_JOBS takes a positive number"; return 2 ;; esac
     GATE_STARTED=$SECONDS
-    print_status "Running the pre-PR local gate (scope + build + regress + isolation + tap + audit), $mode..."
+    if [ "$mode" = docs ]; then
+        print_status "Running the documentation gate (rules + build + README and docs examples + docs build)..."
+    else
+        print_status "Running the pre-PR local gate (scope + build + regress + isolation + tap + audit), $mode..."
+    fi
 
     if ! is_running; then
         print_error "PlexariDB containers are not running. Use '$0 start' first."
@@ -1777,14 +1812,20 @@ run_full_check() {
     echo ""
     print_status "The steps after the build, $jobs at a time (their output prints whole, in order):"
     echo ""
-    if ! gate_servers_start; then
-        gate_servers_stop
-        return 1
-    fi
-    trap gate_servers_stop EXIT
     order="$GATE_ALONE_SERVER_IDS $GATE_POST_START_ORDER"
-    gate_run_steps "$jobs" "$order" "$GATE_ALONE_ONE_AT_A_TIME" "${GATE_POST_STEPS[@]}" "${GATE_ALONE_SERVER_STEPS[@]}" "${GATE_LAST_STEPS[@]}" || rc=1
-    gate_servers_stop
+    if [ "$mode" = docs ]; then
+        # The documentation gate's steps all run on the dev server, so it
+        # starts no server of its own.
+        gate_run_steps "$jobs" "$order" "" "${docs_steps[@]}" || rc=1
+    else
+        if ! gate_servers_start; then
+            gate_servers_stop
+            return 1
+        fi
+        trap gate_servers_stop EXIT
+        gate_run_steps "$jobs" "$order" "$GATE_ALONE_ONE_AT_A_TIME" "${GATE_POST_STEPS[@]}" "${GATE_ALONE_SERVER_STEPS[@]}" "${GATE_LAST_STEPS[@]}" || rc=1
+        gate_servers_stop
+    fi
     print_status "Peak while the steps ran: $GATE_PEAK_SESSIONS server sessions, load $GATE_PEAK_LOAD on $(nproc) cores, $GATE_PEAK_MEM_GB GB of memory in use"
     gate_notes
     print_status "Verdicts: $GATE_VERDICTS (compare two runs with scripts/ci/gate-modes.sh)"
@@ -1792,7 +1833,9 @@ run_full_check() {
 
     gate_times
 
-    if [ "$rc" -eq 0 ]; then
+    if [ "$rc" -eq 0 ] && [ "$mode" = docs ]; then
+        print_success "✅ DOCUMENTATION GATE PASSED — safe to open a PR for a change to prose only"
+    elif [ "$rc" -eq 0 ]; then
         print_success "✅ LOCAL GATE PASSED — safe to open a PR"
         print_status "If you touched build/portability, also run: make test-pg-all"
     else
@@ -1971,7 +2014,8 @@ usage() {
     echo "  build       Rebuild and reload extension (restart PostgreSQL only)"
     echo "  build-restart Rebuild with full container restart (for better logging)"
     echo "  check       Pre-PR local gate: build + full regress + all isolation + TAP + audit"
-    echo "              (the steps after the build side by side, GATE_JOBS at a time; --serial: one at a time)"
+    echo "              (the steps after the build side by side, GATE_JOBS at a time; --serial: one at a time;"
+    echo "              --docs: the documentation gate, for a change to prose only)"
     echo "  test-regress Run PostgreSQL regression test suite (full or by schedule)"
     echo "  test-isolation Run concurrency isolation tests"
     echo "  test-asan   Run memory safety tests with AddressSanitizer"

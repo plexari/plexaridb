@@ -89,7 +89,14 @@ Run this after every meaningful change. It's fast enough to never break flow.
 ```bash
 ./docker-dev.sh check            # or: make check-local
 ./docker-dev.sh check --serial   # the steps after the build one at a time
+./docker-dev.sh check --docs     # a change to prose only: the rules, the README and docs examples, the docs build
 ```
+
+`--docs` is the documentation gate.  It refuses to start unless every path
+that differs from `origin/main` is prose that `scripts/ci/gate-scope.sh`
+lists: Markdown in the top directory and under `docs/`, `agents/` and
+`.github/`, the documentation site's content, and a top-level directory's
+`README.md`.  Any other change needs the whole gate.
 
 This is the one command that means "my change is safe to propose."  The
 steps up to the build run one after another; the steps after it run side by
