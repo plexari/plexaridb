@@ -1,15 +1,18 @@
-# Fuzzing — OSS-Fuzz integration
+# Fuzzing
 
-This directory holds PlexariDB's [OSS-Fuzz](https://google.github.io/oss-fuzz/)
-integration: continuous, coverage-guided fuzz harnesses for the Cypher
-lexer, parser, expression grammar and packed parameters. These are the libFuzzer entry points
-Google's OSS-Fuzz infrastructure builds and runs continuously.
+This directory holds coverage-guided libFuzzer harnesses for the Cypher
+lexer, parser, expression grammar and packed parameters. The gate is
+what runs them.  The files an [OSS-Fuzz](https://google.github.io/oss-fuzz/)
+enrolment would start from are here too (`project.yaml`, `Dockerfile`,
+and a `build.sh` that reads OSS-Fuzz's environment variables), but the
+project is not enrolled and that build has not been run there.
 
-> **Two fuzzing systems, don't confuse them.** This folder is the *OSS-Fuzz*
-> setup (libFuzzer harnesses, continuous fuzzing). The repo *also* has quick,
-> generator at `scripts/ci/fuzz_cypher.sh`.  `make cypher-fuzz` (below) runs
-> these harnesses as the gate does; use this folder's build directly when
-> working on a target or reproducing a finding from the OSS-Fuzz dashboard.
+> **Other fuzzers.** These harnesses mutate raw bytes. The repository also
+> has generators of plausible Cypher that run against a server
+> (`scripts/ci/fuzz_cypher.sh`, `make audit-smith`).
+> `make cypher-fuzz` (below) runs these harnesses as the gate does; use
+> this folder's build directly when working on a target or reproducing a
+> crash.
 
 ## Targets
 
@@ -75,7 +78,7 @@ will fail to find the parser sources/headers.
 
 ## Build & run locally
 
-**With libFuzzer** (coverage-guided, what OSS-Fuzz runs):
+**With libFuzzer** (coverage-guided; the gate's second step, after a replay of the corpus):
 
 ```bash
 cd fuzz
@@ -128,7 +131,7 @@ back under `corpus/<target>/`.
 
 ## Reproducing a crash
 
-OSS-Fuzz reports come with a testcase file. To reproduce locally:
+A crash leaves a testcase file. To reproduce it:
 
 ```bash
 cd fuzz
@@ -136,16 +139,17 @@ CC=clang CFLAGS="-fsanitize=fuzzer,address,undefined -g" \
   LIB_FUZZING_ENGINE="" OUT=./out SRC=.. ./build.sh
 
 # Run the single crashing input through the relevant target:
-./out/fuzz_cypher_parse /path/to/oss-fuzz-testcase
+./out/fuzz_cypher_parse /path/to/testcase
 ```
 
-The sanitizer (ASan/UBSan/MSan, per the report) prints the stack at the point
+The sanitizer (ASan or UBSan) prints the stack at the point
 of failure. For a non-libFuzzer build, the standalone driver replays the same
 file the same way.
 
 ## OSS-Fuzz project config
 
-`project.yaml` is the project definition that lives at
+The project is not enrolled; these files are what an enrolment would
+use.  `project.yaml` is the project definition that would live at
 `projects/plexaridb/project.yaml` in the upstream `oss-fuzz` repo:
 
 - **Sanitizers:** address, undefined, memory
@@ -153,7 +157,7 @@ file the same way.
 - **Architecture:** x86_64
 - **Language:** c
 
-`Dockerfile` is the OSS-Fuzz build image: it starts from
-`gcr.io/oss-fuzz-base/base-builder`, copies the repo into `$SRC/plexaridb`, and
-stages `build.sh` so the OSS-Fuzz toolchain compiles the targets with its own
-sanitizer/engine flags.
+`Dockerfile` is a draft of the OSS-Fuzz build image: it starts from
+`gcr.io/oss-fuzz-base/base-builder`, copies the repo into `$SRC/plexaridb` and
+stages `build.sh`.  It has not been built; expect to adjust paths before
+it works there.

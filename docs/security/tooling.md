@@ -35,6 +35,13 @@ small enough to pin and read:
 - `make audit-codeql`: the queries in [`codeql/`](codeql/), run locally
   against a database built from this tree.
 
+## Secret scanning
+
+CI scans the git history for committed secrets with gitleaks
+(`scripts/ci/secret-scan.sh`).  It runs from a container image pinned to
+a version tag, with gitleaks's default rules and this repository's
+allowlist (`.gitleaks.toml`).
+
 ## Container images
 
 Images are not scanned for known vulnerabilities, in CI or by a Makefile

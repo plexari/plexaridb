@@ -50,27 +50,20 @@
       → use `quote_literal_cstr` instead.
 
 ## License boundary
-<!-- Apache 2.0 community tier (src/, sql/, drivers/, ...) and BSL 1.1
-     enterprise tier (enterprise/) are separately licensed.  See
-     LICENSE-BOUNDARY.md.  Code does not migrate across the boundary
-     in either direction. -->
+<!-- This repository is Apache 2.0, and the core never depends on the
+     separately licensed enterprise extension.  See LICENSE-BOUNDARY.md. -->
 
-- [ ] Does this PR touch code in `enterprise/`?  If yes, the change is
-      BSL 1.1 and community contributors should be aware.
-- [ ] Does any new code in `src/`, `bolt/`, `sql/`, `drivers/`, `tools/`, or
-      `scripts/` reference anything under `enterprise/` (via `#include`,
-      `\i`, function call, or symbol)?  If yes, the
-      `License boundary` CI check will fail — and the policy says
-      don't do this; rework so the dependency points the other way.
-- [ ] If your change adds a new top-level directory, has it been
-      classified as Apache or BSL, and is the classification
-      consistent with `LICENSE-BOUNDARY.md`?
+- [ ] Does any new code refer to the enterprise extension (an
+      `#include`, a `\i`, a function call or a symbol)?  If yes, rework
+      it so the dependency points the other way.  The `License boundary`
+      check catches the usual forms (LICENSE-BOUNDARY.md lists them),
+      not every one.
 
 ## Verification
 <!-- What you ran.  At minimum: -->
 - [ ] `make audit-deep` clean (or hits triaged)
-- [ ] `bash test/run_regress.sh main` — 23/23 pass
-- [ ] `bash scripts/check-license-boundary.sh` — clean
+- [ ] `bash test/run_regress.sh main` passes
+- [ ] `bash scripts/check-license-boundary.sh` passes
 - [ ] If touching parser / decoder / network surface: relevant
       `make X-fuzz` / `make X-libfuzz` clean (the Bolt server's
       decoders: `make bolt-test`)

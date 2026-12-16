@@ -6,34 +6,36 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# check-license-boundary.sh — enforce the Apache/BSL boundary.
+# check-license-boundary.sh — search the core for the usual forms of a
+# dependency on the enterprise extension.
 #
-# This script fails CI if any source file in the Apache 2.0 code (under
-# src/, sql/, drivers/, tools/, bolt/) references the BSL 1.1 enterprise
-# extension (under enterprise/).
-#
-# See LICENSE-BOUNDARY.md for the policy this enforces.
+# The core is Apache 2.0 and must build and run without the separately
+# licensed enterprise extension (LICENSE-BOUNDARY.md, rule 2).  This is a
+# search for the common ways of breaking that, not a proof that none
+# exists.
 #
 # Exit codes:
 #   0   No violations found
 #   1   At least one boundary violation
 #   2   Script error (bad invocation, missing repo root, etc.)
 #
-# Invariants this script is responsible for:
-#   - No .c, .h, .cpp, .hpp file in src/ #includes any enterprise/* header
-#   - No .sql file under sql/ references a function defined only in
-#     enterprise/sql/ (heuristic: BSL-only function-name prefixes)
-#   - No file under src/ contains the literal string `enterprise/` in
-#     a #include or `\i` directive
+# What fails:
+#   - a line under src/ that is an #include of a path reaching
+#     enterprise/, however many ../ come before it
+#   - a line under sql/ with a psql include (\i, \ir, \include,
+#     \include_relative) of a path containing enterprise/
+#   - a line under sql/, outside a comment, that uses one of the
+#     function-name prefixes listed below as the enterprise extension's
+#   - a line under bolt/, outside a comment, that names enterprise/ or
+#     plexaridb_enterprise
+# What only warns: a line outside a comment that names enterprise/ under
+# drivers/, tools/ or scripts/.
 #
-# Intentionally NOT this script's job:
-#   - Building the OSS-only artifact and checking it links cleanly
-#     (that's the artifact check, step 2 of the audit procedure in
-#     LICENSE-BOUNDARY.md)
-#   - Verifying runtime behavior (that's the smoke test in
-#     scripts/ci/smoke.sh)
-#   - Checking enterprise/ symbol dependencies on src/ (those are
-#     allowed by design — BSL depends on Apache, not the reverse)
+# Not this script's job:
+#   - building the core alone and checking that it links
+#   - runtime behaviour (scripts/ci/smoke.sh)
+#   - the enterprise extension's dependencies on the core, which are
+#     allowed: the dependency runs that way only
 
 set -euo pipefail
 
@@ -62,12 +64,11 @@ violations=0
 # ----------------------------------------------------------------------
 
 if [[ -d src ]]; then
-    # Two patterns to catch:
-    #   #include "enterprise/foo.h"
-    #   #include "../enterprise/foo.h"
-    # Either form means an Apache file is reaching into BSL headers.
+    # An include of enterprise/foo.h, reached directly or through any
+    # number of ../ (every source file sits at least two directories
+    # under src/), with or without space after the #.
     matches=$(
-        grep -rEn '^[[:space:]]*#include[[:space:]]+[<"](\.\./)?enterprise/' \
+        grep -rEn '^[[:space:]]*#[[:space:]]*include[[:space:]]+[<"](\.\./)*enterprise/' \
             src/ 2>/dev/null || true
     )
     if [[ -n "$matches" ]]; then
@@ -79,12 +80,13 @@ if [[ -d src ]]; then
 fi
 
 # ----------------------------------------------------------------------
-# Check 2: SQL \i (include) directives pointing at enterprise/
+# Check 2: psql include directives (\i, \ir, \include,
+# \include_relative) pointing at enterprise/
 # ----------------------------------------------------------------------
 
 if [[ -d sql ]]; then
     matches=$(
-        grep -rEn '\\i[[:space:]]+.*enterprise/' sql/ 2>/dev/null || true
+        grep -rEn '\\(i|ir|include|include_relative)[[:space:]]+.*enterprise/' sql/ 2>/dev/null || true
     )
     if [[ -n "$matches" ]]; then
         echo "ERROR: sql/ files \\i-include enterprise/ scripts (Apache → BSL violation):"
@@ -140,9 +142,9 @@ if [[ -d sql ]]; then
         echo "ERROR: sql/ files reference BSL-tier function name prefixes (Apache → BSL violation):"
         echo "$matches" | sed -n '1,20s/^/  /p'
         echo
-        echo "  If these calls are intentional and the functions are"
-        echo "  community-tier (the prefix is misleading), document the"
-        echo "  exception in LICENSE-BOUNDARY.md and update this script."
+        echo "  If the functions are the core's own and the prefix only"
+        echo "  looks like the enterprise extension's, narrow the prefix"
+        echo "  list in this script."
         echo
         violations=$((violations + 1))
     fi
@@ -204,9 +206,8 @@ if [[ $violations -gt 0 ]]; then
     echo "FAIL: $violations license boundary violation(s) detected."
     echo
     echo "See LICENSE-BOUNDARY.md for the policy."
-    echo "The Apache community tier (src/, sql/, ...) cannot depend"
-    echo "on the BSL enterprise tier (enterprise/).  The reverse is"
-    echo "allowed, but not the direction caught here."
+    echo "The core (src/, sql/, bolt/) cannot depend on the enterprise"
+    echo "extension (enterprise/).  The reverse is allowed."
     exit 1
 fi
 
