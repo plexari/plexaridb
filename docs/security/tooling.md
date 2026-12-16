@@ -23,13 +23,13 @@ small enough to pin and read:
 - `make audit`: pattern searches over the source, with no dependencies
   and no network (`scripts/ci/audit.sh`).  It is advisory: it prints
   hits to review and never fails the gate.
-- `make fuzz-all`: a short coverage-guided libFuzzer run of each
-  harness in `fuzz/`, held to a coverage floor, and the Bolt server's
-  tests.  The gate runs it.  `make libfuzz-all` builds the same
-  harnesses for longer runs.
+- `make cypher-fuzz`: a short coverage-guided libFuzzer run of each
+  harness in `fuzz/`, held to a coverage floor.  The gate runs it.
+  `make libfuzz-all` builds the same harnesses for longer runs.
 - AddressSanitizer and UndefinedBehaviorSanitizer builds, from the
   distribution's compiler.
-- `-Wall -Wextra` in every build, with format warnings as errors.
+- `-Wall -Wextra` in the extension's build, with format warnings as
+  errors.
 - `make audit-pgspot`: pgspot, a small checker for extension SQL, run
   offline once installed.
 - `make audit-codeql`: the queries in [`codeql/`](codeql/), run locally

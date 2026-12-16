@@ -108,7 +108,7 @@ the relevant bug class was fixed.
 | Surface | Threat | Control | Playbook / status |
 |---|---|---|---|
 | SQL | Cypher injection escapes `pdb_cypher` shell | All user values quoted via `quote_literal_cstr` / `quote_identifier`; hand-rolled escapers eliminated | [SEC-01](playbook.md#sec-01), [SEC-11](playbook.md#sec-11) |
-| SQL | Function search_path hijack (SECURITY DEFINER takeover) | Core extension has 11 SECURITY DEFINER funcs (`_pdb_*_maintain_*` trigger maintainers), all with `SET search_path = plexaridb, pg_catalog, pg_temp` (enforced by `scripts/ci/lint.sh`); `plexaridb` is owner-only so not a shadowing vector.  ~180 SECURITY INVOKER funcs use the same plexaridb-first path — tracked as SEC-14. | [SEC-14](playbook.md#sec-14); partial |
+| SQL | Function search_path hijack (SECURITY DEFINER takeover) | Core extension has 11 SECURITY DEFINER funcs (`_pdb_*_maintain_*` trigger maintainers), all with `SET search_path = plexaridb, pg_catalog, pg_temp` (enforced by `scripts/ci/lint.sh`); `plexaridb` is owner-only so not a shadowing vector.  ~180 SECURITY INVOKER funcs use the same plexaridb-first path, which SEC-14 describes. | [SEC-14](playbook.md#sec-14); partial |
 | SQL | GUC PGC_USERSET on a security-enforcement variable | Every scope setting (tenant_id, current_user_id, the label, type and operation lists, the traversal mode, the ACL predicates) is `PGC_SUSET` with `GUC_NO_RESET_ALL`, held there by `check-scope-settings.sh` | [SEC-03](playbook.md#sec-03) |
 | Bolt | A secret that fails to load at startup elides auth | An unreadable secret file or an empty secret stops the server at start; with no credential it listens on loopback only unless `--insecure-open-access` | [SEC-08](playbook.md#sec-08) |
 | Bolt | JWT bypass via "none" algorithm | HS256-only; algorithm field validated before HMAC compare | [SEC-06](playbook.md#sec-06) |
@@ -197,8 +197,8 @@ classes listed above**.  Known gaps:
    requirements.
 2. **Side-channel timing** — no formal analysis of constant-time
    compare beyond the obvious `memcmp` → custom-loop replacements.
-3. **Per-tenant RLS on auxiliary tables** — tracked as future
-   architecture work in SEC-13a.
+3. **Per-tenant RLS on auxiliary tables** — not provided; see the
+   auxiliary tables section of [`multi-tenant.md`](multi-tenant.md).
 3a. **The engine's scoping settings do not scope SQL run directly.**
    `plexaridb.tenant_id`, `allowed_labels`, `allowed_edge_types` and the
    ACL predicates apply to Cypher execution only. Under them a
