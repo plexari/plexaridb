@@ -1,14 +1,13 @@
 # License boundary check.
 #
-# Runs `scripts/check-license-boundary.sh` on every push and pull
-# request.  The script fails CI if any file in the Apache 2.0
-# community code (src/, sql/, etc.) references the BSL 1.1 enterprise
-# code (enterprise/).
+# Runs `scripts/check-license-boundary.sh` on every push to main and
+# pull request into it.  The script searches the core (src/, sql/,
+# bolt/) for the usual forms of a dependency on the enterprise extension
+# and fails on a match; under drivers/, tools/ and scripts/ it only
+# warns.  LICENSE-BOUNDARY.md lists the forms.
 #
-# See LICENSE-BOUNDARY.md for the policy this workflow enforces.
-#
-# This check is quick and side-effect-free, so it runs on every
-# event rather than being gated behind workflow_dispatch.  When branch
+# This check is quick and side-effect-free, so it runs on each
+# such event rather than being gated behind workflow_dispatch.  When branch
 # protection is enabled, require `License boundary` as a status check
 # on merges into main.
 

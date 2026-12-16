@@ -63,7 +63,7 @@
 <!-- What you ran.  At minimum: -->
 - [ ] `make audit-deep` clean (or hits triaged)
 - [ ] `bash test/run_regress.sh main` passes
-- [ ] `bash scripts/check-license-boundary.sh` — clean
+- [ ] `bash scripts/check-license-boundary.sh` passes
 - [ ] If touching parser / decoder / network surface: relevant
       `make X-fuzz` / `make X-libfuzz` clean (the Bolt server's
       decoders: `make bolt-test`)

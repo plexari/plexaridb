@@ -1,13 +1,15 @@
 # Fuzzing
 
 This directory holds coverage-guided libFuzzer harnesses for the Cypher
-lexer, parser, expression grammar and packed parameters. They are laid
-out the way [OSS-Fuzz](https://google.github.io/oss-fuzz/) expects a
-project, so the same build serves there; the project is not enrolled in
-OSS-Fuzz, and the gate is what runs them today.
+lexer, parser, expression grammar and packed parameters. The gate is
+what runs them.  The files an [OSS-Fuzz](https://google.github.io/oss-fuzz/)
+enrolment would start from are here too (`project.yaml`, `Dockerfile`,
+and a `build.sh` that reads OSS-Fuzz's environment variables), but the
+project is not enrolled and that build has not been run there.
 
-> **Two fuzzers.** These harnesses mutate raw bytes. The repository also
-> has a generator of well-formed Cypher at `scripts/ci/fuzz_cypher.sh`.
+> **Other fuzzers.** These harnesses mutate raw bytes. The repository also
+> has generators of plausible Cypher that run against a server
+> (`scripts/ci/fuzz_cypher.sh`, `make audit-smith`).
 > `make cypher-fuzz` (below) runs these harnesses as the gate does; use
 > this folder's build directly when working on a target or reproducing a
 > crash.
@@ -76,7 +78,7 @@ will fail to find the parser sources/headers.
 
 ## Build & run locally
 
-**With libFuzzer** (coverage-guided, what the gate uses):
+**With libFuzzer** (coverage-guided; the gate's second step, after a replay of the corpus):
 
 ```bash
 cd fuzz
@@ -140,7 +142,7 @@ CC=clang CFLAGS="-fsanitize=fuzzer,address,undefined -g" \
 ./out/fuzz_cypher_parse /path/to/testcase
 ```
 
-The sanitizer (ASan/UBSan/MSan, per the report) prints the stack at the point
+The sanitizer (ASan or UBSan) prints the stack at the point
 of failure. For a non-libFuzzer build, the standalone driver replays the same
 file the same way.
 
@@ -155,7 +157,7 @@ use.  `project.yaml` is the project definition that would live at
 - **Architecture:** x86_64
 - **Language:** c
 
-`Dockerfile` is the OSS-Fuzz build image: it starts from
-`gcr.io/oss-fuzz-base/base-builder`, copies the repo into `$SRC/plexaridb`, and
-stages `build.sh` so the OSS-Fuzz toolchain compiles the targets with its own
-sanitizer/engine flags.
+`Dockerfile` is a draft of the OSS-Fuzz build image: it starts from
+`gcr.io/oss-fuzz-base/base-builder`, copies the repo into `$SRC/plexaridb` and
+stages `build.sh`.  It has not been built; expect to adjust paths before
+it works there.

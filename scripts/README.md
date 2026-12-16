@@ -11,7 +11,7 @@ pipeline (and reproducible locally).
 | [`setup_db.sh`](setup_db.sh) | Set up a PlexariDB database in the dev container: the extension, its optional companions, the search path and the audit log. Usage: `./scripts/setup_db.sh [database_name]`. |
 | [`load_runtime_modules.sh`](load_runtime_modules.sh) | Load SQL modules that `CREATE EXTENSION plexaridb` does not: the optional modules (`PDB_OPTIONAL_MODULES=cdc scripts/load_runtime_modules.sh <container> <db>`), or a reload of edited default modules into a development database (`PDB_RELOAD_DEFAULT_MODULES=1 scripts/load_runtime_modules.sh <container> <db>`). With neither variable set it loads nothing. |
 | [`install-hooks.sh`](install-hooks.sh) | One-time git hook installer for contributors. |
-| [`check-license-boundary.sh`](check-license-boundary.sh) | Search for the usual ways the core could come to depend on the enterprise extension: fails on an enterprise include under `src/`, an enterprise script or function-name prefix under `sql/`, or a reference under `bolt/`; warns under `drivers/`, `tools/` and `scripts/`. Runs on every push and pull request. |
+| [`check-license-boundary.sh`](check-license-boundary.sh) | Search for the usual ways the core could come to depend on the enterprise extension; LICENSE-BOUNDARY.md lists the forms it fails on and the ones it only warns about. The gate runs it, and so does CI on every push to `main` and pull request into it. |
 
 ## CI checks (`ci/`)
 
@@ -37,7 +37,7 @@ sourced by the others — not run directly.
 
 | Script | Purpose |
 |--------|---------|
-| [`ci/build-matrix.sh`](ci/build-matrix.sh) | Multi-PG-version build matrix (PG 15, 16, 17, 18): cold build + main pg_regress schedule per version. Same instrument the CI matrix runs. |
+| [`ci/build-matrix.sh`](ci/build-matrix.sh) | Build matrix over PG 15, 16, 17, 18 and a PG 16 assertion build: cold build, the main pg_regress schedule and the pgvector tests per entry; isolation and TAP as well on the assertion build. Same instrument the CI matrix runs. |
 | [`ci/isolation.sh`](ci/isolation.sh) | PostgreSQL isolation (concurrency) tests — discovers all spec files. |
 | [`ci/sanitizer.sh`](ci/sanitizer.sh) | ASan + UBSan sanitizer build and test. |
 | [`ci/memleak_check.sh`](ci/memleak_check.sh) | Memory leak detection (two strategies). |

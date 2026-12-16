@@ -360,7 +360,8 @@ commercially licensed and not in this repository.  The policy is in
   runs without it; the dependency runs the other way only.
 
 [`scripts/check-license-boundary.sh`](scripts/check-license-boundary.sh)
-searches every pull request for the usual forms of such a dependency,
+searches every pull request into `main` for the usual forms of such a
+dependency,
 through
 [`.github/workflows/license-boundary.yml`](.github/workflows/license-boundary.yml);
 LICENSE-BOUNDARY.md lists what it fails on.  It is a search, not a

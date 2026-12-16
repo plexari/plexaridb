@@ -45,7 +45,7 @@ from plexaridb import PlexariDBDriver
 driver = PlexariDBDriver(
     host="localhost",           # default
     port=7687,                  # default Bolt port
-    auth=("neo4j", "password"), # accepted as given until the server has logins configured
+    auth=("neo4j", "password"), # any value is accepted while the server has no authentication configured
     max_connection_pool_size=50,
     connection_acquisition_timeout=60.0,
 )
