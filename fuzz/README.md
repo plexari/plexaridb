@@ -76,7 +76,7 @@ will fail to find the parser sources/headers.
 
 ## Build & run locally
 
-**With libFuzzer** (coverage-guided, what the gate and OSS-Fuzz use):
+**With libFuzzer** (coverage-guided, what the gate uses):
 
 ```bash
 cd fuzz
