@@ -20,7 +20,8 @@
 # THE RULE
 #
 # On a copy of this tree (tracked files and new ones, as they stand), with a
-# summary paragraph added to the Unreleased section, `release.sh apply`
+# summary paragraph added to the Unreleased section (and one fix, where the
+# section holds no entry), `release.sh apply`
 # succeeds, which runs check-version.sh and check-changelog-breaking.sh on
 # the result; the CHANGELOG then carries the release's section and an empty
 # Unreleased one, the control files and the install scripts name the new
@@ -88,7 +89,19 @@ PY
 
 old=$(ctl)
 want=$(python3 -I tools/public_surface.py next-version . | sed -n 1p)
-[ "$want" != none ] || { echo "check-release-script: OK (nothing unreleased to cut)"; exit 0; }
+if [ "$want" = none ]; then
+    # Straight after a release the Unreleased section is empty.  The copy is
+    # given one fix to release, so the script is exercised in that state too.
+    python3 -I - <<'PY'
+p = "CHANGELOG.md"
+s = open(p, encoding="utf-8").read()
+s = s.replace("## [Unreleased]\n", "## [Unreleased]\n\n### Fixed\n\n- A fix entered by check-release-script.sh.\n", 1)
+open(p, "w", encoding="utf-8").write(s)
+PY
+    "${G[@]}" commit -qam "an entry to release"
+    want=$(python3 -I tools/public_surface.py next-version . | sed -n 1p)
+    [ "$want" != none ] || fail "an entry under Fixed calls for no release"
+fi
 # A release candidate first, then the release it previews, which the
 # CHANGELOG then calls for with nothing new in Unreleased.
 cut "$want-rc.1" "$want-rc.1"
