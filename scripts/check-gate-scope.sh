@@ -102,8 +102,8 @@ fi
 if [ "$(grep -cxF -- 'if os.environ.get("GATE_DOCS_RUN"):' "$ROOT/scripts/check-rule-teeth.sh")" != 1 ] ||
    ! grep -qF -- '"scripts/ci/gate-scope.sh"), "--paths"]' "$ROOT/scripts/check-rule-teeth.sh"; then
     echo "FAIL: scripts/check-rule-teeth.sh applies only the mutations of prose files outside the documentation gate,"
-    echo "      or no longer asks scripts/ci/gate-scope.sh which files are prose (the cut must sit"
-    echo "      under 'if os.environ.get(\"GATE_DOCS_RUN\"):' and nowhere else)."
+    echo "      or no longer asks scripts/ci/gate-scope.sh which files are prose (this rule looks"
+    echo "      for one 'if os.environ.get(\"GATE_DOCS_RUN\"):' line and the gate-scope.sh call)."
     fail=1
 fi
 

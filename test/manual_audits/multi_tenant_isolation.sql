@@ -60,11 +60,10 @@ INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type, properties) VALUE
 -- =============================================================================
 -- PART 1: the default mode (default_deny=false), where a role's own
 -- tenant_id setting does not reach a session that switches to the role
--- (SEC-13c)
 -- =============================================================================
 \echo
 \echo '======================================================================'
-\echo '=== PART 1: legacy mode — GUC-only filtering (pre-SEC-13c fixes) ==='
+\echo '=== PART 1: the default mode, filtering by the tenant setting alone ==='
 \echo '======================================================================'
 SELECT pdb_enable_rls(true, true, true, true);
 
@@ -144,7 +143,7 @@ SELECT node_id, properties->>'tenant_id' AS tenant FROM pdb_nodes
     WHERE node_id BETWEEN 9000001 AND 9000099 ORDER BY node_id;
 
 -- =============================================================================
--- PART 4: the middleware role, granted SET on the scope settings (SEC-13c fix)
+-- PART 4: the middleware role, granted SET on the scope settings
 -- =============================================================================
 \echo
 \echo '======================================================================'
@@ -232,7 +231,7 @@ RESET SESSION AUTHORIZATION;
 SELECT 'inserted?' AS check, node_id, properties->>'title' FROM pdb_nodes WHERE node_id = 9000098;
 
 -- =============================================================================
--- PART 6: auxiliary-table isolation (SEC-13a)
+-- PART 6: auxiliary-table isolation
 -- =============================================================================
 \echo
 \echo '======================================================================'

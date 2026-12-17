@@ -245,8 +245,9 @@
 # its bundle as it found it), check-store-narrows.sh (the store's ids
 # narrowing a scan under row security, by an inverted condition, at a
 # tier with no scope clause, or run unscoped by a MERGE beside a named
-# graph) and
-# check-mapped-graph-name.sh (the feature's old name in a document).
+# graph),
+# check-mapped-graph-name.sh (the feature's old name in a document) and
+# check-playbook-classes.sh (a security class named with no section).
 # Pass a repository root to check another tree.
 set -u
 root="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
@@ -5700,6 +5701,12 @@ MUTATIONS = [
      "title: Adaptive Graph\n",
      "a page that calls a mapped graph by its old name",
      "these lines use the old name"),
+    # check-playbook-classes.sh: every class named has a section in the playbook
+    ("scripts/check-playbook-classes.sh", "docs/security/playbook.md",
+     "## SEC-12 \u2014 malloc/calloc with no NULL check\n",
+     "## malloc/calloc with no NULL check\n",
+     "a playbook section that lost its identifier while the tree still names it",
+     "name a class that has no section"),
     # check-gate-scope.sh: only the documentation gate leaves mutations out
     ("scripts/check-gate-scope.sh", "scripts/check-rule-teeth.sh",
      'if os.environ.get("GATE_' + 'DOCS_RUN"):\n', "if True:\n",

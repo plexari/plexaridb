@@ -224,11 +224,19 @@ $standby->stop;
     my $a = $lead->(q{BEGIN; SELECT pdb_create_edge(9, 10, 'TapGrpA5');},
                     'SET synchronous_commit = off');
 
-    $b->query_safe(q{BEGIN;
-        SELECT pg_current_wal_insert_lsn() AS before \gset
-        UPDATE pdb_edges SET properties = '{"w": 5}' WHERE from_node = 11 AND edge_type = 'TapGrpB5';});
-    is($b->query_safe(q{SELECT pg_current_wal_insert_lsn() - :'before'}), '0',
-       'a change of properties inserts no WAL before its commit');
+    # The position read is the cluster's, and a background process can
+    # insert a record of its own between the two readings.  A change that
+    # inserted WAL itself would move the position in every round, so one
+    # round that leaves it still shows that the change inserts none.
+    $b->query_safe('BEGIN');
+    my $moved;
+    for my $round (1 .. 5) {
+        $b->query_safe(q{SELECT pg_current_wal_insert_lsn() AS before \gset
+            UPDATE pdb_edges SET properties = '{"w": 5}' WHERE from_node = 11 AND edge_type = 'TapGrpB5';});
+        $moved = $b->query_safe(q{SELECT pg_current_wal_insert_lsn() - :'before'});
+        last if $moved eq '0';
+    }
+    is($moved, '0', 'a change of properties inserts no WAL before its commit');
     $b->query_safe('COMMIT');
     is($b->query_safe($member_stats), '3 1 0', 'and its commit joins');
     $primary->stop('immediate');
