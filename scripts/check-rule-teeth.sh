@@ -5700,11 +5700,12 @@ MUTATIONS = [
      "title: Adaptive Graph\n",
      "a page that calls a mapped graph by its old name",
      "these lines use the old name"),
-    # check-gate-python-tests.sh: the gate runs the enterprise tree's tests it finds
+    # check-gate-scope.sh: only the documentation gate leaves mutations out
     ("scripts/check-gate-scope.sh", "scripts/check-rule-teeth.sh",
      'if os.environ.get("GATE_' + 'DOCS_RUN"):\n', "if True:\n",
      "the whole gate applying only the mutations of prose files",
      "applies only the mutations of prose files outside the documentation gate"),
+    # check-gate-python-tests.sh: the gate runs the enterprise tree's tests it finds
     ("scripts/check-gate-python-tests.sh", "docker-dev.sh",
      '              python3 -m pytest "${enterprise_tests[@]}" -q --no-header; }; then\n',
      '              true; }; then\n',
