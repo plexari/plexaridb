@@ -461,7 +461,6 @@ GATE_EXEMPT_CI_SCRIPTS=(
     "crash_safety:runs each Cypher pattern in a process of its own; run it by hand, or through crash_safety_full"
     "crash_safety_full:every pdb_* function and Cypher pattern in a process of its own, a long run; run it by hand"
     "differential:needs a Neo4j server with APOC, which the gate does not start"
-    "dogfood-framework:scores the security audit against past fix commits; a study of the audit, not a check on the tree"
     "fuzz_cypher:random queries, so no two runs agree; run it by hand"
     "gate-modes:compares a parallel and a serial gate run's verdicts; run it after both"
     "lib:helpers the CI scripts source; holds no checks"
