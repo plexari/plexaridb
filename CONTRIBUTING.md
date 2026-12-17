@@ -95,8 +95,9 @@ Run this after every meaningful change. It's fast enough to never break flow.
 `--docs` is the documentation gate.  It refuses to start unless every path
 that differs from `origin/main` is prose that `scripts/ci/gate-scope.sh`
 lists: Markdown in the top directory and under `docs/`, `agents/` and
-`.github/`, the documentation site's content, and a top-level directory's
-`README.md`.  Any other change needs the whole gate.
+`.github/`; the documentation site's content; the `README.md` directly in
+a top-level directory other than `test/`, `tck/` and `bench/`; and
+`drivers/python/README.md`.  Any other change needs the whole gate.
 
 This is the one command that means "my change is safe to propose."  The
 steps up to the build run one after another; the steps after it run side by

@@ -28,7 +28,9 @@
 # files are called.  This rule asks about paths whose answer is known.  In
 # docker-dev.sh, the documentation mode asks the script before it runs
 # anything, returns without running where the answer is not "docs", and
-# its steps (GATE_DOCS_STEPS) include the step that runs every rule.
+# its steps (GATE_DOCS_STEPS) include the rules step, which there also
+# runs the rules that only the steps left out run by name
+# (gate_named_checks reads GATE_DOCS_RUN).
 #
 # Usage: scripts/check-gate-scope.sh [root]   (the root defaults to the
 # repository; scripts/check-rule-teeth.sh runs it on a mutated copy)
@@ -86,6 +88,14 @@ scope_case "docs/scripts/generate-reference.mjs" full
 scope_case "README.md.sh" full
 scope_case "LICENSE" full
 
+# A rename read as one path, the new one, would let a source file renamed
+# to a Markdown name pass for prose.
+if [ "$(grep -cF -- 'diff --name-only --no-renames' "$SCOPE")" != 2 ]; then
+    echo "FAIL: scripts/ci/gate-scope.sh does not list a rename as the path removed"
+    echo "      and the path added in both of its diffs (git diff --no-renames)."
+    fail=1
+fi
+
 python3 - "$GATE" <<'PY' || fail=1
 import re
 import sys
@@ -110,6 +120,15 @@ else:
     first = re.search(r"^\s*(gate_step|run_check|execute_in_container|gate_run_steps) ", body, re.M)
     if first and first.start() < asked.start():
         bad.append("the documentation mode runs a step before it asks scripts/ci/gate-scope.sh")
+named = re.search(r"^gate_named_checks\(\) \{\n(.*?)^\}", t, re.M | re.S)
+if not named or not re.search(
+        r'if \[ -n "\$\{GATE_DOCS_RUN:-\}" \]; then\n'
+        r'\s*for id in \$GATE_DOCS_STEPS; do posts\+=\("gate_post_\$id"\); done\n', named.group(1)) \
+        or not re.search(r'^\s*export GATE_DOCS_RUN=1\n\s*gate_run_steps [^\n]*"\$\{docs_steps\[@\]\}"',
+                         body, re.M):
+    bad.append("in the documentation gate, a rule that only a step it leaves out runs by "
+               "name is run by nothing (gate_named_checks must count the documentation "
+               "steps alone, and the mode must export GATE_DOCS_RUN before its steps)")
 for b in bad:
     print(f"FAIL: docker-dev.sh: {b}")
 sys.exit(1 if bad else 0)

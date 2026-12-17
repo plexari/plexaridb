@@ -18,8 +18,9 @@
 #   - under docs/, a Markdown file, and any file of the documentation
 #     site's content, assets or static files;
 #   - a Markdown file under agents/ or .github/;
-#   - the README.md of a top-level directory other than test/, tck/ and
-#     bench/, and the Python driver's.
+#   - the README.md directly in a top-level directory other than test/,
+#     tck/ and bench/;
+#   - drivers/python/README.md.
 # Any other path answers "full", and so does a change whose paths cannot
 # be read: a base this clone does not have, or a command that fails.
 #

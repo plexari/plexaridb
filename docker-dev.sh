@@ -663,9 +663,20 @@ gate_loaded_library_is_installed() {
         [ "$(stat -c %i "$lib")" = "$(echo "$m" | awk "{print \$5}")" ]'
 }
 
-# The rules the gate runs by name, read from its own steps.
+# The rules the gate runs by name, read from its own steps.  The
+# documentation gate (GATE_DOCS_RUN, set by check --docs) runs only the
+# steps in GATE_DOCS_STEPS after the build, so there a rule named only by
+# a step it leaves out is not run by name, and run_every_other_check
+# takes it.
 gate_named_checks() {
-    declare -f run_full_check $(compgen -A function gate_post_) |
+    local -a posts=()
+    local id
+    if [ -n "${GATE_DOCS_RUN:-}" ]; then
+        for id in $GATE_DOCS_STEPS; do posts+=("gate_post_$id"); done
+    else
+        posts=($(compgen -A function gate_post_))
+    fi
+    declare -f run_full_check "${posts[@]}" |
         grep -o 'run_check [a-z0-9-]*' | awk '{print $2}' | sort -u
 }
 
@@ -1815,7 +1826,9 @@ run_full_check() {
     order="$GATE_ALONE_SERVER_IDS $GATE_POST_START_ORDER"
     if [ "$mode" = docs ]; then
         # The documentation gate's steps all run on the dev server, so it
-        # starts no server of its own.
+        # starts no server of its own.  Each step is a process of its
+        # own, which reads GATE_DOCS_RUN to know which gate it is in.
+        export GATE_DOCS_RUN=1
         gate_run_steps "$jobs" "$order" "" "${docs_steps[@]}" || rc=1
     else
         if ! gate_servers_start; then
