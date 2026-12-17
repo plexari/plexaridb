@@ -48,7 +48,6 @@ sourced by the others — not run directly.
 | [`ci/benchmark.sh`](ci/benchmark.sh) | Run performance benchmark and check thresholds. |
 | [`ci/audit.sh`](ci/audit.sh) | Project-internal security audit (pure grep/awk, no external tools). |
 | [`ci/pre-commit-audit.sh`](ci/pre-commit-audit.sh) | Print relevant security-playbook checks for staged changes. |
-| [`ci/dogfood-framework.sh`](ci/dogfood-framework.sh) | Dogfood the security audit framework against known-fix commits (non-destructive). |
 | [`ci/docs.sh`](ci/docs.sh) | Regenerate the API reference from extension SQL and build the Astro Starlight docs site. |
 
 ### Fixtures (not executable)

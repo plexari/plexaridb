@@ -10,7 +10,7 @@
 # dependency on the enterprise extension.
 #
 # The core is Apache 2.0 and must build and run without the separately
-# licensed enterprise extension (LICENSE-BOUNDARY.md, rule 2).  This is a
+# licensed enterprise extension (LICENSE-BOUNDARY.md).  This is a
 # search for the common ways of breaking that, not a proof that none
 # exists.
 #
