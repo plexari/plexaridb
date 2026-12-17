@@ -594,7 +594,8 @@ A failed load must stop the server.
 - Fix: a failed load stops the server at start.  The Bolt server does
   this: an unreadable secret file and an empty secret are errors in
   `bolt/src/config.rs` (its test
-  `secrets_need_their_partner_and_are_never_empty`), and with no
+  `secrets_need_their_partner_and_are_never_empty` holds the empty
+  secret), and with no
   credential configured it listens on loopback only unless
   `--insecure-open-access` is given (`bolt/src/main.rs`).
 
@@ -735,13 +736,12 @@ time.  A malicious user with CREATE privilege on a schema in their
 search_path can shadow a function name and intercept the call.
 
 The risk is highest for `SECURITY DEFINER` functions (run as
-function-owner, often a superuser).  Our core extension has 11
-SECURITY DEFINER functions — all the `_pdb_*_maintain_*` aux-table
-trigger maintainers — and every one carries
-`SET search_path = plexaridb, pg_catalog, pg_temp` (verified by
-`scripts/ci/lint.sh`, which fails the build if a definer lacks it).
-`sql/modules/advanced/enterprise.sql` has some too — and even
-SECURITY INVOKER functions have reduced impact but real risk.
+function-owner, often a superuser).  Every SECURITY DEFINER function
+of the core extension pins `search_path` to a list that ends in
+`pg_catalog, pg_temp`: `scripts/check-definer-functions.sh` fails on
+one that does not, and `plexaridb_definer_functions` holds the
+installed catalog to the same.  SECURITY INVOKER functions carry a
+reduced but real risk.
 
 ### Tier 1 — automated
 - `make audit-pgspot` runs pgspot against the extension SQL.  PS005
@@ -924,8 +924,8 @@ SECURITY DEFINER ones, because it strict-checks for exactly
 `pg_catalog, pg_temp`.  That is expected for the chosen form.  The
 SECURITY DEFINER functions carry the same path, so although they run as
 their owner, an unprivileged caller cannot influence their name
-resolution.  `scripts/ci/lint.sh` fails on a SECURITY DEFINER function
-that lacks the plexaridb-first path.
+resolution.  `scripts/check-definer-functions.sh` fails on a SECURITY
+DEFINER function that does not pin its path.
 
 C-side SPI calls that issue DDL (`CREATE TABLE`, `DROP TABLE`) now
 qualify with `plexaridb.` explicitly:

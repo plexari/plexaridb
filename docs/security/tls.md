@@ -35,7 +35,7 @@ plexaridb-bolt \
     --tls-client-auth required
 ```
 
-Every Bolt flag also has an environment-variable equivalent
+Each TLS flag above also has an environment-variable equivalent
 (`BOLT_REQUIRE_TLS` and the `BOLT_TLS_*` names; the metrics port's are
 `PLEXARIDB_METRICS_TLS_*`) so
 paths can be supplied without arg-string exposure; a flag given on the
