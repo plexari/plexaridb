@@ -9,7 +9,6 @@ classes we've found, the patterns to look for, and the tools we run.
 |---|---|---|
 | [`playbook.md`](playbook.md) | Catalog of the bug classes (SEC-NN), each with TL;DR + tier-1/2/3 audit instructions + fix template | Reviewing a PR.  Adding code in a security-sensitive area.  Onboarding. |
 | [`threat-model.md`](threat-model.md) | STRIDE matrix per surface (SQL / Bolt / the metrics port / mmap'd CSR) | New surface introduced.  Reviewing customer-specific threat assumptions. |
-| [`cwe-coverage.md`](cwe-coverage.md) | CWE Base-level weakness matrix mapping each applicable CWE → SEC-NN class | Compliance review.  Ensuring no whole class of weakness is missed. |
 | [`multi-tenant.md`](multi-tenant.md) | Multi-tenant deployment guide — RLS setup, APOC revocation, role layout | Before exposing a PlexariDB instance to multiple tenants. |
 | [`tls.md`](tls.md) | TLS hardening guide — cipher list, min-version, mTLS, compliance cross-reference | Hardening for SOC 2 / FedRAMP / PCI-DSS / HIPAA deployments. |
 | [`codeql/`](codeql/) | CodeQL queries for the bug classes grep can't catch | Running `make audit-codeql`.  Adding a data-flow check. |

@@ -6,7 +6,7 @@ holds it to that):
 - **The docs site**, an [Astro Starlight](https://starlight.astro.build/)
   project: the pages are `src/content/docs/`, everything a user reads.
 - **The contributor docs**: `COMMENT_STYLE.md`,
-  `security/` (threat model, CWE coverage, audit tooling, the review playbook) and
+  `security/` (threat model, audit tooling, the review playbook) and
   `assets/`.
 
 ## Layout

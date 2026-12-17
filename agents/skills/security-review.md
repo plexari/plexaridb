@@ -39,7 +39,7 @@ the fix is reviewed the same way (step 7).
    covers fewer classes than the table, so also read each section's
    **Affects** line against the diff yourself.  The script does not match
    `sql/modules/` (SEC-19), `SET search_path` and SECURITY DEFINER
-   declarations (SEC-14, SEC-16, SEC-22, SEC-25), relations opened by name
+   declarations (SEC-14, SEC-22, SEC-25), relations opened by name
    (SEC-21), plan-cache keys (SEC-23), error handlers that catch (SEC-24),
    procedures a restricted session may CALL (SEC-26), or the packed Bolt
    parameters (SEC-27).
