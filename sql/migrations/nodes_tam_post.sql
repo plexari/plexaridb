@@ -113,8 +113,9 @@ BEGIN
     END IF;
     -- Parity by sample: the heap's rows must read back identical through the
     -- store (by id, through the index).  The sample draws whole pages, one in a
-    -- hundred: a heap of a few pages would often give none, so a heap under
-    -- a hundred pages is read whole.
+    -- hundred: a heap of a few pages would often give none, so the sample
+    -- draws from every page of a heap under a hundred pages.  Either way it
+    -- stops at five thousand rows.
     v_percent := CASE WHEN pg_relation_size('pdb_nodes_heap'::regclass) < 100 * current_setting('block_size')::bigint
                       THEN 100 ELSE 1 END;
     SELECT count(*), count(*) FILTER (WHERE s.node_id IS NULL
