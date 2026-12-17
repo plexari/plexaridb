@@ -12,7 +12,9 @@ as your SQL.
 > loaded through `shared_preload_libraries`, like TimescaleDB and Citus. **Managed Postgres
 > services (Amazon RDS, Aurora, Google Cloud SQL, Azure, DigitalOcean, and others) only
 > run extensions on their own approved lists, so they cannot run it today.** It runs on
-> self-managed Postgres, Kubernetes, and CloudNativePG.
+> self-managed Postgres. Kubernetes manifests and a Helm chart are in `deploy/`, and a
+> PostgreSQL operator that runs a custom image (CloudNativePG, for one) can run it too;
+> neither the manifests nor any operator is tested.
 > Gaps and workarounds:
 > [Known issues](./docs/src/content/docs/reference/known-issues.md).
 

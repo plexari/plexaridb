@@ -235,7 +235,8 @@ PostgreSQL fleet:
 - **CloudNativePG** or **Crunchy PGO** on Kubernetes — build the extension
   into your PostgreSQL image, list `plexaridb` under
   `postgresql.shared_preload_libraries` in the `Cluster` spec, and create the
-  extension in `bootstrap.initdb`.
+  extension in `bootstrap.initdb`. No operator is tested with PlexariDB, and
+  a failover an operator carries out is untested.
 - **Patroni** or **pg_auto_failover** for VM/bare-metal failover, with a
   `plexaridb-bolt` on each node pointed at whichever node is primary.
 
@@ -271,7 +272,8 @@ A provider that offers the extension must also let you preload it, since
 without the preload every graph write is refused. The graph store also needs
 a data directory on a local filesystem it can map: a service that splits
 storage from compute (Aurora, Neon) cannot hold it. Plan on self-hosted
-PostgreSQL, on VMs or under a Kubernetes operator.
+PostgreSQL: on VMs, or under a Kubernetes operator once you have tested
+it there yourself.
 
 ## The Bolt server as a process
 
