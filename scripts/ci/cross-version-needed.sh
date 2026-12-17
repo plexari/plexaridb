@@ -62,7 +62,9 @@ if [ -z "$base" ] || [ -z "${base//0/}" ]; then
     echo true
     exit 0
 fi
-if ! paths="$(git diff --name-only "$base" "$head" 2>/dev/null)"; then
+# A rename counts as the path removed and the path added, so a source file
+# renamed to a skippable name still asks for the matrix.
+if ! paths="$(git diff --name-only --no-renames "$base" "$head" 2>/dev/null)"; then
     echo true
     exit 0
 fi

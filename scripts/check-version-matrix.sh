@@ -205,6 +205,13 @@ if ! grep -qF "bash scripts/ci/cross-version-needed.sh" "$WORKFLOW"; then
     echo "      whether the builds run."
     fail=1
 fi
+# A rename read as one path, the new one, would let a source file renamed
+# to a skippable name leave the builds out.
+if ! grep -qF -- 'git diff --name-only --no-renames "$base" "$head"' scripts/ci/cross-version-needed.sh; then
+    echo "FAIL: scripts/ci/cross-version-needed.sh does not list a rename as the"
+    echo "      path removed and the path added (git diff --no-renames)."
+    fail=1
+fi
 # The arguments: a list of paths separated by spaces, and the answer the
 # script must give for a change to exactly those paths.
 needed_case() {
