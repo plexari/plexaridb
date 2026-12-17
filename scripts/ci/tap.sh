@@ -81,6 +81,11 @@ fi
 # Ensure IPC::Run is present (TAP framework dependency).
 run_in_pg "perl -MIPC::Run -e 1 2>/dev/null || (apt-get update >/dev/null 2>&1 && apt-get install -y libipc-run-perl >/dev/null 2>&1)" || true
 
+# pgBackRest, for the test that restores a graph from its backups.  A
+# container made before the image carried it gets it here; where it cannot be
+# installed that test reports itself skipped.
+run_in_pg "command -v pgbackrest >/dev/null 2>&1 || (apt-get update >/dev/null 2>&1 && apt-get install -y --no-install-recommends pgbackrest >/dev/null 2>&1)" || true
+
 # Fresh, postgres-owned scratch dirs for cluster data + logs.
 run_in_pg "rm -rf /tmp/tap_ci && mkdir -p /tmp/tap_ci/data /tmp/tap_ci/log && chown -R postgres:postgres /tmp/tap_ci"
 

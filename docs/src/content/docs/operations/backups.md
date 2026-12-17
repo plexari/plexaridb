@@ -11,9 +11,13 @@ live in the graph store, a directory of files under the data directory
 (`$PGDATA/pdb_csr`). The store's writes go through the WAL stream, and a
 backup that copies the data directory copies the store with it. **A
 PostgreSQL physical backup needs no change for PlexariDB.** The test
-suite takes its backups with `pg_basebackup`. pgBackRest, WAL-G, Barman
-and the backup paths of the CloudNativePG and Crunchy PGO operators copy
-the same directory and WAL, and none of them is tested with PlexariDB.
+suite takes backups two ways. With `pg_basebackup`, in the replication
+and recovery tests. And with pgBackRest: a full backup, an incremental
+one after the store is rebuilt, a restore in place (`--delta`) to a named
+restore point through archived WAL, and a restore of the full backup
+alone (`test/tap/t/080_pgbackrest_restore.pl`). WAL-G, Barman and the
+backup paths of the CloudNativePG and Crunchy PGO operators copy the
+same directory and WAL, and none of them is tested with PlexariDB.
 `pg_dump` carries the extension and the graph's nodes, relationships and
 named graphs, not yet everything the graph holds: see
 [logical backups](#logical-backups-pg_dump).

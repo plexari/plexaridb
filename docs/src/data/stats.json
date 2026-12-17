@@ -10,7 +10,7 @@
   "tests": {
     "regressSuites": 260,
     "isolationSpecs": 104,
-    "tapScripts": 76,
+    "tapScripts": 77,
     "restTests": 46,
     "boltTests": 136,
     "pgRange": "15–18"

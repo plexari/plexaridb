@@ -29,7 +29,10 @@ RUN apt-get update && apt-get install -y \
     strace \
     cppcheck \
     libipc-run-perl \
+    pgbackrest \
     && rm -rf /var/lib/apt/lists/*
+# pgbackrest: test/tap/t/080_pgbackrest_restore.pl backs a graph up and
+# restores it with pgBackRest, and reports itself skipped without it.
 # libipc-run-perl: PostgreSQL::Test::Cluster requires IPC::Run, and every
 # test/tap/t/*.pl loads it.  Without the package the whole TAP suite aborts
 # at BEGIN and reports as a test failure rather than as "the harness is
