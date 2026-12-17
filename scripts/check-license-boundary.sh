@@ -65,8 +65,7 @@ violations=0
 
 if [[ -d src ]]; then
     # An include of enterprise/foo.h, reached directly or through any
-    # number of ../ (every source file sits at least two directories
-    # under src/), with or without space after the #.
+    # number of ../, with or without space after the #.
     matches=$(
         grep -rEn '^[[:space:]]*#[[:space:]]*include[[:space:]]+[<"](\.\./)*enterprise/' \
             src/ 2>/dev/null || true

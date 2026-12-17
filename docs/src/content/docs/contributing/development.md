@@ -121,8 +121,11 @@ pieces fit together at runtime.
 
 This repository is Apache 2.0. The enterprise extension
 is built from a separate tree under its own license, and Apache code never
-depends on it: `scripts/check-license-boundary.sh` checks that no Apache source
-includes an enterprise header or calls an enterprise-only function.
+depends on it: `scripts/check-license-boundary.sh` searches the C source for
+an include of an enterprise header and the SQL for the enterprise extension's
+function-name prefixes. It is a search, not a proof; a dependency written
+another way is for review (`LICENSE-BOUNDARY.md` in the repository root says
+exactly what it fails on).
 
 ## Adding a new SQL-callable function
 
