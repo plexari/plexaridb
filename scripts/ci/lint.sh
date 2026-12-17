@@ -303,7 +303,7 @@ else
 fi
 
 # License-header check.  Every tracked source file must carry an SPDX
-# license header keyed to the Apache/BSL boundary (see LICENSE-BOUNDARY.md).
+# license header keyed to the license boundary (see LICENSE-BOUNDARY.md).
 # tools/add_license_headers.py --check lists any file that is missing one.
 echo ""
 echo "--- License-header check ---"

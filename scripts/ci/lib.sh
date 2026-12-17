@@ -244,7 +244,7 @@ _preload_isolation_db() {
     # The enterprise extension attaches its hash chain to the log it finds,
     # so the log is created before that extension.
     #
-    # Enterprise (BSL) is installed as a real second extension: CREATE
+    # The enterprise extension is installed as a real second extension: CREATE
     # EXTENSION plexaridb_enterprise exercises the control file's
     # requires-plexaridb line, the library's ABI handshake and the bundled
     # SQL in one statement.

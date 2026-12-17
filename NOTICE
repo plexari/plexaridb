@@ -12,7 +12,7 @@ License, Version 2.0. See LICENSE.
 
 A separately licensed enterprise extension, plexaridb_enterprise, is
 available on request. Where its source is present, under enterprise/, it
-is licensed under the Business Source License 1.1 (LICENSE.enterprise);
+is under the commercial license in LICENSE.enterprise;
 the public repository does not carry it.  The boundary between the two
 is documented in LICENSE-BOUNDARY.md and searched for crossings by
 scripts/check-license-boundary.sh.

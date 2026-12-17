@@ -39,7 +39,7 @@ multi-line dollar-quoted strings.
 | [check_sql_duplicates.py](check_sql_duplicates.py) | Find duplicate `CREATE FUNCTION`/`TABLE` defs (overloads resolve by param *type*, not name) |
 | [sql_aware_delete.py](sql_aware_delete.py) | Delete `CREATE FUNCTION`/`TABLE`/`INSERT`/`COMMENT` statements safely |
 | [add_search_path.py](add_search_path.py) | Add an explicit `SET search_path` to every `CREATE FUNCTION` (CWE-426 hardening) |
-| [add_license_headers.py](add_license_headers.py) | Insert the per-file SPDX license header (tier keyed to the Apache/BSL boundary) into every tracked source file. `--check` mode runs in CI lint. |
+| [add_license_headers.py](add_license_headers.py) | Insert the per-file SPDX license header (tier keyed to the license boundary) into every tracked source file. `--check` mode runs in CI lint. |
 
 ## Fuzzing & differential testing — find crashes, divergence, DoS
 

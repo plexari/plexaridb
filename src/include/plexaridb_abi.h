@@ -33,7 +33,7 @@
  *     is purely additive.  Removing or renaming one does.
  *
  * This is intentionally a tiny surface.  The goal is to keep the
- * license boundary between the Apache 2.0 extension and the BSL-licensed
+ * license boundary between the Apache 2.0 extension and the separately licensed
  * enterprise extension strict at the binary level too: the enterprise
  * library reaches into plexaridb.so only through the symbols in this
  * header, never through includes from the other source tree.

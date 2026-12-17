@@ -24,7 +24,7 @@
 --   retrieval-augmented generation (RAG) clients    batch import + bulk load
 --
 -- The enterprise tier — RBAC, RLS, SIEM audit — lives
--- in enterprise/ under BSL 1.1.  None of it is here.  If you are reading this
+-- in enterprise/ under its own license.  None of it is here.  If you are reading this
 -- file to decide whether a change crosses the license boundary, the answer is
 -- no; scripts/check-license-boundary.sh is the check, not the filename.
 --

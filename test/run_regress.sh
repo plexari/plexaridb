@@ -124,7 +124,7 @@ PDB_OPTIONAL_MODULES=all \
 # The tests read and write it from their first statement, and the
 # enterprise extension attaches its hash chain to the log it finds.
 psqlc -d "$TEMPLATE" -v ON_ERROR_STOP=1 -c "SELECT plexaridb.pdb_audit_log_create();" >/dev/null
-# Enterprise (BSL 1.1) — installed exactly like a customer would,
+# The enterprise extension — installed exactly like a customer would,
 # via CREATE EXTENSION plexaridb_enterprise.  This exercises the
 # .control's `requires = 'plexaridb'` line, the .so's ABI handshake at
 # _PG_init, and the SQL bundle in one shot.  A failed install stops the

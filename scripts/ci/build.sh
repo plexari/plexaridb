@@ -40,7 +40,7 @@ if ! run_in_pg "make install 2>&1 | tail -3"; then
 fi
 echo "PASS: core extension installed"
 
-# The enterprise extension (BSL) links against the core .so via the ABI
+# The enterprise extension links against the core .so via the ABI
 # surface; a cold build is the only place an ABI symbol mismatch or a
 # non-PIC object in it shows up.
 # The public tree carries the core only (no enterprise/).
