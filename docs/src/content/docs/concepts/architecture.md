@@ -112,13 +112,13 @@ PlexariDB ships as two separately compiled extensions:
 
 The enterprise extension, where installed, declares `requires = 'plexaridb'`, so it is created after the core.
 
-The add-on never reaches into core's source tree. It consumes a deliberately tiny, versioned C ABI declared in `src/include/plexaridb_abi.h`:
+The add-on is built from its own tree and consumes a deliberately tiny, versioned C ABI declared in `src/include/plexaridb_abi.h`:
 
-- `PLEXARIDB_ABI_VERSION` is bumped on any breaking change to an existing symbol. A dependent extension compares the version it was compiled against with what the loaded `plexaridb.so` reports at `_PG_init` time and **refuses to load on mismatch** — failing fast instead of crashing on a stale symbol.
+- `PLEXARIDB_ABI_VERSION` is bumped on any breaking change to an existing symbol. A dependent extension is expected to compare the version it was compiled against with what the loaded `plexaridb.so` reports at `_PG_init` time and refuse to load on a mismatch, failing fast instead of crashing on a stale symbol.
 - Adding a symbol is not a version bump; removing or changing one is.
 - Core never depends on the add-on: the ABI today is one C function, `pdb_extension_abi_version()`, declared in `src/include/plexaridb_abi.h`, which the add-on calls at load time.
 
-The boundary is structural: the Apache `plexaridb.so` builds and runs with the enterprise source entirely absent, no core source includes an enterprise header, and `scripts/check-license-boundary.sh` checks both on every change.
+The Apache `plexaridb.so` builds and runs with the enterprise source entirely absent: this repository holds none of it. `scripts/check-license-boundary.sh` searches the core for the usual forms of a dependency on the add-on (an include of an enterprise header in the C source, one of its function-name prefixes in the SQL); it is a search, not a proof, and CI runs it on pushes and pull requests to main.
 
 ## What in-process buys you, concretely
 

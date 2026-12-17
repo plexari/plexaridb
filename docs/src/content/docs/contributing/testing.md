@@ -254,8 +254,10 @@ individually. Other scripts in that directory cover sanitizers
 security audit (`pre-commit-audit.sh`).
 
 The license boundary check (`scripts/check-license-boundary.sh`) fails when
-Apache code includes an enterprise header or calls an enterprise-only
-function.
+it finds, among other forms, C source that includes an enterprise header or
+SQL that uses one of the enterprise extension's function-name prefixes
+(`LICENSE-BOUNDARY.md` in the repository root lists them all). It is a
+search, not a proof.
 
 ## Don't delete tests to make them pass
 

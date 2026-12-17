@@ -35,7 +35,7 @@ COMMITS=(
     "95d4bd3d:packstream ps_ensure OOB on OOM:SEC-05"
     "e5719ab1:log injection via control chars:SEC-10"
     "08a9cd45:CSR mmap header bounds-check:SEC-07"
-    "32cf2cce:strdup-OOM auth-bypass at bolt startup:SEC-08"
+    "32cf2cce:a failed secret load at bolt startup:SEC-08"
 )
 
 echo "============================================================"

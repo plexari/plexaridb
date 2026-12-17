@@ -41,19 +41,16 @@ records and apply the matching tier-2 / tier-3 questions to the diff.
 | SEC-05 | `cap *= 2` integer-overflow / `void`-returning ensure() + direct write | high | [CWE-190](https://cwe.mitre.org/data/definitions/190.html), [CWE-787](https://cwe.mitre.org/data/definitions/787.html) | yes |
 | SEC-06 | JWT validator: oversize-payload bypass + missing alg check | high | [CWE-345](https://cwe.mitre.org/data/definitions/345.html), [CWE-347](https://cwe.mitre.org/data/definitions/347.html) | no |
 | SEC-07 | mmap'd file header offset > mmap_size | low (DoS) | [CWE-125](https://cwe.mitre.org/data/definitions/125.html) | no |
-| SEC-08 | strdup-OOM auth-bypass at server startup | critical (rare) | [CWE-755](https://cwe.mitre.org/data/definitions/755.html), [CWE-287](https://cwe.mitre.org/data/definitions/287.html) | no |
+| SEC-08 | A failed secret load at startup reads as "no auth configured" | critical (rare) | [CWE-755](https://cwe.mitre.org/data/definitions/755.html), [CWE-287](https://cwe.mitre.org/data/definitions/287.html) | no |
 | SEC-09 | JSON dup-key out-param leak | low | [CWE-401](https://cwe.mitre.org/data/definitions/401.html) | no |
 | SEC-10 | Log injection via control chars in user input | low | [CWE-117](https://cwe.mitre.org/data/definitions/117.html) | no |
 | SEC-11 | Hand-rolled `'`-doubler instead of quote_literal_cstr | low | [CWE-89](https://cwe.mitre.org/data/definitions/89.html) | partial |
-| SEC-12 | malloc/calloc with no NULL check (parser path) | low | [CWE-690](https://cwe.mitre.org/data/definitions/690.html) | yes |
+| SEC-12 | malloc/calloc with no NULL check | low | [CWE-690](https://cwe.mitre.org/data/definitions/690.html) | yes |
 | SEC-13 | Multi-tenant RLS coverage gaps | NEEDS_REVIEW | [CWE-1230](https://cwe.mitre.org/data/definitions/1230.html) | doc'd |
 | SEC-14 | Function without explicit `SET search_path` (pgspot PS005) | medium | [CWE-426](https://cwe.mitre.org/data/definitions/426.html) | yes |
 | SEC-15 | Sensitive info leak via errors + heap-release hygiene | medium | [CWE-209](https://cwe.mitre.org/data/definitions/209.html), [CWE-226](https://cwe.mitre.org/data/definitions/226.html), [CWE-244](https://cwe.mitre.org/data/definitions/244.html) | yes |
-| SEC-16 | SECURITY DEFINER admin function w/o caller-privilege check | critical | [CWE-862](https://cwe.mitre.org/data/definitions/862.html), [CWE-269](https://cwe.mitre.org/data/definitions/269.html), [CWE-639](https://cwe.mitre.org/data/definitions/639.html) | yes |
-| SEC-17 | Driver / MCP / k8s — Cypher+SQL injection via f-string, plaintext password in container args | high | [CWE-89](https://cwe.mitre.org/data/definitions/89.html), [CWE-94](https://cwe.mitre.org/data/definitions/94.html), [CWE-798](https://cwe.mitre.org/data/definitions/798.html), [CWE-319](https://cwe.mitre.org/data/definitions/319.html) | yes |
 | SEC-18 | JWT nbf/iss/aud + TLS context hardening (CRIME, downgrade, renego) | medium | [CWE-294](https://cwe.mitre.org/data/definitions/294.html), [CWE-310](https://cwe.mitre.org/data/definitions/310.html), [CWE-326](https://cwe.mitre.org/data/definitions/326.html) | yes |
 | SEC-19 | sql/modules — `%s` SQL injection + `quote_literal()`-as-shell-quote OS-command injection | high | [CWE-89](https://cwe.mitre.org/data/definitions/89.html), [CWE-78](https://cwe.mitre.org/data/definitions/78.html) | partial |
-| SEC-20 | Integrity / authz control fails OPEN on an edge case (NULL field, missing record, unknown version) | high | [CWE-636](https://cwe.mitre.org/data/definitions/636.html), [CWE-754](https://cwe.mitre.org/data/definitions/754.html) | no |
 | SEC-21 | A relation the engine opens by name resolved outside the extension's schema (`public`, namespace 0, a session-set schema name) | high | [CWE-427](https://cwe.mitre.org/data/definitions/427.html) | yes |
 | SEC-22 | A C path sets `search_path` with `public` ahead of `pg_catalog`, or re-paths a function whose declaration pins it | high | [CWE-426](https://cwe.mitre.org/data/definitions/426.html) | yes |
 | SEC-23 | A cache key built from statement text written bare (the Cypher plan-cache fingerprint) | high (shared backend), medium | [CWE-116](https://cwe.mitre.org/data/definitions/116.html) | yes |
@@ -247,15 +244,12 @@ All `PGC_SUSET` with `GUC_NO_RESET_ALL`:
 When ADDING a security-relevant GUC, default to `PGC_SUSET` with
 `GUC_NO_RESET_ALL` unless it is provably not used in any RLS policy, ACL
 decision, or plan check.
-The labels/edge/acl-mode GUCs above, and a node-id offset since removed, shipped `PGC_USERSET` with a
-NULL hook (a tenant could `SET ... = ''` to clear its own restriction); found by
-the June 2026 audit, locked in the same commit.
+The labels/edge/acl-mode GUCs above, and a node-id offset since removed, once shipped `PGC_USERSET` with a
+NULL hook, so a tenant could `SET ... = ''` to clear its own restriction.
 
 ### Related
 - SEC-13 (multi-tenant RLS gaps that this fix doesn't cover)
 - SEC-01 (if the GUC value flows into raw SQL — see acl_*_predicate)
-- SEC-20 (the empty-string RLS branch fails open; locking the GUC removes the
-  tenant-reachable path to it)
 
 ---
 
@@ -357,24 +351,11 @@ on a `size_t cap` and return NULL on overflow:
 if (cap > SIZE_MAX / 2) { free(buf); return NULL; }
 ```
 
-The **May 2026 audit** swept the codebase in two rounds and guarded
-**68 sites across 22 files** (see commit list in the TL;DR table
-above):
-- Round 1 (45 sites): cypher_*/core/bolt/HTTP paths.
-- Round 2 (23 sites): uncovered after improving `audit.sh` section 2
-  to recognize `INT_MAX/N` (any divisor) guards.  Found in util/,
-  apoc/, atch/, memory/, network/, structure/, traversal/.
-
-Remaining unguarded sites use the alternate "post-overflow" idiom
-(`new_cap *= 2; if (new_cap <= 0) handle_overflow();`), which is
-also safe under signed-int wrap.  The audit script's section 2 now
-recognizes both idioms and reports zero unguarded sites as of the
-sweep.
+A site may instead test after the doubling
+(`new_cap *= 2; if (new_cap <= 0) handle_overflow();`); the audit
+script's section 2 accepts both idioms.
 
 ---
-
-<!-- The remaining 10 bug classes follow the same template. Each section
-is a complete unit. The TL;DR table above is the index. -->
 
 ## SEC-02 — SQL injection via Cypher temporal-literal `timezone`
 
@@ -591,22 +572,20 @@ if (offset > mmap_size) {
 
 ---
 
-<!-- Sections SEC-08 through SEC-13 follow the same shape.
-     For brevity, each gets a short stub here pointing at the relevant
-     commit; expand inline when adding new code in the affected area. -->
-
-## SEC-08 — strdup-OOM auth-bypass at server startup
+## SEC-08 — A failed secret load at startup reads as "no auth configured"
 
 **Severity:** critical (rare trigger but auth-bypass impact).
 **CWE:** [CWE-755](https://cwe.mitre.org/data/definitions/755.html) (Improper Handling of Exceptional Conditions); [CWE-287](https://cwe.mitre.org/data/definitions/287.html) (Improper Authentication).
 **Affects:** the Bolt server's startup (`bolt/src/config.rs`,
 `Auth::from_config` in `bolt/src/auth.rs`), and any code that loads auth
 secrets or config where a failed load could read as "none configured".
+
 ### TL;DR
-`auth_api_key = strdup(auth_api_key)` overwrites the global pointer.
-If strdup fails (OOM), the global is NULL. Downstream check
-`if (!auth_api_key && !auth_jwt_secret) return true /* open access */`
-then grants unauthenticated access. **Auth-bypass-via-OOM.**
+A server copies or loads its credentials at start.  If the load fails
+(an allocation, an unreadable file, an empty value) and the failure
+leaves the same state as "no credential configured", a later check of
+the form "no key and no secret means open access" admits everyone.
+A failed load must stop the server.
 
 ### Tier 1 / 2 / 3
 - Tier 2 question: "Can loading an auth secret, role or global config
@@ -615,7 +594,8 @@ then grants unauthenticated access. **Auth-bypass-via-OOM.**
 - Fix: a failed load stops the server at start.  The Bolt server does
   this: an unreadable secret file and an empty secret are errors in
   `bolt/src/config.rs` (its test
-  `secrets_need_their_partner_and_are_never_empty`), and with no
+  `secrets_need_their_partner_and_are_never_empty` holds the empty
+  secret), and with no
   credential configured it listens on loopback only unless
   `--insecure-open-access` is given (`bolt/src/main.rs`).
 
@@ -692,14 +672,12 @@ but fragile if a DBA turns that GUC off. Always use `quote_literal_cstr`.
 
 ---
 
-## SEC-12 — malloc/calloc with no NULL check (parser path)
+## SEC-12 — malloc/calloc with no NULL check
 
 **Severity:** low (OOM crash, not exploit).
 **CWE:** [CWE-690](https://cwe.mitre.org/data/definitions/690.html) (Unchecked Return Value to NULL Pointer Dereference).
 **Tier 1:** `scripts/ci/audit.sh § 7` covers this with the awk-deep-window
 sweep.
-**Seen here before:** Calloc in an HTTP parser since removed, 5 sites in
-the same removed code.
 
 Mostly handled by the audit script. New parser code should always check
 malloc/calloc returns or use `palloc` (which raises ERROR on OOM in PG
@@ -749,7 +727,7 @@ Per-table RLS is the architectural fix.
 **Affects:** every `CREATE FUNCTION` in `plexaridb--*.sql` and
 `sql/extension/*.sql` that doesn't have `SET search_path = pg_catalog,
 pg_temp` in its options.
-**Found by:** pgspot PS005 (200+ sites).
+**Detected by:** pgspot PS005.
 
 ### TL;DR
 PG functions resolve unqualified references (`now()`, not
@@ -758,13 +736,12 @@ time.  A malicious user with CREATE privilege on a schema in their
 search_path can shadow a function name and intercept the call.
 
 The risk is highest for `SECURITY DEFINER` functions (run as
-function-owner, often a superuser).  Our core extension has 11
-SECURITY DEFINER functions — all the `_pdb_*_maintain_*` aux-table
-trigger maintainers — and every one carries
-`SET search_path = plexaridb, pg_catalog, pg_temp` (verified by
-`scripts/ci/lint.sh`, which fails the build if a definer lacks it).
-`sql/modules/advanced/enterprise.sql` has some too — and even
-SECURITY INVOKER functions have reduced impact but real risk.
+function-owner, often a superuser).  Every SECURITY DEFINER function
+of the core extension pins `search_path` to a list that ends in
+`pg_catalog, pg_temp`: `scripts/check-definer-functions.sh` fails on
+one that does not, and `plexaridb_definer_functions` holds the
+installed catalog to the same.  SECURITY INVOKER functions carry a
+reduced but real risk.
 
 ### Tier 1 — automated
 - `make audit-pgspot` runs pgspot against the extension SQL.  PS005
@@ -920,19 +897,7 @@ AS $$
 $$;
 ```
 
-### Status (2026-05-19): full sweep complete
-
-`tools/add_search_path.py` swept BOTH the extension source files
-AND the runtime module source files, adding `SET search_path =
-plexaridb, pg_catalog, pg_temp` to every `CREATE OR REPLACE FUNCTION`
-that didn't already have it.
-
-Total functions modified:
-- **837** across `sql/extension/001-018_*.sql` (baked into the
-  `plexaridb--0.1.0.sql` extension SQL, loaded by `CREATE EXTENSION`)
-- **1970** across `sql/modules/{core,utilities,extensions,advanced}/*.sql`
-  (loaded at runtime by `scripts/setup_db.sh`)
-- **Total: 2807 functions secured**
+### Why `plexaridb` comes first
 
 Schema order rationale: **plexaridb FIRST**, then `pg_catalog`, then
 `pg_temp`.
@@ -949,22 +914,18 @@ Schema order rationale: **plexaridb FIRST**, then `pg_catalog`, then
   looked up after both.
 
 This is more permissive than pgspot's strict
-`SET search_path = pg_catalog, pg_temp` (which would force qualifying
-~3500 references across SQL and C source).  The form we chose is
+`SET search_path = pg_catalog, pg_temp`, which would force qualifying
+every reference across the SQL and C source.  The form we chose is
 the standard pattern for PG extensions with their own schema and is
 **equivalent in actual attack-resistance** for our threat model.
 
-pgspot will still report the PS005 search_path hits (183 in the
-current extension SQL) plus PS003/PS004 on each of the 11 SECURITY
-DEFINER trigger maintainers, because it strict-checks for exactly
-`pg_catalog, pg_temp`.  These are expected noise for our chosen form.
-The crucial point for the DEFINER functions: all 11 carry
-`SET search_path = plexaridb, pg_catalog, pg_temp`, so even though
-they run as the table owner, an unprivileged caller cannot influence
-their name resolution — `plexaridb` is owner-only and `pg_temp` is
-last.  `scripts/ci/lint.sh` enforces this: it parses every SECURITY
-DEFINER function body and **fails the build** if one lacks the
-plexaridb-first search_path, so a new unguarded definer can't slip in.
+pgspot still reports PS005 on these functions, and PS003/PS004 on the
+SECURITY DEFINER ones, because it strict-checks for exactly
+`pg_catalog, pg_temp`.  That is expected for the chosen form.  The
+SECURITY DEFINER functions carry the same path, so although they run as
+their owner, an unprivileged caller cannot influence their name
+resolution.  `scripts/check-definer-functions.sh` fails on a SECURITY
+DEFINER function that does not pin its path.
 
 C-side SPI calls that issue DDL (`CREATE TABLE`, `DROP TABLE`) now
 qualify with `plexaridb.` explicitly:
@@ -1022,8 +983,7 @@ None — both are class-of-fix decisions, not regex-detectable.
 For each new code path that returns a `PGresult` error to a client:
 - **Does it pass 4xx messages through (the client caused them and
   needs the detail) and log a 5xx message server-side, answering the
-  client with a generic one?**  (The REST API's `rest_error_pg` did
-  this; it was removed on 2026-11-07 with the REST API.)
+  client with a generic one?**
 
 For each new auth-secret-holding allocation:
 - **Is there a matching `explicit_bzero` + `free` in the shutdown path?**
@@ -1058,303 +1018,6 @@ if (auth_jwt_secret) {
 
 ---
 
-## SEC-16 — SECURITY DEFINER admin function without caller-privilege check
-
-**Severity:** critical (authenticated low-privilege user → arbitrary GRANT or RLS bypass).
-**CWE:** [CWE-862](https://cwe.mitre.org/data/definitions/862.html) (Missing Authorization), [CWE-269](https://cwe.mitre.org/data/definitions/269.html) (Improper Privilege Management), [CWE-639](https://cwe.mitre.org/data/definitions/639.html) (Authorization Bypass Through User-Controlled Key).
-**Affects:** any SECURITY DEFINER function that performs privileged operations (GRANT, REVOKE, CREATE POLICY, ALTER TABLE … RLS, INSERT into a privilege-tracking table).
-**Found:** session audit, May 2026 — `sql/modules/advanced/enterprise.sql`.
-
-### TL;DR
-A `SECURITY DEFINER` plpgsql function runs with the **function owner's**
-privileges (typically the extension installer, often `postgres`).
-Inside the function, `current_user` is the OWNER, so a naïve
-`current_setting('is_superuser') = 'on'` check ALWAYS passes —
-defeating the check entirely.
-
-If the function performs a privileged action and doesn't explicitly
-check the **session user's** authorization, ANY authenticated user
-who can EXECUTE the function can escalate to the privileges that
-action confers.
-
-We found 9 such functions in `enterprise.sql`:
-- `pdb_grant_label` / `pdb_revoke_label`
-- `pdb_grant_relationship` / `pdb_revoke_relationship`
-- `pdb_mask_property` / `pdb_unmask_property`
-- `pdb_security_audit`
-- `pdb_enable_graph_rls` / `pdb_disable_graph_rls`
-- `pdb_refresh_rls_policies`
-
-A tenant calling `pdb_grant_label('myself', 'AdminLabel', 'ALL')`
-would grant themselves access to a label they had no right to see.
-
-**A `session_user` check assumes a direct login.**  Behind a pool that
-logs in once (often as a superuser) and switches to the client's role
-with `SET ROLE` -- the Bolt server does -- `session_user` is the
-pool login, so a body check that reads it admits every role the pool
-switches to.  The body check is defense in depth.  The control is the
-function's EXECUTE grant, which PostgreSQL checks as `current_user`: every
-administrative definer is withheld from PUBLIC and granted to
-`pdb_grant_admin` and `pg_database_owner` (enterprise/sql/990_admin_acl.sql),
-and every SIEM worker function is withheld and granted to the roles that
-run it.  The admit-set of the body check, in one helper
-(`pdb_is_grant_admin()`), is a superuser, a member of `pdb_grant_admin`,
-or a member of `pg_database_owner`.
-
-The same holds for `pdb_break_glass_close()`: its actor is
-`session_user`, so the close guard holds for direct logins only.  Behind
-a `SET ROLE` pool every switched role is the same actor and can close
-another's marker.
-
-### Tier 1 — automated
-`scripts/check-definer-functions.sh` lists every SECURITY DEFINER function
-with its class -- trigger, withheld, withheld+guarded, granted, public --
-and the reason it runs as its owner; `test/sql/plexaridb_definer_functions.sql`
-holds the installed catalog to the list (PUBLIC executes a definer exactly
-when its class is public; administrative ones are granted to
-`pdb_grant_admin` and `pg_database_owner`; every one pins `search_path`).
-A withheld+guarded function's body also calls `pdb_check_grant_admin()`.
-
-### Tier 2 — reviewer question
-For every new `SECURITY DEFINER` function:
-- **Does the function perform a privileged operation** (GRANT,
-  REVOKE, CREATE POLICY, INSERT into a privilege table, RLS toggle)?
-- **Does it call `pdb_check_grant_admin()` (or check `session_user`)
-  as its first statement**, before any side effect?
-- **Does `current_user` show up inside the function?**  If yes,
-  remember it's the function OWNER, not the caller.  Use
-  `session_user` for authorization decisions.
-
-### Tier 3 — AI-agent / threat model
-Agent prompt:
-> "List every SECURITY DEFINER function in sql/modules/.  For each,
-> determine: does it perform a state-changing operation that the
-> caller could exploit?  Does it check session_user authorization
-> as the first body statement?  Identify the privilege escalation
-> path if the check is missing."
-
-### Fix template
-
-Authorization helper (already added to `enterprise.sql`):
-```sql
-CREATE OR REPLACE FUNCTION pdb_check_grant_admin()
-RETURNS VOID
-SET search_path = plexaridb, pg_catalog, pg_temp
-AS $$
-DECLARE
-    v_session_user TEXT := session_user;
-    v_is_super     BOOLEAN;
-BEGIN
-    SELECT rolsuper INTO v_is_super FROM pg_roles WHERE rolname = v_session_user;
-    IF v_is_super THEN RETURN; END IF;
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pdb_grant_admin')
-       AND pg_has_role(v_session_user, 'pdb_grant_admin', 'MEMBER') THEN
-        RETURN;
-    END IF;
-    RAISE EXCEPTION 'permission denied: session_user % is not a superuser and not a member of pdb_grant_admin', v_session_user
-        USING ERRCODE = '42501';
-END;
-$$ LANGUAGE plpgsql STABLE;
-```
-
-Every admin function calls it first:
-```sql
-CREATE OR REPLACE FUNCTION pdb_grant_label(...)
-RETURNS VOID
-SET search_path = plexaridb, pg_catalog, pg_temp
-AS $$
-BEGIN
-    PERFORM pdb_check_grant_admin();  /* SEC-16 / CWE-862 */
-    -- ... rest of body
-END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
-```
-
-### Also fixed: pdb_apply_property_mask used current_user incorrectly
-
-`pdb_apply_property_mask` (then SECURITY DEFINER) was using
-`current_user` to look up masks — which means the lookup was always
-against the function owner (typically postgres → superuser → mask
-bypassed → properties never masked).  It was first fixed to use
-`session_user`.  It now runs with the caller's rights and applies the
-masks of both `current_user` and `session_user`, read through the
-`pdb_my_property_masks` barrier view, so `SET ROLE` can only add masks
-(enterprise/docs/property-masking.md).
-
-### Currently safe
-- `sql/modules/advanced/enterprise.sql`: 9 SECURITY DEFINER admin
-  functions all gated by `pdb_check_grant_admin()`.
-- `pdb_apply_property_mask`: runs with the caller's rights and keys
-  the masks on both `current_user` and `session_user`.
-- `sql/extension/`: 11 SECURITY DEFINER functions in the core
-  extension — the `_pdb_*_maintain_*` aux-table trigger maintainers,
-  which run as the table owner so tenant roles need zero direct grants
-  on the junction/count tables.  All 11 carry
-  `SET search_path = plexaridb, pg_catalog, pg_temp`; none takes
-  caller-supplied input, none is an admin entry point.  Enforced by
-  `scripts/ci/lint.sh` (fails the build on a definer missing that path).
-
-### Operator note: granting access to admin functions
-
-By default, only superusers can call `pdb_grant_label` etc.  To
-delegate to a non-superuser admin role:
-```sql
-CREATE ROLE pdb_grant_admin NOINHERIT;
-GRANT pdb_grant_admin TO admin_user;
-GRANT EXECUTE ON FUNCTION pdb_grant_label(text, text, text)
-    TO pdb_grant_admin;
-```
-Members of `pdb_grant_admin` can call the function; non-members
-are rejected with `permission denied`.
-
----
-
-## SEC-17 — Driver / MCP / deploy: SQL+Cypher injection, plaintext password in args
-
-**Severity:** high (LLM/AI tool callers can compose injection payloads;
-container password visible in `ps`).
-**CWE:** [CWE-89](https://cwe.mitre.org/data/definitions/89.html) (SQL Injection), [CWE-94](https://cwe.mitre.org/data/definitions/94.html) (Code Injection — Cypher), [CWE-798](https://cwe.mitre.org/data/definitions/798.html) (Hard-coded / Plaintext Credentials), [CWE-319](https://cwe.mitre.org/data/definitions/319.html) (Cleartext Transmission).
-**Affects:** `drivers/python/`, `deploy/k8s/`, `deploy/helm/`.  At the
-time of the fix also the MCP server and the LangChain and LlamaIndex
-drivers, which have since left this repository for the graphrag
-sister repository; items 1, 2 and 2b below are the record of that
-fix, and the checks after them apply to what remains here.
-
-### TL;DR
-Several auxiliary surfaces (MCP server, LangChain driver, Kubernetes
-deploy manifests) had not been audited until the May 2026 sweep
-extended past `src/` + `sql/extension/` + `sql/modules/`.  Findings:
-
-1. **MCP server (`drivers/mcp/plexaridb_mcp/server.py`)** — multiple
-   f-string SQL composition sites where LLM-supplied
-   `labels`/`metric`/`property_filters`/`node_type`/`edge_types`/
-   `vertex_collections`/`direction` were interpolated raw into SQL.
-   Switched all to parameterized `psycopg2` calls + value whitelisting
-   for identifier-position arguments (algorithm name, metric).
-
-2. **LangChain driver (`drivers/langchain/langchain_plexaridb/graph.py`)**
-   — Bolt-mode `add_graph_documents` built Cypher with f-string
-   interpolation of `id` (user input from `node.id` / `rel.source.id`).
-   The custom `_escape` function escapes `\\` and `'` but NOT
-   Cypher's `\u{27}` Unicode escape — a label or id like
-   `\u{27}; MATCH (n) DETACH DELETE n` breaks out of the string
-   literal.  Switched to Cypher parameters (`session.run("...
-   $id ...", {"id": value})`); `_escape` retained with a docstring
-   warning recommending parameters over string escaping.
-
-2b. **LlamaIndex driver (`drivers/llamaindex/llama_index/graph_stores/plexaridb/`)**
-   — same CWE-94 class as langchain.  Both `plexaridb.py` (legacy
-   `GraphStore`) and `property_graph.py` (newer
-   `PropertyGraphStore`) had f-string Cypher composition through the
-   same broken `_escape`.  Additional bug: `query()` and
-   `structured_query()` accepted a `param_map` but **didn't pass it**
-   — callers thinking they were using parameters were actually
-   sending raw queries.  Refactored both files to use Cypher
-   parameters everywhere; `param_map` now plumbed through.  Same
-   `_sanitize_label` reject-on-control-chars hardening.
-
-3. **Python driver (`drivers/python/plexaridb/driver.py`)** — TLS
-   defaulted to OFF unconditionally.  Changed default to: TLS off
-   for localhost (typical dev), TLS on for any remote host.  Either
-   default can be overridden explicitly.
-
-4. **k8s manifests (`deploy/k8s/statefulset.yaml`,
-   `deploy/helm/plexaridb/templates/statefulset.yaml`)** — Postgres
-   password was passed on the command line as part of the connstr
-   (`--pg-connstr "... password=$(POSTGRES_PASSWORD)"`).  This makes
-   it visible in `ps -ef` output and `/proc/<pid>/cmdline` to any
-   process in the same PID namespace.  Switched to env var:
-   `plexaridb-bolt` reads `PLEXARIDB_PASSWORD` (already supported by
-   the bolt server, mapped via `secretKeyRef` to the existing
-   `POSTGRES_PASSWORD` secret).
-
-5. **k8s `secret.yaml`** — placeholder password "changeme" → renamed
-   to "CHANGE_ME_BEFORE_DEPLOY" and added a header warning about
-   not applying as-is in production.  Helm chart already had
-   `required` template enforcement, which is the better pattern.
-
-6. **k8s `securityContext`** — added pod-level `runAsNonRoot`,
-   `seccompProfile: RuntimeDefault`, and per-container
-   `allowPrivilegeEscalation: false` + `capabilities.drop: [ALL]`.
-   Bolt sidecar additionally gets `readOnlyRootFilesystem: true`.
-
-### Tier 1 — automated
-Grep:
-```bash
-# F-string SQL composition
-grep -rE 'f"[^"]*\{[^}]*\}[^"]*(SELECT|FROM|WHERE|INSERT|UPDATE|DELETE|CREATE)' drivers/
-
-# Plaintext password in container args
-grep -rE 'password=\$\(POSTGRES_PASSWORD\)|password=\$\{POSTGRES_PASSWORD' deploy/
-
-# Insecure pod defaults
-grep -rE 'runAsNonRoot' deploy/ | grep -v "true" || echo "MISSING runAsNonRoot"
-```
-
-### Tier 2 — reviewer
-- For every new Python or Rust driver method that builds SQL:
-  **uses parameterized query (`%s`/`$1`/`$id`) — not f-string interpolation?**
-- For every new Cypher composition (Bolt mode):
-  **uses `session.run("... $param ...", {"param": value})` — not f-string?**
-- For every new k8s manifest:
-  **password sourced via `env: valueFrom: secretKeyRef` (not command args)?**
-  **`securityContext.runAsNonRoot: true`?**
-
-### Tier 3 — AI-agent / threat model
-Agent prompt:
-> "Walk every driver/* and deploy/* file.  For each, identify any
-> SQL/Cypher built by string concatenation or f-string formatting
-> with user-supplied input.  Identify any credential passed via
-> command-line argument that should be an env var or mounted file."
-
-### Fix template
-
-**Python driver — SQL parameterization:**
-```python
-# Bad: f-string interpolation
-sql = f"SELECT * FROM pdb_vector_search({vec_literal}, {k}, '{metric}')"
-
-# Good: parameterized
-sql = "SELECT * FROM pdb_vector_search(%s::REAL[], %s, %s)"
-rows = _query(sql, params=(vec, k, metric))
-```
-
-**Cypher driver — query parameters:**
-```python
-# Bad: f-string Cypher
-session.run(f"MATCH (n {{id: '{_escape(id)}'}}) RETURN n")
-
-# Good: Cypher parameters
-session.run("MATCH (n {id: $id}) RETURN n", {"id": id})
-```
-
-**k8s — env var instead of command arg:**
-```yaml
-# Bad: visible in `ps`
-args:
-  - --pg-connstr
-  - "host=... password=$(POSTGRES_PASSWORD)"
-
-# Good: env-only
-args:
-  - --pg-connstr
-  - "host=..."
-env:
-  - name: PLEXARIDB_PASSWORD
-    valueFrom:
-      secretKeyRef:
-        name: plexaridb-secret
-        key: POSTGRES_PASSWORD
-```
-
-### Operator note
-After upgrading: existing k8s deployments will continue to work
-(the env var path is additive — the password env was already
-injected via `envFrom`).  Helm users should re-run `helm upgrade`
-to pick up the connstr change.
-
----
-
 ## SEC-19 — sql/modules: `%s` SQL injection + `quote_literal`-as-shell-quote OS-command injection
 
 ### TL;DR
@@ -1371,8 +1034,8 @@ into either SPI or `COPY ... FROM PROGRAM` without proper escaping:
    adjacent strings, so an embedded `'` ends the argument rather than
    escaping it.
 
-Both are gated by Postgres ACL today: SECURITY DEFINER admin functions
-land under SEC-16, and `COPY FROM PROGRAM` requires superuser on PG ≥ 11.
+Both are gated by Postgres ACL today: the functions run with the caller's
+rights, and `COPY FROM PROGRAM` requires superuser on PG ≥ 11.
 But a future SECURITY DEFINER wrapper around either path would escalate
 to arbitrary SQL / shell as superuser, so they need defense-in-depth.
 
@@ -1461,81 +1124,6 @@ emits `'...'` with embedded `'` rewritten to `'\''`.
 ### Related
 - [SEC-11](#sec-11) — same "hand-rolled `'`-doubler" anti-pattern on
   the C side.
-- [SEC-16](#sec-16) — if any of these functions later acquire
-  `SECURITY DEFINER`, the injections escalate to caller-of-owner.
-- [SEC-17](#sec-17) — same injection class in the driver layer.
-
----
-
-## SEC-20 — Integrity / authz control fails OPEN on an edge case
-
-**Severity:** high (a security control silently stops enforcing under a
-reachable state, so tampering / unauthorized access goes undetected).
-**CWE:** [CWE-636](https://cwe.mitre.org/data/definitions/636.html) (Not Failing
-Securely — 'Failing Open'), [CWE-754](https://cwe.mitre.org/data/definitions/754.html)
-(Improper Check for Unusual or Exceptional Conditions).
-**Affects:** any control that *enforces* something — audit tamper/truncation
-detection, RLS predicate construction, an authz gate, a signature/seal check.
-**Found:** session audit, June 2026 — `enterprise/sql/200_audit_integrity.sql`
-per-shard seal verification.
-
-### TL;DR
-A security control is wrapped in a condition, and one branch of that condition
-**skips the check entirely instead of failing closed.** The happy path enforces;
-an edge case (a NULL column, a missing record, an older format version, an empty
-set) silently does *nothing* — and "does nothing" for an enforcement control
-means "allows."
-
-The found instance: `pdb_audit_verify`'s tail-truncation check was gated on
-`shard_tips IS NOT NULL`. A verified seal whose `shard_tips` was NULL (a seal
-recorded before the per-shard format, or one an upgrade left behind) fell
-through the `IF` and ran NO truncation check at all — so a truncated audit log
-verified as `ok`. The fix added an `ELSE` branch that falls back to the global
-`sealed_max_id > MAX(id)` check: still enforcing, just coarser.
-
-This is distinct from SEC-16 (a control that is *absent*). Here the control
-*exists* but is *bypassed* on a reachable input.
-
-### Tier 1 — automated
-No clean grep — failing-open is semantic. But a useful heuristic for review
-targets:
-```bash
-# Enforcement checks gated on a nullable/optional condition:
-grep -rnE "IS NOT NULL|IS NULL|COALESCE|= 'v[0-9]'|FOUND" \
-    enterprise/sql/ sql/ | grep -iE "verify|seal|truncat|rls|policy|grant|auth|check"
-```
-For each, ask whether the *negative* branch fails closed or silently skips.
-
-### Tier 2 — reviewer questions
-1. **Enumerate the branches.** For each `IF`/`CASE`/early-return guarding a
-   security control, what happens on the FALSE/ELSE/NULL/empty path? If the
-   answer is "the check doesn't run," that is a fail-open unless the skipped
-   state is provably safe.
-2. **Is the edge state reachable?** NULL columns from an older schema, a missing
-   row, an unknown version tag, an empty result set, a disabled feature — can a
-   real (or attacker-influenced) state hit the skip branch?
-3. **Does it degrade or disable?** Failing to a *coarser* enforcement (global
-   instead of per-shard) is acceptable; failing to *no* enforcement is the bug.
-4. **Version/format gates.** A `version <> 'N'` or `IS NOT NULL` format check
-   must reject or fall back, never silently pass. (Same shape as SEC-06's
-   missing-alg JWT bypass, generalized beyond JWT.)
-
-### Fix template
-Give every enforcement guard an explicit closed default:
-```sql
-IF <modern precondition> THEN
-    <full check>;
-ELSE
-    <fall back to a coarser check, OR raise/return 'cannot verify'>;
-    -- never: fall through and enforce nothing
-END IF;
-```
-
-### Related
-- [SEC-06](#sec-06) — JWT missing-alg check is a fail-open of the signature
-  control; SEC-20 is the same failure generalized to any enforcement.
-- [SEC-16](#sec-16) — control *absent* (no gate) vs SEC-20 control *bypassed*.
-- [SEC-13](#sec-13) — RLS coverage gaps are a fail-open of row visibility.
 
 ---
 
@@ -1547,7 +1135,6 @@ graph data; the node table keeps its rows only in the store).
 Search Path Element).
 **Affects:** C code that opens one of the extension's relations by name —
 `get_relname_relid`, `LookupExplicitNamespace`, `RangeVarGetRelid`.
-**Found:** review pass, September 2026 — the store build (`graph_store.c`).
 
 ### TL;DR
 The build resolved `pdb_nodes` and `pdb_edges_topology` as
@@ -1624,8 +1211,6 @@ Search Path).
 **Affects:** `SPI_execute("SET LOCAL search_path = ...")` and helpers that
 set a path (`pdb_ensure_schema_path()`), in workers and in functions whose
 declaration pins `search_path`.
-**Found:** review pass, September 2026 — the janitor's fold, the store
-build, `pdb_cypher`.
 
 ### TL;DR
 SEC-14 pins a function's `search_path` in its declaration.  A C path that
@@ -1692,7 +1277,6 @@ Encoding or Escaping of Output).
 **Affects:** any cache, dedup or equality key that concatenates fields of
 the input with its own punctuation. The found instance is the Cypher plan
 cache's structural fingerprint (`fp_node`, `src/query/cypher/cypher_query.c`).
-**Found:** plan-cache review, October 2026.
 
 ### TL;DR
 A key that writes text from the input between its own delimiters is
@@ -1761,8 +1345,6 @@ fp_quote(fp, pa->prop_name);
 - [SEC-01](#sec-01) — the same bare `%s`, there into SQL.
 - [SEC-11](#sec-11) — hand-rolled quoting; `fp_quote()` is the one quoting
   helper the fingerprint uses.
-- [SEC-20](#sec-20) — a key that merges two inputs is an identity control
-  failing on an edge case.
 
 ---
 
@@ -1784,8 +1366,6 @@ into a null; on the SQL side, any PL/pgSQL `EXCEPTION WHEN OTHERS` (or
 another broad handler) in a function a statement reaches:
 `apoc.cypher.runMany`, `pdb_merge_batch`, `pdb_cypher_timed`,
 `pdb_bulk_execute` and about a hundred others.
-**Found:** a review of the ACL audit modes, October 2026; the SQL side in
-a later review sweep the same month.
 
 ### TL;DR
 `CALL { MATCH (a)-[*]->(b) ... } IN TRANSACTIONS OF 1 ROWS ON ERROR
@@ -1870,8 +1450,6 @@ PG_CATCH();
   blocks).
 
 ### Related
-- [SEC-20](#sec-20) — a control that fails open on an edge case; a
-  swallowed refusal is that control's answer thrown away.
 - [SEC-03](#sec-03) — the security-locked settings whose refusals must
   reach the log.
 
@@ -1887,7 +1465,6 @@ function or operator run as the table's owner (a superuser in the tests).
 user that then runs SQL: `pdb_read_as_owner`, `graphs_read`, the
 label-count and node-writer staging at commit, the planner's count-store
 read, the mapped checks, the node key cascade.
-**Found:** security audit rounds, October 2026.
 
 ### TL;DR
 A switch to the owner keeps the session's `search_path`.  SQL that names
@@ -1958,7 +1535,6 @@ starts work no one can cancel.
 switch) may CALL: `scope_rls_readers` in `src/query/cypher/cypher_func.c`,
 admitted through `cypher_scope_admit_call` from `call_function_sql` alone;
 and the scope gate's own lists (`scope_nested_cypher`, `scope_pure_apoc`).
-**Found:** security review of the restricted CALL, October 2026.
 
 ### TL;DR
 A graph reader admitted to a restricted CALL must read exactly what the
@@ -2016,7 +1592,6 @@ put back, and TAP 028, where tenants log in directly.
 **Affects:** `pdb_cypher_bolt_packed(query, params bytea)`, whose
 `cypher_packed_walk` (`src/query/cypher/cypher_packed.c`) reads the packed
 parameters the Bolt server sends, and any role's bytes.
-**Found:** design review of the packed parameters, December 2026.
 
 ### TL;DR
 The decoder reads the bytes as hostile:

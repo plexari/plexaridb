@@ -36,13 +36,9 @@ the fix is reviewed the same way (step 7).
    ```
 
    It prints the SEC-NN sections for each changed path it knows.  Its map
-   covers fewer classes than the table, so also read each section's
-   **Affects** line against the diff yourself.  The script does not match
-   `sql/modules/` (SEC-19), `SET search_path` and SECURITY DEFINER
-   declarations (SEC-14, SEC-16, SEC-22, SEC-25), relations opened by name
-   (SEC-21), plan-cache keys (SEC-23), error handlers that catch (SEC-24),
-   procedures a restricted session may CALL (SEC-26), or the packed Bolt
-   parameters (SEC-27).
+   goes by file path, and a class can turn up in a file the map does not
+   list for it, so also read each section's **Affects** line against the
+   diff yourself.
 
 4. **Answer every tier-2 question** of every matched section, with evidence
    from the diff: the line, the value's origin, the quoting call or check

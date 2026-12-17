@@ -7,8 +7,11 @@ instance to multiple tenants.
 
 It answers two questions every multi-tenant deployment raises:
 
-- **SEC-13a** — auxiliary tables lack RLS (structural information disclosure)
-- **SEC-13b** — APOC functions execute user SQL with caller privileges
+- what a tenant can read outside its own rows: the count and state
+  tables carry no row security, so tenant roles hold no grant on them
+  (see [What every tenant sees](#what-every-tenant-sees) for the names
+  that remain readable)
+- APOC functions execute user SQL with caller privileges
   (the extension now withholds every such function from PUBLIC: step 2)
 
 If you are not running multi-tenant, **none of this is required**.
@@ -24,8 +27,8 @@ the supported default and needs no extra configuration.
 > [Connection-pooling middleware](#connection-pooling-middleware-optional)).
 > The Bolt server is the exception: it applies the role's stored scope
 > settings itself at each login (see the same section).
-> Two opt-in policies harden against a request that sets none
-> (SEC-13c): `default_deny:=true` (no tenant → no rows) and the
+> Two opt-in policies harden against a request that sets none:
+> `default_deny:=true` (no tenant → no rows) and the
 > `enforce_role_backstop` flag (role name encodes tenant).  See Step 1
 > below for the recommended combination.
 
@@ -96,12 +99,12 @@ the supported default and needs no extra configuration.
   (nor a superuser, nor a role granted the SQL-text runners). A tenant's
   Cypher runs with that role's privileges: as the owner it would bypass
   row security and could run the caller's SQL.
-- **Auxiliary tables** (label counts, edge-type counts, etc.)
-  remain readable by any role with schema USAGE.  This is a known
-  limitation — see "Known limitation" below.
+- **The count and state tables** (label counts, edge-type counts,
+  algorithm state) carry no row security.  A tenant role holds no grant
+  on them; the names every tenant can still read are listed in
+  [What every tenant sees](#what-every-tenant-sees).
 
-If your threat model can tolerate the auxiliary-table limitation,
-this pattern is the supported way to deploy multi-tenant today.
+This pattern is the supported way to deploy multi-tenant today.
 
 ---
 
@@ -123,14 +126,14 @@ SELECT plexaridb.pdb_enable_rls(
     enforce_edge_types    := true,
     enforce_tenant        := true,
     enforce_operations    := true,
-    default_deny          := true,    -- unset GUC = no rows (SEC-13c safety net)
+    default_deny          := true,    -- unset GUC = no rows
     enforce_role_backstop := true,    -- role NAME also encodes tenant
     tenant_role_prefix    := 'tenant_',
-    revoke_aux            := true     -- REVOKE all aux tables FROM PUBLIC (SEC-13a)
+    revoke_aux            := true     -- REVOKE every pdb_* table FROM PUBLIC
 );
 ```
 
-The three opt-in flags together close the SEC-13c bypass
+The three opt-in flags together close one bypass
 (`SET ROLE` / `SET SESSION AUTHORIZATION` not re-applying per-role
 GUC defaults):
 
@@ -157,13 +160,11 @@ GUC defaults):
   wildcards, so a role named `tenantXA` is not a tenant role.
 
 - `revoke_aux := true` — REVOKE ALL on every `pdb_*` table FROM
-  PUBLIC.  Closes the SEC-13a structural information disclosure
-  via auxiliary tables (label counts, edge-type counts,
-  pagerank/leiden state, etc.).  After revoking, each tenant role
-  must be granted access explicitly via
-  `pdb_grant_tenant_access(role)` (see Step 3 below).  No table
-  has default PUBLIC access after this — the principle is
-  **"all access is explicit"**.
+  PUBLIC.  The extension grants none of them to PUBLIC itself, so
+  this is a second barrier: it removes a PUBLIC grant an operator
+  added by hand.  Each tenant role is granted access explicitly via
+  `pdb_grant_tenant_access(role)` (see Step 3 below) — the principle
+  is **"all access is explicit"**.
 
 **Legacy single-tenant or migration scenarios** can pass the new
 flags as `false` to keep the original "unset GUC = no filter,
@@ -325,9 +326,8 @@ and the server refuses every logon
 `test_a_role_whose_stored_settings_cannot_hold_is_refused` in
 `drivers/python/tests/test_bolt_auth.py`.)  See [the Bolt protocol
 page](../src/content/docs/protocols/bolt.md) for the flags and the
-authenticator's setup.  The HTTP REST API, which ran each request the
-same way, was removed on 2026-11-07; the server's one HTTP listener
-serves `/health` and `/metrics` and runs no statement for a client.
+authenticator's setup.  The server's one HTTP listener serves
+`/health` and `/metrics` and runs no statement for a client.
 
 **Pattern: role backstop only.**  Use a per-tenant role that matches the
 `tenant_role_prefix` convention, and map each tenant's credential to it
@@ -415,6 +415,8 @@ SELECT pdb_grant_tenant_access('tenant_acme');
   the counts stay hidden)
 - `SELECT` on `pdb_node_fulltext`, `pdb_node_fulltext_indexes` and
   `pdb_declared_constraints`
+- `SELECT` on the view `pdb_edges_undirected`, which reads `pdb_edges` as
+  the caller
 - `SELECT/DELETE` on the membership junctions `pdb_node_graphs` and
   `pdb_edge_scope` (their policies follow each row's node or edge)
 - `SELECT` on `pdb_error_codes`, when the runtime modules have created it
@@ -429,7 +431,7 @@ or after the tenant was granted -- binds every tenant at once.
 
 It does **not** grant access to `pdb_pagerank_state`, `pdb_leiden_state`,
 `pdb_change_log`, `pdb_explain_log`,
-`pdb_anomaly_log`, or ~110 other auxiliary tables.
+`pdb_anomaly_log`, or the other count and state tables.
 
 ### Connection-pooled middleware
 
@@ -474,6 +476,10 @@ database rather than to a tenant, and every tenant role reads them:
   CONSTRAINTS` lists, names the labels, relationship types and properties
   that every graph's constraints cover.  Only an operator declares them:
   a restricted session is refused `CREATE CONSTRAINT`.
+- **Full-text index definitions.**  `pdb_node_fulltext_indexes` holds
+  each full-text index's name, its text-search configuration and the
+  property names it covers, for every tenant's indexes.  The indexed
+  documents are in `pdb_node_fulltext`, which row security confines.
 - **Graph names.**  `USE` with an unknown graph raises
   `DatabaseNotFound` (see [The restricted session](#the-restricted-session)).
 
@@ -490,29 +496,23 @@ counts, and reads and lists only its own relationships).
 
 ---
 
-## Auxiliary tables (SEC-13a) — resolved
+## The count and state tables
 
-**Fully closed by `revoke_aux := true` + `pdb_grant_tenant_access` +
-`SECURITY DEFINER` triggers.**
+The tables and views that hold counts and algorithm state (the view
+`pdb_label_counts`, the tables `pdb_pagerank_state`, `pdb_leiden_state`,
+`pdb_change_log` and the rest) carry no row security, so a tenant role is given no grant on them: the
+extension grants none of them to PUBLIC, and `pdb_grant_tenant_access`
+grants only what Step 3 lists.  A tenant that runs
+`SELECT count(*) FROM pdb_label_counts` is refused with "permission
+denied" (pinned by `plexaridb_tenant_isolation`).
 
-All ~120 auxiliary tables (`pdb_label_counts`, `pdb_edge_type_counts`,
-`pdb_graphs`, `pdb_node_graphs`, `pdb_edge_scope`, `pdb_pagerank_state`,
-`pdb_leiden_state`, `pdb_change_log`, etc.) are inaccessible to tenant roles.  A tenant
-that attempts `SELECT * FROM pdb_label_counts` or
-`SELECT * FROM pdb_graphs` receives `permission denied for table`.
+The trigger functions that maintain these tables when a tenant writes
+`pdb_nodes` or the edge tables are `SECURITY DEFINER`: they run as the
+extension's owner, so a tenant's write keeps the counts right without
+the tenant holding a grant on them.
 
-The 16 trigger functions that maintain these tables on
-`INSERT/UPDATE/DELETE` of `pdb_nodes` / the edge tables run with
-`SECURITY DEFINER`, so they execute as the extension owner and do not
-require tenant roles to hold any grant on the auxiliary tables they
-touch.
-
-Tenants retain RLS-scoped access to `pdb_nodes` and the edge tables only.
-The audit script at
-[`test/manual_audits/multi_tenant_isolation.sql`](../../test/manual_audits/multi_tenant_isolation.sql)
-exercises this end-to-end (PART 6 confirms direct reads on auxiliary
-tables are denied while trigger-mediated writes through `pdb_nodes`
-still succeed).
+What a tenant role does read beyond its own rows is in
+[What every tenant sees](#what-every-tenant-sees).
 
 ---
 
@@ -963,8 +963,9 @@ order.  The embedding and membership tables, whose policies follow their
 node or relationship, are never switched off, only forced with it.
 
 The enterprise label and relationship grants (`pdb_enable_graph_rls`,
-`plexaridb_enterprise`) are a third feature on the same tables, of the
-same shape: a permissive base (`pdb_graph_grant_base`) and RESTRICTIVE
+in the separately licensed `plexaridb_enterprise` extension, whose
+source is not in this repository) are a third feature on the same
+tables, of the same shape: a permissive base (`pdb_graph_grant_base`) and RESTRICTIVE
 rules per command (`pdb_node_acl_*`, `pdb_edge_acl_*`).  No feature's
 restriction is a permissive policy, so none widens another's: with any
 set of the three on, in either order, a role reads and writes only what
@@ -992,18 +993,15 @@ enforced.
   tenant's nodes and the relationships between them; a relationship to
   another tenant's node is hidden by the endpoint rule.  This is the
   fast form of tenancy under the grants: its reads use the graph store,
-  as the tenant policies' do (`plexaridb_rls_store_grants`, the
-  label-as-tenant section, compares each read with the SQL form and
-  shows it served from the store).
+  as the tenant policies' do.
 - The rules depend on the extension's grant views, so
   `DROP EXTENSION plexaridb_enterprise` is refused while the grants are
   on (it does not leave the tables open); switch them off first.
 
-`test/sql/plexaridb_tenant_isolation.sql` (the user isolation section),
-the last section of `test/sql/plexaridb_rbac.sql` (the grant feature),
-`test/isolation/specs/rls_settle_snapshot.spec` and
-`test/isolation/specs/rbac_rls_isolation.spec` (the revoke and a
-`REPEATABLE READ` snapshot) pin these;
+`test/sql/plexaridb_tenant_isolation.sql` (the user isolation section)
+and `test/isolation/specs/rls_settle_snapshot.spec` pin the two core
+features; the grant feature is tested in the enterprise extension's own
+suite, which is not in this repository;
 `scripts/check-rls-features.sh` holds row security to the settle step and
 each feature to its own policies, and `scripts/check-tenant-stamp.sh`
 holds the user trigger.
@@ -1579,9 +1577,9 @@ For a deployment that is about to expose PlexariDB to multiple tenants:
 - [ ] TLS is enabled for client→middleware and middleware→PostgreSQL
       connections.  See [`tls.md`](tls.md) for the recommended cipher
       list, minimum TLS version, and mTLS configuration.
-- [ ] Auxiliary-table information disclosure has been documented as
-      an accepted limitation in the deployment's threat model,
-      OR Pattern A is in use so tenants never connect directly.
+- [ ] The names every tenant can read (relationship types, declared
+      constraints, full-text index definitions, graph names: see "What every tenant sees") hold
+      nothing confidential, or tenants are in separate databases.
 
 ---
 
@@ -1624,5 +1622,5 @@ If you are converting an existing single-tenant deployment:
 
 - [playbook SEC-03 — locked GUCs](playbook.md#sec-03)
 - [playbook SEC-13 — RLS coverage](playbook.md#sec-13)
-- `pdb_enable_rls()` source: [`sql/extension/versions/plexaridb--0.1.0.sql`](../../sql/extension/versions/plexaridb--0.1.0.sql)
+- `pdb_enable_rls()` source: [`sql/extension/010_sql_functions.sql`](../../sql/extension/010_sql_functions.sql)
 - `pdb_check_operation_allowed()` source: same file, search for the function name
