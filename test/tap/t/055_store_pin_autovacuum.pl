@@ -25,6 +25,7 @@ use warnings;
 use PostgreSQL::Test::Cluster;
 use PostgreSQL::Test::Utils;
 use Test::More;
+use Time::HiRes qw(usleep);
 
 my $node = PostgreSQL::Test::Cluster->new('pin_autovacuum');
 $node->init;
@@ -62,17 +63,34 @@ $holder->query_safe("SELECT pg_advisory_lock($pause_key)");
 $node->safe_psql('postgres',
     q{ALTER DATABASE avpin SET plexaridb.debug_store_pause = 'pinned'});
 
-# A change makes the table due for ANALYZE.
-$node->safe_psql('avpin', qq{$off
-    INSERT INTO pdb_nodes (node_id, node_type, node_labels)
-    SELECT i, 'AvPin', ARRAY['AvPin'] FROM generate_series(955101, 955200) i;
-});
-
-ok($node->poll_query_until('postgres', q{
+# A change makes the table due for ANALYZE.  A worker that started before
+# the pause was set for the database does not stop at the pause point, and
+# its ANALYZE can take in a change made after the setting, which would
+# leave no work for a later worker.  So each round makes a new change and
+# then looks for a stopped worker; the workers that predate the setting
+# finish within a few rounds.
+my $paused_sql = q{
     SELECT count(*) > 0 FROM pg_stat_activity
      WHERE datname = 'avpin' AND backend_type = 'autovacuum worker'
-       AND wait_event_type = 'Lock' AND wait_event = 'advisory'}),
-   'an autovacuum worker stops after its pin');
+       AND wait_event_type = 'Lock' AND wait_event = 'advisory'};
+my $paused = 0;
+my $next_id = 955101;
+for my $round (1 .. $PostgreSQL::Test::Utils::timeout_default / 5)
+{
+    $node->safe_psql('avpin', qq{$off
+        INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+        VALUES ($next_id, 'AvPin', ARRAY['AvPin']);
+    });
+    $next_id++;
+    for my $look (1 .. 10)
+    {
+        $paused = $node->safe_psql('postgres', $paused_sql) eq 't';
+        last if $paused;
+        usleep(500_000);
+    }
+    last if $paused;
+}
+ok($paused, 'an autovacuum worker stops after its pin');
 my $av_pid = $node->safe_psql('postgres', q{
     SELECT pid FROM pg_stat_activity
      WHERE datname = 'avpin' AND backend_type = 'autovacuum worker'
