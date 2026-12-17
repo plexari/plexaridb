@@ -95,10 +95,30 @@ END $$;
 -- and neither the bundle nor the modules can change a function's return
 -- type in place.  Each goes here, membership first, and comes back from
 -- the modules bound to the new table; the post-check restores the
--- membership.
+-- membership.  A view of the extension's that reads such a function holds
+-- it in place, so it goes first, the same way, and the bundle creates it
+-- again over the new function.  A view that is not the extension's is left
+-- alone: the function's drop then fails and names it, for its owner to
+-- drop and re-create.
 DO $$
 DECLARE r record;
 BEGIN
+    FOR r IN
+        SELECT DISTINCT c.oid::regclass AS view_name
+          FROM pg_proc p
+          JOIN pg_depend d ON d.refclassid = 'pg_proc'::regclass AND d.refobjid = p.oid
+                          AND d.classid = 'pg_rewrite'::regclass
+          JOIN pg_rewrite w ON w.oid = d.objid
+          JOIN pg_class c ON c.oid = w.ev_class AND c.relkind = 'v'
+         WHERE p.pronamespace = (SELECT n.relnamespace FROM pg_class n WHERE n.oid = 'pdb_nodes'::regclass)
+           AND p.prorettype = (SELECT n.reltype FROM pg_class n WHERE n.oid = 'pdb_nodes'::regclass)
+           AND EXISTS (SELECT 1 FROM pg_depend e
+                        WHERE e.classid = 'pg_class'::regclass AND e.objid = c.oid
+                          AND e.refclassid = 'pg_extension'::regclass AND e.deptype = 'e')
+    LOOP
+        EXECUTE format('ALTER EXTENSION plexaridb DROP VIEW %s', r.view_name);
+        EXECUTE format('DROP VIEW %s', r.view_name);
+    END LOOP;
     FOR r IN
         SELECT p.oid::regprocedure AS sig,
                EXISTS (SELECT 1 FROM pg_depend d

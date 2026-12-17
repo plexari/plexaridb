@@ -49,6 +49,48 @@ BEGIN
     END IF;
 END $$;
 
+-- A function declared RETURNS SETOF pdb_edges_topology holds the table's
+-- row type, which follows the rename: it would return the heap's rows and
+-- block the heap's later drop, and the bundle cannot change a function's
+-- return type in place.  Each goes here, membership first, with the
+-- extension's views that read it, and the bundle creates them again over
+-- the new table; the post-check restores the membership (nodes_tam.sql
+-- does the same for pdb_nodes).
+DO $$
+DECLARE r record;
+BEGIN
+    FOR r IN
+        SELECT DISTINCT c.oid::regclass AS view_name
+          FROM pg_proc p
+          JOIN pg_depend d ON d.refclassid = 'pg_proc'::regclass AND d.refobjid = p.oid
+                          AND d.classid = 'pg_rewrite'::regclass
+          JOIN pg_rewrite w ON w.oid = d.objid
+          JOIN pg_class c ON c.oid = w.ev_class AND c.relkind = 'v'
+         WHERE p.pronamespace = (SELECT n.relnamespace FROM pg_class n WHERE n.oid = 'pdb_edges_topology'::regclass)
+           AND p.prorettype = (SELECT n.reltype FROM pg_class n WHERE n.oid = 'pdb_edges_topology'::regclass)
+           AND EXISTS (SELECT 1 FROM pg_depend e
+                        WHERE e.classid = 'pg_class'::regclass AND e.objid = c.oid
+                          AND e.refclassid = 'pg_extension'::regclass AND e.deptype = 'e')
+    LOOP
+        EXECUTE format('ALTER EXTENSION plexaridb DROP VIEW %s', r.view_name);
+        EXECUTE format('DROP VIEW %s', r.view_name);
+    END LOOP;
+    FOR r IN
+        SELECT p.oid::regprocedure AS sig,
+               EXISTS (SELECT 1 FROM pg_depend d
+                        WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid
+                          AND d.refclassid = 'pg_extension'::regclass AND d.deptype = 'e') AS member
+          FROM pg_proc p
+         WHERE p.pronamespace = (SELECT c.relnamespace FROM pg_class c WHERE c.oid = 'pdb_edges_topology'::regclass)
+           AND p.prorettype = (SELECT c.reltype FROM pg_class c WHERE c.oid = 'pdb_edges_topology'::regclass)
+    LOOP
+        IF r.member THEN
+            EXECUTE format('ALTER EXTENSION plexaridb DROP FUNCTION %s', r.sig);
+        END IF;
+        EXECUTE format('DROP FUNCTION %s', r.sig);
+    END LOOP;
+END $$;
+
 ALTER TABLE pdb_edges_topology RENAME TO pdb_edges_topology_heap;
 -- The heap's pdb_graph_idx indexes (the cache-mode indexes over heap TIDs)
 -- keep their names through the table rename, and the access method's

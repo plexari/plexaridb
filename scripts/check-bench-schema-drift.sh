@@ -74,9 +74,10 @@ fi
 # A neutral search_path: the inventory prints types schema-qualified, and the
 # bench database sets search_path = plexaridb,public, which would not.
 bench_funcs="$(docker exec -e PGOPTIONS=-csearch_path=pg_catalog "$CONTAINER" psql -U postgres -d "$DB" -tAc \
-    "SELECT p.proname||'('||pg_get_function_identity_arguments(p.oid)||')'
+    "SELECT CASE WHEN n.nspname = 'plexaridb' THEN '' ELSE n.nspname||'.' END
+            ||p.proname||'('||pg_get_function_identity_arguments(p.oid)||')'
      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-     WHERE n.nspname = 'plexaridb' ORDER BY 1;" 2>/dev/null)"
+     WHERE n.nspname IN ('plexaridb', 'plexaridb_auth') ORDER BY 1;" 2>/dev/null)"
 
 if [ -z "$bench_funcs" ]; then
     echo "check-bench-schema-drift: no plexaridb schema in $CONTAINER/$DB -- SKIPPED"
@@ -86,7 +87,9 @@ fi
 # --- source 1: the extension bundle -----------------------------------------
 #
 # sql/generated/extension_functions.txt is the tracked inventory of a fresh
-# CREATE EXTENSION, maintained by check-extension-inventory.sh.
+# CREATE EXTENSION, maintained by check-extension-inventory.sh.  It names a
+# function outside the plexaridb schema with its schema, as the query above
+# does.
 MISSING_EXT=0
 if [ -f sql/generated/extension_functions.txt ]; then
     MISSING_EXT="$(LC_ALL=C comm -23 <(LC_ALL=C sort -u sql/generated/extension_functions.txt) \
@@ -101,7 +104,9 @@ fi
 # (PDB_RELOAD_DEFAULT_MODULES=1 scripts/load_runtime_modules.sh); the
 # optional modules are loaded on request (PDB_OPTIONAL_MODULES).  Reading
 # the files finds a function either load would create and the database
-# lacks.
+# lacks.  An optional module counts only where the database holds at least
+# one of its functions: a database that never loaded it, as a fresh install
+# has not, lacks nothing.
 MOD_TMP="$(mktemp)"; BENCH_NAMES="$(mktemp)"
 trap 'rm -f "$MOD_TMP" "$BENCH_NAMES"' EXIT
 
@@ -112,20 +117,24 @@ trap 'rm -f "$MOD_TMP" "$BENCH_NAMES"' EXIT
 # format() templates (my_algo, pdb_udf_%I, the schema-constraint validators
 # built at runtime).  A naive match reports those as missing functions that no
 # install path ever creates.
-python3 - "$MOD_TMP" <<'PYEOF'
+printf '%s\n' "$bench_funcs" | sed 's/(.*//' | tr 'A-Z' 'a-z' | LC_ALL=C sort -u > "$BENCH_NAMES"
+python3 - "$MOD_TMP" "$BENCH_NAMES" <<'PYEOF'
 import re, sys, glob
 names = set()
+present = set(open(sys.argv[2], encoding='utf-8').read().split())
 pat = re.compile(r'^\s*CREATE\s+OR\s+REPLACE\s+FUNCTION\s+([a-z_][a-z0-9_]*)',
                  re.I | re.M)
 for f in glob.glob('sql/modules/**/*.sql', recursive=True):
     src = open(f, encoding='utf-8', errors='replace').read()
     src = re.sub(r'\$\$.*?\$\$', '', src, flags=re.S)   # $$-quoted bodies
     src = re.sub(r"'[^'\n]*'", "''", src)                 # single-quoted strings
-    names.update(m.lower() for m in pat.findall(src))
+    found = {m.lower() for m in pat.findall(src)}
+    if f.startswith('sql/modules/optional/') and not (found & present):
+        continue                                          # never loaded here
+    names.update(found)
 open(sys.argv[1], 'w').write('\n'.join(sorted(names)) + '\n')
 PYEOF
 LC_ALL=C sort -u -o "$MOD_TMP" "$MOD_TMP"
-printf '%s\n' "$bench_funcs" | sed 's/(.*//' | tr 'A-Z' 'a-z' | LC_ALL=C sort -u > "$BENCH_NAMES"
 
 MOD_MISSING="$(LC_ALL=C comm -23 "$MOD_TMP" "$BENCH_NAMES")"
 MOD_MISSING_N="$(printf '%s' "$MOD_MISSING" | grep -c . || true)"

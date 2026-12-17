@@ -1205,13 +1205,24 @@ def _loader_template():
     return LOADER_TEMPLATE
 
 
-def test_loaded_graph_carries_every_registration_without_a_second_build(tmp_path):
+_EXTENSION_MEMBERS = ("SELECT pg_describe_object(classid, objid, objsubid) FROM pg_depend "
+                      "WHERE refclassid = 'pg_extension'::regclass AND deptype = 'e' "
+                      "AND refobjid = (SELECT oid FROM pg_extension WHERE extname = 'plexaridb')")
+
+
+@pytest.mark.parametrize("heap_load", ["0", "1"])
+def test_loaded_graph_carries_every_registration_without_a_second_build(tmp_path, heap_load):
     """A graph loaded by bench/load_ldbc.sh carries every registered column
     and index, clean and online, at the end of the load: the harness's
     guarded build finds nothing missing and does not rebuild.  The load runs
     against a scratch database cloned from a template of its own, built at
     its start from the installed library (_loader_template); the gate
-    sets BENCH_LOADER_DB=1, so a missing container fails instead of skipping."""
+    sets BENCH_LOADER_DB=1, so a missing container fails instead of skipping.
+    It runs both ways the loader fills the tables: through the access method,
+    and through heap tables it then moves back onto the store, which is the
+    loader's default and the path a load of any size takes.  That move drops
+    and re-creates objects of the extension's, so the loaded database must
+    still hold every object the extension held before it."""
     import subprocess
     if not _dev_reachable():
         if os.environ.get("BENCH_LOADER_DB") == "1":
@@ -1223,16 +1234,20 @@ def test_loaded_graph_carries_every_registration_without_a_second_build(tmp_path
     _dev_psql("postgres", f"DROP DATABASE IF EXISTS {db}")
     _dev_psql("postgres", f"CREATE DATABASE {db} TEMPLATE {template}")
     try:
+        members_before = set(_dev_psql(db, _EXTENSION_MEMBERS).splitlines())
         _write_ldbc_fixture(str(tmp_path))
         env = dict(os.environ, PDB_CONTAINER=_dev_container(),
                    LDBC_DATA_ROOT=str(tmp_path), PDB_DATABASE=db,
-                   LDBC_HEAP_LOAD="0", LDBC_SKIP_INTEGRITY="1",
+                   LDBC_HEAP_LOAD=heap_load, LDBC_SKIP_INTEGRITY="1",
                    LDBC_PHASE_LOG=str(tmp_path / "phases.tsv"))
         r = subprocess.run(["bash", os.path.join(ROOT, "bench", "load_ldbc.sh"), "tiny"],
                            cwd=ROOT, env=env, capture_output=True, text=True)
         assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
         phases = (tmp_path / "phases.tsv").read_text().split()
         assert phases.count("csr_build") == 1, "the load builds the store once"
+        assert ("swap_back" in phases) == (heap_load == "1"), "the load took the path this case names"
+        lost = members_before - set(_dev_psql(db, _EXTENSION_MEMBERS).splitlines())
+        assert not lost, f"the load left the extension without: {sorted(lost)}"
         nodes = set(_dev_psql(db, "SELECT prop_key || '/' || node_type FROM pdb_store_hot_prop_report() "
                                   "WHERE clean AND captured > 0").split())
         edges = set(_dev_psql(db, "SELECT prop_key || '/' || edge_type FROM pdb_store_hot_eprop_report() "
@@ -1253,6 +1268,60 @@ def test_loaded_graph_carries_every_registration_without_a_second_build(tmp_path
         # the harness's setup builds only when a registered column is missing
         guard = _guarded_store_build().replace("SELECT pdb_graph_store_build()", "SELECT 1", 1)
         assert _dev_psql(db, guard) == "", "the harness would rebuild a freshly loaded graph"
+    finally:
+        _dev_psql("postgres", f"DROP DATABASE IF EXISTS {db} WITH (FORCE)")
+
+
+def test_drift_check_passes_a_fresh_install():
+    """scripts/check-bench-schema-drift.sh finds every function of the tracked
+    inventory and of the default modules in a database the installed library
+    made, whichever schema holds the function, and does not count an optional
+    module the database never loaded."""
+    import subprocess
+    if not _dev_reachable():
+        if os.environ.get("BENCH_LOADER_DB") == "1":
+            pytest.fail("the dev container is not reachable and BENCH_LOADER_DB=1")
+        pytest.skip("needs the dev container (BENCH_LOADER_DB=1 makes this a failure)")
+    db = "ldbc_drift_check"
+    template = _loader_template()
+    _dev_psql("postgres", f"DROP DATABASE IF EXISTS {db}")
+    _dev_psql("postgres", f"CREATE DATABASE {db} TEMPLATE {template}")
+    try:
+        r = subprocess.run(["bash", os.path.join(ROOT, "scripts", "check-bench-schema-drift.sh"),
+                            _dev_container(), db],
+                           cwd=ROOT, env=dict(os.environ, PDB_CONTAINER=_dev_container()),
+                           capture_output=True, text=True)
+        assert "extension bundle matches the tracked inventory" in r.stdout, r.stdout[-2000:]
+        assert "module functions present" in r.stdout, r.stdout[-2000:]
+    finally:
+        _dev_psql("postgres", f"DROP DATABASE IF EXISTS {db} WITH (FORCE)")
+
+
+def test_subset_load_completes(tmp_path):
+    """LDBC_SUBSET=hybrid loads Persons, the first messages and the edges
+    among them, and ends with the tables on the store: every edge it loads
+    has both its nodes, so the store and the heap agree on the count."""
+    import subprocess
+    if not _dev_reachable():
+        if os.environ.get("BENCH_LOADER_DB") == "1":
+            pytest.fail("the dev container is not reachable and BENCH_LOADER_DB=1")
+        pytest.skip("needs the dev container (BENCH_LOADER_DB=1 makes this a failure)")
+    db = "ldbc_loader_subset_check"
+    template = _loader_template()
+    _dev_psql("postgres", f"DROP DATABASE IF EXISTS {db}")
+    _dev_psql("postgres", f"CREATE DATABASE {db} TEMPLATE {template}")
+    try:
+        _write_ldbc_fixture(str(tmp_path))
+        env = dict(os.environ, PDB_CONTAINER=_dev_container(),
+                   LDBC_DATA_ROOT=str(tmp_path), PDB_DATABASE=db, TMPDIR=str(tmp_path),
+                   LDBC_SUBSET="hybrid", MESSAGE_LIMIT="1", LDBC_SKIP_INTEGRITY="1",
+                   LDBC_PHASE_LOG=str(tmp_path / "phases.tsv"))
+        r = subprocess.run(["bash", os.path.join(ROOT, "bench", "load_ldbc.sh"), "tiny"],
+                           cwd=ROOT, env=env, capture_output=True, text=True)
+        assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+        assert "swap_back" in (tmp_path / "phases.tsv").read_text().split()
+        assert _dev_psql(db, "SELECT count(*) FROM pdb_nodes") == "6"      # 4 Persons, a Post, a Comment
+        assert _dev_psql(db, "SELECT count(*) FROM pdb_edges") == "5"      # 3 KNOWS, 2 HAS_CREATOR
     finally:
         _dev_psql("postgres", f"DROP DATABASE IF EXISTS {db} WITH (FORCE)")
 
