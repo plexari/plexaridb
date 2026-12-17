@@ -1349,7 +1349,11 @@ PY
 # then only the steps in GATE_DOCS_STEPS, on the dev server.  It refuses
 # to start unless scripts/ci/gate-scope.sh says every path that differs
 # from the base (GATE_BASE, origin/main by default) is prose, so it cannot
-# stand in for the whole gate on a change to code or tests.
+# stand in for the whole gate on a change to code or tests.  GATE_BASE is
+# read here and nowhere else in the gate.  It names the commit the change
+# will merge into, for a branch that targets something other than
+# origin/main; a base that already holds the change, such as HEAD, hides
+# the committed part of it, so the gate prints the base it compared with.
 run_full_check() {
     local mode=parallel jobs="${GATE_JOBS:-6}" need="$GATE_SLOTS_NEEDED" order
     local conns_need="$GATE_CONNECTIONS_NEEDED"
@@ -1381,6 +1385,7 @@ run_full_check() {
     GATE_STARTED=$SECONDS
     if [ "$mode" = docs ]; then
         print_status "Running the documentation gate (rules + build + README and docs examples + docs build)..."
+        print_status "Every path that differs from ${GATE_BASE:-origin/main} is prose"
     else
         print_status "Running the pre-PR local gate (scope + build + regress + isolation + tap + audit), $mode..."
     fi

@@ -98,6 +98,8 @@ lists: Markdown in the top directory and under `docs/`, `agents/` and
 `.github/`; the documentation site's content; the `README.md` directly in
 a top-level directory other than `test/`, `tck/` and `bench/`; and
 `drivers/python/README.md`.  Any other change needs the whole gate.
+`GATE_BASE` names another commit to compare with, for a branch that will
+merge into something other than `origin/main`; only `--docs` reads it.
 
 This is the one command that means "my change is safe to propose."  The
 steps up to the build run one after another; the steps after it run side by
