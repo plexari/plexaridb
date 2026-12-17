@@ -49,7 +49,6 @@ records and apply the matching tier-2 / tier-3 questions to the diff.
 | SEC-13 | Multi-tenant RLS coverage gaps | NEEDS_REVIEW | [CWE-1230](https://cwe.mitre.org/data/definitions/1230.html) | doc'd |
 | SEC-14 | Function without explicit `SET search_path` (pgspot PS005) | medium | [CWE-426](https://cwe.mitre.org/data/definitions/426.html) | yes |
 | SEC-15 | Sensitive info leak via errors + heap-release hygiene | medium | [CWE-209](https://cwe.mitre.org/data/definitions/209.html), [CWE-226](https://cwe.mitre.org/data/definitions/226.html), [CWE-244](https://cwe.mitre.org/data/definitions/244.html) | yes |
-| SEC-18 | JWT nbf/iss/aud + TLS context hardening (CRIME, downgrade, renego) | medium | [CWE-294](https://cwe.mitre.org/data/definitions/294.html), [CWE-310](https://cwe.mitre.org/data/definitions/310.html), [CWE-326](https://cwe.mitre.org/data/definitions/326.html) | yes |
 | SEC-19 | sql/modules — `%s` SQL injection + `quote_literal()`-as-shell-quote OS-command injection | high | [CWE-89](https://cwe.mitre.org/data/definitions/89.html), [CWE-78](https://cwe.mitre.org/data/definitions/78.html) | partial |
 | SEC-21 | A relation the engine opens by name resolved outside the extension's schema (`public`, namespace 0, a session-set schema name) | high | [CWE-427](https://cwe.mitre.org/data/definitions/427.html) | yes |
 | SEC-22 | A C path sets `search_path` with `public` ahead of `pg_catalog`, or re-paths a function whose declaration pins it | high | [CWE-426](https://cwe.mitre.org/data/definitions/426.html) | yes |
