@@ -41,6 +41,7 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
     git \
     python3 \
     libipc-run-perl \
+    pgbackrest \
     && rm -rf /var/lib/apt/lists/*
 
 # The release the base image packages (PG_VERSION is "16.x-<package
