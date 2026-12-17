@@ -18,7 +18,7 @@
 #       (change capture), which are not part of the extension, and the
 #       loader that applies the ones PDB_OPTIONAL_MODULES names
 #
-# plexaridb_enterprise (BSL 1.1) is deliberately not packaged here; it ships
+# plexaridb_enterprise (commercially licensed) is deliberately not packaged here; it ships
 # through its own licensed channel.
 #
 # Build on the oldest system still served by its vendor and by the

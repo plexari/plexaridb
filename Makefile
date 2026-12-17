@@ -286,7 +286,7 @@ bolt-clean:
 	rm -f plexaridb-bolt
 	cd bolt && $(CARGO) clean
 
-# Enterprise extension (BSL 1.1) — built as a separate plexaridb_enterprise.so.
+# Enterprise extension (commercially licensed) — built as a separate plexaridb_enterprise.so.
 # Reaches into the community .so via the small ABI surface declared in
 # src/include/plexaridb_abi.h (PGDLLEXPORT/PGDLLIMPORT, ABI version
 # handshake at _PG_init).  See enterprise/Makefile for the build details.
@@ -299,7 +299,7 @@ oss: all
 
 enterprise:
 	@$(MAKE) -C enterprise
-	@echo "Built plexaridb_enterprise.so (BSL 1.1)"
+	@echo "Built plexaridb_enterprise.so (enterprise)"
 
 enterprise-install:
 	@$(MAKE) -C enterprise install

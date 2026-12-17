@@ -71,7 +71,7 @@ if [[ -d src ]]; then
             src/ 2>/dev/null || true
     )
     if [[ -n "$matches" ]]; then
-        echo "ERROR: src/ files #include enterprise/ headers (Apache → BSL violation):"
+        echo "ERROR: src/ files #include enterprise/ headers (Apache → enterprise violation):"
         echo "$matches" | sed 's/^/  /'
         echo
         violations=$((violations + 1))
@@ -88,7 +88,7 @@ if [[ -d sql ]]; then
         grep -rEn '\\(i|ir|include|include_relative)[[:space:]]+.*enterprise/' sql/ 2>/dev/null || true
     )
     if [[ -n "$matches" ]]; then
-        echo "ERROR: sql/ files \\i-include enterprise/ scripts (Apache → BSL violation):"
+        echo "ERROR: sql/ files \\i-include enterprise/ scripts (Apache → enterprise violation):"
         echo "$matches" | sed 's/^/  /'
         echo
         violations=$((violations + 1))
@@ -96,7 +96,7 @@ if [[ -d sql ]]; then
 fi
 
 # ----------------------------------------------------------------------
-# Check 3: Apache SQL files calling known BSL-only function name
+# Check 3: Apache SQL files calling known enterprise-only function name
 # prefixes.  These are prefixes that only the enterprise extension's SQL
 # defines.
 #
@@ -107,38 +107,38 @@ fi
 # ----------------------------------------------------------------------
 
 #
-# BSL function-name prefixes.  These are the ones the enterprise
+# Enterprise function-name prefixes.  These are the ones the enterprise
 # extension currently ships; anything matching outside `enterprise/`
 # is a license-boundary violation.
 #
 # Note on where the `pdb_audit_*` functions belong:
 #   The Apache extension has a basic audit-log helper family
 #   (pdb_audit_log_event, pdb_audit_query, pdb_audit_cleanup, etc.)
-#   that any user might want.  The BSL enterprise extension adds SIEM
+#   that any user might want.  The enterprise extension adds SIEM
 #   *export*: pushing the audit log out to Splunk / Datadog / Elastic.
 #   Only the SIEM-export-specific prefixes are caught below.
 
-bsl_prefixes='pdb_rbac_|pdb_grant_(label|relationship)|pdb_revoke_(label|relationship)|pdb_mask_property|pdb_unmask_property|pdb_apply_property_mask|pdb_mask_relationship_property|pdb_unmask_relationship_property|pdb_apply_relationship_(mask|weight)|pdb_masking_view_check|pdb_my_property_masks|pdb_role_rows_sweep|pdb_audit_siem_|pdb_siem_|pdb_license_'
+enterprise_prefixes='pdb_rbac_|pdb_grant_(label|relationship)|pdb_revoke_(label|relationship)|pdb_mask_property|pdb_unmask_property|pdb_apply_property_mask|pdb_mask_relationship_property|pdb_unmask_relationship_property|pdb_apply_relationship_(mask|weight)|pdb_masking_view_check|pdb_my_property_masks|pdb_role_rows_sweep|pdb_audit_siem_|pdb_siem_|pdb_license_'
 
-# Line-level exemptions: skip lines that mention BSL function names
+# Line-level exemptions: skip lines that mention enterprise function names
 # inside a SQL string literal (typically COMMENT ON FUNCTION docstrings
 # that reference related functions across the license boundary for
 # documentation purposes, not actual calls).
 #
-# Heuristic: a docstring that names a BSL prefix usually sits on its own
+# Heuristic: a docstring that names an enterprise prefix usually sits on its own
 # continuation line of the COMMENT ON ... IS '...' text.  Bash cannot
 # fully parse SQL, so the conservative match skips a line that starts
 # (after whitespace) with `'`, and a line whose first text is `--`.
 
 if [[ -d sql ]]; then
     matches=$(
-        grep -rEn "($bsl_prefixes)" sql/ 2>/dev/null \
+        grep -rEn "($enterprise_prefixes)" sql/ 2>/dev/null \
             | grep -vE '^[^:]+:[0-9]+:[[:space:]]*--' \
             | grep -vE "^[^:]+:[0-9]+:[[:space:]]*'" \
             || true
     )
     if [[ -n "$matches" ]]; then
-        echo "ERROR: sql/ files reference BSL-tier function name prefixes (Apache → BSL violation):"
+        echo "ERROR: sql/ files reference enterprise function name prefixes (Apache → enterprise violation):"
         echo "$matches" | sed -n '1,20s/^/  /p'
         echo
         echo "  If the functions are the core's own and the prefix only"
@@ -190,7 +190,7 @@ if [[ -d bolt ]]; then
             || true
     )
     if [[ -n "$matches" ]]; then
-        echo "ERROR: bolt/ references the enterprise tier (Apache → BSL violation):"
+        echo "ERROR: bolt/ references the enterprise tier (Apache → enterprise violation):"
         echo "$matches" | sed -n '1,10s/^/  /p'
         echo
         violations=$((violations + 1))

@@ -72,7 +72,7 @@
 #      relationship stamp is an INSERT ... WHERE NOT EXISTS, run as the
 #      invoker, statement-level;
 #  16. the enterprise grant feature (enterprise/sql/150_rls.sql, under the
-#      Business Source License) is a
+#      enterprise license) is a
 #      third feature on the same tables: rule 1 reads enterprise/ too; its
 #      enable, disable and repair functions refuse a non-admin first, then
 #      take the settle lock and call _pdb_rls_settle() before they return;

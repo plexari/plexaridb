@@ -9,18 +9,18 @@
 """
 add_license_headers.py — Insert a per-file SPDX license header into every
 git-tracked source file, keyed to the license boundary between the core
-(Apache 2.0) and enterprise (BSL 1.1) trees.
+(Apache 2.0) and enterprise (commercially licensed) trees.
 
 Why this exists
 ---------------
-The repository is dual-licensed (Apache 2.0 for the core, BSL 1.1 for
+The repository is dual-licensed (Apache 2.0 for the core, a commercial license for
 enterprise/ — see LICENSE-BOUNDARY.md).  This tool stamps the matching license at the top of
 every git-tracked source file, so the boundary is visible per file and
 machine-checkable via the SPDX tag rather than inferred from the path.
 
 Tier selection (mirrors LICENSE-BOUNDARY.md)
 --------------------------------------------
-  enterprise/**  -> BSL 1.1   (SPDX-License-Identifier: BUSL-1.1)
+  enterprise/**  -> the license in LICENSE.enterprise, by its SPDX tag
   everything else -> Apache 2.0 (SPDX-License-Identifier: Apache-2.0)
 
 Design rules
