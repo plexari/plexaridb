@@ -31,5 +31,6 @@ the top manually.
 The pg_regress harness can't easily test multi-role / multi-connection
 scenarios — it runs everything as one superuser session.  These
 audits need fresh PG connections per role to exercise per-role GUC
-defaults correctly (which is itself one of the things being tested
-— see SEC-13c).
+defaults correctly (which is itself one of the things being tested:
+a role's own tenant setting does not reach a session that switches to
+the role).
