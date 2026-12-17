@@ -415,6 +415,8 @@ SELECT pdb_grant_tenant_access('tenant_acme');
   the counts stay hidden)
 - `SELECT` on `pdb_node_fulltext`, `pdb_node_fulltext_indexes` and
   `pdb_declared_constraints`
+- `SELECT` on the view `pdb_edges_undirected`, which reads `pdb_edges` as
+  the caller
 - `SELECT/DELETE` on the membership junctions `pdb_node_graphs` and
   `pdb_edge_scope` (their policies follow each row's node or edge)
 - `SELECT` on `pdb_error_codes`, when the runtime modules have created it
@@ -474,6 +476,10 @@ database rather than to a tenant, and every tenant role reads them:
   CONSTRAINTS` lists, names the labels, relationship types and properties
   that every graph's constraints cover.  Only an operator declares them:
   a restricted session is refused `CREATE CONSTRAINT`.
+- **Full-text index definitions.**  `pdb_node_fulltext_indexes` holds
+  each full-text index's name, its text-search configuration and the
+  property names it covers, for every tenant's indexes.  The indexed
+  documents are in `pdb_node_fulltext`, which row security confines.
 - **Graph names.**  `USE` with an unknown graph raises
   `DatabaseNotFound` (see [The restricted session](#the-restricted-session)).
 
@@ -492,9 +498,9 @@ counts, and reads and lists only its own relationships).
 
 ## The count and state tables
 
-The tables that hold counts and algorithm state (`pdb_label_counts`,
-`pdb_pagerank_state`, `pdb_leiden_state`, `pdb_change_log` and the rest)
-carry no row security, so a tenant role is given no grant on them: the
+The tables and views that hold counts and algorithm state (the view
+`pdb_label_counts`, the tables `pdb_pagerank_state`, `pdb_leiden_state`,
+`pdb_change_log` and the rest) carry no row security, so a tenant role is given no grant on them: the
 extension grants none of them to PUBLIC, and `pdb_grant_tenant_access`
 grants only what Step 3 lists.  A tenant that runs
 `SELECT count(*) FROM pdb_label_counts` is refused with "permission
@@ -1572,7 +1578,7 @@ For a deployment that is about to expose PlexariDB to multiple tenants:
       connections.  See [`tls.md`](tls.md) for the recommended cipher
       list, minimum TLS version, and mTLS configuration.
 - [ ] The names every tenant can read (relationship types, declared
-      constraints, graph names: see "What every tenant sees") hold
+      constraints, full-text index definitions, graph names: see "What every tenant sees") hold
       nothing confidential, or tenants are in separate databases.
 
 ---
