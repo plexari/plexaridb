@@ -108,8 +108,9 @@ not official LDBC Benchmark Results.
 ### Known limits
 
 - Managed Postgres services run only the extensions on their approved lists,
-  so they cannot run PlexariDB today; it runs on self-managed Postgres,
-  Kubernetes and CloudNativePG.
+  so they cannot run PlexariDB today; it runs on self-managed Postgres.
+  The Kubernetes manifests and Helm chart are not deployed by any test,
+  and no PostgreSQL operator is tested.
 - The measured figures are superuser reads.  Under row security the reads the
   graph store does not answer take the row path.
 - Backups, high availability and point-in-time recovery stay with Postgres's

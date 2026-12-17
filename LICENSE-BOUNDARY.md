@@ -8,18 +8,17 @@ commercially licensed, available on request, and not in this repository.
 It installs beside `plexaridb` and depends on it; the two build to
 separate libraries.
 
-This page states the two rules that keep the line between them where it
-is, and how the second is checked.  The first is a commitment; nothing
-mechanical checks it.
+This page says where the line between them runs, the rule that keeps
+the core on its own side of it, and how that rule is checked.
 
-## Rule 1: nothing here moves behind a commercial license
+## What is here is Apache 2.0
 
-A feature that is Apache 2.0 in this repository stays Apache 2.0.  It is
-not withdrawn into the enterprise extension, and the enterprise
-extension does not grow by taking pieces out of the core.  A capability
-that belongs in the core is written in the core.
+Every feature in this repository is under the Apache License 2.0.  The
+license grants its copyright license perpetually and irrevocably, so a
+version published under it stays available under it.  The enterprise extension is built on the
+core and adds capabilities of its own.
 
-## Rule 2: the core never depends on the enterprise extension
+## The rule: the core never depends on the enterprise extension
 
 `plexaridb` builds, installs and runs with the enterprise extension
 absent, which is the only way this repository can build it at all.
@@ -33,7 +32,7 @@ interface it offers (`pdb_extension_abi_version`, declared in
 the enterprise extension can refuse to load against a core it was not
 built for.
 
-## How rule 2 is checked
+## How the rule is checked
 
 - [`scripts/check-license-boundary.sh`](scripts/check-license-boundary.sh)
   searches for the usual ways of breaking it.  It fails on a line under

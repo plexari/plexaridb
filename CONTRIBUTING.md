@@ -364,8 +364,8 @@ This repository is Apache 2.0.  The enterprise extension is separate,
 commercially licensed and not in this repository.  The policy is in
 [LICENSE-BOUNDARY.md](LICENSE-BOUNDARY.md); the short version:
 
-- A feature that is Apache 2.0 here stays Apache 2.0.  Nothing moves out
-  of the core into the enterprise extension.
+- Everything here is Apache 2.0, and a contribution to this repository
+  is made under it.
 - The core does not depend on the enterprise extension.  It builds and
   runs without it; the dependency runs the other way only.
 

@@ -9,10 +9,11 @@ PlexariDB keeps its data in PostgreSQL. The graph's tables (`pdb_nodes`,
 `pdb_edges_topology` and `pdb_edge_payload`) use an access method whose rows
 live in the graph store, a directory of files under the data directory
 (`$PGDATA/pdb_csr`). The store's writes go through the WAL stream, and a
-backup that copies the data directory copies the store with it. **Every
-PostgreSQL-native physical backup tool works for PlexariDB without
-modification** — `pg_basebackup`, pgBackRest, WAL-G, Barman, and the
-operator-integrated backup paths of CloudNativePG and Crunchy PGO.
+backup that copies the data directory copies the store with it. **A
+PostgreSQL physical backup needs no change for PlexariDB.** The test
+suite takes its backups with `pg_basebackup`. pgBackRest, WAL-G, Barman
+and the backup paths of the CloudNativePG and Crunchy PGO operators copy
+the same directory and WAL, and none of them is tested with PlexariDB.
 `pg_dump` carries the extension and the graph's nodes, relationships and
 named graphs, not yet everything the graph holds: see
 [logical backups](#logical-backups-pg_dump).
@@ -163,7 +164,9 @@ wal-g backup-fetch /var/lib/postgresql/16/main LATEST
 Both operators handle backups at the cluster level; PlexariDB tables ride
 along like any other table. The prerequisite is the one from
 [Deployment](/operations/deployment/): the extension must be built into the
-PostgreSQL image the operator runs. A CloudNativePG example:
+PostgreSQL image the operator runs. Neither operator is tested with
+PlexariDB; the example shows the shape of the configuration. A
+CloudNativePG example:
 
 ```yaml
 apiVersion: postgresql.cnpg.io/v1
