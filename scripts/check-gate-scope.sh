@@ -30,7 +30,8 @@
 # anything, returns without running where the answer is not "docs", and
 # its steps (GATE_DOCS_STEPS) include the rules step, which there also
 # runs the rules that only the steps left out run by name
-# (gate_named_checks reads GATE_DOCS_RUN).
+# (gate_named_checks reads GATE_DOCS_RUN).  scripts/check-rule-teeth.sh
+# leaves out the mutations of files that are not prose in that gate alone.
 #
 # Usage: scripts/check-gate-scope.sh [root]   (the root defaults to the
 # repository; scripts/check-rule-teeth.sh runs it on a mutated copy)
@@ -93,6 +94,16 @@ scope_case "LICENSE" full
 if [ "$(grep -cF -- 'diff --name-only --no-renames' "$SCOPE")" != 2 ]; then
     echo "FAIL: scripts/ci/gate-scope.sh does not list a rename as the path removed"
     echo "      and the path added in both of its diffs (git diff --no-renames)."
+    fail=1
+fi
+
+# scripts/check-rule-teeth.sh applies only the mutations of prose files in
+# the documentation gate.  Outside it, every mutation must be applied.
+if [ "$(grep -cxF -- 'if os.environ.get("GATE_DOCS_RUN"):' "$ROOT/scripts/check-rule-teeth.sh")" != 1 ] ||
+   ! grep -qF -- '"scripts/ci/gate-scope.sh"), "--paths"]' "$ROOT/scripts/check-rule-teeth.sh"; then
+    echo "FAIL: scripts/check-rule-teeth.sh applies only the mutations of prose files outside the documentation gate,"
+    echo "      or no longer asks scripts/ci/gate-scope.sh which files are prose (the cut must sit"
+    echo "      under 'if os.environ.get(\"GATE_DOCS_RUN\"):' and nowhere else)."
     fail=1
 fi
 

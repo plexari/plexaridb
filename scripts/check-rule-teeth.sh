@@ -30,6 +30,10 @@
 # mutations from one queue, those of the slowest rules first.  Findings
 # are reported in the list's order whatever the job count.
 #
+# In the documentation gate (GATE_DOCS_RUN set) only the mutations of the
+# prose files scripts/ci/gate-scope.sh lists are applied: nothing else can
+# have changed there.
+#
 # The gate stops its rules step at a limit (docker-dev.sh), and this check
 # is the step's longest part.  The clean-tree runs time each rule; when the
 # mutations' total over the gate's eight workers would pass a share of that
@@ -5696,6 +5700,11 @@ MUTATIONS = [
      "title: Adaptive Graph\n",
      "a page that calls a mapped graph by its old name",
      "these lines use the old name"),
+    # check-gate-scope.sh: only the documentation gate leaves mutations out
+    ("scripts/check-gate-scope.sh", "scripts/check-rule-teeth.sh",
+     'if os.environ.get("GATE_' + 'DOCS_RUN"):\n', "if True:\n",
+     "the whole gate applying only the mutations of prose files",
+     "applies only the mutations of prose files outside the documentation gate"),
     # check-gate-python-tests.sh: the gate runs the enterprise tree's tests it finds
     ("scripts/check-gate-python-tests.sh", "docker-dev.sh",
      '              python3 -m pytest "${enterprise_tests[@]}" -q --no-header; }; then\n',
@@ -5737,6 +5746,26 @@ if lost:
         print(f"  {f}")
     sys.exit(1)
 MUTATIONS = kept + group
+# The documentation gate (docker-dev.sh check --docs sets GATE_DOCS_RUN)
+# runs only for a change to the prose scripts/ci/gate-scope.sh lists, and
+# such a change can make stale only a mutation of one of those files.  So
+# there the mutations of prose are applied and the rest are left to the
+# whole gate, which the change meets when it merges.  A group stays when
+# any of its mutations names a prose file.
+if os.environ.get("GATE_DOCS_RUN"):
+    def is_prose(path):
+        r = subprocess.run(["bash", os.path.join(root, "scripts/ci/gate-scope.sh"), "--paths"],
+                           input=path + "\n", capture_output=True, text=True)
+        return r.returncode == 0 and r.stdout.strip() == "docs"
+    prose = {f for f in {m[1] for m in MUTATIONS} if is_prose(f)}
+    kept, group = [], []
+    for m in MUTATIONS:
+        group.append(m)
+        if m[4] is not None:
+            if any(g[1] in prose for g in group):
+                kept.extend(group)
+            group = []
+    MUTATIONS = kept
 # The copy of the tree, and its working copies beside it (<copy>.w), are
 # about a gigabyte and a half.  A run removes them when it ends, however it
 # ends: normally, on an error, or on SIGTERM, SIGINT or SIGHUP, which a gate
@@ -5985,7 +6014,8 @@ try:
         for b in bad:
             print("  " + b)
         sys.exit(1)
-    print(f"check-rule-teeth: OK ({sum(1 for m in MUTATIONS if m[4])} mutations, each failing its rule)")
+    print(f"check-rule-teeth: OK ({sum(1 for m in MUTATIONS if m[4])} mutations, each failing its rule"
+          + (", those of prose files alone" if os.environ.get("GATE_DOCS_RUN") else "") + ")")
 finally:
     remove_copy(tmp)
 PY
