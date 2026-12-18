@@ -31,6 +31,24 @@ BEGIN
     LOOP
         EXECUTE format('ALTER EXTENSION plexaridb ADD FUNCTION %s', r.sig);
     END LOOP;
+    -- The views that read those functions went with them and came back
+    -- from the bundle outside the extension: they join it again too.
+    FOR r IN
+        SELECT DISTINCT c.oid::regclass AS view_name
+          FROM pg_proc p
+          JOIN pg_depend d ON d.refclassid = 'pg_proc'::regclass AND d.refobjid = p.oid
+                          AND d.classid = 'pg_rewrite'::regclass
+          JOIN pg_rewrite w ON w.oid = d.objid
+          JOIN pg_class c ON c.oid = w.ev_class AND c.relkind = 'v'
+         WHERE p.pronamespace = (SELECT n.relnamespace FROM pg_class n WHERE n.oid = 'pdb_nodes'::regclass)
+           AND p.prorettype = (SELECT n.reltype FROM pg_class n WHERE n.oid = 'pdb_nodes'::regclass)
+           AND c.relnamespace = p.pronamespace
+           AND NOT EXISTS (SELECT 1 FROM pg_depend e
+                            WHERE e.classid = 'pg_class'::regclass AND e.objid = c.oid
+                              AND e.refclassid = 'pg_extension'::regclass AND e.deptype = 'e')
+    LOOP
+        EXECUTE format('ALTER EXTENSION plexaridb ADD VIEW %s', r.view_name);
+    END LOOP;
     IF to_regclass('pdb_nodes_heap') IS NOT NULL THEN
         SELECT string_agg(p.oid::regprocedure::text, ', ') INTO v_heap
           FROM pg_proc p
@@ -49,6 +67,7 @@ DECLARE
     v_deps    text;
     n_bad     bigint;
     n_sample  bigint;
+    v_percent real;
 BEGIN
     SELECT am.amname INTO v_am
       FROM pg_class c JOIN pg_am am ON am.oid = c.relam
@@ -93,7 +112,12 @@ BEGIN
             USING HINT = 'Re-create each against pdb_nodes before dropping the heap.';
     END IF;
     -- Parity by sample: the heap's rows must read back identical through the
-    -- store (by id, through the index).
+    -- store (by id, through the index).  The sample draws whole pages, one in a
+    -- hundred: a heap of a few pages would often give none, so the sample
+    -- draws from every page of a heap under a hundred pages.  Either way it
+    -- stops at five thousand rows.
+    v_percent := CASE WHEN pg_relation_size('pdb_nodes_heap'::regclass) < 100 * current_setting('block_size')::bigint
+                      THEN 100 ELSE 1 END;
     SELECT count(*), count(*) FILTER (WHERE s.node_id IS NULL
                                          OR s.node_type IS DISTINCT FROM h.node_type
                                          OR s.properties IS DISTINCT FROM h.properties
@@ -103,7 +127,7 @@ BEGIN
                                          OR s.created_at IS DISTINCT FROM h.created_at
                                          OR s.updated_at IS DISTINCT FROM h.updated_at)
       INTO n_sample, n_bad
-      FROM (SELECT * FROM pdb_nodes_heap TABLESAMPLE SYSTEM (1) LIMIT 5000) h
+      FROM (SELECT * FROM pdb_nodes_heap TABLESAMPLE SYSTEM (v_percent) LIMIT 5000) h
       LEFT JOIN pdb_nodes s ON s.node_id = h.node_id;
     IF n_bad > 0 THEN
         RAISE EXCEPTION 'nodes_tam_post: % of % sampled heap rows differ through the store', n_bad, n_sample;

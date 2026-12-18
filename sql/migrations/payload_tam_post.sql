@@ -19,6 +19,7 @@ DECLARE
     v_trg     text;
     n_bad     bigint;
     n_sample  bigint;
+    v_percent real;
 BEGIN
     SELECT am.amname INTO v_am
       FROM pg_class c JOIN pg_am am ON am.oid = c.relam
@@ -43,12 +44,17 @@ BEGIN
         RAISE EXCEPTION 'payload_tam_post: missing after the bundle: %', array_to_string(v_missing, ', ');
     END IF;
     -- Parity by sample: heap rows whose edge exists must read back identical
-    -- through the store (by id, through the index).
+    -- through the store (by id, through the index).  The sample draws whole pages, one in a
+    -- hundred: a heap of a few pages would often give none, so the sample
+    -- draws from every page of a heap under a hundred pages.  Either way it
+    -- stops at five thousand rows.
+    v_percent := CASE WHEN pg_relation_size('pdb_edge_payload_heap'::regclass) < 100 * current_setting('block_size')::bigint
+                      THEN 100 ELSE 1 END;
     SELECT count(*), count(*) FILTER (WHERE s.edge_id IS NULL
                                          OR s.properties IS DISTINCT FROM h.properties
                                          OR s.weight IS DISTINCT FROM h.weight)
       INTO n_sample, n_bad
-      FROM (SELECT * FROM pdb_edge_payload_heap TABLESAMPLE SYSTEM (1) LIMIT 5000) h
+      FROM (SELECT * FROM pdb_edge_payload_heap TABLESAMPLE SYSTEM (v_percent) LIMIT 5000) h
       JOIN pdb_edges_topology t ON t.edge_id = h.edge_id
       LEFT JOIN pdb_edge_payload s ON s.edge_id = h.edge_id;
     IF n_bad > 0 THEN

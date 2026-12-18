@@ -457,11 +457,14 @@ load_edges "$BASE/static/organisation_isLocatedIn_place_0_0.csv" "IS_LOCATED_IN"
 
 # Place → Place (IS_PART_OF)
 load_edges "$BASE/static/place_isPartOf_place_0_0.csv" "IS_PART_OF" $PLACE_OFF $PLACE_OFF
-fi   # SUBSET
 
-# Tag → TagClass (HAS_TYPE), TagClass → TagClass (IS_SUBCLASS_OF)
+# Tag → TagClass (HAS_TYPE), TagClass → TagClass (IS_SUBCLASS_OF).  The
+# subset loads no Tag or TagClass node, so it loads none of their edges
+# either: an edge whose endpoints are absent is in the heap and not in the
+# store, and the move back onto the store refuses the two counts differing.
 load_edges "$BASE/static/tag_hasType_tagclass_0_0.csv" "HAS_TYPE" $TAG_OFF $TAGCLASS_OFF
 load_edges "$BASE/static/tagclass_isSubclassOf_tagclass_0_0.csv" "IS_SUBCLASS_OF" $TAGCLASS_OFF $TAGCLASS_OFF
+fi   # SUBSET
 
 # ============================================================================
 # REBUILD INDEXES
