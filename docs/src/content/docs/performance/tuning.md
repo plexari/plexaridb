@@ -202,7 +202,7 @@ them) and PostgreSQL's catalogs. So on a host that holds a large graph,
 leave memory to the operating system's page cache for the store, rather
 than giving it all to `shared_buffers`.
 
-The [real SF100 benchmark](/performance/benchmarks/#real-ldbc-sf100--2026-10-04)
+The [real SF100 benchmark](/performance/benchmarks/#real-ldbc-sf100--2026-12-19)
 ran on a dedicated 251 GB host with:
 
 ```

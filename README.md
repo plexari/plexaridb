@@ -178,7 +178,8 @@ The compose file preloads `plexaridb`, runs the Bolt server, and creates the
 ## Benchmarks
 
 Self-run LDBC SNB–**derived** workload on SF100 (282.6M nodes, 1.76B edges),
-recorded **2026-10-04**, against Neo4j **5.26 Community** on the same host:
+recorded **2026-12-19**, against Neo4j **5.26 Community** on the same host
+(Neo4j's runs were taken the day before):
 
 > **Host:** AMD EPYC 7302 (16 cores / 32 threads), 251 GB RAM, NVMe storage.
 > Both engines on that machine, one driven at a time.
@@ -186,8 +187,8 @@ recorded **2026-10-04**, against Neo4j **5.26 Community** on the same host:
 | Path | Geomean vs Neo4j | Detail |
 | --- | --- | --- |
 | SQL (`pdb_cypher`) | 4.03× | Faster on 23 / 23 queries Neo4j answered by median, 22 / 23 at p95 |
-| Bolt | 3.12× | Faster on 23 / 23 queries Neo4j answered by median, 22 / 23 at p95 |
-| On-disk store | 121.3 GB vs 146.9 GB | PlexariDB's store file against Neo4j's whole database directory |
+| Bolt | 3.30× | Faster on 23 / 23 queries Neo4j answered by median, 22 / 23 at p95 |
+| On-disk store | 121.4 GB vs 146.9 GB | PlexariDB's store file against Neo4j's whole database directory |
 
 The record runs 24 queries; Neo4j passed the run's 300 s per-call cap on
 IC14, so the ratios cover the other 23.

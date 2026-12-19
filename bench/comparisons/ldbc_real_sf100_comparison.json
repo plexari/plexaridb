@@ -1,19 +1,19 @@
 {
   "benchmark": "LDBC Social Network Benchmark \u2014 REAL data, Scale Factor 100",
-  "date": "2026-10-04",
-  "version": "The record re-taken on the current engine, 2026-10-04: every LDBC SNB Interactive read and the three algorithms on PlexariDB's SQL and Bolt paths and on Neo4j, IC10 over Bolt for the first time; engine a17adcbd (the tree unchanged in src/ and sql/ through 350f03f0, from which the bench image was built; the drift check reports the installed engine is the tree's); store format v33, rebuilt by the current builder before the runs",
-  "conditions": "One box (AMD EPYC 7302, 16 cores / 32 threads over 8 NUMA nodes, 251 GB, the 160 GB swap file on the NVMe left mounted): PG16 in the bench kit image built from 350f03f0 (engine a17adcbd) at x86-64-v3 (64GB shared_buffers, 160GB effective_cache_size, 8GB maintenance_work_mem, 64MB work_mem, 48 GB shm; Bolt sidecar --statement-timeout 1800 --client-idle-timeout 0, parity GUCs on the connstr); Neo4j 5.26.30-community + GDS 2.13.12 (16G heap + 64G pagecache, ldbcGraph Person+KNOWS projection; indexes person_id, person_first, post_id, comment_id, tag_id, tagclass_id, the data and indexes unchanged since the 2026-09-18 record); both engines up throughout, one driven at a time, the dev container idle during the timed passes (its builds and gates ran after the campaign); the campaign's per-call cap on Neo4j is 300 s (NEO4J_QUERY_TIMEOUT_S), which IC14 exceeded (see notes); the CSR store rebuilt on 2026-10-04 by the current builder from the 2026-09-29 full rebuild (see notes) with the 28 registered typed columns and the Person.firstName value index, no write pending during the runs; the campaign run 2026-10-04 17:12 to 2026-10-05 02:58 UTC; --skip-load (data loaded earlier via bench/load_ldbc.sh and bench/load_ldbc_neo4j.sh from the official sf100 CsvBasic archive).",
-  "dataset": "Real LDBC SNB SF100: 448,626 Persons, 282,637,871 nodes, 1,761,409,801 edges.  On 2026-10-04, before the runs, both engines' counts were compared label by label and relationship type by type: 24 of 24 equal, so no replayed write is present; the store read back the same counts (282,637,871 nodes, 3,522,819,602 adjacency entries, two per edge).  Neo4j's copy is the 2026-09-18 record's.  Every Post and Comment carries its content or image file name on both engines.",
+  "date": "2026-12-19",
+  "version": "The record re-taken on a store loaded from scratch, 2026-12-19: every LDBC SNB Interactive read and the three algorithms on PlexariDB's SQL and Bolt paths, against Neo4j's runs of 2026-12-18; engine and harness at commit aad564e, whose tree is main's at 4d32c6b; the bench database created by the bench kit's image and loaded by bench/load_ldbc.sh, its catalog compared with a fresh install's before the runs (no difference)",
+  "conditions": "One box (AMD EPYC 7302, 16 cores / 32 threads over 8 NUMA nodes, 251 GB, a 160 GB swap file on the NVMe mounted): PG 16.16 in the bench kit image built from aad564e at x86-64-v3 (64GB shared_buffers, 160GB effective_cache_size, 8GB maintenance_work_mem, 64MB work_mem, 48 GB shm; Bolt sidecar --statement-timeout 1800 --client-idle-timeout 0); Neo4j 5.26.30-community + GDS 2.13.12 (16G heap + 64G pagecache, ldbcGraph Person+KNOWS projection; indexes person_id, person_first, post_id, comment_id, tag_id, tagclass_id, the data and indexes unchanged since the 2026-09-18 record); both engines up during every pass, one driven at a time, the development containers and the earlier bench stopped; the campaign's per-call cap on Neo4j is 300 s (NEO4J_QUERY_TIMEOUT_S), which IC14 exceeded (see notes); the store built by the load with the 30 typed node columns of bench/ldbc_registrations.sql, nine of them value-indexed, then rebuilt once (see notes), no write pending during the runs; PlexariDB's passes run 2026-12-19 14:22 to 17:33 UTC with --skip-load (./bench/run_ldbc.sh real_sf100 3 plexaridb, then plexaridb-bolt), Neo4j's three runs taken 2026-12-18, the last finishing 13:05 UTC, by ./bench/run_ldbc.sh real_sf100 3 all against the same Neo4j database (see notes.run_dates); data from the official sf100 CsvBasic archive.",
+  "dataset": "Real LDBC SNB SF100: 448,626 Persons, 282,637,871 nodes, 1,761,409,801 edges.  PlexariDB's copy was loaded on 2026-12-19 into an empty database (bench/load_ldbc.sh sf100 with LOAD_CONTENT=1, against the bench kit's container, 6 h 4 min).  After the runs both engines' counts were compared label by label and relationship type by type: 23 of 23 equal (8 labels, 15 types); the store reports the same counts (282,637,871 nodes, 3,522,819,602 adjacency entries, two per edge).  Neo4j's copy is the 2026-09-18 record's.  Every Post and Comment carries its content or image file name on both engines.",
   "parameter_set": "bench/comparisons/params/ldbc_real_sf100.json: ten Persons at KNOWS-degree quantiles 0.05..0.99 (degrees 3, 10, 17, 27, 49, 83, 117, 170, 312, 514 of a distribution with median 49 and maximum 2,462), each with the tag its friends' Posts carry beside another (IC6) and an IC13 partner five sets away; IC1's first name and the IC3/IC11 countries fixed. Every seeded query runs once per set on every vendor (warm-up + 5 samples per set); the query time is the median over all 50 samples per iteration, and the table is the median of three iterations. Each set also carries what the later queries take, derived from the data (ldbc_params.py --extend): IC4's four-week window opening on the day of the friends' median Post, IC9's bound the day after their 75th-percentile Post, IC10's month from the Person's id, IC12's tag class the class of the set's IC6 tag, and the short reads' message the Person's newest message with a reply (a Comment in nine sets, a Post in one). The ten Persons are the 2026-09-04 sets, unchanged.",
-  "harness": "./bench/run_ldbc.sh real_sf100 3 all; artifact bench/comparisons/results/ldbc_real_sf100_20261004_171237 (per-set samples in every run JSON under parameter_sets)",
+  "harness": "./bench/run_ldbc.sh real_sf100 3 plexaridb and ... plexaridb-bolt on 2026-12-19, beside the Neo4j runs of ./bench/run_ldbc.sh real_sf100 3 all on 2026-12-18; artifact bench/comparisons/results/ldbc_real_sf100_20261219_142243 (per-set samples in every run JSON under parameter_sets)",
   "engine_versions": {
     "plexaridb": {
-      "postgresql": "PostgreSQL 16.11 (Debian 16.11-1.pgdg13+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit",
-      "plexaridb": "1.0"
+      "postgresql": "PostgreSQL 16.16 (Debian 16.16-1.pgdg13+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit",
+      "plexaridb": "0.1.0"
     },
     "plexaridb-bolt": {
       "PlexariDB Cypher": [
-        "1.0"
+        "0.1.0"
       ]
     },
     "neo4j": {
@@ -23,34 +23,29 @@
     }
   },
   "fixes_in_this_version": [
-    "IS2 and IS7 over Bolt do the work their SQL shapes do: an expand into a node the row already holds is served from the store, kept plans are generic, and the walk logs only when tracing.  IS2 went from 2.88 ms to 1.37 ms (Neo4j 1.53), IS7 from 1.48 ms to 0.71 ms (Neo4j 0.99).",
-    "IS3 over Bolt: the zero-SQL tier serves a hop that reads its edges' or destinations' properties, builds the destination from the keys it is read by, writes scalars without a jsonb parse state, and the Bolt server encodes a record in one pass.  5.10 ms to 3.53 ms, level with Neo4j's 3.55 (see losses).",
-    "IC7 over Bolt: a grouping under a bounded sort carries node stubs the sort rebuilds, the native chain selects the latest path per group of the K first groups, and floats are written from their shortest digits.  2.92 ms to 1.98 ms (Neo4j 2.19).",
-    "IC10 runs over Bolt: a two-hop pattern predicate with both ends bound is met from both ends' typed runs, datetime({epochMillis}) is computed in-process, a node collected only to be counted is not fetched whole, an OPTIONAL MATCH runs its input once, and the zero-SQL tier checks one destination label.  3,095 ms against Neo4j's 3,837; it was left out of the last record's Bolt pass.",
-    "IC12 and IC4 on the SQL path: the class test plans as a hashed IN, and IC4 reads each Post's date once.  IC12 842 ms to 435 ms, IC4 172 ms to 67 ms (Neo4j 738 and 170).",
-    "The last record's two regressions are gone: the top-k walk reads each entry's key once and a neighbor's id only for the rows it returns.  IC2 on the SQL path 23.2 ms to 8.0 ms; the triangle count 1,773 ms to 581 ms.  IC9 went from 3,169 ms to 1,264 ms on the SQL path and 3,529 ms to 1,662 ms over Bolt.",
-    "Cypher correctness (no query of this record was affected; every one matched Neo4j before and does now): an OPTIONAL MATCH after a MATCH that finds nothing returns no rows, a subquery that imports nothing starts from one empty row, and properties read only by UNWIND, a correlated MATCH's inline map, FOREACH or a procedure's arguments are no longer pruned.",
-    "Under row security the store answers nothing: every store-backed Cypher tier declines, and the store's direct readers refuse; the bench runs as the owner, which row security does not restrict."
+    "The bench kit's loader produces this store by itself: it loads a subset's tag edges, restores view and function membership after its table swap, and bench/ldbc_registrations.sql names the typed columns the record's footprint rests on (30 columns; message addresses as dictionaries, because the Comment addresses pass a string block's 2 GB).",
+    "IC14 on the SQL path: the pair weights are a materialized common table expression.  Unmaterialized, the planner recomputed them for each path on this store's statistics (one 120-path set took 945 s); materialized, the query runs as in the 2026-10-04 record (17,702 ms against 18,387).",
+    "IC14 over Bolt is slower than in the 2026-10-04 record (2,834 ms against 1,135): since 2026-10-08 a pattern with two or more relationships inside an expression keeps its relationships distinct, as MATCH does, and IC14's comprehension is planned as a MATCH per evaluation.  The answers are unchanged and match Neo4j's."
   ],
   "totals": {
-    "plexaridb_sum_median_ms": 28025.68,
-    "plexaridb_geomean_ms": 22.09,
+    "plexaridb_sum_median_ms": 26808.2,
+    "plexaridb_geomean_ms": 23.19,
     "plexaridb_queries_run": 24,
-    "plexaridb_bolt_sum_median_ms": 12783.39,
-    "plexaridb_bolt_geomean_ms": 25.12,
+    "plexaridb_bolt_sum_median_ms": 13288.42,
+    "plexaridb_bolt_geomean_ms": 26.06,
     "plexaridb_bolt_queries_run": 24,
-    "neo4j_sum_median_ms": 89641.07,
-    "neo4j_geomean_ms": 66.43,
+    "neo4j_sum_median_ms": 89157.32,
+    "neo4j_geomean_ms": 70.06,
     "neo4j_queries_run": 23,
     "neo4j_not_run": [
       "ic14_trusted_paths"
     ],
-    "neo4j_geomean_ms_on_sql_queries": 66.43,
-    "plexaridb_geomean_ms_on_shared_queries": 16.49,
+    "neo4j_geomean_ms_on_sql_queries": 70.06,
+    "plexaridb_geomean_ms_on_shared_queries": 17.38,
     "sql_geomean_speedup_vs_neo4j": "4.03x",
-    "neo4j_geomean_ms_on_bolt_queries": 66.43,
-    "plexaridb_bolt_geomean_ms_on_shared_queries": 21.28,
-    "bolt_geomean_speedup_vs_neo4j": "3.12x",
+    "neo4j_geomean_ms_on_bolt_queries": 70.06,
+    "plexaridb_bolt_geomean_ms_on_shared_queries": 21.26,
+    "bolt_geomean_speedup_vs_neo4j": "3.30x",
     "sql_wins": "23 of 23 for plexaridb (SQL) (1 without a Neo4j result)",
     "bolt_wins": "23 of 23 for plexaridb-bolt (1 not run or without a Neo4j result)",
     "sql_p95_wins": "22 of 23",
@@ -63,338 +58,338 @@
   "per_query": {
     "ic10_friend_recommendation": {
       "plexaridb_runs_ms": [
-        1479.68,
-        1491.18,
-        1492.41
+        1486.36,
+        1471.84,
+        1482.72
       ],
-      "plexaridb_median_ms": 1491.18,
+      "plexaridb_median_ms": 1482.72,
       "plexaridb_per_set_median_ms": {
-        "q05": 76.65,
-        "q15": 782.05,
-        "q25": 428.48,
-        "q35": 1494.34,
-        "q50": 788.67,
-        "q65": 1217.88,
-        "q75": 2131.87,
-        "q85": 2821.29,
-        "q95": 3556.24,
-        "q99": 8025.47
+        "q05": 83.91,
+        "q15": 761.83,
+        "q25": 419.87,
+        "q35": 1493.76,
+        "q50": 793.64,
+        "q65": 1227.79,
+        "q75": 2134.11,
+        "q85": 2861.62,
+        "q95": 3653.06,
+        "q99": 8320.52
       },
       "p50_p95_ms": {
         "plexaridb": [
-          1479.68,
-          8025.47
+          1471.84,
+          8316.54
         ],
         "plexaridb_bolt": [
-          3086.6,
-          17119.84
+          2532.29,
+          15513.71
         ],
         "neo4j": [
-          3788.83,
-          18042.01
+          3723.71,
+          18082.76
         ]
       },
       "plexaridb_bolt_runs_ms": [
-        3106.74,
-        3094.88,
-        3086.6
+        2720.4,
+        2713.97,
+        2262.95
       ],
-      "plexaridb_bolt_median_ms": 3094.88,
+      "plexaridb_bolt_median_ms": 2713.97,
       "plexaridb_bolt_per_set_median_ms": {
-        "q05": 163.12,
-        "q15": 1697.38,
-        "q25": 934.16,
-        "q35": 3114.95,
-        "q50": 1748.12,
-        "q65": 2935.8,
-        "q75": 4704.34,
-        "q85": 6388.0,
-        "q95": 8475.1,
-        "q99": 17141.94
+        "q05": 148.84,
+        "q15": 1383.97,
+        "q25": 850.29,
+        "q35": 2723.44,
+        "q50": 1428.3,
+        "q65": 2518.16,
+        "q75": 4151.16,
+        "q85": 5737.57,
+        "q95": 7719.58,
+        "q99": 15539.01
       },
       "neo4j_runs_ms": [
-        3837.01,
-        3786.13,
-        3859.8
+        4407.82,
+        3779.62,
+        3723.71
       ],
-      "neo4j_median_ms": 3837.01,
+      "neo4j_median_ms": 3779.62,
       "neo4j_per_set_median_ms": {
-        "q05": 283.41,
-        "q15": 2400.79,
-        "q25": 1532.5,
-        "q35": 3837.07,
-        "q50": 1855.14,
-        "q65": 2735.73,
-        "q75": 5527.78,
-        "q85": 8413.31,
-        "q95": 7570.1,
-        "q99": 18137.61
+        "q05": 274.98,
+        "q15": 2380.11,
+        "q25": 1598.42,
+        "q35": 3836.7,
+        "q50": 1953.22,
+        "q65": 2661.27,
+        "q75": 5421.37,
+        "q85": 8344.68,
+        "q95": 7759.05,
+        "q99": 18082.76
       },
-      "sql_speedup_vs_neo4j": "2.6x",
-      "bolt_speedup_vs_neo4j": "1.2x"
+      "sql_speedup_vs_neo4j": "2.5x",
+      "bolt_speedup_vs_neo4j": "1.4x"
     },
     "ic11_friends_at_company": {
       "plexaridb_runs_ms": [
-        84.78,
-        85.12,
-        84.84
+        91.08,
+        89.73,
+        90.5
       ],
-      "plexaridb_median_ms": 84.84,
+      "plexaridb_median_ms": 90.5,
       "plexaridb_per_set_median_ms": {
-        "q05": 16.61,
-        "q15": 45.27,
-        "q25": 30.79,
-        "q35": 136.81,
-        "q50": 42.62,
-        "q65": 58.67,
-        "q75": 85.27,
-        "q85": 95.12,
-        "q95": 131.18,
-        "q99": 214.55
+        "q05": 18.85,
+        "q15": 48.59,
+        "q25": 33.86,
+        "q35": 146.64,
+        "q50": 45.72,
+        "q65": 62.66,
+        "q75": 90.98,
+        "q85": 101.34,
+        "q95": 138.23,
+        "q99": 221.96
       },
       "p50_p95_ms": {
         "plexaridb": [
-          84.78,
-          214.55
+          89.73,
+          221.96
         ],
         "plexaridb_bolt": [
-          61.48,
-          158.66
+          62.14,
+          159.51
         ],
         "neo4j": [
-          140.34,
-          429.0
+          141.57,
+          422.43
         ]
       },
       "plexaridb_bolt_runs_ms": [
-        61.49,
-        61.48,
-        61.53
+        62.91,
+        62.24,
+        62.14
       ],
-      "plexaridb_bolt_median_ms": 61.49,
+      "plexaridb_bolt_median_ms": 62.24,
       "plexaridb_bolt_per_set_median_ms": {
-        "q05": 6.17,
-        "q15": 31.57,
-        "q25": 19.97,
-        "q35": 96.26,
-        "q50": 28.6,
-        "q65": 41.8,
-        "q75": 61.72,
-        "q85": 69.74,
-        "q95": 94.97,
-        "q99": 158.83
+        "q05": 6.51,
+        "q15": 32.08,
+        "q25": 20.48,
+        "q35": 97.4,
+        "q50": 29.53,
+        "q65": 42.78,
+        "q75": 62.47,
+        "q85": 70.65,
+        "q95": 96.31,
+        "q99": 159.51
       },
       "neo4j_runs_ms": [
-        140.34,
-        143.15,
-        141.43
+        141.57,
+        143.02,
+        142.68
       ],
-      "neo4j_median_ms": 141.43,
+      "neo4j_median_ms": 142.68,
       "neo4j_per_set_median_ms": {
-        "q05": 11.08,
-        "q15": 84.88,
-        "q25": 43.17,
-        "q35": 141.94,
-        "q50": 71.03,
-        "q65": 112.13,
-        "q75": 149.25,
-        "q85": 180.03,
-        "q95": 224.72,
-        "q99": 427.98
+        "q05": 10.75,
+        "q15": 76.97,
+        "q25": 41.13,
+        "q35": 143.54,
+        "q50": 71.91,
+        "q65": 113.83,
+        "q75": 151.35,
+        "q85": 181.13,
+        "q95": 226.67,
+        "q99": 421.57
       },
-      "sql_speedup_vs_neo4j": "1.7x",
+      "sql_speedup_vs_neo4j": "1.6x",
       "bolt_speedup_vs_neo4j": "2.3x"
     },
     "ic12_expert_search": {
       "plexaridb_runs_ms": [
-        435.85,
-        435.03,
-        433.28
+        464.22,
+        440.03,
+        450.29
       ],
-      "plexaridb_median_ms": 435.03,
+      "plexaridb_median_ms": 450.29,
       "plexaridb_per_set_median_ms": {
-        "q05": 26.94,
-        "q15": 232.0,
-        "q25": 237.98,
-        "q35": 436.43,
-        "q50": 138.97,
-        "q65": 259.4,
-        "q75": 590.49,
-        "q85": 1024.17,
-        "q95": 953.94,
-        "q99": 1970.94
+        "q05": 28.29,
+        "q15": 239.6,
+        "q25": 249.58,
+        "q35": 451.36,
+        "q50": 144.57,
+        "q65": 269.67,
+        "q75": 618.81,
+        "q85": 1044.32,
+        "q95": 1003.67,
+        "q99": 2080.08
       },
       "p50_p95_ms": {
         "plexaridb": [
-          433.28,
-          1970.94
+          440.03,
+          2080.08
         ],
         "plexaridb_bolt": [
-          275.27,
-          1787.45
+          277.57,
+          1794.87
         ],
         "neo4j": [
-          735.01,
-          4582.41
+          755.32,
+          4624.41
         ]
       },
       "plexaridb_bolt_runs_ms": [
-        275.27,
-        278.9,
-        275.61
+        279.01,
+        278.09,
+        277.57
       ],
-      "plexaridb_bolt_median_ms": 275.61,
+      "plexaridb_bolt_median_ms": 278.09,
       "plexaridb_bolt_per_set_median_ms": {
-        "q05": 19.47,
-        "q15": 144.75,
-        "q25": 146.26,
-        "q35": 278.46,
-        "q50": 77.75,
-        "q65": 146.52,
-        "q75": 375.33,
-        "q85": 1787.45,
-        "q95": 357.0,
-        "q99": 755.54
+        "q05": 19.94,
+        "q15": 145.16,
+        "q25": 145.98,
+        "q35": 279.14,
+        "q50": 79.03,
+        "q65": 148.36,
+        "q75": 378.57,
+        "q85": 1802.41,
+        "q95": 354.14,
+        "q99": 750.13
       },
       "neo4j_runs_ms": [
-        738.28,
-        735.01,
-        795.33
+        838.88,
+        755.07,
+        737.2
       ],
-      "neo4j_median_ms": 738.28,
+      "neo4j_median_ms": 755.07,
       "neo4j_per_set_median_ms": {
-        "q05": 143.03,
-        "q15": 433.39,
-        "q25": 439.81,
-        "q35": 740.71,
-        "q50": 312.0,
-        "q65": 679.48,
-        "q75": 965.29,
-        "q85": 1884.69,
-        "q95": 2948.54,
-        "q99": 4582.41
+        "q05": 149.18,
+        "q15": 450.54,
+        "q25": 451.66,
+        "q35": 761.1,
+        "q50": 318.77,
+        "q65": 692.61,
+        "q75": 986.53,
+        "q85": 1920.91,
+        "q95": 2937.88,
+        "q99": 4607.58
       },
       "sql_speedup_vs_neo4j": "1.7x",
       "bolt_speedup_vs_neo4j": "2.7x"
     },
     "ic13_shortest_path": {
       "plexaridb_runs_ms": [
-        0.72,
-        0.72,
-        0.71
+        0.75,
+        0.73,
+        0.74
       ],
-      "plexaridb_median_ms": 0.72,
+      "plexaridb_median_ms": 0.74,
       "plexaridb_per_set_median_ms": {
-        "q05": 1.34,
-        "q15": 0.65,
-        "q25": 0.42,
-        "q35": 1.18,
-        "q50": 0.72,
-        "q65": 1.32,
-        "q75": 0.66,
-        "q85": 0.42,
-        "q95": 1.2,
-        "q99": 0.72
+        "q05": 1.35,
+        "q15": 0.68,
+        "q25": 0.45,
+        "q35": 1.22,
+        "q50": 0.74,
+        "q65": 1.35,
+        "q75": 0.68,
+        "q85": 0.44,
+        "q95": 1.21,
+        "q99": 0.73
       },
       "p50_p95_ms": {
         "plexaridb": [
-          0.71,
-          1.35
+          0.73,
+          1.37
         ],
         "plexaridb_bolt": [
-          1.09,
-          1.74
+          1.1,
+          1.72
         ],
         "neo4j": [
-          1.44,
-          2.35
+          1.56,
+          2.75
         ]
       },
       "plexaridb_bolt_runs_ms": [
-        1.07,
-        1.15,
-        1.09
+        1.08,
+        1.11,
+        1.1
       ],
-      "plexaridb_bolt_median_ms": 1.09,
+      "plexaridb_bolt_median_ms": 1.1,
       "plexaridb_bolt_per_set_median_ms": {
-        "q05": 1.72,
+        "q05": 1.71,
         "q15": 1.05,
-        "q25": 0.79,
-        "q35": 1.56,
-        "q50": 1.08,
-        "q65": 1.69,
-        "q75": 1.02,
-        "q85": 0.79,
-        "q95": 1.57,
-        "q99": 1.09
+        "q25": 0.8,
+        "q35": 1.57,
+        "q50": 1.09,
+        "q65": 1.7,
+        "q75": 1.04,
+        "q85": 0.81,
+        "q95": 1.58,
+        "q99": 1.1
       },
       "neo4j_runs_ms": [
-        1.33,
-        1.52,
-        1.63
+        2.16,
+        1.53,
+        1.36
       ],
-      "neo4j_median_ms": 1.52,
+      "neo4j_median_ms": 1.53,
       "neo4j_per_set_median_ms": {
-        "q05": 2.02,
-        "q15": 1.54,
-        "q25": 1.99,
-        "q35": 1.34,
+        "q05": 1.97,
+        "q15": 1.53,
+        "q25": 1.78,
+        "q35": 1.3,
         "q50": 1.44,
-        "q65": 1.74,
-        "q75": 1.32,
-        "q85": 1.52,
-        "q95": 1.17,
-        "q99": 1.36
+        "q65": 1.63,
+        "q75": 1.38,
+        "q85": 1.59,
+        "q95": 1.28,
+        "q99": 1.42
       },
       "sql_speedup_vs_neo4j": "2.1x",
       "bolt_speedup_vs_neo4j": "1.4x"
     },
     "ic14_trusted_paths": {
       "plexaridb_runs_ms": [
-        18202.06,
-        18386.62,
-        18440.8
+        17702.08,
+        17684.73,
+        17891.34
       ],
-      "plexaridb_median_ms": 18386.62,
+      "plexaridb_median_ms": 17702.08,
       "plexaridb_per_set_median_ms": {
-        "q05": 48427.34,
-        "q15": 7777.75,
-        "q25": 6309.27,
-        "q35": 13807.51,
-        "q50": 8168.71,
-        "q65": 40445.18,
-        "q75": 16709.31,
-        "q85": 18507.9,
-        "q95": 23706.18,
-        "q99": 31687.59
+        "q05": 47360.88,
+        "q15": 7585.36,
+        "q25": 6099.09,
+        "q35": 13556.14,
+        "q50": 7976.73,
+        "q65": 40589.44,
+        "q75": 16077.61,
+        "q85": 17804.65,
+        "q95": 23085.64,
+        "q99": 30577.84
       },
       "p50_p95_ms": {
         "plexaridb": [
-          18202.06,
-          48427.34
+          17684.73,
+          47248.82
         ],
         "plexaridb_bolt": [
-          1134.59,
-          7214.69
+          2822.95,
+          21474.13
         ]
       },
       "plexaridb_bolt_runs_ms": [
-        1133.8,
-        1158.3,
-        1134.8
+        2822.95,
+        2833.59,
+        2864.17
       ],
-      "plexaridb_bolt_median_ms": 1134.8,
+      "plexaridb_bolt_median_ms": 2833.59,
       "plexaridb_bolt_per_set_median_ms": {
-        "q05": 5548.91,
-        "q15": 407.36,
-        "q25": 258.56,
-        "q35": 1138.41,
-        "q50": 443.37,
-        "q65": 7214.69,
-        "q75": 909.0,
-        "q85": 1093.74,
-        "q95": 1881.1,
-        "q99": 2190.83
+        "q05": 19649.16,
+        "q15": 1051.46,
+        "q25": 775.51,
+        "q35": 3367.28,
+        "q50": 1072.55,
+        "q65": 21474.13,
+        "q75": 1560.51,
+        "q85": 1615.61,
+        "q95": 4110.22,
+        "q99": 2835.04
       },
       "neo4j_not_run": true,
       "neo4j_failed": "Neo4j query timed out (>300s): {code: Neo.ClientError.Transaction.TransactionTimedOutClientConfiguration} {message: The transaction has been terminated. Retry your operation in a new transaction, and you should see a successful res",
@@ -403,1279 +398,1283 @@
     },
     "ic1_friends_by_name": {
       "plexaridb_runs_ms": [
-        340.75,
-        348.25,
-        346.72
+        324.71,
+        321.92,
+        325.84
       ],
-      "plexaridb_median_ms": 346.72,
+      "plexaridb_median_ms": 324.71,
       "plexaridb_per_set_median_ms": {
-        "q05": 87.08,
-        "q15": 276.39,
-        "q25": 215.83,
-        "q35": 342.24,
-        "q50": 286.64,
-        "q65": 346.72,
-        "q75": 377.77,
-        "q85": 397.51,
-        "q95": 416.65,
-        "q99": 491.1
+        "q05": 88.86,
+        "q15": 260.31,
+        "q25": 212.8,
+        "q35": 323.31,
+        "q50": 272.32,
+        "q65": 325.1,
+        "q75": 357.4,
+        "q85": 372.1,
+        "q95": 397.71,
+        "q99": 469.09
       },
       "p50_p95_ms": {
         "plexaridb": [
-          344.08,
-          494.04
+          325.1,
+          468.46
         ],
         "plexaridb_bolt": [
-          141.28,
-          262.73
+          144.96,
+          266.04
         ],
         "neo4j": [
-          1256.34,
-          3165.57
+          1173.21,
+          3052.75
         ]
       },
       "plexaridb_bolt_runs_ms": [
-        141.76,
-        141.22,
-        141.18
+        145.23,
+        145.41,
+        143.73
       ],
-      "plexaridb_bolt_median_ms": 141.22,
+      "plexaridb_bolt_median_ms": 145.23,
       "plexaridb_bolt_per_set_median_ms": {
-        "q05": 39.23,
-        "q15": 114.32,
-        "q25": 89.93,
-        "q35": 141.01,
-        "q50": 118.12,
-        "q65": 141.85,
-        "q75": 161.63,
-        "q85": 175.74,
-        "q95": 195.4,
-        "q99": 262.73
+        "q05": 40.56,
+        "q15": 117.78,
+        "q25": 93.04,
+        "q35": 144.68,
+        "q50": 121.97,
+        "q65": 145.55,
+        "q75": 165.87,
+        "q85": 179.26,
+        "q95": 200.02,
+        "q99": 266.04
       },
       "neo4j_runs_ms": [
-        1408.97,
-        1256.17,
-        1185.32
+        1227.76,
+        1169.09,
+        1169.35
       ],
-      "neo4j_median_ms": 1256.17,
+      "neo4j_median_ms": 1169.35,
       "neo4j_per_set_median_ms": {
-        "q05": 243.03,
-        "q15": 940.88,
-        "q25": 625.5,
-        "q35": 1196.04,
-        "q50": 918.03,
-        "q65": 1257.76,
-        "q75": 1456.94,
-        "q85": 1697.32,
-        "q95": 2074.72,
-        "q99": 3165.57
+        "q05": 197.45,
+        "q15": 820.26,
+        "q25": 572.79,
+        "q35": 1139.8,
+        "q50": 880.54,
+        "q65": 1173.21,
+        "q75": 1438.11,
+        "q85": 1644.27,
+        "q95": 2002.41,
+        "q99": 3020.75
       },
       "sql_speedup_vs_neo4j": "3.6x",
-      "bolt_speedup_vs_neo4j": "8.9x"
+      "bolt_speedup_vs_neo4j": "8.1x"
     },
     "ic2_recent_messages": {
       "plexaridb_runs_ms": [
-        7.87,
-        7.99,
-        8.02
+        8.27,
+        7.69,
+        7.92
       ],
-      "plexaridb_median_ms": 7.99,
+      "plexaridb_median_ms": 7.92,
       "plexaridb_per_set_median_ms": {
-        "q05": 0.75,
-        "q15": 3.75,
-        "q25": 3.89,
-        "q35": 8.03,
-        "q50": 1.75,
-        "q65": 4.85,
-        "q75": 11.24,
-        "q85": 15.55,
-        "q95": 18.56,
-        "q99": 37.34
+        "q05": 0.8,
+        "q15": 3.83,
+        "q25": 3.94,
+        "q35": 7.95,
+        "q50": 1.81,
+        "q65": 4.87,
+        "q75": 11.07,
+        "q85": 15.36,
+        "q95": 18.16,
+        "q99": 36.44
       },
       "p50_p95_ms": {
         "plexaridb": [
-          7.87,
-          37.32
+          7.69,
+          36.44
         ],
         "plexaridb_bolt": [
-          9.32,
-          38.04
+          9.04,
+          36.3
         ],
         "neo4j": [
-          143.2,
-          777.49
+          137.81,
+          702.36
         ]
       },
       "plexaridb_bolt_runs_ms": [
-        9.4,
-        9.32,
-        9.39
+        9.08,
+        9.04,
+        9.07
       ],
-      "plexaridb_bolt_median_ms": 9.39,
+      "plexaridb_bolt_median_ms": 9.07,
       "plexaridb_bolt_per_set_median_ms": {
-        "q05": 1.6,
-        "q15": 5.22,
-        "q25": 5.26,
-        "q35": 9.41,
-        "q50": 3.17,
-        "q65": 6.59,
-        "q75": 12.74,
-        "q85": 16.99,
-        "q95": 20.0,
-        "q99": 38.02
+        "q05": 1.61,
+        "q15": 5.14,
+        "q25": 5.3,
+        "q35": 9.08,
+        "q50": 3.06,
+        "q65": 6.41,
+        "q75": 12.31,
+        "q85": 16.46,
+        "q95": 18.99,
+        "q99": 36.25
       },
       "neo4j_runs_ms": [
-        143.2,
-        146.46,
-        144.82
+        148.1,
+        141.4,
+        137.81
       ],
-      "neo4j_median_ms": 144.82,
+      "neo4j_median_ms": 141.4,
       "neo4j_per_set_median_ms": {
-        "q05": 6.7,
-        "q15": 76.6,
-        "q25": 75.76,
-        "q35": 146.0,
-        "q50": 52.3,
-        "q65": 96.03,
-        "q75": 204.48,
-        "q85": 289.49,
-        "q95": 355.35,
-        "q99": 782.31
+        "q05": 8.07,
+        "q15": 76.21,
+        "q25": 74.44,
+        "q35": 142.19,
+        "q50": 51.43,
+        "q65": 94.02,
+        "q75": 199.59,
+        "q85": 283.05,
+        "q95": 343.24,
+        "q99": 701.19
       },
-      "sql_speedup_vs_neo4j": "18.1x",
-      "bolt_speedup_vs_neo4j": "15.4x"
+      "sql_speedup_vs_neo4j": "17.9x",
+      "bolt_speedup_vs_neo4j": "15.6x"
     },
     "ic3_friends_in_countries": {
       "plexaridb_runs_ms": [
-        54.0,
-        53.96,
-        53.35
+        77.18,
+        52.33,
+        52.94
       ],
-      "plexaridb_median_ms": 53.96,
+      "plexaridb_median_ms": 52.94,
       "plexaridb_per_set_median_ms": {
-        "q05": 5.39,
-        "q15": 29.71,
-        "q25": 17.5,
-        "q35": 60.22,
-        "q50": 26.7,
-        "q65": 39.26,
-        "q75": 54.24,
-        "q85": 64.58,
-        "q95": 82.53,
-        "q99": 149.12
+        "q05": 5.37,
+        "q15": 30.05,
+        "q25": 17.67,
+        "q35": 53.04,
+        "q50": 27.24,
+        "q65": 40.3,
+        "q75": 53.75,
+        "q85": 64.28,
+        "q95": 79.91,
+        "q99": 146.38
       },
       "p50_p95_ms": {
         "plexaridb": [
-          53.35,
-          149.12
+          52.7,
+          146.38
         ],
         "plexaridb_bolt": [
           31.98,
-          101.93
+          101.62
         ],
         "neo4j": [
-          79.82,
-          277.12
+          79.5,
+          265.22
         ]
       },
       "plexaridb_bolt_runs_ms": [
-        32.32,
-        31.98,
-        32.01
+        32.56,
+        32.23,
+        31.98
       ],
-      "plexaridb_bolt_median_ms": 32.01,
+      "plexaridb_bolt_median_ms": 32.23,
       "plexaridb_bolt_per_set_median_ms": {
-        "q05": 2.7,
-        "q15": 20.91,
-        "q25": 11.93,
-        "q35": 32.1,
-        "q50": 18.72,
-        "q65": 28.05,
-        "q75": 36.84,
-        "q85": 44.92,
-        "q95": 55.16,
-        "q99": 101.93
+        "q05": 2.88,
+        "q15": 20.94,
+        "q25": 12.1,
+        "q35": 32.33,
+        "q50": 18.86,
+        "q65": 28.3,
+        "q75": 37.04,
+        "q85": 44.93,
+        "q95": 54.83,
+        "q99": 101.62
       },
       "neo4j_runs_ms": [
-        77.88,
-        92.3,
-        101.42
+        91.87,
+        79.64,
+        79.5
       ],
-      "neo4j_median_ms": 92.3,
+      "neo4j_median_ms": 79.64,
       "neo4j_per_set_median_ms": {
-        "q05": 7.03,
-        "q15": 54.52,
-        "q25": 26.84,
-        "q35": 92.73,
-        "q50": 49.02,
-        "q65": 79.43,
-        "q75": 104.88,
-        "q85": 125.23,
-        "q95": 156.43,
-        "q99": 277.12
+        "q05": 6.24,
+        "q15": 48.3,
+        "q25": 23.63,
+        "q35": 79.98,
+        "q50": 50.62,
+        "q65": 78.89,
+        "q75": 103.66,
+        "q85": 125.58,
+        "q95": 155.05,
+        "q99": 265.22
       },
-      "sql_speedup_vs_neo4j": "1.7x",
-      "bolt_speedup_vs_neo4j": "2.9x"
+      "sql_speedup_vs_neo4j": "1.5x",
+      "bolt_speedup_vs_neo4j": "2.5x"
     },
     "ic4_new_topics": {
       "plexaridb_runs_ms": [
-        66.75,
-        67.48,
-        67.21
+        76.84,
+        75.44,
+        76.3
       ],
-      "plexaridb_median_ms": 67.21,
+      "plexaridb_median_ms": 76.3,
       "plexaridb_per_set_median_ms": {
-        "q05": 3.65,
-        "q15": 38.93,
-        "q25": 34.47,
-        "q35": 67.4,
-        "q50": 27.89,
-        "q65": 50.51,
-        "q75": 103.46,
-        "q85": 143.59,
-        "q95": 177.01,
-        "q99": 368.86
+        "q05": 4.15,
+        "q15": 43.91,
+        "q25": 38.44,
+        "q35": 76.55,
+        "q50": 31.7,
+        "q65": 56.98,
+        "q75": 115.2,
+        "q85": 161.12,
+        "q95": 196.88,
+        "q99": 385.05
       },
       "p50_p95_ms": {
         "plexaridb": [
-          66.75,
-          367.91
+          75.44,
+          385.05
         ],
         "plexaridb_bolt": [
-          123.28,
-          543.83
+          128.24,
+          575.1
         ],
         "neo4j": [
-          164.41,
-          799.39
+          173.36,
+          807.79
         ]
       },
       "plexaridb_bolt_runs_ms": [
-        126.94,
-        123.52,
-        123.28
+        128.99,
+        128.71,
+        128.24
       ],
-      "plexaridb_bolt_median_ms": 123.52,
+      "plexaridb_bolt_median_ms": 128.71,
       "plexaridb_bolt_per_set_median_ms": {
-        "q05": 8.67,
-        "q15": 72.6,
-        "q25": 69.26,
-        "q35": 123.7,
-        "q50": 49.83,
-        "q65": 85.86,
-        "q75": 176.37,
-        "q85": 234.79,
-        "q95": 277.79,
-        "q99": 539.67
+        "q05": 8.87,
+        "q15": 74.62,
+        "q25": 71.51,
+        "q35": 128.93,
+        "q50": 51.19,
+        "q65": 88.68,
+        "q75": 184.06,
+        "q85": 247.41,
+        "q95": 292.07,
+        "q99": 574.96
       },
       "neo4j_runs_ms": [
-        164.41,
-        170.42,
-        191.5
+        190.74,
+        173.36,
+        192.0
       ],
-      "neo4j_median_ms": 170.42,
+      "neo4j_median_ms": 190.74,
       "neo4j_per_set_median_ms": {
-        "q05": 6.46,
-        "q15": 91.89,
-        "q25": 76.02,
-        "q35": 171.11,
-        "q50": 63.31,
-        "q65": 115.32,
-        "q75": 229.53,
-        "q85": 317.46,
-        "q95": 387.54,
-        "q99": 799.39
+        "q05": 6.91,
+        "q15": 103.51,
+        "q25": 85.94,
+        "q35": 191.71,
+        "q50": 72.07,
+        "q65": 130.04,
+        "q75": 256.48,
+        "q85": 351.33,
+        "q95": 390.7,
+        "q99": 807.79
       },
       "sql_speedup_vs_neo4j": "2.5x",
-      "bolt_speedup_vs_neo4j": "1.4x"
+      "bolt_speedup_vs_neo4j": "1.5x"
     },
     "ic5_forum_activity": {
       "plexaridb_runs_ms": [
-        108.18,
-        107.83,
-        107.92
+        116.53,
+        116.18,
+        116.79
       ],
-      "plexaridb_median_ms": 107.92,
+      "plexaridb_median_ms": 116.53,
       "plexaridb_per_set_median_ms": {
-        "q05": 9.14,
-        "q15": 69.79,
-        "q25": 48.06,
-        "q35": 108.92,
-        "q50": 56.48,
-        "q65": 90.68,
-        "q75": 145.16,
-        "q85": 182.74,
-        "q95": 220.81,
-        "q99": 430.57
+        "q05": 9.94,
+        "q15": 75.25,
+        "q25": 51.25,
+        "q35": 117.36,
+        "q50": 60.94,
+        "q65": 96.99,
+        "q75": 153.91,
+        "q85": 193.93,
+        "q95": 230.39,
+        "q99": 426.18
       },
       "p50_p95_ms": {
         "plexaridb": [
-          107.83,
-          430.57
+          116.18,
+          426.18
         ],
         "plexaridb_bolt": [
-          103.1,
-          417.22
+          106.95,
+          433.29
         ],
         "neo4j": [
-          2069.14,
-          11445.4
+          2037.5,
+          11110.99
         ]
       },
       "plexaridb_bolt_runs_ms": [
-        103.1,
-        103.31,
-        103.57
+        108.02,
+        107.16,
+        106.95
       ],
-      "plexaridb_bolt_median_ms": 103.31,
+      "plexaridb_bolt_median_ms": 107.16,
       "plexaridb_bolt_per_set_median_ms": {
-        "q05": 6.63,
-        "q15": 63.71,
-        "q25": 40.93,
-        "q35": 103.76,
-        "q50": 50.33,
-        "q65": 83.13,
-        "q75": 138.87,
-        "q85": 178.02,
-        "q95": 211.18,
-        "q99": 417.22
+        "q05": 7.59,
+        "q15": 66.74,
+        "q25": 43.09,
+        "q35": 107.18,
+        "q50": 52.5,
+        "q65": 86.3,
+        "q75": 142.24,
+        "q85": 182.73,
+        "q95": 216.37,
+        "q99": 433.55
       },
       "neo4j_runs_ms": [
-        2069.14,
-        2133.67,
-        2134.5
+        2012.29,
+        2071.64,
+        2082.3
       ],
-      "neo4j_median_ms": 2133.67,
+      "neo4j_median_ms": 2071.64,
       "neo4j_per_set_median_ms": {
-        "q05": 136.11,
-        "q15": 1193.56,
-        "q25": 780.37,
-        "q35": 2151.47,
-        "q50": 1157.77,
-        "q65": 2018.96,
-        "q75": 3436.93,
-        "q85": 4513.59,
-        "q95": 6385.9,
-        "q99": 11445.4
+        "q05": 132.55,
+        "q15": 1161.81,
+        "q25": 756.54,
+        "q35": 2081.52,
+        "q50": 1120.73,
+        "q65": 1961.48,
+        "q75": 3385.26,
+        "q85": 4407.29,
+        "q95": 6285.76,
+        "q99": 11153.52
       },
-      "sql_speedup_vs_neo4j": "19.8x",
-      "bolt_speedup_vs_neo4j": "20.7x"
+      "sql_speedup_vs_neo4j": "17.8x",
+      "bolt_speedup_vs_neo4j": "19.3x"
     },
     "ic6_tag_cooccurrence": {
       "plexaridb_runs_ms": [
-        56.94,
-        57.35,
-        57.32
+        64.02,
+        62.44,
+        63.79
       ],
-      "plexaridb_median_ms": 57.32,
+      "plexaridb_median_ms": 63.79,
       "plexaridb_per_set_median_ms": {
-        "q05": 2.83,
-        "q15": 42.02,
-        "q25": 30.37,
-        "q35": 57.39,
-        "q50": 19.77,
-        "q65": 37.71,
-        "q75": 78.07,
-        "q85": 97.22,
-        "q95": 125.89,
-        "q99": 236.35
+        "q05": 3.12,
+        "q15": 46.13,
+        "q25": 33.68,
+        "q35": 64.06,
+        "q50": 22.36,
+        "q65": 42.23,
+        "q75": 87.07,
+        "q85": 107.64,
+        "q95": 137.63,
+        "q99": 261.7
       },
       "p50_p95_ms": {
         "plexaridb": [
-          56.94,
-          236.35
+          62.44,
+          261.43
         ],
         "plexaridb_bolt": [
-          59.19,
-          116.68
+          61.25,
+          123.62
         ],
         "neo4j": [
-          131.93,
-          626.67
+          132.07,
+          615.12
         ]
       },
       "plexaridb_bolt_runs_ms": [
-        58.97,
-        60.28,
-        60.15
+        61.8,
+        61.47,
+        61.25
       ],
-      "plexaridb_bolt_median_ms": 60.15,
+      "plexaridb_bolt_median_ms": 61.47,
       "plexaridb_bolt_per_set_median_ms": {
-        "q05": 4.6,
-        "q15": 54.88,
-        "q25": 27.52,
-        "q35": 45.83,
-        "q50": 31.61,
-        "q65": 81.57,
-        "q75": 60.32,
-        "q85": 61.52,
-        "q95": 81.86,
-        "q99": 116.66
+        "q05": 4.92,
+        "q15": 54.49,
+        "q25": 28.35,
+        "q35": 46.61,
+        "q50": 32.46,
+        "q65": 83.01,
+        "q75": 61.75,
+        "q85": 64.43,
+        "q95": 86.15,
+        "q99": 123.62
       },
       "neo4j_runs_ms": [
-        131.93,
-        133.33,
-        136.58
+        131.81,
+        135.83,
+        135.03
       ],
-      "neo4j_median_ms": 133.33,
+      "neo4j_median_ms": 135.03,
       "neo4j_per_set_median_ms": {
-        "q05": 5.63,
-        "q15": 78.97,
-        "q25": 63.51,
-        "q35": 134.02,
-        "q50": 53.82,
-        "q65": 101.74,
-        "q75": 185.67,
-        "q85": 255.59,
-        "q95": 309.52,
-        "q99": 625.78
+        "q05": 6.3,
+        "q15": 79.95,
+        "q25": 65.24,
+        "q35": 135.32,
+        "q50": 54.64,
+        "q65": 103.46,
+        "q75": 186.15,
+        "q85": 254.03,
+        "q95": 312.97,
+        "q99": 614.61
       },
-      "sql_speedup_vs_neo4j": "2.3x",
+      "sql_speedup_vs_neo4j": "2.1x",
       "bolt_speedup_vs_neo4j": "2.2x"
     },
     "ic7_recent_likers": {
       "plexaridb_runs_ms": [
-        1.28,
-        1.29,
-        1.29
+        1.45,
+        1.43,
+        1.47
       ],
-      "plexaridb_median_ms": 1.29,
+      "plexaridb_median_ms": 1.45,
       "plexaridb_per_set_median_ms": {
-        "q05": 0.78,
-        "q15": 1.29,
-        "q25": 1.23,
-        "q35": 0.84,
-        "q50": 1.25,
-        "q65": 1.26,
-        "q75": 10.61,
-        "q85": 10.06,
-        "q95": 13.91,
-        "q99": 1.7
+        "q05": 0.89,
+        "q15": 1.45,
+        "q25": 1.37,
+        "q35": 0.98,
+        "q50": 1.4,
+        "q65": 1.41,
+        "q75": 11.04,
+        "q85": 10.8,
+        "q95": 14.45,
+        "q99": 1.88
       },
       "p50_p95_ms": {
         "plexaridb": [
-          1.29,
-          14.0
+          1.44,
+          14.43
         ],
         "plexaridb_bolt": [
-          1.99,
-          4.05
+          2.01,
+          4.24
         ],
         "neo4j": [
-          2.21,
-          9.51
+          2.51,
+          11.11
         ]
       },
       "plexaridb_bolt_runs_ms": [
         2.0,
-        1.97,
+        2.02,
         1.98
       ],
-      "plexaridb_bolt_median_ms": 1.98,
+      "plexaridb_bolt_median_ms": 2.0,
       "plexaridb_bolt_per_set_median_ms": {
         "q05": 0.49,
-        "q15": 1.98,
-        "q25": 1.94,
+        "q15": 2.0,
+        "q25": 1.98,
         "q35": 0.67,
-        "q50": 1.93,
-        "q65": 1.95,
-        "q75": 4.01,
-        "q85": 3.83,
-        "q95": 3.93,
-        "q99": 2.85
+        "q50": 1.96,
+        "q65": 2.0,
+        "q75": 4.24,
+        "q85": 4.05,
+        "q95": 4.11,
+        "q99": 2.95
       },
       "neo4j_runs_ms": [
-        2.19,
-        2.88,
-        2.12
+        2.68,
+        2.5,
+        2.43
       ],
-      "neo4j_median_ms": 2.19,
+      "neo4j_median_ms": 2.5,
       "neo4j_per_set_median_ms": {
-        "q05": 0.92,
-        "q15": 2.1,
-        "q25": 2.01,
-        "q35": 1.02,
-        "q50": 2.34,
-        "q65": 2.18,
-        "q75": 7.28,
-        "q85": 8.02,
-        "q95": 8.52,
-        "q99": 2.89
+        "q05": 1.04,
+        "q15": 2.3,
+        "q25": 2.44,
+        "q35": 1.14,
+        "q50": 2.2,
+        "q65": 2.47,
+        "q75": 7.58,
+        "q85": 8.91,
+        "q95": 10.88,
+        "q99": 3.19
       },
       "sql_speedup_vs_neo4j": "1.7x",
-      "bolt_speedup_vs_neo4j": "1.1x"
+      "bolt_speedup_vs_neo4j": "1.2x"
     },
     "ic8_recent_replies": {
       "plexaridb_runs_ms": [
-        0.99,
-        1.01,
-        0.99
+        1.05,
+        1.04,
+        1.07
       ],
-      "plexaridb_median_ms": 0.99,
+      "plexaridb_median_ms": 1.05,
       "plexaridb_per_set_median_ms": {
-        "q05": 0.92,
-        "q15": 0.99,
-        "q25": 0.98,
-        "q35": 0.97,
-        "q50": 0.97,
-        "q65": 0.97,
-        "q75": 1.42,
-        "q85": 2.18,
-        "q95": 1.96,
-        "q99": 1.05
+        "q05": 0.98,
+        "q15": 1.08,
+        "q25": 1.02,
+        "q35": 1.01,
+        "q50": 1.03,
+        "q65": 1.04,
+        "q75": 1.57,
+        "q85": 2.54,
+        "q95": 2.19,
+        "q99": 1.12
       },
       "p50_p95_ms": {
         "plexaridb": [
-          1.0,
-          2.19
+          1.06,
+          2.51
         ],
         "plexaridb_bolt": [
-          1.57,
-          2.77
+          1.62,
+          3.06
         ],
         "neo4j": [
-          1.98,
-          6.16
+          2.16,
+          6.6
         ]
       },
       "plexaridb_bolt_runs_ms": [
         1.6,
-        1.56,
-        1.53
+        1.64,
+        1.6
       ],
-      "plexaridb_bolt_median_ms": 1.56,
+      "plexaridb_bolt_median_ms": 1.6,
       "plexaridb_bolt_per_set_median_ms": {
-        "q05": 1.38,
-        "q15": 1.53,
-        "q25": 1.53,
-        "q35": 1.52,
-        "q50": 1.54,
-        "q65": 1.56,
-        "q75": 1.92,
-        "q85": 2.77,
-        "q95": 2.34,
-        "q99": 1.62
+        "q05": 1.43,
+        "q15": 1.6,
+        "q25": 1.59,
+        "q35": 1.57,
+        "q50": 1.6,
+        "q65": 1.61,
+        "q75": 2.06,
+        "q85": 3.04,
+        "q95": 2.52,
+        "q99": 1.66
       },
       "neo4j_runs_ms": [
-        1.95,
+        2.16,
         2.02,
-        1.88
+        2.74
       ],
-      "neo4j_median_ms": 1.95,
+      "neo4j_median_ms": 2.16,
       "neo4j_per_set_median_ms": {
-        "q05": 1.72,
-        "q15": 1.94,
-        "q25": 1.85,
-        "q35": 1.8,
-        "q50": 1.89,
-        "q65": 1.92,
-        "q75": 3.5,
-        "q85": 6.16,
-        "q95": 4.85,
-        "q99": 2.07
+        "q05": 1.9,
+        "q15": 2.14,
+        "q25": 2.0,
+        "q35": 1.94,
+        "q50": 1.95,
+        "q65": 2.04,
+        "q75": 3.57,
+        "q85": 6.56,
+        "q95": 4.92,
+        "q99": 2.26
       },
-      "sql_speedup_vs_neo4j": "2.0x",
-      "bolt_speedup_vs_neo4j": "1.2x"
+      "sql_speedup_vs_neo4j": "2.1x",
+      "bolt_speedup_vs_neo4j": "1.4x"
     },
     "ic9_recent_messages_fof": {
       "plexaridb_runs_ms": [
-        1242.06,
-        1268.78,
-        1263.7
+        1300.71,
+        1189.21,
+        1222.2
       ],
-      "plexaridb_median_ms": 1263.7,
+      "plexaridb_median_ms": 1222.2,
       "plexaridb_per_set_median_ms": {
-        "q05": 103.64,
-        "q15": 769.44,
-        "q25": 478.86,
-        "q35": 1264.11,
-        "q50": 742.73,
-        "q65": 1170.48,
-        "q75": 1857.61,
-        "q85": 2271.54,
-        "q95": 2839.89,
-        "q99": 4845.62
+        "q05": 100.01,
+        "q15": 745.12,
+        "q25": 467.78,
+        "q35": 1223.27,
+        "q50": 714.34,
+        "q65": 1134.95,
+        "q75": 1806.34,
+        "q85": 2209.58,
+        "q95": 2753.15,
+        "q99": 4689.64
       },
       "p50_p95_ms": {
         "plexaridb": [
-          1242.06,
-          4845.62
+          1198.5,
+          4689.64
         ],
         "plexaridb_bolt": [
-          1662.24,
-          8513.55
+          1554.18,
+          8045.84
         ],
         "neo4j": [
-          28775.29,
-          110791.77
+          28603.99,
+          109221.32
         ]
       },
       "plexaridb_bolt_runs_ms": [
-        1661.51,
-        1655.9,
-        1692.51
+        1560.69,
+        1548.87,
+        1554.93
       ],
-      "plexaridb_bolt_median_ms": 1661.51,
+      "plexaridb_bolt_median_ms": 1554.93,
       "plexaridb_bolt_per_set_median_ms": {
-        "q05": 121.02,
-        "q15": 957.05,
-        "q25": 565.03,
-        "q35": 1663.57,
-        "q50": 929.02,
-        "q65": 1655.45,
-        "q75": 2409.3,
-        "q85": 3094.52,
-        "q95": 4040.79,
-        "q99": 8519.58
+        "q05": 112.55,
+        "q15": 896.03,
+        "q25": 533.42,
+        "q35": 1559.15,
+        "q50": 859.64,
+        "q65": 1548.63,
+        "q75": 2256.86,
+        "q85": 2858.6,
+        "q95": 3714.08,
+        "q99": 8045.84
       },
       "neo4j_runs_ms": [
-        28856.38,
-        28775.29,
-        28981.6
+        28848.92,
+        28816.89,
+        28576.28
       ],
-      "neo4j_median_ms": 28856.38,
+      "neo4j_median_ms": 28816.89,
       "neo4j_per_set_median_ms": {
-        "q05": 2266.46,
-        "q15": 17234.17,
-        "q25": 10710.51,
-        "q35": 29027.54,
-        "q50": 17053.31,
-        "q65": 26626.13,
-        "q75": 42573.19,
-        "q85": 51637.61,
-        "q95": 64069.53,
-        "q99": 110255.42
+        "q05": 2254.07,
+        "q15": 17358.8,
+        "q25": 11054.94,
+        "q35": 29026.26,
+        "q50": 17011.73,
+        "q65": 27088.34,
+        "q75": 43676.81,
+        "q85": 50904.94,
+        "q95": 65044.53,
+        "q99": 108731.98
       },
-      "sql_speedup_vs_neo4j": "22.8x",
-      "bolt_speedup_vs_neo4j": "17.4x"
+      "sql_speedup_vs_neo4j": "23.6x",
+      "bolt_speedup_vs_neo4j": "18.5x"
     },
     "is1_person_profile": {
       "plexaridb_runs_ms": [
         0.33,
-        0.29,
-        0.28
+        0.33,
+        0.32
       ],
-      "plexaridb_median_ms": 0.29,
+      "plexaridb_median_ms": 0.33,
       "plexaridb_per_set_median_ms": {
-        "q05": 0.29,
-        "q15": 0.29,
-        "q25": 0.29,
-        "q35": 0.29,
-        "q50": 0.3,
-        "q65": 0.28,
-        "q75": 0.29,
-        "q85": 0.29,
-        "q95": 0.28,
-        "q99": 0.28
+        "q05": 0.33,
+        "q15": 0.32,
+        "q25": 0.33,
+        "q35": 0.33,
+        "q50": 0.33,
+        "q65": 0.33,
+        "q75": 0.33,
+        "q85": 0.32,
+        "q95": 0.33,
+        "q99": 0.32
       },
       "p50_p95_ms": {
         "plexaridb": [
-          0.29,
-          0.34
+          0.33,
+          0.36
         ],
         "plexaridb_bolt": [
-          0.79,
-          0.9
+          0.81,
+          0.92
         ],
         "neo4j": [
-          0.9,
-          1.03
+          1.1,
+          1.25
         ]
       },
       "plexaridb_bolt_runs_ms": [
         0.8,
-        0.75,
-        0.79
+        0.82,
+        0.82
       ],
-      "plexaridb_bolt_median_ms": 0.79,
+      "plexaridb_bolt_median_ms": 0.82,
       "plexaridb_bolt_per_set_median_ms": {
-        "q05": 0.79,
+        "q05": 0.81,
         "q15": 0.82,
-        "q25": 0.8,
-        "q35": 0.78,
-        "q50": 0.79,
-        "q65": 0.78,
-        "q75": 0.79,
-        "q85": 0.78,
-        "q95": 0.78,
-        "q99": 0.78
-      },
-      "neo4j_runs_ms": [
-        0.92,
-        0.86,
-        0.89
-      ],
-      "neo4j_median_ms": 0.89,
-      "neo4j_per_set_median_ms": {
-        "q05": 0.95,
-        "q15": 0.9,
-        "q25": 0.9,
-        "q35": 0.89,
-        "q50": 0.9,
-        "q65": 0.89,
-        "q75": 0.88,
-        "q85": 0.9,
-        "q95": 0.89,
-        "q99": 0.88
-      },
-      "sql_speedup_vs_neo4j": "3.1x",
-      "bolt_speedup_vs_neo4j": "1.1x"
-    },
-    "is2_person_recent_messages": {
-      "plexaridb_runs_ms": [
-        0.99,
-        0.97,
-        0.98
-      ],
-      "plexaridb_median_ms": 0.98,
-      "plexaridb_per_set_median_ms": {
-        "q05": 0.96,
-        "q15": 0.96,
-        "q25": 0.99,
-        "q35": 0.99,
-        "q50": 0.89,
-        "q65": 0.97,
-        "q75": 0.96,
-        "q85": 0.99,
-        "q95": 0.98,
-        "q99": 0.98
-      },
-      "p50_p95_ms": {
-        "plexaridb": [
-          0.98,
-          1.03
-        ],
-        "plexaridb_bolt": [
-          1.36,
-          1.45
-        ],
-        "neo4j": [
-          1.62,
-          3.45
-        ]
-      },
-      "plexaridb_bolt_runs_ms": [
-        1.38,
-        1.32,
-        1.37
-      ],
-      "plexaridb_bolt_median_ms": 1.37,
-      "plexaridb_bolt_per_set_median_ms": {
-        "q05": 1.29,
-        "q15": 1.34,
-        "q25": 1.38,
-        "q35": 1.39,
-        "q50": 1.19,
-        "q65": 1.38,
-        "q75": 1.29,
-        "q85": 1.39,
-        "q95": 1.36,
-        "q99": 1.39
-      },
-      "neo4j_runs_ms": [
-        1.53,
-        1.77,
-        1.53
-      ],
-      "neo4j_median_ms": 1.53,
-      "neo4j_per_set_median_ms": {
-        "q05": 1.4,
-        "q15": 1.52,
-        "q25": 1.47,
-        "q35": 1.43,
-        "q50": 1.41,
-        "q65": 1.45,
-        "q75": 2.32,
-        "q85": 3.4,
-        "q95": 3.12,
-        "q99": 1.65
-      },
-      "sql_speedup_vs_neo4j": "1.6x",
-      "bolt_speedup_vs_neo4j": "1.1x"
-    },
-    "is3_person_friends": {
-      "plexaridb_runs_ms": [
-        1.43,
-        1.43,
-        1.45
-      ],
-      "plexaridb_median_ms": 1.43,
-      "plexaridb_per_set_median_ms": {
-        "q05": 0.47,
-        "q15": 0.55,
-        "q25": 0.65,
-        "q35": 0.78,
-        "q50": 1.01,
-        "q65": 1.44,
-        "q75": 1.71,
-        "q85": 2.16,
-        "q95": 3.72,
-        "q99": 7.48
-      },
-      "p50_p95_ms": {
-        "plexaridb": [
-          1.43,
-          7.48
-        ],
-        "plexaridb_bolt": [
-          3.5,
-          19.67
-        ],
-        "neo4j": [
-          3.5,
-          17.14
-        ]
-      },
-      "plexaridb_bolt_runs_ms": [
-        3.57,
-        3.5,
-        3.53
-      ],
-      "plexaridb_bolt_median_ms": 3.53,
-      "plexaridb_bolt_per_set_median_ms": {
-        "q05": 0.63,
-        "q15": 0.91,
-        "q25": 1.16,
-        "q35": 1.53,
-        "q50": 2.29,
-        "q65": 3.55,
-        "q75": 4.76,
-        "q85": 6.76,
-        "q95": 11.95,
-        "q99": 19.62
-      },
-      "neo4j_runs_ms": [
-        3.61,
-        3.5,
-        3.55
-      ],
-      "neo4j_median_ms": 3.55,
-      "neo4j_per_set_median_ms": {
-        "q05": 0.98,
-        "q15": 1.2,
-        "q25": 1.43,
-        "q35": 1.79,
-        "q50": 2.5,
-        "q65": 3.57,
-        "q75": 4.71,
-        "q85": 6.43,
-        "q95": 11.23,
-        "q99": 17.1
-      },
-      "sql_speedup_vs_neo4j": "2.5x",
-      "bolt_speedup_vs_neo4j": "1.0x"
-    },
-    "is4_message_content": {
-      "plexaridb_runs_ms": [
-        0.16,
-        0.17,
-        0.19
-      ],
-      "plexaridb_median_ms": 0.17,
-      "plexaridb_per_set_median_ms": {
-        "q05": 0.17,
-        "q15": 0.17,
-        "q25": 0.17,
-        "q35": 0.17,
-        "q50": 0.17,
-        "q65": 0.17,
-        "q75": 0.17,
-        "q85": 0.17,
-        "q95": 0.17,
-        "q99": 0.17
-      },
-      "p50_p95_ms": {
-        "plexaridb": [
-          0.17,
-          0.2
-        ],
-        "plexaridb_bolt": [
-          0.53,
-          0.63
-        ],
-        "neo4j": [
-          0.81,
-          0.94
-        ]
-      },
-      "plexaridb_bolt_runs_ms": [
-        0.54,
-        0.48,
-        0.52
-      ],
-      "plexaridb_bolt_median_ms": 0.52,
-      "plexaridb_bolt_per_set_median_ms": {
-        "q05": 0.51,
-        "q15": 0.53,
-        "q25": 0.52,
-        "q35": 0.52,
-        "q50": 0.52,
-        "q65": 0.53,
-        "q75": 0.53,
-        "q85": 0.54,
-        "q95": 0.51,
-        "q99": 0.52
-      },
-      "neo4j_runs_ms": [
-        0.84,
-        0.77,
-        0.8
-      ],
-      "neo4j_median_ms": 0.8,
-      "neo4j_per_set_median_ms": {
-        "q05": 0.84,
-        "q15": 0.79,
-        "q25": 0.79,
-        "q35": 0.79,
-        "q50": 0.78,
-        "q65": 0.78,
-        "q75": 0.78,
-        "q85": 0.84,
-        "q95": 0.8,
-        "q99": 0.82
-      },
-      "sql_speedup_vs_neo4j": "4.7x",
-      "bolt_speedup_vs_neo4j": "1.5x"
-    },
-    "is5_message_creator": {
-      "plexaridb_runs_ms": [
-        0.21,
-        0.21,
-        0.23
-      ],
-      "plexaridb_median_ms": 0.21,
-      "plexaridb_per_set_median_ms": {
-        "q05": 0.22,
-        "q15": 0.21,
-        "q25": 0.21,
-        "q35": 0.21,
-        "q50": 0.22,
-        "q65": 0.22,
-        "q75": 0.23,
-        "q85": 0.21,
-        "q95": 0.21,
-        "q99": 0.21
-      },
-      "p50_p95_ms": {
-        "plexaridb": [
-          0.22,
-          0.24
-        ],
-        "plexaridb_bolt": [
-          0.75,
-          0.84
-        ],
-        "neo4j": [
-          0.83,
-          0.94
-        ]
-      },
-      "plexaridb_bolt_runs_ms": [
-        0.77,
-        0.7,
-        0.76
-      ],
-      "plexaridb_bolt_median_ms": 0.76,
-      "plexaridb_bolt_per_set_median_ms": {
-        "q05": 0.75,
-        "q15": 0.76,
-        "q25": 0.75,
-        "q35": 0.75,
-        "q50": 0.75,
-        "q65": 0.77,
-        "q75": 0.76,
-        "q85": 0.77,
-        "q95": 0.74,
-        "q99": 0.78
-      },
-      "neo4j_runs_ms": [
-        0.83,
-        0.86,
-        0.81
-      ],
-      "neo4j_median_ms": 0.83,
-      "neo4j_per_set_median_ms": {
-        "q05": 0.83,
-        "q15": 0.83,
         "q25": 0.82,
         "q35": 0.82,
         "q50": 0.82,
         "q65": 0.82,
-        "q75": 0.82,
-        "q85": 0.86,
+        "q75": 0.81,
+        "q85": 0.81,
         "q95": 0.82,
-        "q99": 0.83
+        "q99": 0.81
       },
-      "sql_speedup_vs_neo4j": "4.0x",
-      "bolt_speedup_vs_neo4j": "1.1x"
-    },
-    "is6_message_forum": {
-      "plexaridb_runs_ms": [
-        0.46,
-        0.46,
-        0.47
+      "neo4j_runs_ms": [
+        1.14,
+        1.03,
+        1.01
       ],
-      "plexaridb_median_ms": 0.46,
+      "neo4j_median_ms": 1.03,
+      "neo4j_per_set_median_ms": {
+        "q05": 1.05,
+        "q15": 1.03,
+        "q25": 1.03,
+        "q35": 1.02,
+        "q50": 1.03,
+        "q65": 1.02,
+        "q75": 1.01,
+        "q85": 1.02,
+        "q95": 1.11,
+        "q99": 1.12
+      },
+      "sql_speedup_vs_neo4j": "3.1x",
+      "bolt_speedup_vs_neo4j": "1.3x"
+    },
+    "is2_person_recent_messages": {
+      "plexaridb_runs_ms": [
+        1.03,
+        1.03,
+        1.05
+      ],
+      "plexaridb_median_ms": 1.03,
       "plexaridb_per_set_median_ms": {
-        "q05": 0.47,
-        "q15": 0.46,
-        "q25": 0.47,
-        "q35": 0.46,
-        "q50": 0.46,
-        "q65": 0.46,
-        "q75": 0.46,
-        "q85": 0.46,
-        "q95": 0.46,
-        "q99": 0.47
+        "q05": 1.01,
+        "q15": 1.03,
+        "q25": 1.05,
+        "q35": 1.03,
+        "q50": 0.96,
+        "q65": 1.05,
+        "q75": 1.01,
+        "q85": 1.05,
+        "q95": 1.04,
+        "q99": 1.04
       },
       "p50_p95_ms": {
         "plexaridb": [
-          0.46,
-          0.51
+          1.03,
+          1.08
+        ],
+        "plexaridb_bolt": [
+          1.43,
+          1.51
+        ],
+        "neo4j": [
+          1.83,
+          3.53
+        ]
+      },
+      "plexaridb_bolt_runs_ms": [
+        1.42,
+        1.43,
+        1.42
+      ],
+      "plexaridb_bolt_median_ms": 1.42,
+      "plexaridb_bolt_per_set_median_ms": {
+        "q05": 1.32,
+        "q15": 1.4,
+        "q25": 1.43,
+        "q35": 1.42,
+        "q50": 1.22,
+        "q65": 1.44,
+        "q75": 1.35,
+        "q85": 1.45,
+        "q95": 1.42,
+        "q99": 1.46
+      },
+      "neo4j_runs_ms": [
+        1.99,
+        1.83,
+        1.6
+      ],
+      "neo4j_median_ms": 1.83,
+      "neo4j_per_set_median_ms": {
+        "q05": 1.92,
+        "q15": 1.77,
+        "q25": 1.78,
+        "q35": 1.73,
+        "q50": 1.7,
+        "q65": 1.72,
+        "q75": 2.47,
+        "q85": 3.46,
+        "q95": 3.19,
+        "q99": 1.81
+      },
+      "sql_speedup_vs_neo4j": "1.8x",
+      "bolt_speedup_vs_neo4j": "1.3x"
+    },
+    "is3_person_friends": {
+      "plexaridb_runs_ms": [
+        1.55,
+        1.56,
+        1.56
+      ],
+      "plexaridb_median_ms": 1.56,
+      "plexaridb_per_set_median_ms": {
+        "q05": 0.58,
+        "q15": 0.65,
+        "q25": 0.75,
+        "q35": 0.89,
+        "q50": 1.13,
+        "q65": 1.56,
+        "q75": 1.87,
+        "q85": 2.34,
+        "q95": 3.91,
+        "q99": 7.93
+      },
+      "p50_p95_ms": {
+        "plexaridb": [
+          1.55,
+          7.9
+        ],
+        "plexaridb_bolt": [
+          3.61,
+          19.92
+        ],
+        "neo4j": [
+          3.65,
+          17.61
+        ]
+      },
+      "plexaridb_bolt_runs_ms": [
+        3.61,
+        3.61,
+        3.62
+      ],
+      "plexaridb_bolt_median_ms": 3.61,
+      "plexaridb_bolt_per_set_median_ms": {
+        "q05": 0.62,
+        "q15": 0.92,
+        "q25": 1.18,
+        "q35": 1.55,
+        "q50": 2.36,
+        "q65": 3.63,
+        "q75": 4.91,
+        "q85": 6.87,
+        "q95": 12.11,
+        "q99": 19.92
+      },
+      "neo4j_runs_ms": [
+        3.82,
+        3.65,
+        3.68
+      ],
+      "neo4j_median_ms": 3.68,
+      "neo4j_per_set_median_ms": {
+        "q05": 1.16,
+        "q15": 1.43,
+        "q25": 1.59,
+        "q35": 1.9,
+        "q50": 2.62,
+        "q65": 3.71,
+        "q75": 4.84,
+        "q85": 6.85,
+        "q95": 11.31,
+        "q99": 17.58
+      },
+      "sql_speedup_vs_neo4j": "2.4x",
+      "bolt_speedup_vs_neo4j": "1.0x"
+    },
+    "is4_message_content": {
+      "plexaridb_runs_ms": [
+        0.2,
+        0.19,
+        0.17
+      ],
+      "plexaridb_median_ms": 0.19,
+      "plexaridb_per_set_median_ms": {
+        "q05": 0.2,
+        "q15": 0.19,
+        "q25": 0.19,
+        "q35": 0.19,
+        "q50": 0.19,
+        "q65": 0.19,
+        "q75": 0.19,
+        "q85": 0.19,
+        "q95": 0.19,
+        "q99": 0.19
+      },
+      "p50_p95_ms": {
+        "plexaridb": [
+          0.19,
+          0.21
+        ],
+        "plexaridb_bolt": [
+          0.51,
+          0.6
+        ],
+        "neo4j": [
+          1.0,
+          1.1
+        ]
+      },
+      "plexaridb_bolt_runs_ms": [
+        0.51,
+        0.51,
+        0.51
+      ],
+      "plexaridb_bolt_median_ms": 0.51,
+      "plexaridb_bolt_per_set_median_ms": {
+        "q05": 0.5,
+        "q15": 0.51,
+        "q25": 0.51,
+        "q35": 0.51,
+        "q50": 0.52,
+        "q65": 0.52,
+        "q75": 0.51,
+        "q85": 0.51,
+        "q95": 0.5,
+        "q99": 0.52
+      },
+      "neo4j_runs_ms": [
+        1.01,
+        1.01,
+        0.92
+      ],
+      "neo4j_median_ms": 1.01,
+      "neo4j_per_set_median_ms": {
+        "q05": 0.99,
+        "q15": 0.93,
+        "q25": 1.02,
+        "q35": 1.0,
+        "q50": 0.98,
+        "q65": 1.0,
+        "q75": 1.0,
+        "q85": 1.02,
+        "q95": 0.99,
+        "q99": 0.97
+      },
+      "sql_speedup_vs_neo4j": "5.3x",
+      "bolt_speedup_vs_neo4j": "2.0x"
+    },
+    "is5_message_creator": {
+      "plexaridb_runs_ms": [
+        0.26,
+        0.26,
+        0.28
+      ],
+      "plexaridb_median_ms": 0.26,
+      "plexaridb_per_set_median_ms": {
+        "q05": 0.26,
+        "q15": 0.26,
+        "q25": 0.26,
+        "q35": 0.28,
+        "q50": 0.26,
+        "q65": 0.26,
+        "q75": 0.26,
+        "q85": 0.26,
+        "q95": 0.26,
+        "q99": 0.26
+      },
+      "p50_p95_ms": {
+        "plexaridb": [
+          0.27,
+          0.3
+        ],
+        "plexaridb_bolt": [
+          0.77,
+          0.87
+        ],
+        "neo4j": [
+          0.99,
+          1.13
+        ]
+      },
+      "plexaridb_bolt_runs_ms": [
+        0.77,
+        0.78,
+        0.77
+      ],
+      "plexaridb_bolt_median_ms": 0.77,
+      "plexaridb_bolt_per_set_median_ms": {
+        "q05": 0.77,
+        "q15": 0.78,
+        "q25": 0.78,
+        "q35": 0.77,
+        "q50": 0.77,
+        "q65": 0.78,
+        "q75": 0.77,
+        "q85": 0.78,
+        "q95": 0.77,
+        "q99": 0.78
+      },
+      "neo4j_runs_ms": [
+        0.99,
+        1.01,
+        0.87
+      ],
+      "neo4j_median_ms": 0.99,
+      "neo4j_per_set_median_ms": {
+        "q05": 1.07,
+        "q15": 1.0,
+        "q25": 0.98,
+        "q35": 1.0,
+        "q50": 0.99,
+        "q65": 0.99,
+        "q75": 0.98,
+        "q85": 0.99,
+        "q95": 0.98,
+        "q99": 0.99
+      },
+      "sql_speedup_vs_neo4j": "3.8x",
+      "bolt_speedup_vs_neo4j": "1.3x"
+    },
+    "is6_message_forum": {
+      "plexaridb_runs_ms": [
+        0.52,
+        0.52,
+        0.55
+      ],
+      "plexaridb_median_ms": 0.52,
+      "plexaridb_per_set_median_ms": {
+        "q05": 0.53,
+        "q15": 0.53,
+        "q25": 0.52,
+        "q35": 0.53,
+        "q50": 0.52,
+        "q65": 0.52,
+        "q75": 0.52,
+        "q85": 0.52,
+        "q95": 0.52,
+        "q99": 0.52
+      },
+      "p50_p95_ms": {
+        "plexaridb": [
+          0.53,
+          0.59
         ],
         "plexaridb_bolt": [
           0.59,
           0.68
         ],
         "neo4j": [
-          0.85,
-          1.08
+          1.01,
+          1.14
         ]
       },
       "plexaridb_bolt_runs_ms": [
-        0.61,
-        0.53,
+        0.59,
+        0.59,
         0.59
       ],
       "plexaridb_bolt_median_ms": 0.59,
       "plexaridb_bolt_per_set_median_ms": {
-        "q05": 0.58,
-        "q15": 0.59,
+        "q05": 0.57,
+        "q15": 0.6,
         "q25": 0.59,
         "q35": 0.59,
         "q50": 0.59,
         "q65": 0.6,
-        "q75": 0.61,
+        "q75": 0.6,
         "q85": 0.59,
-        "q95": 0.56,
+        "q95": 0.55,
         "q99": 0.6
       },
       "neo4j_runs_ms": [
-        0.85,
-        0.95,
-        0.84
+        1.02,
+        1.01,
+        0.95
       ],
-      "neo4j_median_ms": 0.85,
+      "neo4j_median_ms": 1.01,
       "neo4j_per_set_median_ms": {
-        "q05": 0.85,
-        "q15": 0.85,
-        "q25": 0.86,
-        "q35": 0.85,
-        "q50": 0.84,
-        "q65": 0.85,
-        "q75": 0.84,
-        "q85": 0.86,
-        "q95": 0.84,
-        "q99": 0.84
+        "q05": 1.01,
+        "q15": 1.01,
+        "q25": 1.0,
+        "q35": 1.03,
+        "q50": 1.0,
+        "q65": 1.0,
+        "q75": 1.0,
+        "q85": 1.01,
+        "q95": 1.01,
+        "q99": 1.01
       },
-      "sql_speedup_vs_neo4j": "1.8x",
-      "bolt_speedup_vs_neo4j": "1.4x"
+      "sql_speedup_vs_neo4j": "1.9x",
+      "bolt_speedup_vs_neo4j": "1.7x"
     },
     "is7_message_replies": {
       "plexaridb_runs_ms": [
-        0.67,
-        0.68,
-        0.7
+        0.72,
+        0.73,
+        0.76
       ],
-      "plexaridb_median_ms": 0.68,
+      "plexaridb_median_ms": 0.73,
       "plexaridb_per_set_median_ms": {
-        "q05": 0.62,
-        "q15": 0.67,
-        "q25": 0.62,
-        "q35": 0.65,
-        "q50": 0.65,
-        "q65": 0.68,
-        "q75": 0.74,
-        "q85": 0.72,
-        "q95": 0.83,
-        "q99": 0.77
+        "q05": 0.68,
+        "q15": 0.72,
+        "q25": 0.68,
+        "q35": 0.7,
+        "q50": 0.69,
+        "q65": 0.74,
+        "q75": 0.81,
+        "q85": 0.78,
+        "q95": 0.9,
+        "q99": 0.83
       },
       "p50_p95_ms": {
         "plexaridb": [
-          0.68,
-          0.83
+          0.75,
+          0.9
         ],
         "plexaridb_bolt": [
-          0.68,
+          0.71,
           0.84
         ],
         "neo4j": [
-          0.98,
-          1.2
+          1.17,
+          1.43
         ]
       },
       "plexaridb_bolt_runs_ms": [
-        0.73,
-        0.64,
+        0.71,
+        0.71,
         0.71
       ],
       "plexaridb_bolt_median_ms": 0.71,
       "plexaridb_bolt_per_set_median_ms": {
         "q05": 0.58,
-        "q15": 0.78,
+        "q15": 0.77,
         "q25": 0.6,
-        "q35": 0.65,
+        "q35": 0.66,
         "q50": 0.6,
-        "q65": 0.72,
-        "q75": 0.82,
+        "q65": 0.71,
+        "q75": 0.84,
         "q85": 0.72,
-        "q95": 0.75,
-        "q99": 0.62
+        "q95": 0.76,
+        "q99": 0.63
       },
       "neo4j_runs_ms": [
-        0.99,
-        1.03,
-        0.94
+        1.21,
+        1.19,
+        1.09
       ],
-      "neo4j_median_ms": 0.99,
+      "neo4j_median_ms": 1.19,
       "neo4j_per_set_median_ms": {
-        "q05": 0.87,
-        "q15": 1.02,
-        "q25": 0.87,
-        "q35": 0.95,
-        "q50": 0.9,
-        "q65": 1.0,
-        "q75": 1.16,
-        "q85": 0.99,
-        "q95": 1.08,
-        "q99": 0.87
+        "q05": 1.11,
+        "q15": 1.25,
+        "q25": 1.06,
+        "q35": 1.1,
+        "q50": 1.05,
+        "q65": 1.1,
+        "q75": 1.22,
+        "q85": 1.19,
+        "q95": 1.34,
+        "q99": 1.07
       },
-      "sql_speedup_vs_neo4j": "1.5x",
-      "bolt_speedup_vs_neo4j": "1.4x"
+      "sql_speedup_vs_neo4j": "1.6x",
+      "bolt_speedup_vs_neo4j": "1.7x"
     },
     "community_detection": {
       "plexaridb_runs_ms": [
-        4524.13,
-        4944.77,
-        5038.43
+        4421.94,
+        4477.78,
+        4385.38
       ],
-      "plexaridb_median_ms": 4944.77,
+      "plexaridb_median_ms": 4421.94,
       "p50_p95_ms": {
         "plexaridb": [
-          4816.02,
-          5177.16
+          4441.58,
+          4580.83
         ],
         "plexaridb_bolt": [
-          5263.47,
-          5544.75
+          4593.34,
+          5113.41
         ],
         "neo4j": [
-          13073.68,
-          15531.47
+          12819.11,
+          15056.21
         ]
       },
       "plexaridb_bolt_runs_ms": [
-        5308.28,
-        5304.34,
-        5071.48
+        4554.35,
+        4561.16,
+        4787.07
       ],
-      "plexaridb_bolt_median_ms": 5304.34,
+      "plexaridb_bolt_median_ms": 4561.16,
       "neo4j_runs_ms": [
-        13029.62,
-        13234.53,
-        12845.56
+        12327.06,
+        13239.61,
+        13331.2
       ],
-      "neo4j_median_ms": 13029.62,
-      "sql_speedup_vs_neo4j": "2.6x",
-      "bolt_speedup_vs_neo4j": "2.5x"
+      "neo4j_median_ms": 13239.61,
+      "sql_speedup_vs_neo4j": "3.0x",
+      "bolt_speedup_vs_neo4j": "2.9x"
     },
     "pagerank_social": {
       "plexaridb_runs_ms": [
-        190.44,
-        208.02,
-        189.67
+        198.3,
+        199.5,
+        205.52
       ],
-      "plexaridb_median_ms": 190.44,
+      "plexaridb_median_ms": 199.5,
       "p50_p95_ms": {
         "plexaridb": [
-          190.8,
-          533.99
+          202.68,
+          488.64
         ],
         "plexaridb_bolt": [
-          189.69,
-          553.56
+          198.71,
+          519.5
         ],
         "neo4j": [
-          20441.92,
-          21720.4
+          20521.74,
+          21867.32
         ]
       },
       "plexaridb_bolt_runs_ms": [
-        188.0,
-        188.35,
-        234.15
+        197.72,
+        191.72,
+        201.96
       ],
-      "plexaridb_bolt_median_ms": 188.35,
+      "plexaridb_bolt_median_ms": 197.72,
       "neo4j_runs_ms": [
-        21076.54,
-        19972.56,
-        20022.22
+        20464.26,
+        20501.9,
+        20524.52
       ],
-      "neo4j_median_ms": 20022.22,
-      "sql_speedup_vs_neo4j": "105.1x",
-      "bolt_speedup_vs_neo4j": "106.3x"
+      "neo4j_median_ms": 20501.9,
+      "sql_speedup_vs_neo4j": "102.8x",
+      "bolt_speedup_vs_neo4j": "103.7x"
     },
     "triangle_count": {
       "plexaridb_runs_ms": [
-        593.43,
-        578.3,
-        580.76
+        592.3,
+        577.28,
+        588.92
       ],
-      "plexaridb_median_ms": 580.76,
+      "plexaridb_median_ms": 588.92,
       "p50_p95_ms": {
         "plexaridb": [
-          580.76,
-          607.81
+          590.57,
+          608.98
         ],
         "plexaridb_bolt": [
-          580.32,
-          595.42
+          589.72,
+          606.99
         ],
         "neo4j": [
-          19026.97,
-          19443.81
+          18152.59,
+          18568.19
         ]
       },
       "plexaridb_bolt_runs_ms": [
-        579.91,
-        584.12,
-        578.85
+        589.72,
+        577.23,
+        602.15
       ],
-      "plexaridb_bolt_median_ms": 579.91,
+      "plexaridb_bolt_median_ms": 589.72,
       "neo4j_runs_ms": [
-        19070.32,
-        19172.87,
-        19004.8
+        18116.82,
+        17995.76,
+        18353.06
       ],
-      "neo4j_median_ms": 19070.32,
-      "sql_speedup_vs_neo4j": "32.8x",
-      "bolt_speedup_vs_neo4j": "32.9x"
+      "neo4j_median_ms": 18116.82,
+      "sql_speedup_vs_neo4j": "30.8x",
+      "bolt_speedup_vs_neo4j": "30.7x"
     }
   },
   "footprint": {
-    "pg_database_size": "21 MB (22,229,475 bytes): every node and edge row is the store's",
-    "store_file_bytes": 121338050048,
-    "store_file": "121.3 GB (115,717 MiB), du -sb on the file after the 2026-10-04 rebuild",
-    "neo4j": "146.9 GB (146,921,271,842 bytes) by du -sb /data/databases/neo4j",
-    "ratio": "0.83x Neo4j by the same yardstick, as on 2026-09-29."
+    "pg_database_size": "17.3 MB (17,259,543 bytes): every node and edge row is the store's",
+    "store_file_bytes": 121385197800,
+    "store_file": "121.4 GB (115,762 MiB), du -sb on the store directory after the one rebuild that followed the load",
+    "neo4j": "146.9 GB (146,921,259,008 bytes) by du -sb /data/databases/neo4j",
+    "ratio": "0.83x Neo4j by the same yardstick, as on 2026-10-04.",
+    "whole_directories": "With each engine's logs counted: PostgreSQL's data directory 130.5 GB (130,488,910,113 bytes, of which 8.6 GB is write-ahead log kept up to max_wal_size = 8GB) against Neo4j's database and transaction-log directories 147.2 GB (147,190,792,173 bytes): 0.89x.  Neo4j's directory holds 7.7 GB of indexes; PlexariDB's value indexes are inside the store file.",
+    "neo4j_store_format": "Neo4j Community's store format (aligned); the Enterprise edition's block format was not measured, for size or for speed."
   },
   "notes": {
-    "ic14_neo4j": "Neo4j's IC14 exceeded the campaign's 300 s per-call cap on a heavy set and is recorded as failed.  Measured alone with a 3,600 s cap, one run of ten sets x five samples (results/ldbc_real_sf100_20261005_ic14_neo4j_1h): 43,623 ms at the median, per set q05 566,411 / q15 39,914 / q25 43,514 / q35 192,144 / q50 14,821 / q65 568,661 / q75 39,010 / q85 44,167 / q95 192,138 / q99 14,315; p50 43,577, p95 568,466 over the 50 samples.  PlexariDB's SQL path (the campaign, three runs): 18,387 ms median, faster on nine of the ten sets and slower on q99 alone (31,680 ms against 14,315); over Bolt 1,135 ms, faster on every set.",
+    "run_dates": "The two engines were timed a day apart on the same host: Neo4j on 2026-12-18 (a campaign whose PlexariDB runs were discarded, because that load had left message text out), PlexariDB on 2026-12-19 after the reload.  Neo4j's database was not written between the two days.  Against its 2026-10-04 runs Neo4j's medians moved between -14% and +14% on the complex reads and the algorithms and are 4% to 26% slower on the seven short reads (0.99 to 3.68 ms against 0.80 to 3.55), which lifts the short reads' ratios; PlexariDB's SQL path is 5% to 24% slower on the same seven, its Bolt path within 4%.",
+    "ic14_neo4j": "Neo4j's IC14 exceeded the campaign's 300 s per-call cap on a heavy set and is recorded as failed.  Measured alone with a 3,600 s cap on 2026-10-05, one run of ten sets x five samples (results/ldbc_real_sf100_20261005_ic14_neo4j_1h): 43,623 ms at the median, per set q05 566,411 / q15 39,914 / q25 43,514 / q35 192,144 / q50 14,821 / q65 568,661 / q75 39,010 / q85 44,167 / q95 192,138 / q99 14,315.  PlexariDB's SQL path in this record: 17,702 ms median, faster on nine of the ten sets and slower on q99 alone (30,578 ms against 14,315); over Bolt 2,834 ms, faster on every set.",
     "ic7_q05": "IC7's lightest set (q05, a Person of degree 3) returns no rows on either engine and is reported unvalidated, not matched; the nine other sets match.",
-    "losses": "No query is slower than Neo4j at the median on either path.  IS3 over Bolt is level: 3.53 ms against 3.55, its three runs (3.57, 3.50, 3.53) inside Neo4j's (3.61, 3.50, 3.55); the generator counts it a win, the record does not claim one.  At the p95 Neo4j keeps two: IC7 on the SQL path (14.0 ms against 9.5, its heavy sets) and IS3 over Bolt (19.7 ms against 17.1, its 514-friend set).",
-    "regressions": "None against the 2026-09-29 record beyond the runs' noise (IS1 and IS2 on the SQL path, +0.01 and +0.03 ms).  The two that record named, IC2 and the triangle count, are fixed (see fixes).",
-    "replayed_writes": "None present: on 2026-10-04 both engines' counts were equal label by label and relationship type by type before the runs.",
-    "store_rebuild": "The store was rebuilt before the runs by the current builder, from the 2026-09-29 full rebuild with no write pending: every node and run carried (282,637,871 and 3,522,819,602 entries), no neighbor-id block, 10 min 40 s; the file is the same format (v33) and within 1,032 bytes of the 2026-09-29 size.",
-    "bolt_geomean_scope": "The Bolt geomean is over 23 queries, IC10 now among them; over the previous record's 22 it is 3.26x (2.53x on 2026-09-29), and IC10 at 1.24x brings the whole to 3.12x."
+    "losses": "No query is slower than Neo4j at the median on either path.  IS3 over Bolt is within 2%: 3.61 ms against 3.68, its three runs (3.61, 3.61, 3.62) below Neo4j's (3.82, 3.65, 3.68) taken the day before; the generator counts it a win, the record does not claim more than level.  At the p95 Neo4j keeps two: IC7 on the SQL path (14.4 ms against 11.1, its heavy sets) and IS3 over Bolt (19.9 ms against 17.6, its 514-friend set).",
+    "regressions": "Against the 2026-10-04 record: IC14 over Bolt, 1,135 ms to 2,834 ms (see fixes; a correctness change of 2026-10-08).  On the SQL path 13 queries are 5% to 24% slower and PageRank 4.8% (IC4, 67.2 to 76.3 ms, the largest of them in milliseconds; the short reads by 0.02 to 0.13 ms), and IC12 is 15 ms slower (3.5%); the cause is not attributed, and Neo4j's short reads moved the same way on this host.  Community detection is 11% faster on the SQL path and 14% over Bolt, IC10 over Bolt 12% faster.",
+    "replayed_writes": "None possible: PlexariDB's database was empty before the load and took no write after it; both engines' counts are equal label by label and relationship type by type.",
+    "store_build": "The load ends with a store built from the heap, which keeps a row-location section (161 GB at the earlier load of this campaign); one pdb_graph_store_build() after the load drops it (15 min) and gives the 121.4 GB file the runs read.  The rerun instructions on the benchmarks page include that step.",
+    "accuracy_run": "The accuracy check ran twice.  Its first pass, straight after the Bolt runs, could not validate the three algorithms because Neo4j's in-memory ldbcGraph projection had gone with a restart of Neo4j; the projection was created again and the check rerun, and that second pass is accuracy.md.",
+    "bolt_geomean_scope": "The Bolt geomean is over the same 23 queries as the 2026-10-04 record's 3.12x."
   }
 }

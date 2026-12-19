@@ -67,21 +67,21 @@
       "accuracy_sql": ""
     },
     "real_sf100": {
-      "dataset": "Real LDBC SNB SF100: 448,626 Persons, 282,637,871 nodes, 1,761,409,801 edges.  On 2026-10-04, before the runs, both engines' counts were compared label by label and relationship type by type: 24 of 24 equal, so no replayed write is present; the store read back the same counts (282,637,871 nodes, 3,522,819,602 adjacency entries, two per edge).  Neo4j's copy is the 2026-09-18 record's.  Every Post and Comment carries its content or image file name on both engines.",
+      "dataset": "Real LDBC SNB SF100: 448,626 Persons, 282,637,871 nodes, 1,761,409,801 edges.  PlexariDB's copy was loaded on 2026-12-19 into an empty database (bench/load_ldbc.sh sf100 with LOAD_CONTENT=1, against the bench kit's container, 6 h 4 min).  After the runs both engines' counts were compared label by label and relationship type by type: 23 of 23 equal (8 labels, 15 types); the store reports the same counts (282,637,871 nodes, 3,522,819,602 adjacency entries, two per edge).  Neo4j's copy is the 2026-09-18 record's.  Every Post and Comment carries its content or image file name on both engines.",
       "sql_geomean": "4.03x",
       "sql_sum": "—",
       "sql_wins": "23 of 23",
-      "sql_date": "2026-10-04",
-      "bolt_geomean": "3.12x",
+      "sql_date": "2026-12-19",
+      "bolt_geomean": "3.30x",
       "bolt_wins": "23 of 23",
-      "bolt_date": "2026-10-04",
+      "bolt_date": "2026-12-19",
       "accuracy_sql": "23 match, 0 reorder, 0 subset, 0 mismatch, 0 error, **1 unvalidated** (213 parameter sets, a query matches only when every set matches)",
-      "store_gb": "121.3",
+      "store_gb": "121.4",
       "neo4j_gb": "146.9",
       "footprint_ratio": "0.83x"
     },
-    "newestDate": "2026-10-04",
-    "newestMonth": "October 2026"
+    "newestDate": "2026-12-19",
+    "newestMonth": "December 2026"
   },
   "freshness": {
     "mode2_record": "freshness_mode2_2026-08-16.json",

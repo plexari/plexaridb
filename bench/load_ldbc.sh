@@ -7,7 +7,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Load LDBC SNB dataset into PlexariDB
-# Usage: ./bench/load_ldbc.sh [sf1|sf10]
+# Usage: ./bench/load_ldbc.sh [sf1|sf10|sf30|sf100]
 #
 # ID namespacing (avoids collisions between entity types):
 #   Person:   raw LDBC ID                 (0 — 10^14)
@@ -268,12 +268,14 @@ load_nodes "$BASE/dynamic/person_0_0.csv" "Person" $P_OFF \
 # Post: id|imageFile|creationDate|locationIP|browserUsed|language|content|length
 # Comment: id|creationDate|locationIP|browserUsed|content|length
 #
-# `content` is the real message text.  It is EXCLUDED by default: it is
-# unused by the graph-only IC queries, and loading it inflates pdb_nodes
-# substantially at every scale factor.
+# `content` is the real message text.  It is left out by default, because
+# loading it makes the node records substantially larger at every scale
+# factor.  Without it, the queries that return a message's text or image
+# file name answer NULL there, so their rows differ from Neo4j's.
 #
-# Set LOAD_CONTENT=1 for the hybrid benchmark, which needs the text to
-# build FTS vectors and embeddings (see bench/augment_ldbc_hybrid.sh).
+# Set LOAD_CONTENT=1 for a load whose results are compared with Neo4j's,
+# and for the hybrid benchmark, which needs the text to build full-text
+# vectors and embeddings (see bench/augment_ldbc_hybrid.sh).
 # The quote/escape hazards that motivated skipping it are handled by
 # jesc() above rather than by dropping the column.
 if [ "${LOAD_CONTENT:-0}" = "1" ]; then

@@ -92,12 +92,14 @@ The harness is `bench/run_ldbc.sh`, which drives the runners in
 
 Each record's `conditions` field states the configuration it ran under.
 
-- **Real SF100 (2026-10-04):** one host, an AMD EPYC 7302 (16 cores, 32
+- **Real SF100 (2026-12-19):** one host, an AMD EPYC 7302 (16 cores, 32
   threads) with 251 GB of memory. PlexariDB on PostgreSQL 16 in the bench
   kit's image, built for `x86-64-v3`, with `shared_buffers = 64GB`,
   `effective_cache_size = 160GB` and `work_mem = 64MB`. Neo4j 5.26.30
-  Community with GDS 2.13.12, a 16 GB heap and a 64 GB page cache. Both
-  engines were up throughout, and one was measured at a time.
+  Community with GDS 2.13.12, a 16 GB heap and a 64 GB page cache, in
+  Community's store format; the Enterprise edition's block format was not
+  measured. Both engines were up during every timed pass, and one was
+  measured at a time.
 - **The other records (May and June 2026):** PlexariDB on PostgreSQL 16 in
   the dev container with `shared_buffers = 16GB` and `work_mem = 512MB`
   (`effective_cache_size = 32GB` at synthetic SF100 and real SF10); Neo4j
@@ -113,46 +115,49 @@ What this is not: a multi-machine, audited LDBC submission, or an official
 LDBC Benchmark Result. It is a single-host comparison written by
 PlexariDB's authors, with its records archived and the harness published.
 
-## Real LDBC SF100 — 2026-10-04
+## Real LDBC SF100 — 2026-12-19
 
 The real LDBC SNB SF100 dataset: 448,626 Persons, 282.6 million nodes and
 1.76 billion edges, every Post and Comment carrying its content on both
-engines. Before the runs, both engines' counts were compared label by label
-and relationship type by type, and all 24 were equal. Three iterations;
-each query's time is the median over its ten parameter sets' samples.
+engines. For this record PlexariDB's copy was loaded into an empty database
+by the bench kit, from the commit the record names. Both engines' counts
+were compared label by label and relationship type by type (8 labels, 15 types), and all 23
+were equal. Three iterations; each query's time is the median over its ten
+parameter sets' samples. The two engines were timed a day apart on the same
+host: Neo4j on 2026-12-18, PlexariDB on 2026-12-19.
 Record: `bench/comparisons/ldbc_real_sf100_comparison.json`; run files:
-`bench/comparisons/results/ldbc_real_sf100_20261004_171237`.
+`bench/comparisons/results/ldbc_real_sf100_20261219_142243`.
 
 <!-- bench-table: median ldbc_real_sf100_comparison.json -->
 
 | Query | PlexariDB SQL | PlexariDB Bolt | Neo4j | SQL vs Neo4j | Bolt vs Neo4j |
 |---|---:|---:|---:|---:|---:|
-| IC1 friends by name | 346.7 ms | 141.2 ms | 1,256.2 ms | 3.6x | 8.9x |
-| IC2 recent messages | 7.99 ms | 9.39 ms | 144.8 ms | 18.1x | 15.4x |
-| IC3 friends in countries | 54.0 ms | 32.0 ms | 92.3 ms | 1.7x | 2.9x |
-| IC4 new topics | 67.2 ms | 123.5 ms | 170.4 ms | 2.5x | 1.4x |
-| IC5 forum activity | 107.9 ms | 103.3 ms | 2,133.7 ms | 19.8x | 20.7x |
-| IC6 tag co-occurrence | 57.3 ms | 60.2 ms | 133.3 ms | 2.3x | 2.2x |
-| IC7 recent likers | 1.29 ms | 1.98 ms | 2.19 ms | 1.7x | 1.1x |
-| IC8 recent replies | 0.99 ms | 1.56 ms | 1.95 ms | 2.0x | 1.3x |
-| IC9 messages of friends of friends | 1,263.7 ms | 1,661.5 ms | 28,856.4 ms | 22.8x | 17.4x |
-| IC10 friend recommendation | 1,491.2 ms | 3,094.9 ms | 3,837.0 ms | 2.6x | 1.2x |
-| IC11 friends at company | 84.8 ms | 61.5 ms | 141.4 ms | 1.7x | 2.3x |
-| IC12 expert search | 435.0 ms | 275.6 ms | 738.3 ms | 1.7x | 2.7x |
-| IC13 shortest path | 0.72 ms | 1.09 ms | 1.52 ms | 2.1x | 1.4x |
-| IC14 trusted paths | 18,386.6 ms | 1,134.8 ms | failed | Neo4j failed | Neo4j failed |
-| IS1 person profile | 0.29 ms | 0.79 ms | 0.89 ms | 3.1x | 1.1x |
-| IS2 person recent messages | 0.98 ms | 1.37 ms | 1.53 ms | 1.6x | 1.1x |
-| IS3 person friends | 1.43 ms | 3.53 ms | 3.55 ms | 2.5x | 1.0x |
-| IS4 message content | 0.17 ms | 0.52 ms | 0.80 ms | 4.7x | 1.5x |
-| IS5 message creator | 0.21 ms | 0.76 ms | 0.83 ms | 4.0x | 1.1x |
-| IS6 message forum | 0.46 ms | 0.59 ms | 0.85 ms | 1.8x | 1.4x |
-| IS7 message replies | 0.68 ms | 0.71 ms | 0.99 ms | 1.5x | 1.4x |
-| Community detection | 4,944.8 ms | 5,304.3 ms | 13,029.6 ms | 2.6x | 2.5x |
-| PageRank | 190.4 ms | 188.4 ms | 20,022.2 ms | 105.1x | 106.3x |
-| Triangle count | 580.8 ms | 579.9 ms | 19,070.3 ms | 32.8x | 32.9x |
-| **Geomean, the 23 with a Neo4j result** | **16.5 ms** | | **66.4 ms** | **4.03x** | |
-| **Geomean, the 23 both ran over Bolt** | | **21.3 ms** | **66.4 ms** | | **3.12x** |
+| IC1 friends by name | 324.7 ms | 145.2 ms | 1,169.4 ms | 3.6x | 8.1x |
+| IC2 recent messages | 7.92 ms | 9.07 ms | 141.4 ms | 17.9x | 15.6x |
+| IC3 friends in countries | 52.9 ms | 32.2 ms | 79.6 ms | 1.5x | 2.5x |
+| IC4 new topics | 76.3 ms | 128.7 ms | 190.7 ms | 2.5x | 1.5x |
+| IC5 forum activity | 116.5 ms | 107.2 ms | 2,071.6 ms | 17.8x | 19.3x |
+| IC6 tag co-occurrence | 63.8 ms | 61.5 ms | 135.0 ms | 2.1x | 2.2x |
+| IC7 recent likers | 1.45 ms | 2.00 ms | 2.50 ms | 1.7x | 1.3x |
+| IC8 recent replies | 1.05 ms | 1.60 ms | 2.16 ms | 2.1x | 1.4x |
+| IC9 messages of friends of friends | 1,222.2 ms | 1,554.9 ms | 28,816.9 ms | 23.6x | 18.5x |
+| IC10 friend recommendation | 1,482.7 ms | 2,714.0 ms | 3,779.6 ms | 2.5x | 1.4x |
+| IC11 friends at company | 90.5 ms | 62.2 ms | 142.7 ms | 1.6x | 2.3x |
+| IC12 expert search | 450.3 ms | 278.1 ms | 755.1 ms | 1.7x | 2.7x |
+| IC13 shortest path | 0.74 ms | 1.10 ms | 1.53 ms | 2.1x | 1.4x |
+| IC14 trusted paths | 17,702.1 ms | 2,833.6 ms | failed | Neo4j failed | Neo4j failed |
+| IS1 person profile | 0.33 ms | 0.82 ms | 1.03 ms | 3.1x | 1.3x |
+| IS2 person recent messages | 1.03 ms | 1.42 ms | 1.83 ms | 1.8x | 1.3x |
+| IS3 person friends | 1.56 ms | 3.61 ms | 3.68 ms | 2.4x | 1.0x |
+| IS4 message content | 0.19 ms | 0.51 ms | 1.01 ms | 5.3x | 2.0x |
+| IS5 message creator | 0.26 ms | 0.77 ms | 0.99 ms | 3.8x | 1.3x |
+| IS6 message forum | 0.52 ms | 0.59 ms | 1.01 ms | 1.9x | 1.7x |
+| IS7 message replies | 0.73 ms | 0.71 ms | 1.19 ms | 1.6x | 1.7x |
+| Community detection | 4,421.9 ms | 4,561.2 ms | 13,239.6 ms | 3.0x | 2.9x |
+| PageRank | 199.5 ms | 197.7 ms | 20,501.9 ms | 102.8x | 103.7x |
+| Triangle count | 588.9 ms | 589.7 ms | 18,116.8 ms | 30.8x | 30.7x |
+| **Geomean, the 23 with a Neo4j result** | **17.4 ms** | | **70.1 ms** | **4.03x** | |
+| **Geomean, the 23 both ran over Bolt** | | **21.3 ms** | **70.1 ms** | | **3.30x** |
 
 Result accuracy against Neo4j, from the record: SQL 23 match, 0 reorder, 0 subset, 0 mismatch, 0 error, 1 unvalidated (213 parameter sets, a query matches only when every set matches); Bolt 23 match, 0 reorder, 0 subset, 0 mismatch, 0 error, 1 unvalidated (213 parameter sets).
 
@@ -165,52 +170,65 @@ milliseconds:
 
 | Query | SQL p50 / p95 | Bolt p50 / p95 | Neo4j p50 / p95 |
 |---|---:|---:|---:|
-| IC1 friends by name | 344.1 / 494.0 | 141.3 / 262.7 | 1,256.3 / 3,165.6 |
-| IC2 recent messages | 7.87 / 37.3 | 9.32 / 38.0 | 143.2 / 777.5 |
-| IC3 friends in countries | 53.4 / 149.1 | 32.0 / 101.9 | 79.8 / 277.1 |
-| IC4 new topics | 66.8 / 367.9 | 123.3 / 543.8 | 164.4 / 799.4 |
-| IC5 forum activity | 107.8 / 430.6 | 103.1 / 417.2 | 2,069.1 / 11,445.4 |
-| IC6 tag co-occurrence | 56.9 / 236.4 | 59.2 / 116.7 | 131.9 / 626.7 |
-| IC7 recent likers | 1.29 / 14.0 | 1.99 / 4.05 | 2.21 / 9.51 |
-| IC8 recent replies | 1.00 / 2.19 | 1.57 / 2.77 | 1.98 / 6.16 |
-| IC9 messages of friends of friends | 1,242.1 / 4,845.6 | 1,662.2 / 8,513.6 | 28,775.3 / 110,791.8 |
-| IC10 friend recommendation | 1,479.7 / 8,025.5 | 3,086.6 / 17,119.8 | 3,788.8 / 18,042.0 |
-| IC11 friends at company | 84.8 / 214.6 | 61.5 / 158.7 | 140.3 / 429.0 |
-| IC12 expert search | 433.3 / 1,970.9 | 275.3 / 1,787.5 | 735.0 / 4,582.4 |
-| IC13 shortest path | 0.71 / 1.35 | 1.09 / 1.74 | 1.44 / 2.35 |
-| IC14 trusted paths | 18,202.1 / 48,427.3 | 1,134.6 / 7,214.7 | failed |
-| IS1 person profile | 0.29 / 0.34 | 0.79 / 0.90 | 0.90 / 1.03 |
-| IS2 person recent messages | 0.98 / 1.03 | 1.36 / 1.45 | 1.62 / 3.45 |
-| IS3 person friends | 1.43 / 7.48 | 3.50 / 19.7 | 3.50 / 17.1 |
-| IS4 message content | 0.17 / 0.20 | 0.53 / 0.63 | 0.81 / 0.94 |
-| IS5 message creator | 0.22 / 0.24 | 0.75 / 0.84 | 0.83 / 0.94 |
-| IS6 message forum | 0.46 / 0.51 | 0.59 / 0.68 | 0.85 / 1.08 |
-| IS7 message replies | 0.68 / 0.83 | 0.68 / 0.84 | 0.98 / 1.20 |
-| Community detection | 4,816.0 / 5,177.2 | 5,263.5 / 5,544.8 | 13,073.7 / 15,531.5 |
-| PageRank | 190.8 / 534.0 | 189.7 / 553.6 | 20,441.9 / 21,720.4 |
-| Triangle count | 580.8 / 607.8 | 580.3 / 595.4 | 19,027.0 / 19,443.8 |
+| IC1 friends by name | 325.1 / 468.5 | 145.0 / 266.0 | 1,173.2 / 3,052.8 |
+| IC2 recent messages | 7.69 / 36.4 | 9.04 / 36.3 | 137.8 / 702.4 |
+| IC3 friends in countries | 52.7 / 146.4 | 32.0 / 101.6 | 79.5 / 265.2 |
+| IC4 new topics | 75.4 / 385.1 | 128.2 / 575.1 | 173.4 / 807.8 |
+| IC5 forum activity | 116.2 / 426.2 | 107.0 / 433.3 | 2,037.5 / 11,111.0 |
+| IC6 tag co-occurrence | 62.4 / 261.4 | 61.3 / 123.6 | 132.1 / 615.1 |
+| IC7 recent likers | 1.44 / 14.4 | 2.01 / 4.24 | 2.51 / 11.1 |
+| IC8 recent replies | 1.06 / 2.51 | 1.62 / 3.06 | 2.16 / 6.60 |
+| IC9 messages of friends of friends | 1,198.5 / 4,689.6 | 1,554.2 / 8,045.8 | 28,604.0 / 109,221.3 |
+| IC10 friend recommendation | 1,471.8 / 8,316.5 | 2,532.3 / 15,513.7 | 3,723.7 / 18,082.8 |
+| IC11 friends at company | 89.7 / 222.0 | 62.1 / 159.5 | 141.6 / 422.4 |
+| IC12 expert search | 440.0 / 2,080.1 | 277.6 / 1,794.9 | 755.3 / 4,624.4 |
+| IC13 shortest path | 0.73 / 1.37 | 1.10 / 1.72 | 1.56 / 2.75 |
+| IC14 trusted paths | 17,684.7 / 47,248.8 | 2,823.0 / 21,474.1 | failed |
+| IS1 person profile | 0.33 / 0.36 | 0.81 / 0.92 | 1.10 / 1.25 |
+| IS2 person recent messages | 1.03 / 1.08 | 1.43 / 1.51 | 1.83 / 3.53 |
+| IS3 person friends | 1.55 / 7.90 | 3.61 / 19.9 | 3.65 / 17.6 |
+| IS4 message content | 0.19 / 0.21 | 0.51 / 0.60 | 1.00 / 1.10 |
+| IS5 message creator | 0.27 / 0.30 | 0.77 / 0.87 | 0.99 / 1.13 |
+| IS6 message forum | 0.53 / 0.59 | 0.59 / 0.68 | 1.01 / 1.14 |
+| IS7 message replies | 0.75 / 0.90 | 0.71 / 0.84 | 1.17 / 1.43 |
+| Community detection | 4,441.6 / 4,580.8 | 4,593.3 / 5,113.4 | 12,819.1 / 15,056.2 |
+| PageRank | 202.7 / 488.6 | 198.7 / 519.5 | 20,521.7 / 21,867.3 |
+| Triangle count | 590.6 / 609.0 | 589.7 / 607.0 | 18,152.6 / 18,568.2 |
 
 <!-- /bench-table -->
 
 Notes on this run:
 
 - **Neo4j's IC14 failed.** It exceeded the 300 s cap on a heavy parameter
-  set. Measured alone with a one-hour cap, Neo4j answers it more slowly
+  set. Measured alone with a one-hour cap on 2026-10-05, Neo4j answers it
+  more slowly
   than PlexariDB's SQL path on nine of the ten sets and more slowly than the
   Bolt path on all ten; the record's `notes.ic14_neo4j` gives each set's time.
 - **IC7's lightest set** (a Person with three friends) returns no rows on
   either engine, so it is reported unvalidated rather than matched.
 - **Where Neo4j is faster.** At the median, nowhere. At the 95th percentile,
   Neo4j is faster on IC7 over SQL and on IS3 over Bolt, both in their
-  heaviest sets.
+  heaviest sets. IS3 over Bolt is within 2% of Neo4j at the median.
+- **Against the 2026-10-04 record.** IC14 over Bolt is slower, 2,834 ms
+  where it was 1,135 ms: a pattern with two or more relationships inside an
+  expression now keeps them distinct, as `MATCH` does. The record's
+  `notes.regressions` lists the movements on the SQL path.
 - **On disk**, PlexariDB's graph store file is %%bench.real_sf100.store_gb%%
   GB and Neo4j's database directory %%bench.real_sf100.neo4j_gb%% GB, both
   measured with `du -sb`: %%bench.real_sf100.footprint_ratio%% of Neo4j's.
+  With each engine's logs counted, PostgreSQL's whole data directory is
+  0.89x of Neo4j's database and transaction logs; the record's `footprint`
+  gives the bytes.
 
 To repeat it, load the dataset into both engines with the bench kit (its
-README covers the real-data scales), then:
+README covers the real-data scales). Load PlexariDB with the message text,
+which the loader leaves out by default, and rebuild the store once after
+the load, which drops a section the load's own build keeps:
 
 ```bash
+(cd bench/kit && LOAD_CONTENT=1 ./run.sh load-fast sf100 6 && ./run.sh up)
+docker exec plexaridb-bench psql -U postgres -d plexaridb \
+    -c "SELECT plexaridb.pdb_graph_store_build()"
 ./bench/run_ldbc.sh real_sf100 3 all
 ```
 
@@ -600,7 +618,7 @@ Result accuracy against Neo4j, from the record: SQL 10 match, 0 reorder, 0 subse
 IC1's ratio says more about Neo4j's plan for that query shape at this size
 than about typical workloads: Neo4j takes seconds on it. This run also
 compared the Bolt path's rows with Neo4j's, and two differed (the accuracy
-line above). The real SF100 record of 2026-10-04 matches Neo4j over Bolt on
+line above). The real SF100 record of 2026-12-19 matches Neo4j over Bolt on
 every query it could validate.
 
 ```bash

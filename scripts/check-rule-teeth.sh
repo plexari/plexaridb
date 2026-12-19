@@ -3209,9 +3209,9 @@ MUTATIONS = [
      "compute_closeness_directed builds a query keyed on one node id"),
     # check-bench-headline.sh: a README figure the record does not hold
     ("scripts/check-bench-headline.sh", "README.md",
-     "| Bolt | 3.12× |", "| Bolt | 3.21× |",
+     "| Bolt | 3.30× |", "| Bolt | 3.03× |",
      "a benchmark figure typed differently from the record",
-     "Bolt geomean: the record says 3.12"),
+     "Bolt geomean: the record says 3.30"),
     # check-version.sh: the release named in one place and not another
     ("scripts/check-version.sh", "bolt/Cargo.toml",
      f"version = \"{VER}\"\n",
