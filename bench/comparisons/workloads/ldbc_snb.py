@@ -2596,7 +2596,11 @@ class LDBCRealBase(LDBCBase):
             # is the set at distance k), the shortest-path DAG from the
             # KNOWS edges between consecutive levels, every path by a
             # recursive walk of that DAG from the target, and each edge's
-            # weight from the replies between its two Persons.
+            # weight from the replies between its two Persons.  The weights
+            # are materialized: the final select reads them in a subquery
+            # that runs once for every path, and a common table expression
+            # read once is otherwise planned into that subquery, where
+            # every path may compute every weight again.
             return (
                 f"""
                 WITH RECURSIVE within AS MATERIALIZED (
@@ -2644,7 +2648,7 @@ class LDBCRealBase(LDBCBase):
                     SELECT DISTINCT LEAST(nodes[i], nodes[i + 1]) AS a, GREATEST(nodes[i], nodes[i + 1]) AS b
                     FROM full_paths, generate_series(1, array_length(nodes, 1) - 1) AS i
                 ),
-                pair_weight AS (
+                pair_weight AS MATERIALIZED (
                     SELECT pr.a, pr.b, COALESCE(sum(rw.w), 0) AS w
                     FROM pairs pr
                     LEFT JOIN LATERAL (

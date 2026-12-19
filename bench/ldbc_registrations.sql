@@ -37,6 +37,37 @@ SELECT pdb_store_register_node_index('Tag', 'id', 'int64');
 SELECT pdb_store_register_node_index('TagClass', 'id', 'int64');
 SELECT pdb_store_register_node_index('Place', 'id', 'int64');
 SELECT pdb_store_register_node_index('Organisation', 'id', 'int64');
+-- More scalar properties of the node types, as typed columns: the store
+-- then keeps each value once, in a column of its type (an integer, a
+-- string block, or a dictionary of the distinct values), instead of
+-- repeating the key and the value in every node's JSONB record.  A node
+-- whose every property is a column keeps no record at all.  What is not
+-- listed stays in the node's record: a message's text, a Post's image
+-- file name, and the properties of the small types.
+-- A message's address is a dictionary and not a string block: a string
+-- block is addressed with 32-bit offsets, and the addresses of every
+-- Comment of the largest scale factor together pass two gigabytes.
+SELECT pdb_store_register_node_column('Comment', 'creationDate', 'int64');
+SELECT pdb_store_register_node_column('Comment', 'length', 'int64');
+SELECT pdb_store_register_node_column('Comment', 'browserUsed', 'interned');
+SELECT pdb_store_register_node_column('Comment', 'locationIP', 'interned');
+SELECT pdb_store_register_node_column('Post', 'creationDate', 'int64');
+SELECT pdb_store_register_node_column('Post', 'length', 'int64');
+SELECT pdb_store_register_node_column('Post', 'browserUsed', 'interned');
+SELECT pdb_store_register_node_column('Post', 'locationIP', 'interned');
+SELECT pdb_store_register_node_column('Post', 'language', 'interned');
+SELECT pdb_store_register_node_column('Person', 'creationDate', 'int64');
+SELECT pdb_store_register_node_column('Person', 'lastName', 'str');
+SELECT pdb_store_register_node_column('Person', 'birthday', 'str');
+SELECT pdb_store_register_node_column('Person', 'locationIP', 'str');
+SELECT pdb_store_register_node_column('Person', 'gender', 'interned');
+SELECT pdb_store_register_node_column('Person', 'browserUsed', 'interned');
+SELECT pdb_store_register_node_column('Forum', 'creationDate', 'int64');
+SELECT pdb_store_register_node_column('Forum', 'title', 'str');
+SELECT pdb_store_register_node_column('Organisation', 'name', 'str');
+SELECT pdb_store_register_node_column('Organisation', 'url', 'str');
+SELECT pdb_store_register_node_column('Tag', 'name', 'str');
+SELECT pdb_store_register_node_column('Tag', 'url', 'str');
 -- ic11's sort key.
 SELECT pdb_store_register_hot_edge_property('workFrom', 'WORKS_AT');
 -- An edge whose every property is a registered hot property with an

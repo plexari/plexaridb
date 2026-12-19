@@ -247,7 +247,7 @@ def test_guarded_build_requires_the_registered_columns():
         ("ic9_recent_messages_fof", ["pdb_friends_within(", "pdb_csr_topk(friends.ids, 'HAS_CREATOR', 1, 'creationDate', 20, true, "], ["JOIN pdb_edges", "pdb_csr_expand(friends.ids, 'HAS_CREATOR', 1)", "pdb_node_key_text(c.from_node"]),
         ("ic10_friend_recommendation", ["pdb_csr_expand(f1.ids, 'KNOWS', 0)", "pdb_csr_expand(sel_ids.ids, 'HAS_CREATOR', 1)", "pdb_csr_expand(post_ids.ids, 'HAS_TAG', 0)", "pdb_csr_expand(sel_ids.ids, 'IS_LOCATED_IN', 0)", "AT TIME ZONE 'UTC'", "score AS MATERIALIZED", "city AS MATERIALIZED"], ["JOIN pdb_edges", "pdb_csr_expand(ARRAY[ps.post]"]),
         ("ic12_expert_search", ["node_labels @> ARRAY['TagClass']", "pdb_csr_expand(classes.ids, 'IS_SUBCLASS_OF', 0)", "pdb_csr_expand(cl.ids, 'HAS_TYPE', 1)", "pdb_csr_expand(cm.ids, 'REPLY_OF', 0)", "pdb_csr_expand(rpa.post_ids, 'HAS_TAG', 0)", "WITH RECURSIVE", "LATERAL"], ["JOIN pdb_edges", "JOIN replies rp", "node_type = 'TagClass'"]),
-        ("ic14_trusted_paths", ["pdb_friends_within(", "generate_series(1, 6)", "pdb_csr_expand(g.ids, 'KNOWS', 0)", "pdb_csr_expand(ARRAY[pr.a, pr.b], 'HAS_CREATOR', 1)", "WITH RECURSIVE"], ["JOIN pdb_edges"]),
+        ("ic14_trusted_paths", ["pdb_friends_within(", "generate_series(1, 6)", "pdb_csr_expand(g.ids, 'KNOWS', 0)", "pdb_csr_expand(ARRAY[pr.a, pr.b], 'HAS_CREATOR', 1)", "WITH RECURSIVE", "pair_weight AS MATERIALIZED"], ["JOIN pdb_edges"]),
         ("is2_person_recent_messages", ["pdb_csr_topk(ARRAY[", "'HAS_CREATOR', 1, 'creationDate', 10, true", "pdb_csr_expand(ARRAY[ch.cur], 'REPLY_OF', 0)"], ["JOIN pdb_edges"]),
         ("is3_person_friends", ["'KNOWS', 0)", "'KNOWS', 1)", "e.edge_id = k.edge_id"], ["e.from_node ="]),
         ("is7_message_replies", ["'REPLY_OF', 1)", "pdb_csr_expand(rp.ids, 'HAS_CREATOR', 0)", "ra.person = ANY(ak.ids)"], ["JOIN pdb_edges"]),
@@ -1262,9 +1262,11 @@ def test_loaded_graph_carries_every_registration_without_a_second_build(tmp_path
                 assert f"{args[0]}/{args[1]}" in edges, stmt
             elif "register_hot_property" in stmt:
                 assert f"{args[0]}/{args[1]}" in nodes, stmt
-            else:
+            elif "register_node_index" in stmt:
                 assert f"{args[1]}/{args[0]}" in nodes, stmt
                 assert f"{args[1]}/{args[0]}" in online, stmt
+            else:
+                assert f"{args[1]}/{args[0]}" in nodes, stmt
         # the harness's setup builds only when a registered column is missing
         guard = _guarded_store_build().replace("SELECT pdb_graph_store_build()", "SELECT 1", 1)
         assert _dev_psql(db, guard) == "", "the harness would rebuild a freshly loaded graph"
