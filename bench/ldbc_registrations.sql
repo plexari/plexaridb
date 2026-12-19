@@ -37,22 +37,24 @@ SELECT pdb_store_register_node_index('Tag', 'id', 'int64');
 SELECT pdb_store_register_node_index('TagClass', 'id', 'int64');
 SELECT pdb_store_register_node_index('Place', 'id', 'int64');
 SELECT pdb_store_register_node_index('Organisation', 'id', 'int64');
--- The remaining scalar properties of the large node types, as typed
--- columns: the store then keeps each value once, in a column of its type
--- (an integer, a string block, or a dictionary for a property that draws
--- from a handful of values), instead of repeating the key and the value in
--- every node's JSONB record.  A node whose every property is a column
--- keeps no record at all; a message keeps one only for its text.  This is
--- the store's counterpart of a schema: it sets the size of the store file
--- far more than it sets any query's time.
+-- More scalar properties of the node types, as typed columns: the store
+-- then keeps each value once, in a column of its type (an integer, a
+-- string block, or a dictionary of the distinct values), instead of
+-- repeating the key and the value in every node's JSONB record.  A node
+-- whose every property is a column keeps no record at all.  What is not
+-- listed stays in the node's record: a message's text, a Post's image
+-- file name, and the properties of the small types.
+-- A message's address is a dictionary and not a string block: a string
+-- block is addressed with 32-bit offsets, and the addresses of every
+-- Comment of the largest scale factor together pass two gigabytes.
 SELECT pdb_store_register_node_column('Comment', 'creationDate', 'int64');
 SELECT pdb_store_register_node_column('Comment', 'length', 'int64');
 SELECT pdb_store_register_node_column('Comment', 'browserUsed', 'interned');
-SELECT pdb_store_register_node_column('Comment', 'locationIP', 'str');
+SELECT pdb_store_register_node_column('Comment', 'locationIP', 'interned');
 SELECT pdb_store_register_node_column('Post', 'creationDate', 'int64');
 SELECT pdb_store_register_node_column('Post', 'length', 'int64');
 SELECT pdb_store_register_node_column('Post', 'browserUsed', 'interned');
-SELECT pdb_store_register_node_column('Post', 'locationIP', 'str');
+SELECT pdb_store_register_node_column('Post', 'locationIP', 'interned');
 SELECT pdb_store_register_node_column('Post', 'language', 'interned');
 SELECT pdb_store_register_node_column('Person', 'creationDate', 'int64');
 SELECT pdb_store_register_node_column('Person', 'lastName', 'str');
