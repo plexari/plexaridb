@@ -70,6 +70,7 @@
 #include "graph_journal.h"      /* the durable mutation journal */
 #include "commands/trigger.h"
 #include "catalog/objectaccess.h"
+#include "catalog/pg_proc.h"
 #include "catalog/pg_rewrite.h"
 #include "commands/defrem.h"      /* get_table_am_oid */
 #include "utils/inval.h"          /* CacheInvalidateRelcacheByRelid */
@@ -492,6 +493,21 @@ static void
 pdb_graph_store_object_access(ObjectAccessType access, Oid classId,
                               Oid objectId, int subId, void *arg)
 {
+    /* A session that starts a base backup holds the store's files until
+     * it stops the backup or exits (graph_backup_hold.c).  This hook is
+     * told of every function before it runs, so these two comparisons are
+     * all that the other functions pay. */
+    if (access == OAT_FUNCTION_EXECUTE)
+    {
+        if (classId == ProcedureRelationId && objectId == F_PG_BACKUP_START)
+            gs_backup_hold_note_start();
+        else if (classId == ProcedureRelationId && objectId == F_PG_BACKUP_STOP)
+            gs_backup_hold_note_stop();
+        if (pdb_prev_object_access_hook)
+            pdb_prev_object_access_hook(access, classId, objectId, subId, arg);
+        return;
+    }
+
     /* A table on the graph access method has a fixed set of columns: the
      * store holds exactly those, and a node table with a tenth column stops
      * reading as the node kind.  ALTER TABLE ... ADD COLUMN announces the
@@ -5225,6 +5241,8 @@ graph_store_shmem_startup_hook(void)
     if (!found)
         gs_group_areas_init();
 
+    gs_backup_hold_shmem_init();
+
     LWLockRelease(AddinShmemInitLock);
 }
 
@@ -5245,6 +5263,7 @@ graph_store_shmem_request_hook(void)
 
     RequestAddinShmemSpace(graph_store_shmem_size());
     RequestAddinShmemSpace(mul_size((Size) MaxBackends, GS_GROUP_AREA_BYTES));
+    RequestAddinShmemSpace(gs_backup_hold_shmem_size());
     RequestNamedLWLockTranche("plexaridb_delta", 1 + 4 * n);
 }
 

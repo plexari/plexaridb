@@ -219,6 +219,16 @@ extern int plexaridb_csr_redo_flush_records;
 extern int plexaridb_csr_redo_flush_ms;
 extern int plexaridb_csr_journal_keep_mb;
 extern int plexaridb_csr_pin_journal_max_mb;
+/* The hold a running base backup places on the store's files
+ * (graph_backup_hold.c). */
+extern int plexaridb_backup_hold_max_mb;
+extern Size gs_backup_hold_shmem_size(void);
+extern void gs_backup_hold_shmem_init(void);
+extern void gs_backup_hold_note_start(void);
+extern void gs_backup_hold_note_stop(void);
+extern bool gs_backup_hold_active(int *pid);
+extern void gs_backup_hold_set_aside(void);
+extern bool gs_backup_hold_first_report(int pid);
 /* The journal flusher's settings and entry points, defined in
  * graph_store_flusher.c; graph_store.c runs its lap and disarms it. */
 extern bool plexaridb_csr_journal_flush_at_commit;
@@ -294,6 +304,8 @@ extern void  gs_blob_cache_counters(int64 *hits, int64 *misses);
 extern void  gs_blob_window_counters(int64 *reads, int64 *served);
 extern bool  gs_blob_redo_write(Oid db, int graph_id, uint32 seq, int64 offset,
                                 const void *bytes, uint32 len, uint64 lsn);
+extern int   gs_blob_redo_restore(Oid db, int graph_id, uint32 seq, int64 offset,
+                                  const void *bytes, uint32 len, uint64 lsn);
 extern uint32 gs_journal_entry_crc(const GsJournalEntry *e);
 extern bool gs_journal_entry_valid(const GsJournalEntry *e);
 

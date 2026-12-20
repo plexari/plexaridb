@@ -1390,6 +1390,19 @@ pdb_csr_janitor_register_gucs(void)
         PGC_SUSET,
         GUC_UNIT_MB, NULL, NULL, NULL);
 
+    DefineCustomIntVariable(
+        "plexaridb.backup_hold_max_mb",
+        "Most CSR journal kept past plexaridb.csr_journal_keep_mb for a running base backup (MB).",
+        "While a base backup runs (pg_backup_start() to pg_backup_stop(), or "
+        "pg_basebackup) the store prunes none of its journal, since the backup "
+        "may have listed one it has yet to copy.  -1 keeps whatever that "
+        "takes.  Otherwise, past this much the files are pruned and a warning "
+        "says that the running backup must not be relied on.",
+        &plexaridb_backup_hold_max_mb,
+        -1, -1, 1048576,
+        PGC_SUSET,
+        GUC_UNIT_MB, NULL, NULL, NULL);
+
     DefineCustomBoolVariable(
         "plexaridb.store_first_base",
         "Publishes an empty store base on the first read of a database that has none.",

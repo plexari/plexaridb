@@ -680,6 +680,28 @@ commit log: an entry whose transaction id has been frozen out of clog
 cannot be judged, so a very old backup has the same horizon WAL-based
 recovery has.
 
+While a base backup is running the store deletes none of its journal
+files, whatever `csr_journal_keep_mb` says. A backup tool lists the
+directory first and copies the files later, and a file it listed has to
+be there when the copy reaches it. The server counts a backup as running
+from `pg_backup_start()` until that session calls `pg_backup_stop()` or
+ends, which covers pgBackRest, Barman and scripts built on those
+functions, and for as long as a walsender serves `pg_basebackup`. A tool
+that copies a running server's files without either interface is not
+seen; a file-system snapshot taken at one instant does not need to be.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `plexaridb.backup_hold_max_mb` | -1 | the most journal a running backup may keep past `csr_journal_keep_mb`; -1 keeps whatever it takes. Past the cap the files are pruned and the server log warns that the backups then running must not be relied on; a backup that begins afterwards is held for as any other |
+
+A session that calls `pg_backup_start()` and stays connected without
+stopping the backup keeps the journal for as long as it is connected,
+and so does one whose `pg_backup_start()` failed.
+`test/tap/t/082_backup_hold.pl` takes a backup by hand with two store
+rebuilds between its listing and its copy, at a retention of zero, and
+restores it; it also covers the session that ends without stopping, the
+walsender and the cap.
+
 If `plexaridb.store_directory` points outside the data directory, your
 backup tool does not copy it: include that directory in the backup, or
 leave the store under `$PGDATA`.
