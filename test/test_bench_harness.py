@@ -1211,7 +1211,7 @@ _EXTENSION_MEMBERS = ("SELECT pg_describe_object(classid, objid, objsubid) FROM 
 
 
 @pytest.mark.parametrize("heap_load", ["0", "1"])
-def test_loaded_graph_carries_every_registration_without_a_second_build(tmp_path, heap_load):
+def test_loaded_graph_carries_every_registration_and_needs_no_rebuild(tmp_path, heap_load):
     """A graph loaded by bench/load_ldbc.sh carries every registered column
     and index, clean and online, at the end of the load: the harness's
     guarded build finds nothing missing and does not rebuild.  The load runs
@@ -1398,7 +1398,7 @@ def test_bench_image_records_the_sources_the_drift_check_compares():
     docker = open(os.path.join(ROOT, "docker", "Dockerfile")).read()
     production = docker.split("FROM base AS production", 1)[1].split("\nFROM ", 1)[0]
     record = production.index("scripts/source-digest.sh > /tmp/plexaridb.sources.sha256")
-    assert record < production.index("make clean"), "the hash is taken after the build"
+    assert record < production.index("make clean"), "the hash must be taken before the build"
     bench = docker.split("AS bench-runtime", 1)[1].split("\nFROM ", 1)[0]
     assert ("COPY --from=production /tmp/plexaridb.sources.sha256 "
             "/usr/lib/postgresql/16/lib/plexaridb.sources.sha256") in bench
