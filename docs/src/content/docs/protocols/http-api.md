@@ -38,7 +38,7 @@ plexaridb-bolt \
 
 The listener checks no credential. The `--api-key*` and `--jwt-*` options authenticate Bolt sessions only.
 
-**mTLS** is the supported way to authenticate a scrape. `--metrics-tls-cert` and `--metrics-tls-key` give the metrics port its own TLS context. `--metrics-tls-ca` makes it require a client certificate signed by that CA.
+**mTLS** is the supported way to authenticate a scrape. `--metrics-tls-cert` and `--metrics-tls-key` give the metrics port its own TLS context. `--metrics-tls-ca` makes it require a client certificate signed by that CA; given without the metrics port's own certificate and key it stops the server at start. `--tls-min-version` applies to the metrics port too.
 
 Without `--metrics-tls-cert`/`--metrics-tls-key`, the metrics port uses the main TLS context (`--tls-cert`/`--tls-key`, with its `--tls-client-auth` mode) if one is configured. Otherwise it is plaintext.
 

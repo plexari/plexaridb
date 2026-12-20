@@ -3215,6 +3215,20 @@ MUTATIONS = [
      "CONTEXT:  parallel worker\n",
      "an expected error raised in a parallel worker",
      "holds an error raised in a parallel worker"),
+    # check-bolt-switches.sh: an on/off setting read by one spelling of "on"
+    ("scripts/check-bolt-switches.sh", "bolt/src/config.rs",
+     '    let require_tls = g.switch("require-tls")?;\n',
+     '    let require_tls = g.flag("require-tls")\n'
+     '        || g.env.get("BOLT_REQUIRE_TLS").is_some_and(|v| v == "1");\n',
+     "an on/off variable compared with one spelling",
+     "--require-tls (BOLT_REQUIRE_TLS) is not read by g.switch"),
+    ("scripts/check-bolt-switches.sh", "bolt/src/config.rs",
+     "            _ => Err(ConfigError::Invalid(format!(\n"
+     "                \"{var} (--{long}): '{}' is not 1 or 0",
+     "            _ => Ok(false), _ if false => Err(ConfigError::Other(format!(\n"
+     "                \"{var} (--{long}): '{}' is not 1 or 0",
+     "the switch reader taking an unknown value as off",
+     "Given::switch does not refuse a value it does not understand"),
     # check-bench-headline.sh: a README figure the record does not hold
     ("scripts/check-bench-headline.sh", "README.md",
      "| Bolt | 3.30× |", "| Bolt | 3.03× |",

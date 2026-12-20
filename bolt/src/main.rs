@@ -67,7 +67,23 @@ fn main() {
         log::write(log::Level::Error, format_args!("could not start again without the secret on the command line: {e}"));
         std::process::exit(1);
     }
-    let cfg = match config::parse(&args, &|k| std::env::var(k).ok()) {
+    // A variable whose value is not UTF-8 cannot be read as any setting.
+    // Read as "not set" it would drop whatever it asks for, a protection
+    // among them, so it stops the server.
+    let unreadable = std::cell::RefCell::new(None::<String>);
+    let parsed = config::parse(&args, &|k| match std::env::var(k) {
+        Ok(v) => Some(v),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(std::env::VarError::NotUnicode(_)) => {
+            unreadable.borrow_mut().get_or_insert_with(|| k.to_string());
+            None
+        }
+    });
+    if let Some(var) = unreadable.into_inner() {
+        log::write(log::Level::Error, format_args!("{var}: the value is not valid UTF-8"));
+        std::process::exit(1);
+    }
+    let cfg = match parsed {
         Ok(c) => c,
         Err(ConfigError::Help) => {
             eprint!("Usage: {prog} [options]\n\n{}", config::USAGE);
@@ -115,6 +131,14 @@ fn shown_connstr(c: &str) -> String {
 /// (the Unix socket directory, port 5432, the OS user, a database named for
 /// the user).
 fn pg_config(cfg: &Config) -> Result<(tokio_postgres::Config, pgtls::PgTls), String> {
+    // libpq's variables stand in for what the connection string leaves
+    // out, PGSSLMODE among them: one that cannot be read stops the server,
+    // as it would lower the mode if it were taken as not set.
+    for k in ["PGSSLMODE", "PGSSLROOTCERT", "PGHOST", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE"] {
+        if matches!(std::env::var(k), Err(std::env::VarError::NotUnicode(_))) {
+            return Err(format!("{k}: the value is not valid UTF-8"));
+        }
+    }
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     let ssl = pgtls::split(&cfg.pg_connstr);
     let mut pc = tokio_postgres::Config::from_str(&ssl.rest).map_err(|e| format!("--pg-connstr: {e}"))?;
@@ -205,20 +229,53 @@ async fn serve(cfg: Config, threads: usize) -> i32 {
             return 1;
         }
     };
-    if cfg.require_tls && bolt_tls.is_none() {
-        error!("--require-tls needs --tls-cert and --tls-key");
+    // A setting that asks TLS for something needs the certificate that
+    // turns TLS on.  Without one the port is plaintext, and the setting
+    // would be dropped without a word.
+    if bolt_tls.is_none() {
+        let asked = if cfg.require_tls {
+            Some("--require-tls")
+        } else if cfg.tls_client_auth != config::ClientAuth::None {
+            Some("--tls-client-auth optional or required")
+        } else if cfg.tls_ca.is_some() {
+            Some("--tls-ca")
+        } else {
+            None
+        };
+        if let Some(asked) = asked {
+            error!("{asked} needs --tls-cert and --tls-key");
+            return 1;
+        }
+        // The minimum version is the floor of the metrics port's TLS too,
+        // so a certificate for either port gives it something to act on.
+        if cfg.tls_min_13 && (cfg.metrics_tls_cert.is_none() || cfg.metrics_tls_key.is_none()) {
+            error!("--tls-min-version 1.3 needs a certificate: --tls-cert and --tls-key, or --metrics-tls-cert and --metrics-tls-key");
+            return 1;
+        }
+    }
+    // A certificate authority for client certificates is read only when
+    // the server asks clients for one.
+    if cfg.tls_ca.is_some() && cfg.tls_client_auth == config::ClientAuth::None {
+        error!("--tls-ca needs --tls-client-auth optional or required: with none, no client certificate is asked for");
         return 1;
     }
     let metrics_tls = match (&cfg.metrics_tls_cert, &cfg.metrics_tls_key) {
         (Some(c), Some(k)) => {
             let mode = if cfg.metrics_tls_ca.is_some() { config::ClientAuth::Required } else { config::ClientAuth::None };
-            match tls::server_config(c, k, cfg.metrics_tls_ca.as_deref(), mode, false) {
+            match tls::server_config(c, k, cfg.metrics_tls_ca.as_deref(), mode, cfg.tls_min_13) {
                 Ok(t) => Some(t),
                 Err(e) => {
                     error!("{e}");
                     return 1;
                 }
             }
+        }
+        // The metrics port's own certificate authority goes with its own
+        // certificate; a port that borrows Bolt's TLS takes Bolt's
+        // client-certificate setting with it.
+        (None, None) if cfg.metrics_tls_ca.is_some() => {
+            error!("--metrics-tls-ca needs --metrics-tls-cert and --metrics-tls-key");
+            return 1;
         }
         (None, None) => bolt_tls.clone(),
         _ => {
