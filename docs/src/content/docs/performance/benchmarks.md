@@ -222,7 +222,10 @@ Notes on this run:
 
 To repeat it, load the dataset into both engines with the bench kit (its
 README covers the real-data scales). Load PlexariDB with the message text,
-which the loader leaves out by default:
+which the loader leaves out by default. The load ends by writing the store
+a second time, in its final form; if it warns that this second build
+failed, run `SELECT pdb_graph_store_build()` before measuring the store's
+size:
 
 ```bash
 (cd bench/kit && LOAD_CONTENT=1 ./run.sh load-fast sf100 6 && ./run.sh up)

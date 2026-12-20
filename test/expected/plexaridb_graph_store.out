@@ -2214,7 +2214,7 @@ ROLLBACK;
 -- name it cannot read (plexaridb.debug_parallel_handoff, a test setting).
 -- The refusal is a worker's, and a busy server may grant the plan no worker:
 -- the leader then answers alone and nothing is refused.  Each case runs the
--- statement again until a worker starts and refuses.
+-- statement again, up to 120 times, until it raises.
 BEGIN;
 INSERT INTO plexaridb.pdb_nodes (node_id, node_type, node_labels)
 SELECT 9310100 + i, 'ShipCapN', ARRAY['ShipCapN'] FROM generate_series(1, 3) i;
@@ -2269,7 +2269,8 @@ ROLLBACK;
 -- through a function that raises in the leader's own backend: a plan that
 -- got no worker fails at its first row and is run again.  The function is
 -- marked PARALLEL SAFE so that it runs below the Gather; it reads only its
--- own process id.
+-- own process id and a session setting, which a worker receives from its
+-- leader.
 DROP TABLE IF EXISTS stale_name_rows;
 CREATE TABLE stale_name_rows AS SELECT 9520001::bigint AS id FROM generate_series(1, 200000);
 ANALYZE stale_name_rows;

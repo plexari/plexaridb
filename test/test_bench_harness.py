@@ -1367,6 +1367,8 @@ def test_source_digest_follows_content_not_file_times(tmp_path):
     a = tmp_path / "src" / "engine" / "a.c"
     a.write_text("int a(void) { return 1; }\n")
     (tmp_path / "src" / "a.h").write_text("int a(void);\n")
+    inc = tmp_path / "src" / "names.inc"
+    inc.write_text("X(a)\n")
     (tmp_path / "src" / "notes.txt").write_text("not a source\n")
 
     def digest():
@@ -1382,7 +1384,10 @@ def test_source_digest_follows_content_not_file_times(tmp_path):
     edited = digest()
     assert edited != first, "an edited source kept the hash"
     a.rename(tmp_path / "src" / "engine" / "b.c")
-    assert digest() != edited, "a renamed source kept the hash"
+    renamed = digest()
+    assert renamed != edited, "a renamed source kept the hash"
+    inc.write_text("X(a)\nX(b)\n")
+    assert digest() != renamed, "an edited include file kept the hash"
 
 
 def test_bench_image_records_the_sources_the_drift_check_compares():

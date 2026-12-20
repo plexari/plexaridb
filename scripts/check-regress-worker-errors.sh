@@ -20,8 +20,10 @@
 #
 # THE RULE
 #
-# No file under test/expected/ holds an error raised in a parallel worker,
-# which the output shows as a CONTEXT ending in the line "parallel worker".
+# No file under test/expected/ shows an error whose CONTEXT ends in the line
+# "parallel worker", the form a bare statement prints for an error raised in
+# a worker.  An error caught in a block and printed as a notice, or printed
+# under terse verbosity, is not seen by this check.
 # A test of a worker's refusal runs the statement inside a block that tries
 # again until a worker has run it and prints the error in a notice (the
 # parallel handoff cases of test/sql/plexaridb_graph_store.sql show the two

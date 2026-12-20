@@ -165,8 +165,9 @@ fi
 #
 # The benchmark image records the hash of the C sources it was built from
 # beside the library (scripts/source-digest.sh); where that record exists it
-# is compared with this tree's hash, which says whether the library was built
-# from these sources whatever the files' dates are.  A container whose
+# is compared with this tree's hash, which says whether the image's library
+# was built from these sources whatever the files' dates are (a library
+# replaced inside the container keeps the image's record).  A container whose
 # library was built in place has no record, and is compared by time: a .so
 # older than the newest C source cannot contain it.  That comparison reports
 # a current library as old in a fresh checkout, whose files are dated now.
