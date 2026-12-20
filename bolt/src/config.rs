@@ -76,7 +76,7 @@ Options:
   --max-conns-per-ip N Max concurrent connections per IP (default: 0 = unlimited)
                        (also reads BOLT_MAX_CONNS_PER_IP env var)
   --require-tls        Refuse plaintext connections (requires --tls-cert/--tls-key)
-                       (also reads BOLT_REQUIRE_TLS=1 env var)
+                       (also reads BOLT_REQUIRE_TLS=1 env var; see below)
   --threads N          Worker threads (default: 0 = a quarter of the processors,
                        1 to 4; also reads BOLT_THREADS env var)
   --eager-begin        Send a transaction's BEGIN to PostgreSQL when it arrives
@@ -96,7 +96,8 @@ Options:
   --slow-log-threshold N   Log operations slower than N milliseconds (default: 0=off)
                            (also reads BOLT_SLOW_LOG_THRESHOLD env var)
   --slow-log-no-query      Omit query text from slow log output (privacy)
-                           (also reads BOLT_SLOW_LOG_NO_QUERY=1 env var)
+                           (also reads BOLT_SLOW_LOG_NO_QUERY=1 env var, read as
+                           BOLT_REQUIRE_TLS is)
   --auth-timeout N         Close a connection not authenticated within N seconds
                            (default: 10; also reads BOLT_AUTH_TIMEOUT)
   --tls-handshake-timeout N
@@ -124,7 +125,8 @@ Options:
   --metrics-tls-key FILE   TLS private key for the metrics port
                            (also reads PLEXARIDB_METRICS_TLS_KEY env var)
   --metrics-tls-ca FILE    CA cert for mTLS on the metrics port: a scraper
-                           must present a certificate it signed
+                           must present a certificate it signed (needs
+                           --metrics-tls-cert and --metrics-tls-key)
                            (also reads PLEXARIDB_METRICS_TLS_CA env var)
   --help               Show this help
 
@@ -137,7 +139,8 @@ Environment variables (a flag given on the command line wins over its variable):
   PLEXARIDB_API_KEY       Static API key for Bolt authentication
   PLEXARIDB_JWT_SECRET    HMAC-SHA256 secret for Bolt bearer (JWT) authentication
   BOLT_ADVERTISED_ADDRESS Address returned in ROUTE responses
-  BOLT_REQUIRE_TLS        Set to '1' to refuse plaintext connections
+  BOLT_REQUIRE_TLS        Set to '1' to refuse plaintext connections (any value that is
+                          not a truth value stops the server)
   BOLT_TLS_CERT           TLS certificate file (PEM format)
   BOLT_TLS_KEY            TLS private key file (PEM format)
   BOLT_TLS_CA             CA certificate for client verification (mTLS)
@@ -326,6 +329,28 @@ impl Given {
         self.flags.contains_key(long)
     }
 
+    /// Whether an on/off setting is on: its flag was given, or its
+    /// environment variable says so.  The variable must spell a truth
+    /// value.  Any other text is an error and not "off": these settings
+    /// protect something, and a misspelt "on" read as off would leave the
+    /// server unprotected without a word.
+    fn switch(&self, long: &'static str) -> Result<bool, ConfigError> {
+        if self.flag(long) {
+            return Ok(true);
+        }
+        let spec = OPTIONS.iter().find(|o| o.0 == long).unwrap();
+        let Some(var) = spec.3 else { return Ok(false) };
+        let Some(v) = self.env.get(var) else { return Ok(false) };
+        match v.trim().to_ascii_lowercase().as_str() {
+            "" | "0" | "false" | "off" | "no" => Ok(false),
+            "1" | "true" | "on" | "yes" => Ok(true),
+            _ => Err(ConfigError::Invalid(format!(
+                "{var} (--{long}): '{}' is not 1 or 0 (true, on, yes, false, off and no are read too)",
+                crate::log::sanitize(v)
+            ))),
+        }
+    }
+
     fn number(&self, long: &'static str, min: u64, max: u64, default: u64) -> Result<u64, ConfigError> {
         let Some((v, who)) = self.text(long) else { return Ok(default) };
         match v.trim().parse::<u64>() {
@@ -499,8 +524,7 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Co
             _ => return Err(ConfigError::Invalid(format!("{who}: '{}' is not none, optional or required", crate::log::sanitize(&v)))),
         },
     };
-    let require_tls = g.flag("require-tls")
-        || g.env.get("BOLT_REQUIRE_TLS").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+    let require_tls = g.switch("require-tls")?;
     let packed_params = match g.text("packed-params") {
         None => true,
         Some((v, who)) => match v.as_str() {
@@ -509,8 +533,7 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Co
             _ => return Err(ConfigError::Invalid(format!("{who}: '{}' is not on or off", crate::log::sanitize(&v)))),
         },
     };
-    let slow_log_no_query = g.flag("slow-log-no-query")
-        || g.env.get("BOLT_SLOW_LOG_NO_QUERY").is_some_and(|v| v.starts_with('1'));
+    let slow_log_no_query = g.switch("slow-log-no-query")?;
 
     let rate_limit = g.number("rate-limit", 0, 1_000_000, 0)? as u32;
     let burst_default = if rate_limit > 0 { rate_limit as u64 * 5 } else { 100 };
@@ -700,6 +723,30 @@ mod tests {
         for gone in ["--http-port", "--cors", "--public-metrics", "PUBLIC_METRICS", "CORS", "--query-timeout",
                      "--max-request-size", "REST"] {
             assert!(!USAGE.contains(gone), "{gone}");
+        }
+    }
+
+    #[test]
+    fn an_on_off_variable_spells_a_truth_value_or_stops_the_server() {
+        for (var, on) in [("BOLT_REQUIRE_TLS", "--require-tls"), ("BOLT_SLOW_LOG_NO_QUERY", "--slow-log-no-query")] {
+            let read = |c: &Config| if var == "BOLT_REQUIRE_TLS" { c.require_tls } else { c.slow_log_no_query };
+            for yes in ["1", "true", "TRUE", "on", "yes", " Yes "] {
+                assert!(read(&run("", &[(var, yes)]).unwrap()), "{var}={yes}");
+            }
+            for no in ["", "0", "false", "off", "No"] {
+                assert!(!read(&run("", &[(var, no)]).unwrap()), "{var}={no}");
+            }
+            assert!(!read(&run("", &[]).unwrap()), "{var} unset");
+            // The flag turns the setting on whatever the variable says.
+            assert!(read(&run(on, &[(var, "0")]).unwrap()), "{on} with {var}=0");
+            // A value that is neither is refused and names the variable:
+            // read as off, it would start a server without the protection.
+            for bad in ["enabled", "y", "2", "10", "tru"] {
+                match run("", &[(var, bad)]) {
+                    Err(ConfigError::Invalid(m)) => assert!(m.contains(var), "{m}"),
+                    _ => panic!("{var}={bad} was accepted"),
+                }
+            }
         }
     }
 

@@ -57,6 +57,7 @@ records and apply the matching tier-2 / tier-3 questions to the diff.
 | SEC-25 | SQL run as another role (a table's owner) resolves names through the caller's `search_path` | high | [CWE-426](https://cwe.mitre.org/data/definitions/426.html), [CWE-250](https://cwe.mitre.org/data/definitions/250.html) | yes |
 | SEC-26 | A procedure a restricted session may CALL reads more than the caller, or cannot be stopped | high | [CWE-863](https://cwe.mitre.org/data/definitions/863.html), [CWE-400](https://cwe.mitre.org/data/definitions/400.html) | yes |
 | SEC-27 | A decoder of a binary argument any role can pass (the packed Bolt parameters) trusts a count, a length or the nesting | high | [CWE-130](https://cwe.mitre.org/data/definitions/130.html), [CWE-674](https://cwe.mitre.org/data/definitions/674.html) | yes |
+| SEC-28 | A protection of the connection that fails open: an on/off setting misread as off, a TLS port that answers plaintext, a certificate check that is skipped | high | [CWE-636](https://cwe.mitre.org/data/definitions/636.html), [CWE-319](https://cwe.mitre.org/data/definitions/319.html), [CWE-295](https://cwe.mitre.org/data/definitions/295.html) | partial |
 
 Cross-references: this table is the index. Each row links to the full
 section below. If you have time for only one thing, scan the **critical**
@@ -1627,6 +1628,115 @@ each way.
 ### Related
 - [SEC-04](#sec-04): parser recursion.
 - [SEC-05](#sec-05): sizes and counts.
+
+---
+
+## SEC-28 — A protection of the connection that fails open
+
+**Severity:** high: credentials and data cross the network in the clear, or
+reach a server that was never identified, while the operator believes the
+connection is protected.
+**CWE:** [CWE-636](https://cwe.mitre.org/data/definitions/636.html) (Not Failing Securely);
+[CWE-319](https://cwe.mitre.org/data/definitions/319.html) (Cleartext Transmission of Sensitive Information);
+[CWE-295](https://cwe.mitre.org/data/definitions/295.html) (Improper Certificate Validation).
+**Affects:** the Bolt server's settings (`bolt/src/config.rs`), its TLS
+setup for the Bolt and metrics ports (`bolt/src/tls.rs`, the accept loops
+in `bolt/src/main.rs`) and its TLS to PostgreSQL (`bolt/src/pgtls.rs`).
+**Seen here before:** `BOLT_REQUIRE_TLS=on` was read as "not required"
+(only `1` and `true` counted), so a server with no certificate started in
+plaintext; `BOLT_SLOW_LOG_NO_QUERY=true` was read as off, so statement
+text went to the log; `--tls-client-auth required`, `--tls-ca` and
+`--metrics-tls-ca` given with no certificate were dropped and the port
+served plaintext; a metrics port with its own certificate ignored
+`--tls-min-version 1.3`.
+
+### TL;DR
+A protection the operator asked for is given, or the server does not
+start.  Five ways it has been or could be lost without a word:
+1. **An on/off setting misread as off.**  A variable that says `on`,
+   `yes` or a typo, read by a test for one spelling, turns the protection
+   off.  Every option that takes no value and has an environment
+   variable is read by `Given::switch`, which knows the truth values and
+   refuses anything else, naming the variable.  (An option given only as
+   a flag has no value to misread, and one that takes `on` or `off` as
+   its value, as `--packed-params` does, refuses any other word.)  An empty
+   value is "off", as an empty value of an ordinary setting is "not set"
+   (an empty secret file is an error); a value
+   that is not UTF-8 stops the server, and so does `PGSSLMODE` or
+   `PGSSLROOTCERT` in that state.
+2. **A TLS port that answers plaintext.**  A port with a certificate
+   wraps every TCP connection in TLS before the session sees a byte;
+   there is no "try TLS, else plain" path, and a failed or slow handshake
+   closes the connection.  The Unix socket is never TLS.
+3. **A TLS setting with nothing to act on.**  `--require-tls`,
+   `--tls-client-auth optional` or `required` and `--tls-ca` with no Bolt
+   certificate stop the server, and so do `--tls-min-version 1.3` with no
+   certificate for either port, `--tls-ca` with client certificates not
+   asked for and `--metrics-tls-ca` without the metrics port's own
+   certificate.  The minimum version is the floor of every TLS port.
+4. **A client-certificate check that admits everyone.**  `optional` and
+   `required` need the CA file; without it the server does not start.  A
+   client certificate only admits the connection: it never chooses or
+   proves a database role.
+5. **A certificate of PostgreSQL's that is not checked when the mode says
+   it is.**  `verify-ca` and `verify-full` (and `require` with a root
+   certificate) refuse a chain that does not lead to the CA, and
+   `verify-full` a certificate that does not name the host; either mode
+   without a root certificate, or a mode the server does not know, stops
+   it at start.  Two things are libpq's and stay: a Unix-socket
+   connection takes no TLS whatever the mode, and the default mode,
+   `prefer`, uses TLS when PostgreSQL offers it, checks no certificate
+   and falls back to plaintext, so a deployment that reaches PostgreSQL
+   over a network sets `verify-full`.
+
+### Tier 1 — automated
+`scripts/check-bolt-switches.sh` holds point 1: every option that takes
+no value and has an environment variable is read through `Given::switch`,
+and no line that reads the environment turns the value into a truth
+value itself.  It is a guard against the line that was once written, not a proof.
+The other points are held by the tests below.
+
+### Tier 2 — reviewer questions
+For a change to `bolt/src/config.rs`, `bolt/src/tls.rs`,
+`bolt/src/pgtls.rs` or the accept loops:
+1. Does a new on/off setting go through `Given::switch`?  What does the
+   server do with a value it does not understand?
+2. Is there any path from a TCP accept on a port that has a certificate to
+   `session::serve` or `metrics::serve` that does not pass the TLS
+   acceptor?
+3. When a file a protection needs (a certificate, a key, a CA) is missing,
+   unreadable or empty, does the server stop, or does it start without
+   the protection?  Does a new setting that only means something with
+   another one (a CA with a certificate) stop the server when given
+   alone?
+4. Does anything lower the protocol version, the client-certificate mode
+   or PostgreSQL's `sslmode` from what was configured?
+5. Does a client certificate give the connection anything beyond
+   admission?
+
+### Tier 3 — AI-agent
+> "List every setting that turns a protection on.  For each, give the
+> server an empty value, a misspelt value and a file that cannot be read,
+> and say what state it starts in.  Then trace one TCP connection on a
+> port that has a certificate from accept to the first byte the session
+> reads."
+
+### Fix template
+A setting that cannot be understood is an error at start that names it.
+The tests: `an_on_off_variable_spells_a_truth_value_or_stops_the_server`
+(`bolt/src/config.rs`);
+`test_a_protection_the_server_cannot_give_stops_it_at_the_start`,
+`test_a_plaintext_client_on_a_tls_port_is_not_served` and
+`test_the_minimum_tls_version_holds_on_a_metrics_port_with_its_own_certificate`
+(`drivers/python/tests/test_bolt_contract.py`);
+`test_an_unchecked_postgres_server_is_refused_at_the_start` in the same
+file for PostgreSQL's certificate; `modes_plan_as_libpq`
+(`bolt/src/pgtls.rs`).
+
+### Related
+- SEC-08 (a secret that fails to load reads as "no auth configured").
+- SEC-06 (the bearer token's checks).
+- `docs/security/tls.md`: what the server offers and how to deploy it.
 
 ---
 

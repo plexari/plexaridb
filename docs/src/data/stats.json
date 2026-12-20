@@ -12,7 +12,7 @@
     "isolationSpecs": 104,
     "tapScripts": 77,
     "restTests": 46,
-    "boltTests": 136,
+    "boltTests": 139,
     "pgRange": "15–18"
   },
   "tck": {

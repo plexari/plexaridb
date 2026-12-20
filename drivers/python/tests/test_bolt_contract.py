@@ -15,6 +15,9 @@ by default).
 - --rate-limit refuses a client over its rate, and admits it again later.
 - A flag on the command line wins over its environment variable, and a
   setting that is not a number stops the server at start, naming it.
+- An on/off variable that is not a truth value, or TLS required with no
+  certificate, stops the server at start; a port with a certificate serves
+  no plaintext client.
 - TLS to PostgreSQL keeps libpq's sslmode meanings (both servers).
 
 The servers run inside the dev container on ports of their own (7810-7819,
@@ -266,6 +269,111 @@ def test_a_setting_that_is_not_a_number_stops_the_server_naming_it(flag, env):
     name = (flag.split()[0].lstrip("-") if flag else "BOLT_CURSOR_TTL")
     assert out.strip().splitlines()[-1] == "exit=1", out
     assert name in out, out
+
+
+# ---- a protection asked for is given, or the server does not start ----
+
+@pytest.mark.parametrize("env,blames", [
+    ("BOLT_REQUIRE_TLS=enabled", "BOLT_REQUIRE_TLS"),
+    ("BOLT_SLOW_LOG_NO_QUERY=y", "BOLT_SLOW_LOG_NO_QUERY"),
+    # A value that is not text at all.
+    ("BOLT_REQUIRE_TLS=$'\\xff'", "BOLT_REQUIRE_TLS"),
+    ("PGSSLMODE=$'\\xff'", "PGSSLMODE"),
+    ("PGSSLROOTCERT=$'\\xff'", "PGSSLROOTCERT"),
+    # Understood as "on", with no certificate to serve TLS with.
+    ("BOLT_REQUIRE_TLS=on", "--require-tls needs"),
+    ("BOLT_REQUIRE_TLS=1", "--require-tls needs"),
+    # TLS settings with no certificate to act on.
+    ("BOLT_TLS_CLIENT_AUTH=required", "--tls-client-auth optional or required needs"),
+    ("BOLT_TLS_CA=/tmp/bolt_contract.crt", "--tls-ca needs"),
+    ("BOLT_TLS_MIN_VERSION=1.3", "--tls-min-version 1.3 needs"),
+    ("BOLT_TLS_MIN_VERSION=1.3 PLEXARIDB_METRICS_TLS_CERT=/tmp/bolt_contract.crt", "--tls-min-version 1.3 needs"),
+    # A certificate authority nothing would read.
+    ("BOLT_TLS_CERT=/tmp/bolt_contract.crt BOLT_TLS_KEY=/tmp/bolt_contract.key "
+     "BOLT_TLS_CA=/tmp/bolt_contract.crt", "--tls-ca needs --tls-client-auth"),
+    ("PLEXARIDB_METRICS_TLS_CA=/tmp/bolt_contract.crt", "--metrics-tls-ca needs"),
+])
+def test_a_protection_the_server_cannot_give_stops_it_at_the_start(tls_server, env, blames):
+    """A setting that asks for a protection is honoured or stops the
+    server: an on/off variable that is not a truth value is not read as
+    off, a variable that is not text is not read as unset, and a TLS
+    setting with no certificate to act on, or a certificate authority no
+    port would read, does not leave a server up without it.  (The TLS
+    fixture is asked for its certificate files only.)"""
+    out = _exec(f"cd /plexaridb && {env} timeout 5 {BOLT_BIN} --bind-address 127.0.0.1 --port 7814 "
+                f"--pg-connstr '{CONNSTR}' 2>&1; echo \"exit=$?\"", timeout=20).stdout
+    assert out.strip().splitlines()[-1] == "exit=1", out
+    assert blames in out, out
+    assert "ready on bolt" not in out, out
+
+
+def test_a_plaintext_client_on_a_tls_port_is_not_served(tls_server):
+    """A port that has a certificate speaks TLS only: a client that sends
+    the Bolt handshake in the clear gets no version back."""
+    out = _inside(f'''
+s = socket.create_connection(("127.0.0.1", {tls_server}), timeout=5)
+s.sendall(b"\\x60\\x60\\xB0\\x17" + bytes([0, 0, 4, 5]) + b"\\x00" * 12)
+try:
+    got = s.recv(4)
+except OSError as e:
+    got = b""
+s.close()
+# A TLS alert is not a Bolt version: the version reply is four bytes that
+# end in the minor and major numbers the client offered.
+print(json.dumps({{"bolt_version": got[2:] == bytes([4, 5]), "bytes": len(got)}}))
+''')
+    assert out["bolt_version"] is False, out
+
+def test_the_minimum_tls_version_holds_on_a_metrics_port_with_its_own_certificate(tls_server):
+    """--tls-min-version 1.3 is the floor of every TLS port: a metrics port
+    given a certificate of its own refuses a TLS 1.2 client as the Bolt
+    port does, and serves a TLS 1.3 one."""
+    crt, key = "/tmp/bolt_contract.crt", "/tmp/bolt_contract.key"
+    _start(7815, 8115, f"--tls-cert {crt} --tls-key {key} --tls-min-version 1.3 "
+                       f"--metrics-tls-cert {crt} --metrics-tls-key {key}")
+    try:
+        out = _inside('''
+def hello(port, top):
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    ctx.maximum_version = top
+    try:
+        s = ctx.wrap_socket(socket.create_connection(("127.0.0.1", port), timeout=5))
+        v = s.version()
+        s.close()
+        return v
+    except (ssl.SSLError, OSError) as e:
+        return "refused"
+print(json.dumps({"bolt12": hello(7815, ssl.TLSVersion.TLSv1_2), "metrics12": hello(8115, ssl.TLSVersion.TLSv1_2),
+                  "bolt13": hello(7815, ssl.TLSVersion.TLSv1_3), "metrics13": hello(8115, ssl.TLSVersion.TLSv1_3)}))
+''')
+    finally:
+        _stop(8115)
+    assert out == {"bolt12": "refused", "metrics12": "refused", "bolt13": "TLSv1.3", "metrics13": "TLSv1.3"}, out
+
+    # A certificate on the metrics port alone gives the floor something to
+    # act on: the server starts, Bolt in plaintext, and the floor holds.
+    _start(7815, 8115, f"--tls-min-version 1.3 --metrics-tls-cert {crt} --metrics-tls-key {key}")
+    try:
+        out = _inside('''
+def hello(top):
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    ctx.maximum_version = top
+    try:
+        s = ctx.wrap_socket(socket.create_connection(("127.0.0.1", 8115), timeout=5))
+        v = s.version()
+        s.close()
+        return v
+    except (ssl.SSLError, OSError) as e:
+        return "refused"
+print(json.dumps({"metrics12": hello(ssl.TLSVersion.TLSv1_2), "metrics13": hello(ssl.TLSVersion.TLSv1_3)}))
+''')
+    finally:
+        _stop(8115)
+    assert out == {"metrics12": "refused", "metrics13": "TLSv1.3"}, out
 
 
 # ---- TLS to PostgreSQL keeps libpq's sslmode meanings ----

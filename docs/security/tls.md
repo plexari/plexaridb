@@ -39,7 +39,14 @@ Each TLS flag above also has an environment-variable equivalent
 (`BOLT_REQUIRE_TLS` and the `BOLT_TLS_*` names; the metrics port's are
 `PLEXARIDB_METRICS_TLS_*`) so
 paths can be supplied without arg-string exposure; a flag given on the
-command line wins over its variable.  See `plexaridb-bolt --help` for
+command line wins over its variable.  `BOLT_REQUIRE_TLS` takes `1`,
+`true`, `on` or `yes` (and `0`, `false`, `off`, `no` or nothing); any
+other value stops the server at start.  So does a TLS setting with
+nothing to act on: `--require-tls`, `--tls-client-auth optional` or
+`required`, or `--tls-ca` without the Bolt certificate;
+`--tls-min-version 1.3` with no certificate for either port; `--tls-ca`
+while client certificates are not asked for; and `--metrics-tls-ca`
+without the metrics port's own certificate.  See `plexaridb-bolt --help` for
 the full list.
 
 ## Cipher suites
