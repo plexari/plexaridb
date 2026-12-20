@@ -1655,8 +1655,10 @@ A protection the operator asked for is given, or the server does not
 start.  Five ways it has been or could be lost without a word:
 1. **An on/off setting misread as off.**  A variable that says `on`,
    `yes` or a typo, read by a test for one spelling, turns the protection
-   off.  Every on/off setting is read by `Given::switch`, which knows the
-   truth values and refuses anything else, naming the variable.  An empty
+   off.  Every on/off setting that has an environment variable is read
+   by `Given::switch`, which knows the truth values and refuses anything
+   else, naming the variable.  (An on/off option given only as a flag
+   has no value to misread.)  An empty
    value is "off", as an empty value of an ordinary setting is "not set"
    (an empty secret file is an error); a value
    that is not UTF-8 stops the server.
