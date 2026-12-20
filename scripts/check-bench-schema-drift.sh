@@ -163,14 +163,33 @@ fi
 
 # --- source 3: the shared library ------------------------------------------
 #
-# Compared by build time, not content: an identical .so rebuilt is not drift,
-# but a .so older than the newest tracked C source cannot contain it.
+# The benchmark image records the hash of the C sources it was built from
+# beside the library (scripts/source-digest.sh); where that record exists it
+# is compared with this tree's hash, which says whether the image's library
+# was built from these sources whatever the files' dates are (a library
+# replaced inside the container keeps the image's record).  A container whose
+# library was built in place has no record, and is compared by time: a .so
+# older than the newest C source cannot contain it.  That comparison reports
+# a current library as old in a fresh checkout, whose files are dated now.
+SO_DIGEST="$(docker exec "$CONTAINER" sh -c \
+    'cat "$(pg_config --pkglibdir)/plexaridb.sources.sha256" 2>/dev/null' 2>/dev/null | tr -d '[:space:]')"
+TREE_DIGEST="$(bash scripts/source-digest.sh 2>/dev/null)"
 NEWEST_C="$(find src -name '*.c' -newer /dev/null -printf '%T@\n' 2>/dev/null \
             | sort -rn | sed -n 1p | cut -d. -f1)"
 SO_MTIME="$(docker exec "$CONTAINER" sh -c \
     'stat -c %Y "$(pg_config --pkglibdir)/plexaridb.so" 2>/dev/null' 2>/dev/null)"
 
-if [ -n "$NEWEST_C" ] && [ -n "$SO_MTIME" ] && [ "$SO_MTIME" -lt "$NEWEST_C" ]; then
+if [ -n "$SO_DIGEST" ] && [ -n "$TREE_DIGEST" ]; then
+    if [ "$SO_DIGEST" = "$TREE_DIGEST" ]; then
+        ok "plexaridb.so was built from this tree's C sources"
+    else
+        warn "plexaridb.so was built from C sources that differ from this tree's"
+        say  "          image:  $SO_DIGEST"
+        say  "          tree:   $TREE_DIGEST"
+        say  "          A SQL reload CANNOT fix this -- rebuild the image."
+        DRIFTED=1
+    fi
+elif [ -n "$NEWEST_C" ] && [ -n "$SO_MTIME" ] && [ "$SO_MTIME" -lt "$NEWEST_C" ]; then
     warn "plexaridb.so is OLDER than the newest C source in this tree"
     say  "          .so built:  $(date -d "@$SO_MTIME" '+%Y-%m-%d %H:%M' 2>/dev/null)"
     say  "          newest src: $(date -d "@$NEWEST_C" '+%Y-%m-%d %H:%M' 2>/dev/null)"

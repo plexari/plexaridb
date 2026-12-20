@@ -1211,7 +1211,7 @@ _EXTENSION_MEMBERS = ("SELECT pg_describe_object(classid, objid, objsubid) FROM 
 
 
 @pytest.mark.parametrize("heap_load", ["0", "1"])
-def test_loaded_graph_carries_every_registration_without_a_second_build(tmp_path, heap_load):
+def test_loaded_graph_carries_every_registration_and_needs_no_rebuild(tmp_path, heap_load):
     """A graph loaded by bench/load_ldbc.sh carries every registered column
     and index, clean and online, at the end of the load: the harness's
     guarded build finds nothing missing and does not rebuild.  The load runs
@@ -1244,8 +1244,10 @@ def test_loaded_graph_carries_every_registration_without_a_second_build(tmp_path
                            cwd=ROOT, env=env, capture_output=True, text=True)
         assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
         phases = (tmp_path / "phases.tsv").read_text().split()
-        assert phases.count("csr_build") == 1, "the load builds the store once"
+        assert phases.count("csr_build") == 1, "the load builds the store from the tables once"
         assert ("swap_back" in phases) == (heap_load == "1"), "the load took the path this case names"
+        info = _dev_psql(db, "SELECT pdb_graph_store_info()")
+        assert "heap_tids=no" in info, f"the loaded store keeps row locations of tables the load dropped: {info}"
         lost = members_before - set(_dev_psql(db, _EXTENSION_MEMBERS).splitlines())
         assert not lost, f"the load left the extension without: {sorted(lost)}"
         nodes = set(_dev_psql(db, "SELECT prop_key || '/' || node_type FROM pdb_store_hot_prop_report() "
@@ -1351,3 +1353,55 @@ def test_exported_record_names_no_checkout_location(tmp_path):
     ctx = types.SimpleNamespace(export_results=outside)
     _export_results(outside, "plexaridb", "w/*/*", ctx, [])
     assert json.load(open(outside))["metadata"]["benchmark_context"]["export_results"] == outside
+
+
+def test_source_digest_follows_content_not_file_times(tmp_path):
+    """scripts/source-digest.sh gives one hash for the C sources under src/:
+    the same hash when a file is only re-dated, as a fresh checkout re-dates
+    every file, and another when a file's content or path changes."""
+    import shutil, subprocess
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "src" / "engine").mkdir(parents=True)
+    script = tmp_path / "scripts" / "source-digest.sh"
+    shutil.copy(os.path.join(ROOT, "scripts", "source-digest.sh"), script)
+    a = tmp_path / "src" / "engine" / "a.c"
+    a.write_text("int a(void) { return 1; }\n")
+    (tmp_path / "src" / "a.h").write_text("int a(void);\n")
+    inc = tmp_path / "src" / "names.inc"
+    inc.write_text("X(a)\n")
+    (tmp_path / "src" / "notes.txt").write_text("not a source\n")
+
+    def digest():
+        r = subprocess.run(["bash", str(script)], capture_output=True, text=True)
+        assert r.returncode == 0 and len(r.stdout.strip()) == 64, r.stdout + r.stderr
+        return r.stdout.strip()
+
+    first = digest()
+    os.utime(a, (1, 1))
+    (tmp_path / "src" / "notes.txt").write_text("still not a source\n")
+    assert digest() == first, "a re-dated source or another kind of file changed the hash"
+    a.write_text("int a(void) { return 2; }\n")
+    edited = digest()
+    assert edited != first, "an edited source kept the hash"
+    a.rename(tmp_path / "src" / "engine" / "b.c")
+    renamed = digest()
+    assert renamed != edited, "a renamed source kept the hash"
+    inc.write_text("X(a)\nX(b)\n")
+    assert digest() != renamed, "an edited include file kept the hash"
+
+
+def test_bench_image_records_the_sources_the_drift_check_compares():
+    """The benchmark image carries the hash of the C sources it was built
+    from beside the library, taken before the build writes anything, and the
+    drift check compares that record with the tree's hash before it falls
+    back to file times."""
+    docker = open(os.path.join(ROOT, "docker", "Dockerfile")).read()
+    production = docker.split("FROM base AS production", 1)[1].split("\nFROM ", 1)[0]
+    record = production.index("scripts/source-digest.sh > /tmp/plexaridb.sources.sha256")
+    assert record < production.index("make clean"), "the hash must be taken before the build"
+    bench = docker.split("AS bench-runtime", 1)[1].split("\nFROM ", 1)[0]
+    assert ("COPY --from=production /tmp/plexaridb.sources.sha256 "
+            "/usr/lib/postgresql/16/lib/plexaridb.sources.sha256") in bench
+    check = open(os.path.join(ROOT, "scripts", "check-bench-schema-drift.sh")).read()
+    assert "plexaridb.sources.sha256" in check and "scripts/source-digest.sh" in check
+    assert check.index('if [ -n "$SO_DIGEST" ]') < check.index('elif [ -n "$NEWEST_C" ]')

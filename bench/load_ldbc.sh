@@ -634,6 +634,18 @@ if [ "$EDGES_ON_HEAP" = "1" ] && [ "$STORE_BUILD_FAILED" = "0" ]; then
     # heap-sourced build does not refill it: rebuild it from the store,
     # or the planner plans every Cypher query against empty counts.
     echo "SELECT * FROM pdb_count_store_rebuild();" | $PSQL -q -v ON_ERROR_STOP=1
+    # The store build before the swap read the tables while they were heap
+    # tables and wrote, beside every edge, the location of its row in them.
+    # Those tables are gone now, so the locations serve no reader and only
+    # make the store file larger.  One
+    # more build writes the store without them; it carries what it can from
+    # the store just written, so it costs a small part of the first build.
+    # A failure here leaves the larger store in place, which answers the
+    # same queries.
+    phase_begin store_trim
+    echo "Rewriting the graph store without the heap copies' row locations..."
+    echo "SELECT pdb_graph_store_build();" | $PSQL -q -tA -v ON_ERROR_STOP=1 >/dev/null \
+        || echo "WARN: the second store build failed; the store keeps the row locations (a larger file, the same answers)"
 fi
 
 # ============================================================================

@@ -194,6 +194,9 @@ ARG MARCH=native
 
 WORKDIR /plexaridb
 COPY . .
+# The hash of the C sources this stage builds from, kept for the benchmark
+# image: its drift check compares it with the tree a benchmark is run from.
+RUN bash scripts/source-digest.sh > /tmp/plexaridb.sources.sha256
 # Wipe stale extension files from base image's extension dir before
 # installing fresh.  The matching block in the development stage above
 # says why.  The same find ! -name guards keep sibling
@@ -319,6 +322,7 @@ RUN apt-get update && apt-get install -y \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=production /usr/lib/postgresql/16/lib/plexaridb*.so /usr/lib/postgresql/16/lib/
+COPY --from=production /tmp/plexaridb.sources.sha256 /usr/lib/postgresql/16/lib/plexaridb.sources.sha256
 COPY --from=production /usr/share/postgresql/16/extension/plexaridb* /usr/share/postgresql/16/extension/
 COPY --from=production /plexaridb/plexaridb-bolt /usr/local/bin/plexaridb-bolt
 COPY --from=production /plexaridb/sql/modules/optional /opt/plexaridb/sql/modules/optional

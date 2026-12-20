@@ -3207,6 +3207,14 @@ MUTATIONS = [
      "                                     1, NULL, NULL, NULL, true, 0);\n",
      "a storage algorithm's keyed read planned on every call",
      "compute_closeness_directed builds a query keyed on one node id"),
+    # check-regress-worker-errors.sh: an error only a parallel worker raises,
+    # expected from a bare statement
+    ("scripts/check-regress-worker-errors.sh", "test/expected/plexaridb_graph_store.out",
+     "NOTICE:  c_admitted hint: SET max_parallel_workers_per_gather = 0 for this query.\n",
+     "NOTICE:  c_admitted hint: SET max_parallel_workers_per_gather = 0 for this query.\n"
+     "CONTEXT:  parallel worker\n",
+     "an expected error raised in a parallel worker",
+     "holds an error raised in a parallel worker"),
     # check-bench-headline.sh: a README figure the record does not hold
     ("scripts/check-bench-headline.sh", "README.md",
      "| Bolt | 3.30× |", "| Bolt | 3.03× |",

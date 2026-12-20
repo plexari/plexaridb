@@ -222,13 +222,13 @@ Notes on this run:
 
 To repeat it, load the dataset into both engines with the bench kit (its
 README covers the real-data scales). Load PlexariDB with the message text,
-which the loader leaves out by default, and rebuild the store once after
-the load, which drops a section the load's own build keeps:
+which the loader leaves out by default. On its default path the load ends
+by writing the store a second time, in its final form; if it warns that this second build
+failed, run `SELECT pdb_graph_store_build()` before measuring the store's
+size:
 
 ```bash
 (cd bench/kit && LOAD_CONTENT=1 ./run.sh load-fast sf100 6 && ./run.sh up)
-docker exec plexaridb-bench psql -U postgres -d plexaridb \
-    -c "SELECT plexaridb.pdb_graph_store_build()"
 ./bench/run_ldbc.sh real_sf100 3 all
 ```
 

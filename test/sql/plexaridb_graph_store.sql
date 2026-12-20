@@ -1244,6 +1244,9 @@ ROLLBACK;
 -- A worker reads its leader's handoff whole or refuses, never reads without
 -- it: writes whose header claims more than their segment holds, and a base
 -- name it cannot read (plexaridb.debug_parallel_handoff, a test setting).
+-- The refusal is a worker's, and a busy server may grant the plan no worker:
+-- the leader then answers alone and nothing is refused.  Each case runs the
+-- statement again, up to 120 times, until it raises.
 BEGIN;
 INSERT INTO plexaridb.pdb_nodes (node_id, node_type, node_labels)
 SELECT 9310100 + i, 'ShipCapN', ARRAY['ShipCapN'] FROM generate_series(1, 3) i;
@@ -1252,11 +1255,17 @@ SET LOCAL client_min_messages = notice;
 DO $$
 DECLARE st text; msg text;
 BEGIN
-    EXECUTE 'EXECUTE ship_cap_q';
+    FOR attempt IN 1..120 LOOP
+        BEGIN
+            EXECUTE 'EXECUTE ship_cap_q';
+        EXCEPTION WHEN OTHERS THEN
+            GET STACKED DIAGNOSTICS st = RETURNED_SQLSTATE, msg = MESSAGE_TEXT;
+            RAISE NOTICE 'truncated writes: % %', st, msg;
+            RETURN;
+        END;
+        PERFORM pg_sleep(0.5);
+    END LOOP;
     RAISE NOTICE 'truncated writes: no error';
-EXCEPTION WHEN OTHERS THEN
-    GET STACKED DIAGNOSTICS st = RETURNED_SQLSTATE, msg = MESSAGE_TEXT;
-    RAISE NOTICE 'truncated writes: % %', st, msg;
 END $$;
 ROLLBACK;
 BEGIN;
@@ -1265,11 +1274,17 @@ SET LOCAL client_min_messages = notice;
 DO $$
 DECLARE st text; msg text;
 BEGIN
-    EXECUTE 'EXECUTE ship_cap_q';
+    FOR attempt IN 1..120 LOOP
+        BEGIN
+            EXECUTE 'EXECUTE ship_cap_q';
+        EXCEPTION WHEN OTHERS THEN
+            GET STACKED DIAGNOSTICS st = RETURNED_SQLSTATE, msg = MESSAGE_TEXT;
+            RAISE NOTICE 'malformed name: % %', st, msg;
+            RETURN;
+        END;
+        PERFORM pg_sleep(0.5);
+    END LOOP;
     RAISE NOTICE 'malformed name: no error';
-EXCEPTION WHEN OTHERS THEN
-    GET STACKED DIAGNOSTICS st = RETURNED_SQLSTATE, msg = MESSAGE_TEXT;
-    RAISE NOTICE 'malformed name: % %', st, msg;
 END $$;
 ROLLBACK;
 -- A base name an earlier statement left does not serve a later plan that
@@ -1278,9 +1293,25 @@ ROLLBACK;
 -- plan over a heap table asks pdb_edge_creator_admits about it.  The
 -- leader says no; a worker reading under A's name, without B's write,
 -- would say yes.  C clears the name, and the worker refuses (0A000).
+-- The refusal is a worker's here too, and a plan granted no worker would be
+-- run by the leader alone, which answers.  So the leader takes no part in
+-- these scans (parallel_leader_participation off), and each row passes
+-- through a function that raises in the leader's own backend: a plan that
+-- got no worker fails at its first row and is run again.  The function is
+-- marked PARALLEL SAFE so that it runs below the Gather; it reads only its
+-- own process id and a session setting, which a worker receives from its
+-- leader.
 DROP TABLE IF EXISTS stale_name_rows;
 CREATE TABLE stale_name_rows AS SELECT 9520001::bigint AS id FROM generate_series(1, 200000);
 ANALYZE stale_name_rows;
+SELECT set_config('graph_store_test.leader_pid', pg_backend_pid()::text, false) IS NOT NULL AS leader_named;
+CREATE FUNCTION pg_temp.in_a_worker(v bigint) RETURNS bigint LANGUAGE plpgsql STABLE PARALLEL SAFE AS $f$
+BEGIN
+    IF pg_backend_pid() = current_setting('graph_store_test.leader_pid')::int THEN
+        RAISE EXCEPTION 'the plan was granted no parallel worker' USING ERRCODE = 'PW001';
+    END IF;
+    RETURN v;
+END $f$;
 BEGIN;
 EXECUTE ship_cap_q;
 INSERT INTO plexaridb.pdb_nodes (node_id, node_type, node_labels)
@@ -1289,7 +1320,30 @@ INSERT INTO plexaridb.pdb_edges (edge_id, from_node, to_node, edge_type, propert
 VALUES (9520001, 9520101, 9520102, 'STALE_E', '{"creator_id": "stale_other"}');
 SET LOCAL plexaridb.current_user_id = 'stale_me';
 SELECT pdb_edge_creator_admits(9520001) AS c_leader_admits;
-SELECT count(*) AS c_admitted FROM stale_name_rows WHERE pdb_edge_creator_admits(id);
+SET LOCAL parallel_leader_participation = off;
+SET LOCAL client_min_messages = notice;
+DO $$
+DECLARE st text; msg text; det text; hnt text;
+BEGIN
+    FOR attempt IN 1..120 LOOP
+        BEGIN
+            EXECUTE $q$SELECT count(*) FROM stale_name_rows WHERE pdb_edge_creator_admits(pg_temp.in_a_worker(id))$q$;
+            RAISE NOTICE 'c_admitted: no error';
+            RETURN;
+        EXCEPTION
+            WHEN SQLSTATE 'PW001' THEN NULL;
+            WHEN OTHERS THEN
+                GET STACKED DIAGNOSTICS st = RETURNED_SQLSTATE, msg = MESSAGE_TEXT,
+                                        det = PG_EXCEPTION_DETAIL, hnt = PG_EXCEPTION_HINT;
+                RAISE NOTICE 'c_admitted: % %', st, msg;
+                RAISE NOTICE 'c_admitted detail: %', det;
+                RAISE NOTICE 'c_admitted hint: %', hnt;
+                RETURN;
+        END;
+        PERFORM pg_sleep(0.5);
+    END LOOP;
+    RAISE NOTICE 'c_admitted: no parallel worker started in 120 attempts';
+END $$;
 ROLLBACK;
 -- A PARALLEL SAFE SQL function that scans a store table, called from the
 -- same kind of plan in a transaction that wrote: the worker's scan has no
@@ -1301,7 +1355,30 @@ BEGIN;
 INSERT INTO plexaridb.pdb_nodes (node_id, node_type, node_labels)
 VALUES (9520201, 'StaleFn', ARRAY['StaleFn']);
 SELECT pg_temp.stale_count('StaleFn') AS d_leader_count;
-SELECT sum(pg_temp.stale_count(CASE WHEN id > 0 THEN 'StaleFn' END)) AS d_parallel_sum FROM stale_name_rows;
+SET LOCAL parallel_leader_participation = off;
+SET LOCAL client_min_messages = notice;
+DO $$
+DECLARE st text; msg text; det text; hnt text;
+BEGIN
+    FOR attempt IN 1..120 LOOP
+        BEGIN
+            EXECUTE $q$SELECT sum(pg_temp.stale_count(CASE WHEN pg_temp.in_a_worker(id) > 0 THEN 'StaleFn' END)) FROM stale_name_rows$q$;
+            RAISE NOTICE 'd_parallel_sum: no error';
+            RETURN;
+        EXCEPTION
+            WHEN SQLSTATE 'PW001' THEN NULL;
+            WHEN OTHERS THEN
+                GET STACKED DIAGNOSTICS st = RETURNED_SQLSTATE, msg = MESSAGE_TEXT,
+                                        det = PG_EXCEPTION_DETAIL, hnt = PG_EXCEPTION_HINT;
+                RAISE NOTICE 'd_parallel_sum: % %', st, msg;
+                RAISE NOTICE 'd_parallel_sum detail: %', det;
+                RAISE NOTICE 'd_parallel_sum hint: %', hnt;
+                RETURN;
+        END;
+        PERFORM pg_sleep(0.5);
+    END LOOP;
+    RAISE NOTICE 'd_parallel_sum: no parallel worker started in 120 attempts';
+END $$;
 ROLLBACK;
 DROP TABLE stale_name_rows;
 -- The test setting is a superuser's.
