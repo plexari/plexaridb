@@ -1655,13 +1655,15 @@ A protection the operator asked for is given, or the server does not
 start.  Five ways it has been or could be lost without a word:
 1. **An on/off setting misread as off.**  A variable that says `on`,
    `yes` or a typo, read by a test for one spelling, turns the protection
-   off.  Every on/off setting that has an environment variable is read
-   by `Given::switch`, which knows the truth values and refuses anything
-   else, naming the variable.  (An on/off option given only as a flag
-   has no value to misread.)  An empty
+   off.  Every option that takes no value and has an environment
+   variable is read by `Given::switch`, which knows the truth values and
+   refuses anything else, naming the variable.  (An option given only as
+   a flag has no value to misread, and one that takes `on` or `off` as
+   its value, as `--packed-params` does, refuses any other word.)  An empty
    value is "off", as an empty value of an ordinary setting is "not set"
    (an empty secret file is an error); a value
-   that is not UTF-8 stops the server.
+   that is not UTF-8 stops the server, and so does `PGSSLMODE` or
+   `PGSSLROOTCERT` in that state.
 2. **A TLS port that answers plaintext.**  A port with a certificate
    wraps every TCP connection in TLS before the session sees a byte;
    there is no "try TLS, else plain" path, and a failed or slow handshake
@@ -1690,8 +1692,8 @@ start.  Five ways it has been or could be lost without a word:
 ### Tier 1 — automated
 `scripts/check-bolt-switches.sh` holds point 1: every option that takes
 no value and has an environment variable is read through `Given::switch`,
-and no setting is read from the environment into a truth value any other
-way.  It is a guard against the line that was once written, not a proof.
+and no line that reads the environment turns the value into a truth
+value itself.  It is a guard against the line that was once written, not a proof.
 The other points are held by the tests below.
 
 ### Tier 2 — reviewer questions

@@ -132,9 +132,10 @@ fn shown_connstr(c: &str) -> String {
 /// the user).
 fn pg_config(cfg: &Config) -> Result<(tokio_postgres::Config, pgtls::PgTls), String> {
     // libpq's variables stand in for what the connection string leaves
-    // out, PGSSLMODE among them: one that cannot be read stops the server,
-    // as it would lower the mode if it were taken as not set.
-    for k in ["PGSSLMODE", "PGSSLROOTCERT", "PGHOST", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE"] {
+    // out.  Two of them choose how PostgreSQL's certificate is checked:
+    // one of those that cannot be read stops the server, as it would
+    // lower the mode if it were taken as not set.
+    for k in ["PGSSLMODE", "PGSSLROOTCERT"] {
         if matches!(std::env::var(k), Err(std::env::VarError::NotUnicode(_))) {
             return Err(format!("{k}: the value is not valid UTF-8"));
         }

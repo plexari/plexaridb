@@ -279,6 +279,7 @@ def test_a_setting_that_is_not_a_number_stops_the_server_naming_it(flag, env):
     # A value that is not text at all.
     ("BOLT_REQUIRE_TLS=$'\\xff'", "BOLT_REQUIRE_TLS"),
     ("PGSSLMODE=$'\\xff'", "PGSSLMODE"),
+    ("PGSSLROOTCERT=$'\\xff'", "PGSSLROOTCERT"),
     # Understood as "on", with no certificate to serve TLS with.
     ("BOLT_REQUIRE_TLS=on", "--require-tls needs"),
     ("BOLT_REQUIRE_TLS=1", "--require-tls needs"),
