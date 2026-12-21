@@ -41,6 +41,7 @@
 #include "port/pg_crc32c.h"
 #include "storage/fd.h"
 #include "storage/ipc.h"
+#include "storage/proc.h"
 #include "utils/hsearch.h"
 #include "utils/memutils.h"
 #include "utils/timeout.h"
@@ -1238,68 +1239,113 @@ gs_journal_fsync_dir(void)
 }
 
 /*
- * gs_journal_roll — open the next sequence number: the current active file
- * is complete, appends go to the new one.  No rename: a base backup that
- * listed the directory before the roll copies every file it saw, whole.
- * The new file is created with its header, fsynced, and the directory
- * fsynced, so a crash cannot leave a nameless gap in the sequence.  Then
- * prune.
+ * gs_journal_create_segment -- create the journal file of seq, which
+ * continues the file of closing_seq: its header carries the closing file's
+ * last LSN as the watermark.  No rename: a base backup that listed the
+ * directory before the roll copies every file it saw, whole.  The file is
+ * created with its header and fsynced, and the directory fsynced, so a
+ * crash cannot leave a nameless gap in the sequence.  Returns 1 when it
+ * created the file, 0 when the file was already there, and -1 with errno
+ * set when it could not be created or written (nothing is left behind).
+ * stamped is the header the caller began: the format's magic and version
+ * and the store's identity (gs_journal_stamp); the file's number and
+ * watermark are filled in here.
+ */
+static int
+gs_journal_create_segment(Oid db, int graph_id, uint32 closing_seq, uint32 seq,
+                          const GsJournalHeader *stamped)
+{
+    GsJournalHeader h = *stamped;
+    uint64  watermark = 0;
+    int fd;
+
+    /* The closing segment's last LSN: the seal of a segment with no
+     * entries yet starts there (the caller holds the slot lock, or is
+     * redo, so the closing file is complete). */
+    fd = open(gs_journal_segment_path(db, graph_id, closing_seq), O_RDONLY);
+    if (fd >= 0)
+    {
+        watermark = gs_journal_file_last_lsn(fd);
+        close(fd);
+    }
+    h.seq = seq;
+    h.watermark = watermark;
+    fd = open(gs_journal_segment_path(db, graph_id, seq), O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (fd < 0)
+        return errno == EEXIST ? 0 : -1;
+    if (write(fd, &h, sizeof(h)) != (ssize_t) sizeof(h))
+    {
+        int e = errno;
+
+        close(fd);
+        (void)unlink(gs_journal_segment_path(db, graph_id, seq));
+        errno = e;
+        return -1;
+    }
+    if (pg_fsync(fd) != 0)
+        ereport(PANIC,
+                (errcode_for_file_access(),
+                 errmsg("could not fsync \"%s\": %m", gs_journal_segment_path(db, graph_id, seq))));
+    close(fd);
+    gs_journal_fsync_dir();
+    return 1;
+}
+
+/*
+ * gs_journal_roll — open the next sequence number on a primary: the
+ * current active file is complete, appends go to the new one.  Then prune.
+ *
+ * The roll is a WAL record, and the record is the only thing that makes a
+ * new segment anywhere: redo rolls when it replays the record and at no
+ * other time (gs_journal_redo_roll).  A base names the journal position it
+ * was built from as (seq, entry index), and a base file can meet a journal
+ * that redo filled -- a backup restored with a base published while it
+ * ran, a standby given a primary's base -- so the entries must fall into
+ * the same segments at the same indexes on both.  Entries are appended in
+ * the order of their WAL records under the store slot's lock, which the
+ * caller holds here too, so the record sits in the WAL exactly between the
+ * closing segment's last entry and the new segment's first.
+ *
+ * The record is flushed before the file exists, so no start finds a
+ * segment whose record a crash lost, and a checkpoint is held off from the
+ * record to the file, so none can pass the record while the file is still
+ * to be made.  Failing to make the file after the record is written would
+ * leave this server a segment behind everything that replays the record:
+ * it is a PANIC, and crash recovery makes the file from the record.  A
+ * full disk at a roll therefore restarts the server where it once skipped
+ * the roll: the same answer PostgreSQL gives a WAL segment it cannot make.
  */
 void
 gs_journal_roll(Oid db, int graph_id, const GsJournalPos *base_pos)
 {
     uint32 seq = gs_journal_active_seq(db, graph_id, NULL);
     GsJournalHeader h;
-    uint64  watermark = 0;
-    int fd;
+    bool delayed;
 
     if (seq == 0)
-        return;                      /* nothing to roll */
-    /* The closing segment's last LSN, for the new header: the seal of a
-     * segment with no entries yet starts there (the caller holds the slot
-     * lock, or is redo, so the closing file is complete). */
-    fd = open(gs_journal_segment_path(db, graph_id, seq), O_RDONLY);
-    if (fd >= 0)
-    {
-        watermark = gs_journal_file_last_lsn(fd);
-        close(fd);
-    }
-    memset(&h, 0, sizeof(h));
-    if (!gs_journal_stamp(db, graph_id, seq, h.store_id, &h.identity_lsn))
-        return;                      /* the active file stays: no roll */
-    fd = open(gs_journal_segment_path(db, graph_id, seq + 1),
-              O_WRONLY | O_CREAT | O_EXCL, 0600);
-    if (fd < 0)
-    {
-        if (errno != EEXIST)
-            ereport(WARNING,
-                    (errcode_for_file_access(),
-                     errmsg("could not roll CSR journal to \"%s\": %m",
-                            gs_journal_segment_path(db, graph_id, seq + 1))));
+        return; /* nothing to roll */
+    /* Redo makes segments from roll records alone, and a backend of a
+     * server in recovery writes nothing to the journal. */
+    if (RecoveryInProgress())
         return;
-    }
+    memset(&h, 0, sizeof(h));
     h.magic = GS_JOURNAL_MAGIC;
     h.version = GS_JOURNAL_VERSION;
-    h.seq = seq + 1;
-    h.watermark = watermark;
-    if (write(fd, &h, sizeof(h)) != (ssize_t) sizeof(h))
-    {
-        int e = errno;
-        close(fd);
-        (void) unlink(gs_journal_segment_path(db, graph_id, seq + 1));
-        errno = e;
-        ereport(WARNING,
-                (errcode_for_file_access(),
-                 errmsg("could not write the CSR journal header for seq %u: %m", seq + 1)));
-        return;
-    }
-    if (pg_fsync(fd) != 0)
-        ereport(PANIC,
-                (errcode_for_file_access(),
-                 errmsg("could not fsync \"%s\": %m",
-                        gs_journal_segment_path(db, graph_id, seq + 1))));
-    close(fd);
-    gs_journal_fsync_dir();
+    if (!gs_journal_stamp(db, graph_id, seq, h.store_id, &h.identity_lsn))
+        return; /* the active file stays: no roll */
+
+    /* A caller already holding checkpoints off keeps doing so after. */
+    delayed = (MyProc->delayChkptFlags & DELAY_CHKPT_START) != 0;
+    START_CRIT_SECTION();
+    MyProc->delayChkptFlags |= DELAY_CHKPT_START;
+    XLogFlush(pdb_csr_log_roll(db, graph_id, seq + 1));
+    if (gs_journal_create_segment(db, graph_id, seq, seq + 1, &h) < 0)
+        ereport(PANIC, (errcode_for_file_access(),
+                        errmsg("could not roll CSR journal to \"%s\": %m",
+                               gs_journal_segment_path(db, graph_id, seq + 1))));
+    if (!delayed)
+        MyProc->delayChkptFlags &= ~DELAY_CHKPT_START;
+    END_CRIT_SECTION();
     gs_journal_prune(db, graph_id, base_pos);
 }
 
@@ -1518,10 +1564,11 @@ gs_journal_prune(Oid db, int graph_id, const GsJournalPos *base_pos)
             continue;
         }
         /* A segment with no entries carries nothing to replay: the budget
-         * does not apply to it, and it goes now.  Every build rolls the
-         * journal, so a database built many times (a test suite) would
-         * otherwise leave an empty file per build behind, and every
-         * directory listing would pay for each. */
+         * does not apply to it, and it goes now.  A TRUNCATE rolls the
+         * journal whether or not the active file holds anything, so a
+         * database truncated many times (a test suite) would otherwise
+         * leave an empty file per TRUNCATE behind, and every directory
+         * listing would pay for each. */
         if (below > keep_bytes || GS_PRUNE_EMPTY(st))
         {
             if (unlink(p) == 0)
@@ -2311,8 +2358,8 @@ gs_journal_durable_after_recovery(void)
  *     plexaridb.csr_redo_flush_ms, whichever comes first;
  *   - when the server's redo pointer moves: a restartpoint began, and it
  *     will recycle the WAL before it;
- *   - before a segment roll, at the end of recovery, and when the startup
- *     process exits;
+ *   - before a segment roll (a roll record), at the end of recovery, and
+ *     when the startup process exits;
  *   - and when redo goes idle: its first unflushed write arms a timeout of
  *     plexaridb.csr_redo_flush_ms, whose handler flushes whatever is still
  *     unflushed.  Without it a standby that stops receiving writes would
@@ -2351,11 +2398,8 @@ typedef struct GsRedoState
     uint64  last_lsn;
     bool    dirty;          /* written since the last flush */
     bool    strict;         /* the side file cannot be written: flush each record's bytes */
-    bool    created;        /* a blob log or the journal was created since the
+    bool created;           /* a blob log or the journal was created since the
                              * last flush */
-    bool    roll_due;       /* the active file passed its size: roll before
-                             * the next transaction's first entry */
-    uint32  last_xid;       /* the last entry's transaction */
     int     mark_fd;        /* the side file, -1 until first written */
     volatile sig_atomic_t flush_failed;  /* an fsync outside gs_redo_flush_state
                                           * failed (the idle timer's, an evicted
@@ -3229,24 +3273,6 @@ gs_journal_redo_append_body(Oid db, int graph_id, const GsJournalEntry *e)
         return;                      /* marked broken earlier in this recovery */
     gs_redo_note_write(st, e->lsn);
 
-    /* Roll by size as the primary does, and where it does: between
-     * transactions.  The primary rolls after a whole publish, so a
-     * transaction's entries share a segment with the blob log their records
-     * are in; a roll inside one would leave an entry naming the blob log of
-     * the segment below its own, which pruning can delete.  Flushed first:
-     * the closed segment's entries name bytes in the blob logs.  No pruning
-     * here (the base position belongs to the backends). */
-    if (st->roll_due && e->xid != st->last_xid)
-    {
-        gs_redo_flush_state(st);
-        if (st->fd >= 0)
-        {
-            close(st->fd);
-            st->fd = -1;
-            gs_journal_roll(db, graph_id, NULL);
-        }
-        st->roll_due = false;
-    }
     if (st->fd < 0)
     {
         bool    created;
@@ -3283,15 +3309,7 @@ gs_journal_redo_append_body(Oid db, int graph_id, const GsJournalEntry *e)
         return;
     }
     st->last_lsn = e->lsn;
-    st->last_xid = e->xid;
     gs_redo_unflushed++;
-    {
-        struct stat fst;
-
-        if (fstat(st->fd, &fst) == 0 &&
-            fst.st_size >= (off_t) plexaridb_csr_journal_segment_mb * 1024 * 1024)
-            st->roll_due = true;
-    }
     gs_redo_maybe_flush();
 }
 
@@ -3300,6 +3318,95 @@ gs_journal_redo_append(Oid db, int graph_id, const GsJournalEntry *e)
 {
     gs_redo_enter();
     gs_journal_redo_append_body(db, graph_id, e);
+    gs_redo_leave();
+}
+
+/*
+ * Redo of a roll record: the journal's next segment is seq, from here on.
+ *
+ * The primary wrote the record between the last entry of the segment
+ * before and the first entry of seq, so redo, which appends entries in
+ * record order, has the closing segment as full as the primary's when it
+ * gets here, and the entries that follow land in seq at the primary's
+ * indexes.  Redo makes a segment for no other reason: its size plays no
+ * part, so plexaridb.csr_journal_segment_mb need not agree between a
+ * primary and what replays its WAL.
+ *
+ * The files redo meets are the ones the server had when it stopped, not
+ * the ones it had at the record, so the record is safe to replay at any
+ * point: a journal that already has seq or a later
+ * segment keeps what it has (a crash recovery passing a roll it made
+ * before), and a database with no journal has none to continue (the
+ * store was dropped since).  What redo wrote to the closing segment is
+ * flushed first: its entries name bytes in the blob logs.  Nothing is
+ * pruned here; the base's position belongs to the backends.
+ *
+ * A record more than one past the newest segment means rolls this
+ * journal never saw.  The segment is still made under the record's
+ * number, so that later positions agree with the primary's, and the gap
+ * stays: a scan from a position below it reports a missing segment, and
+ * that store is rebuilt and never served from the entries it has.
+ */
+static void
+gs_journal_redo_roll_body(Oid db, int graph_id, uint32 seq, uint64 lsn)
+{
+    GsRedoState *st = gs_redo_state(db, graph_id);
+    uint32 active;
+    GsJournalHeader h;
+
+    if (st->fd == -2)
+        return; /* marked broken earlier in this recovery */
+    active = gs_journal_active_seq(db, graph_id, NULL);
+    if (active == 0 || seq <= active)
+        return;
+    /* A roll follows the last entry of the segment it closes, so a record
+     * at or below the newest segment's last LSN is not this journal's: it
+     * was written by an earlier store of the database, dropped and made
+     * again since, whose records this recovery passes on its way.  The
+     * same comparison keeps that store's entries out
+     * (gs_journal_redo_append); a new journal's first file takes the
+     * WAL's insert position as its watermark, above all of them. */
+    if (lsn <= st->last_lsn)
+        return;
+    gs_redo_flush_state(st);
+    if (st->fd == -2)
+        return; /* the flush failed: the journal is broken */
+    if (st->fd >= 0)
+    {
+        close(st->fd);
+        st->fd = -1;
+    }
+    if (seq != active + 1)
+        ereport(WARNING,
+                (errmsg("CSR journal of database %u graph %d rolls to segment %u from segment %u",
+                        db, graph_id, seq, active),
+                 errdetail("The segments between were never made here; a store that needs "
+                           "them is rebuilt.")));
+    memset(&h, 0, sizeof(h));
+    h.magic = GS_JOURNAL_MAGIC;
+    h.version = GS_JOURNAL_VERSION;
+    (void)gs_journal_stamp(db, graph_id, active, h.store_id, &h.identity_lsn);
+    /* The newest segment is no longer the one this process last found, and
+     * across a gap the next number's absence would not show it. */
+    gs_journal_cache_seq = 0;
+    if (gs_journal_create_segment(db, graph_id, active, seq, &h) < 0)
+    {
+        ereport(WARNING, (errcode_for_file_access(),
+                          errmsg("could not roll CSR journal to \"%s\" in redo: %m",
+                                 gs_journal_segment_path(db, graph_id, seq)),
+                          errdetail("The store's journal for this database and graph "
+                                    "is incomplete from here; it is marked broken and "
+                                    "the store rebuilds from the heap.")));
+        gs_journal_mark_broken(db, graph_id, "redo could not roll the journal");
+        st->fd = -2;
+    }
+}
+
+void
+gs_journal_redo_roll(Oid db, int graph_id, uint32 seq, uint64 lsn)
+{
+    gs_redo_enter();
+    gs_journal_redo_roll_body(db, graph_id, seq, lsn);
     gs_redo_leave();
 }
 

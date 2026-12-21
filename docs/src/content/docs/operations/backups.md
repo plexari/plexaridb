@@ -560,7 +560,12 @@ runs in tandem with PostgreSQL's:
   (`plexaridb_graph_store_<db>_<graph>.delta`, rolled into retained
   segments `.delta.<seq>` past `plexaridb.csr_journal_segment_mb`,
   default 64). Each entry carries the committing transaction id, the
-  position of its WAL record and a checksum.
+  position of its WAL record and a checksum. Only the primary decides
+  when the journal rolls, and it writes a WAL record of each roll;
+  recovery and standbys roll where those records say, whatever their own
+  `csr_journal_segment_mb`, so a journal position names the same entry
+  on a primary, its standbys and a restored backup
+  (`test/tap/t/083_journal_roll_replay.pl`).
 - A store base file names the journal position it was built from.
   Compaction never truncates the journal: it records the position it
   consumed up to, and the entries before it become history that only an

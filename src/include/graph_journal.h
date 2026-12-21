@@ -33,7 +33,10 @@
  * transaction id, the WAL position of its record (0 when none was written)
  * and a CRC.  A position in the journal is
  * (seq, entry index).  A roll opens the next seq once the active file
- * exceeds plexaridb.csr_journal_segment_mb; files below the live base's
+ * exceeds plexaridb.csr_journal_segment_mb.  Only a primary decides to
+ * roll, and it writes a WAL record of each one; redo rolls where the
+ * records say and never by size, so a position names the same entry on a
+ * primary, its standbys and a restored backup.  Files below the live base's
  * position are pruned once they exceed plexaridb.csr_journal_keep_mb,
  * oldest first -- sized by the operator the way wal_keep_size is, because
  * a base backup older than the retained history cannot be brought forward.
@@ -423,6 +426,12 @@ extern void gs_journal_redo_identity(Oid db, const uint8 *id, bool legacy_ok,
                                      bool provisional, XLogRecPtr lsn);
 extern bool gs_journal_redo_wants(Oid db, int graph_id, uint64 lsn);
 extern void gs_journal_redo_append(Oid db, int graph_id, const GsJournalEntry *e);
+/* The roll's WAL record (pdb_csr_rmgr.c) and its redo here: a primary
+ * writes it before it makes the segment seq, and redo makes a segment only
+ * when it replays one, so a journal position names the same entry on a
+ * primary and on everything that replays its WAL. */
+extern XLogRecPtr pdb_csr_log_roll(Oid db, int graph_id, uint32 seq);
+extern void gs_journal_redo_roll(Oid db, int graph_id, uint32 seq, uint64 lsn);
 extern void gs_journal_redo_flush(void);
 extern void gs_journal_redo_counters(uint64 *flushes, uint64 *timer_flushes, uint64 *cuts);
 
