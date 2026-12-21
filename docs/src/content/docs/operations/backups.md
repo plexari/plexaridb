@@ -705,10 +705,20 @@ seen; a file-system snapshot taken at one instant does not need to be.
 A session that calls `pg_backup_start()` and stays connected without
 stopping the backup keeps the journal for as long as it is connected,
 and so does one whose `pg_backup_start()` failed.
+
 `test/tap/t/082_backup_hold.pl` takes a backup by hand with two store
 rebuilds between its listing and its copy, at a retention of zero, and
 restores it; it also covers the session that ends without stopping, the
 walsender and the cap.
+
+There is no cap by default because a capped hold can turn a slow backup
+into one whose store refuses to open after the restore, and the backup
+tool still reports success: only a warning, in the server log and to the
+session whose write passed the cap, says so. Without a cap the cost is
+disk: the journal grows for as long as the backup runs. The first time a
+backup keeps files past `csr_journal_keep_mb`, the server log says so,
+with how many megabytes it keeps then. Set a cap where running out of
+disk would cost more than taking the backup again.
 
 If `plexaridb.store_directory` points outside the data directory, your
 backup tool does not copy it: include that directory in the backup, or
