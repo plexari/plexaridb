@@ -75,6 +75,10 @@
                                      * (xl_pdb_csr_identity): redo removes the
                                      * database's files of any other one */
 
+#define XLOG_PDB_CSR_ROLL                                                                          \
+    0x50 /* the journal's next segment                                                             \
+          * (xl_pdb_csr_roll): redo makes it */
+
 /*
  * On-disk record payload.
  *
@@ -135,6 +139,33 @@ typedef struct xl_pdb_csr_identity
                                          * the store's own */
 #define XL_PDB_IDENTITY_PROVISIONAL 0x2 /* the identity's row is not yet
                                          * committed: redo removes nothing */
+
+/*
+ * The roll record's payload.  A primary writes it, under the store slot's
+ * lock, before it makes the journal's next segment; redo makes the segment
+ * (gs_journal_redo_roll).  Fixed-width, as above.
+ */
+typedef struct xl_pdb_csr_roll
+{
+    Oid db_oid;
+    int32 graph_id;
+    uint32 seq;    /* the segment the journal continues in */
+    uint32 unused; /* explicit padding, written as zero */
+} xl_pdb_csr_roll;
+
+XLogRecPtr
+pdb_csr_log_roll(Oid db, int graph_id, uint32 seq)
+{
+    xl_pdb_csr_roll rec;
+
+    memset(&rec, 0, sizeof(rec));
+    rec.db_oid = db;
+    rec.graph_id = (int32)graph_id;
+    rec.seq = seq;
+    XLogBeginInsert();
+    XLogRegisterData((char *)&rec, sizeof(rec));
+    return XLogInsert(PDB_CSR_RMGR_ID, XLOG_PDB_CSR_ROLL);
+}
 
 XLogRecPtr
 pdb_csr_log_identity(Oid db, const uint8 *id, bool legacy_ok, bool provisional)
@@ -234,9 +265,21 @@ pdb_csr_redo(XLogReaderState *record)
 {
     uint8 info = XLogRecGetInfo(record) & ~XLR_INFO_MASK;
 
-    if (info != XLOG_PDB_CSR_DELTA && info != XLOG_PDB_CSR_DELTA_V2 &&
-        info != XLOG_PDB_CSR_PROPS && info != XLOG_PDB_CSR_IDENTITY)
+    if (info != XLOG_PDB_CSR_DELTA && info != XLOG_PDB_CSR_DELTA_V2 && info != XLOG_PDB_CSR_PROPS &&
+        info != XLOG_PDB_CSR_IDENTITY && info != XLOG_PDB_CSR_ROLL)
         elog(PANIC, "pdb_csr_redo: unknown op code %u", info);
+
+    if (info == XLOG_PDB_CSR_ROLL)
+    {
+        xl_pdb_csr_roll *xlrec = (xl_pdb_csr_roll *)XLogRecGetData(record);
+
+        if (XLogRecGetDataLen(record) < sizeof(xl_pdb_csr_roll))
+            elog(PANIC, "pdb_csr_redo: roll record of %u bytes",
+                 (unsigned)XLogRecGetDataLen(record));
+        gs_journal_redo_roll(xlrec->db_oid, (int)xlrec->graph_id, xlrec->seq,
+                             (uint64)record->EndRecPtr);
+        return;
+    }
 
     if (info == XLOG_PDB_CSR_IDENTITY)
     {
@@ -427,6 +470,13 @@ pdb_csr_desc(StringInfo buf, XLogReaderState *record)
                          (long long) xlrec->to_node,
                          (int) xlrec->edge_type);
     }
+    else if (info == XLOG_PDB_CSR_ROLL)
+    {
+        xl_pdb_csr_roll *xlrec = (xl_pdb_csr_roll *)rec;
+
+        appendStringInfo(buf, "db %u graph %d segment %u", xlrec->db_oid, (int)xlrec->graph_id,
+                         xlrec->seq);
+    }
     else if (info == XLOG_PDB_CSR_IDENTITY)
     {
         xl_pdb_csr_identity *xlrec = (xl_pdb_csr_identity *) rec;
@@ -449,8 +499,12 @@ pdb_csr_identify(uint8 info)
             return "DELTA";
         case XLOG_PDB_CSR_DELTA_V2:
             return "DELTA_V2";
+        case XLOG_PDB_CSR_PROPS:
+            return "PROPS";
         case XLOG_PDB_CSR_IDENTITY:
             return "IDENTITY";
+        case XLOG_PDB_CSR_ROLL:
+            return "ROLL";
         default:
             return NULL;
     }

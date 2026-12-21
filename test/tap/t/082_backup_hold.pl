@@ -21,7 +21,11 @@
 #      files are copied.  The copy restores, and reads what the primary
 #      reads.  A node written during the backup has its journal entry in a
 #      listed file and its property bytes in a file made after the
-#      listing, which the tool never copies: redo writes them.
+#      listing, which the tool never copies: redo writes them.  The same
+#      copy with the base as it was at the end of the backup, published
+#      after the listing, restores too: that base names a journal position
+#      in segments the copy does not hold, which redo makes where the
+#      primary's roll records say, so a later build drops nothing.
 #   2. The hold ends with pg_backup_stop(): the next build prunes.
 #   3. A session that exits without stopping its backup gives the hold up.
 #   4. A walsender serving pg_basebackup holds, and its end releases.
@@ -97,8 +101,7 @@ sub fill_segment
     return $full[-1];
 }
 
-# A write and a build: the build rolls the journal and prunes below its
-# own position.
+# A write and a build: the build prunes below its own position.
 my $next_id = 982100;
 sub build_past
 {
@@ -146,6 +149,10 @@ foreach my $f (glob("$backup_dir/pdb_csr/*"))
 {
     unlink $f unless $listed{basename($f)};
 }
+# The base as the copy took it, published after the listing, is kept aside
+# for the second restore; this one gets the base of the listing.
+my $late_base = PostgreSQL::Test::Utils::tempdir() . '/late_base';
+copy("$backup_dir/pdb_csr/$store.bin", $late_base) or die "keep late base: $!";
 copy($early_base, "$backup_dir/pdb_csr/$store.bin") or die "place base: $!";
 my @missing = grep { !-e "$backup_dir/pdb_csr/$_" } sort keys %listed;
 is(scalar(@missing), 0, 'by hand: every listed store file was there to copy')
@@ -157,6 +164,15 @@ open(my $lf, '>', "$backup_dir/backup_label") or die "backup_label: $!";
 print $lf $label, "\n";
 close $lf;
 system('cp', '-a', $primary->data_dir . '/pg_wal/.', "$backup_dir/pg_wal") == 0 or die 'cp wal failed';
+
+# The second copy: the same files, with the late base.
+my $late_dir = $primary->backup_dir . '/by_hand_late';
+system('cp', '-a', $backup_dir, $late_dir) == 0 or die 'cp late failed';
+copy($late_base, "$late_dir/pdb_csr/$store.bin") or die "place late base: $!";
+my @copied = segments("$late_dir/pdb_csr");
+my @live = segments($csr_dir);
+cmp_ok(scalar(@copied), '<', scalar(@live),
+       'fixture: the journal rolled after the listing, into segments the copy lacks');
 
 my $want = $primary->safe_psql('postgres', $answer_sql);
 my $restored = PostgreSQL::Test::Cluster->new('restored');
@@ -175,6 +191,33 @@ is($restored->safe_psql('postgres',
        "SELECT count(*) FROM pdb_edges_topology WHERE from_node = 982002 AND to_node = 982003"),
    '1', 'by hand: the restored store takes a write and a build');
 $restored->stop;
+
+# The late base.  Redo refills the entries the copy lacks into segments of
+# the primary's numbers, so the position the base names means here what it
+# meant there: the answer is the primary's, and a build after a write
+# keeps the write.  Were the entries refilled under other numbers, the
+# build would take the write for one the base already holds.
+my $late = PostgreSQL::Test::Cluster->new('restored_late');
+$late->init_from_backup($primary, 'by_hand_late');
+$late->start;
+is($late->safe_psql('postgres', $answer_sql), $want,
+   'late base: the restored store answers as the primary does');
+is_deeply([map { basename($_) . ':' . (-s $_) } segments($late->data_dir . '/pdb_csr')],
+          [map { basename($_) . ':' . (-s $_) } @live],
+          'late base: redo made the segments the primary rolled to, each as long');
+$late->safe_psql('postgres', q{
+    INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (982002, 982003, 'TAP_HOLD_AFTER');
+    SELECT pdb_graph_store_build();
+});
+is($late->safe_psql('postgres',
+       "SELECT count(*) FROM pdb_edges_topology WHERE from_node = 982002 AND to_node = 982003"),
+   '1', 'late base: a relationship written after the restore survives the next build');
+is($late->safe_psql('postgres',
+       "SELECT count(*) FROM pdb_edges_topology WHERE from_node = 982003 AND to_node = 982004"),
+   $primary->safe_psql('postgres',
+       "SELECT count(*) FROM pdb_edges_topology WHERE from_node = 982003 AND to_node = 982004"),
+   'late base: and so does everything replayed before it');
+$late->stop;
 
 # ---------------------------------------------------------------------------
 # 2. Stopped, the hold is gone.
