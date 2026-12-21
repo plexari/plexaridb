@@ -565,7 +565,10 @@ runs in tandem with PostgreSQL's:
   recovery and standbys roll where those records say, whatever their own
   `csr_journal_segment_mb`, so a journal position names the same entry
   on a primary, its standbys and a restored backup
-  (`test/tap/t/083_journal_roll_replay.pl`).
+  (`test/tap/t/083_journal_roll_replay.pl`).  A `TRUNCATE`'s roll is
+  marked as one in its record, and a standby or a recovery that replays
+  it empties its store as the `TRUNCATE` emptied the primary's (the same
+  test).
 - A store base file names the journal position it was built from.
   Compaction never truncates the journal: it records the position it
   consumed up to, and the entries before it become history that only an

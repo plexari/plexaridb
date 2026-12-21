@@ -149,12 +149,16 @@ typedef struct xl_pdb_csr_roll
 {
     Oid db_oid;
     int32 graph_id;
-    uint32 seq;    /* the segment the journal continues in */
-    uint32 unused; /* explicit padding, written as zero */
+    uint32 seq;   /* the segment the journal continues in */
+    uint32 flags; /* XL_PDB_CSR_ROLL_*; the bits not named are zero */
 } xl_pdb_csr_roll;
 
+/* The roll is a TRUNCATE's: the store is empty from the new segment's
+ * start, and redo empties its own (graph_store_redo_truncate). */
+#define XL_PDB_CSR_ROLL_TRUNCATE 0x1
+
 XLogRecPtr
-pdb_csr_log_roll(Oid db, int graph_id, uint32 seq)
+pdb_csr_log_roll(Oid db, int graph_id, uint32 seq, bool truncate)
 {
     xl_pdb_csr_roll rec;
 
@@ -162,6 +166,7 @@ pdb_csr_log_roll(Oid db, int graph_id, uint32 seq)
     rec.db_oid = db;
     rec.graph_id = (int32)graph_id;
     rec.seq = seq;
+    rec.flags = truncate ? XL_PDB_CSR_ROLL_TRUNCATE : 0;
     XLogBeginInsert();
     XLogRegisterData((char *)&rec, sizeof(rec));
     return XLogInsert(PDB_CSR_RMGR_ID, XLOG_PDB_CSR_ROLL);
@@ -277,7 +282,8 @@ pdb_csr_redo(XLogReaderState *record)
             elog(PANIC, "pdb_csr_redo: roll record of %u bytes",
                  (unsigned)XLogRecGetDataLen(record));
         gs_journal_redo_roll(xlrec->db_oid, (int)xlrec->graph_id, xlrec->seq,
-                             (uint64)record->EndRecPtr);
+                             (uint64)record->EndRecPtr,
+                             (xlrec->flags & XL_PDB_CSR_ROLL_TRUNCATE) != 0);
         return;
     }
 
@@ -474,8 +480,8 @@ pdb_csr_desc(StringInfo buf, XLogReaderState *record)
     {
         xl_pdb_csr_roll *xlrec = (xl_pdb_csr_roll *)rec;
 
-        appendStringInfo(buf, "db %u graph %d segment %u", xlrec->db_oid, (int)xlrec->graph_id,
-                         xlrec->seq);
+        appendStringInfo(buf, "db %u graph %d segment %u%s", xlrec->db_oid, (int)xlrec->graph_id,
+                         xlrec->seq, (xlrec->flags & XL_PDB_CSR_ROLL_TRUNCATE) ? " truncate" : "");
     }
     else if (info == XLOG_PDB_CSR_IDENTITY)
     {

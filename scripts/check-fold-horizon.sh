@@ -55,6 +55,12 @@
 #    or through gs_truncate_store_files); gs_base_journal_pos_ex reads it
 #    (gs_floor_read) when there is no base file; a build's publish
 #    removes it.
+# 7. A TRUNCATE reaches whatever replays the WAL: nothing but its journal
+#    roll's record says the store was emptied, so
+#    graph_store_truncate_trigger rolls with the truncate flag set, and
+#    graph_store_redo_truncate, which redo runs for such a record, writes
+#    the floor (gs_floor_write_at) before it unlinks the base.
+#    test/tap/t/083_journal_roll_replay.pl compares a standby's answer.
 # Pass a repository root to check another tree (scripts/check-rule-teeth.sh
 # does, on a mutated copy).
 set -u
@@ -209,6 +215,21 @@ if b and not re.search(r"if \(fd < 0\) \{ \(void\) gs_floor_read\(pos\); return;
 b = need("graph_store_build_pg")
 if b and "unlink(graph_store_floor_path())" not in b:
     bad.append(f"{GS}: a build's publish must remove the floor its base supersedes")
+
+# 7. a TRUNCATE in the WAL
+b = need("graph_store_truncate_trigger")
+if b and not re.search(r"gs_journal_roll\([^;]*, true\);", b):
+    bad.append(f"{GS}: graph_store_truncate_trigger must roll the journal with the truncate "
+               "flag set: a standby or a restored backup learns of the TRUNCATE from the "
+               "roll's record alone")
+b = need("graph_store_redo_truncate")
+if b:
+    w = b.find("gs_floor_write_at(")
+    u = b.find("unlink(base)")
+    if w < 0 or u < 0 or w > u:
+        bad.append(f"{GS}: graph_store_redo_truncate must write the floor (gs_floor_write_at) "
+                   "before it unlinks the base: a load with no base would read the journal "
+                   "from its start and bring the truncated changes back")
 
 if bad:
     print("check-fold-horizon: a fold can take in a change some snapshot does not see, or lose one:")
