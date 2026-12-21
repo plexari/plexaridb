@@ -321,7 +321,7 @@ extern int  gs_journal_open_append(Oid db, int graph_id, uint32 *seq_out, bool *
 extern bool gs_journal_roll_if_needed(Oid db, int graph_id, const GsJournalPos *base_pos);
 extern int64 gs_journal_fd_entries(int fd);
 extern off_t gs_journal_fd_hdr_size(int fd);
-extern void gs_journal_roll(Oid db, int graph_id, const GsJournalPos *base_pos);
+extern void gs_journal_roll(Oid db, int graph_id, const GsJournalPos *base_pos, bool truncate);
 extern void gs_journal_prune(Oid db, int graph_id, const GsJournalPos *base_pos);
 /* Defined in graph_store.c.  A transaction may pin a base version for its
  * parallel workers, which keeps the journal from that base's position.  The
@@ -430,8 +430,11 @@ extern void gs_journal_redo_append(Oid db, int graph_id, const GsJournalEntry *e
  * writes it before it makes the segment seq, and redo makes a segment only
  * when it replays one, so a journal position names the same entry on a
  * primary and on everything that replays its WAL. */
-extern XLogRecPtr pdb_csr_log_roll(Oid db, int graph_id, uint32 seq);
-extern void gs_journal_redo_roll(Oid db, int graph_id, uint32 seq, uint64 lsn);
+extern XLogRecPtr pdb_csr_log_roll(Oid db, int graph_id, uint32 seq, bool truncate);
+extern void gs_journal_redo_roll(Oid db, int graph_id, uint32 seq, uint64 lsn, bool truncate);
+/* Redo of a TRUNCATE's roll to segment seq: db's store, whose identity is
+ * id, is emptied as the TRUNCATE emptied the primary's (graph_store.c). */
+extern void graph_store_redo_truncate(Oid db, uint32 seq, const uint8 *id);
 extern void gs_journal_redo_flush(void);
 extern void gs_journal_redo_counters(uint64 *flushes, uint64 *timer_flushes, uint64 *cuts);
 

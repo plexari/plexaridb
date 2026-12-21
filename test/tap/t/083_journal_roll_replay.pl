@@ -27,7 +27,10 @@
 #   6. and the roll records of a store since dropped make no segment in the
 #      journal of the store made after it.
 #
-# Through the first three the standby's store answers as the primary's.
+# A TRUNCATE's roll also empties the store of whatever replays it (4), and
+# recovery finishes a TRUNCATE the primary stopped inside (7).
+#
+# Through the first four the standby's store answers as the primary's.
 
 use strict;
 use warnings;
@@ -178,8 +181,9 @@ is_deeply(journal($standby), $s_before,
 
 # ---------------------------------------------------------------------------
 # 4. A TRUNCATE rolls a segment that is not full, and one with nothing in
-#    it; the writes after it land in the segment it opened.  Only the
-#    journal is compared here.
+#    it; the writes after it land in the segment it opened.  The roll's
+#    record says it is a TRUNCATE's, and redo empties the standby's store
+#    as the TRUNCATE emptied the primary's.
 # ---------------------------------------------------------------------------
 $primary->safe_psql('postgres', q{
     INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (983002, 983003, 'TAP_ROLL');
@@ -198,6 +202,25 @@ is($s_newest, $newest, 'truncate: the standby is in the segment the primary roll
 is_deeply([grep { /\.delta\.$newest:/ } @{journal($standby)}],
           [grep { /\.delta\.$newest:/ } @{journal($primary)}],
           'truncate: and holds as many entries in it');
+is($standby->safe_psql('postgres', $answer_sql), $primary->safe_psql('postgres', $answer_sql),
+   'truncate: the standby\'s store was emptied with the primary\'s and answers as it does');
+is($standby->safe_psql('postgres', $answer_sql), '1|4',
+   'truncate: one relationship and four nodes, the ones written after it');
+
+# A base the standby builds now is from after the TRUNCATE.  Its restart
+# replays the TRUNCATE's roll again, which must leave that base alone: a
+# standby restarts from its last restartpoint, a restartpoint is made only
+# at a checkpoint of the primary's, and the primary has made none since
+# before the TRUNCATE.
+$standby->safe_psql('postgres', 'SELECT pdb_graph_store_build()');
+my $s_trunc_log_at = -s $standby->logfile;
+$standby->restart;
+caught_up();
+ok(-e $standby->data_dir . "/pdb_csr/$store.bin"
+     && !$standby->log_contains('redo emptied the graph store', $s_trunc_log_at),
+   'truncate: replayed again, the roll keeps a base built after it');
+is($standby->safe_psql('postgres', $answer_sql), '1|4',
+   'truncate: and the standby answers as before its restart');
 
 # ---------------------------------------------------------------------------
 # 5. A standby that lost its two newest segments, with the rolls that made
@@ -241,6 +264,8 @@ $standby->stop;
 $primary->safe_psql('postgres', 'CHECKPOINT');
 fill_segment();
 fill_segment();
+# A TRUNCATE's roll among them: replayed into the new store, it would empty it.
+$primary->safe_psql('postgres', 'TRUNCATE pdb_nodes');
 $primary->safe_psql('postgres', 'DROP EXTENSION plexaridb CASCADE');
 $primary->safe_psql('postgres', 'CREATE EXTENSION plexaridb');
 $primary->safe_psql('postgres', q{
@@ -271,6 +296,44 @@ $primary->safe_psql('postgres', q{
 is($primary->safe_psql('postgres',
        "SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 983000 AND 983999"),
    '3', 'remade store: a write after the recovery survives the next build');
+
+# ---------------------------------------------------------------------------
+# 7. A primary that stops without a shutdown inside a TRUNCATE, its journal
+#    rolled and its base still there: recovery finds the roll's segment
+#    already made and finishes the TRUNCATE from the roll's record.  The
+#    TRUNCATE's transaction never committed, but a TRUNCATE does not empty
+#    the store transactionally: one rolled back after its roll brings no
+#    relationship back, and neither may one the server stopped inside.
+#    Without the record the base would serve every relationship again.
+# ---------------------------------------------------------------------------
+{
+    my $holder = $primary->background_psql('postgres');
+    # The advisory key the 'truncate' pause point waits for.
+    $holder->query_safe("SELECT pg_advisory_lock(x'5044425041555345'::bigint + 4)");
+    my $tr = $primary->background_psql('postgres', on_error_stop => 0);
+    my $trpid = $tr->query_safe('SELECT pg_backend_pid()');
+    $tr->query_safe(q{SET plexaridb.debug_store_pause = 'truncate'});
+    $tr->query_until(qr/truncating/, "\\echo truncating\nTRUNCATE pdb_nodes;\n");
+    $primary->poll_query_until('postgres', qq{
+        SELECT wait_event = 'advisory' FROM pg_stat_activity WHERE pid = $trpid})
+        or die 'the TRUNCATE never paused after its roll';
+    ok(-e $primary->data_dir . "/pdb_csr/$store.bin",
+       'interrupted truncate: the base is still there when the primary stops');
+    $primary->stop('immediate');
+    # The sessions died with the server.
+    eval { $tr->quit };
+    eval { $holder->quit };
+    my $log_at = -s $primary->logfile;
+    $primary->start;
+    ok($primary->log_contains('redo emptied the graph store', $log_at),
+       'interrupted truncate: recovery empties the store at the roll\'s record');
+    # Before any session reads the store and publishes a new base.
+    ok(!-e $primary->data_dir . "/pdb_csr/$store.bin",
+       'interrupted truncate: the base from before it is gone');
+    is($primary->safe_psql('postgres',
+           "SELECT count(*) FROM pdb_edges_topology WHERE from_node BETWEEN 983000 AND 983999"),
+       '0', 'interrupted truncate: and no truncated relationship comes back');
+}
 
 $primary->stop;
 done_testing();

@@ -3317,8 +3317,10 @@ graph_store_floor_path(void)
     return buf;
 }
 
-static void
-gs_floor_write(const GsJournalPos *pos)
+/* Writes the floor file at path; false, with errno set, when it could
+ * not be written, and the file at path is then as it was. */
+static bool
+gs_floor_write_at(const char *path, const GsJournalPos *pos)
 {
     char        tmp[MAXPGPATH];
     GsFloorFile f;
@@ -3328,22 +3330,26 @@ gs_floor_write(const GsJournalPos *pos)
     f.magic = GS_FLOOR_MAGIC;
     f.seq = pos->seq;
     f.offset = pos->offset;
-    snprintf(tmp, sizeof(tmp), "%s.tmp.%d", graph_store_floor_path(), MyProcPid);
+    snprintf(tmp, sizeof(tmp), "%s.tmp.%d", path, MyProcPid);
     fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | PG_BINARY, S_IRUSR | S_IWUSR);
-    if (fd < 0 ||
-        write(fd, &f, sizeof(f)) != (ssize_t) sizeof(f) ||
-        pg_fsync(fd) != 0 ||
-        close(fd) != 0 ||
-        rename(tmp, graph_store_floor_path()) != 0)
+    if (fd < 0)
+        return false;
+    if (write(fd, &f, sizeof(f)) != (ssize_t)sizeof(f) || pg_fsync(fd) != 0)
     {
         int err = errno;
 
-        (void) unlink(tmp);
+        (void)close(fd);
+        (void)unlink(tmp);
         errno = err;
-        ereport(ERROR,
-                (errcode_for_file_access(),
-                 errmsg("could not write the graph store's journal floor \"%s\": %m",
-                        graph_store_floor_path())));
+        return false;
+    }
+    if (close(fd) != 0 || rename(tmp, path) != 0)
+    {
+        int err = errno;
+
+        (void)unlink(tmp);
+        errno = err;
+        return false;
     }
     {
         int dfd = open(graph_store_dir(), O_RDONLY);
@@ -3354,13 +3360,23 @@ gs_floor_write(const GsJournalPos *pos)
             close(dfd);
         }
     }
+    return true;
+}
+
+static void
+gs_floor_write(const GsJournalPos *pos)
+{
+    if (!gs_floor_write_at(graph_store_floor_path(), pos))
+        ereport(ERROR, (errcode_for_file_access(),
+                        errmsg("could not write the graph store's journal floor \"%s\": %m",
+                               graph_store_floor_path())));
 }
 
 static bool
-gs_floor_read(GsJournalPos *pos)
+gs_floor_read_at(const char *path, GsJournalPos *pos)
 {
     GsFloorFile f;
-    int         fd = open(graph_store_floor_path(), O_RDONLY | PG_BINARY);
+    int fd = open(path, O_RDONLY | PG_BINARY);
     bool        ok;
 
     if (fd < 0)
@@ -3373,6 +3389,12 @@ gs_floor_read(GsJournalPos *pos)
         pos->offset = f.offset;
     }
     return ok;
+}
+
+static bool
+gs_floor_read(GsJournalPos *pos)
+{
+    return gs_floor_read_at(graph_store_floor_path(), pos);
 }
 
 static void
@@ -31680,6 +31702,138 @@ gs_truncate_store_files(void)
     }
 }
 
+/*
+ * graph_store_redo_truncate -- see graph_journal.h.  Redo of a TRUNCATE's
+ * journal roll to segment seq: what the TRUNCATE did to the primary's
+ * store files and delta slot after its roll, done to this server's.  The
+ * caller has found the journal to be the store's whose identity is id.
+ *
+ * The files are the ones this server has now, not the ones it had at the
+ * record.  A base built from a position at or after the roll was
+ * published after the TRUNCATE and is kept, with everything else: with a
+ * base on disk the floor is not read.  A base of another identity is not
+ * this store's and is left to the identity record's redo.  Any other base
+ * holds rows the TRUNCATE removed, or cannot be read, and goes with its
+ * fold segments, after the floor is on disk at the roll's position: a
+ * load that finds no base then starts from the floor, and never from the
+ * journal's start.  A floor already at or past the roll is a later
+ * TRUNCATE's and is kept.
+ *
+ * A floor that cannot be written stops recovery, as a WAL record that
+ * cannot be applied does: carried on, this server would serve the rows
+ * the TRUNCATE removed with nothing to say so.
+ *
+ * A backend of this server that has the old base mapped learns of it as a
+ * backend of the primary does, from the slot: the count of TRUNCATEs
+ * moves, so a reader that pinned the old base refuses its next read of
+ * the store, and the build time moves, so every other backend maps again
+ * at its next statement and finds no base.  A statement that scans a
+ * store table is not running meanwhile (the TRUNCATE locked every one of
+ * them exclusively before its roll, and redo holds those locks from the
+ * lock records to the transaction's end); a reader that pins the store
+ * without a table lock is answered by the count.  The slot's buffer is
+ * marked unfilled, where the primary marks its own filled and empty: a
+ * standby's buffer is not kept up by redo, so the next load fills it from
+ * the floor.  The plan invalidation a primary sends when the buffer
+ * empties is not sent: it needs the catalog, and a plan kept from before
+ * only passes over an index it could now use.
+ */
+void
+graph_store_redo_truncate(Oid db, uint32 seq, const uint8 *id)
+{
+    char base[MAXPGPATH];
+    char floor_path[MAXPGPATH];
+    GsJournalPos floor;
+    GsJournalPos have;
+    GraphStoreHeader hdr;
+    DeltaSlot *s = NULL;
+    int fd;
+    int i;
+
+    snprintf(base, sizeof(base), GRAPH_STORE_PATH_FMT, graph_store_dir(), db,
+             PDB_STORE_ALL_EDGES_GID);
+    snprintf(floor_path, sizeof(floor_path), "%s.floor", base);
+    floor.seq = seq;
+    floor.offset = 0;
+
+    fd = open(base, O_RDONLY | PG_BINARY);
+    if (fd >= 0)
+    {
+        bool readable = read(fd, &hdr, sizeof(hdr)) == (ssize_t)sizeof(hdr) &&
+                        hdr.magic == GRAPH_STORE_MAGIC && GS_VERSION_MAPPED(hdr.version) &&
+                        gs_base_identity_ok(&hdr);
+        bool another = readable && hdr.version >= GS_VERSION_STORE_ID &&
+                       memcmp(hdr.store_id, id, GS_STORE_ID_LEN) != 0;
+
+        if (another || (readable && hdr.journal_seq >= seq))
+        {
+            close(fd);
+            return;
+        }
+    }
+    else if (gs_floor_read_at(floor_path, &have) && gs_journal_pos_cmp(&have, &floor) >= 0)
+        return;
+
+    if (!gs_floor_write_at(floor_path, &floor))
+        ereport(PANIC, (errcode_for_file_access(),
+                        errmsg("redo could not write the graph store's journal floor \"%s\": %m",
+                               floor_path),
+                        errdetail("A TRUNCATE emptied the store of database %u on the primary, and "
+                                  "this server's cannot be emptied without the floor.",
+                                  db)));
+
+    if (shared_pool)
+    {
+        LWLockAcquire(shared_pool->registry_lock, LW_SHARED);
+        for (i = 0; i < shared_pool->n_slots; i++)
+        {
+            if (shared_pool->slots[i].db_oid == db)
+            {
+                s = &shared_pool->slots[i];
+                break;
+            }
+        }
+        if (s != NULL)
+            LWLockAcquire(s->lock, LW_EXCLUSIVE);
+        LWLockRelease(shared_pool->registry_lock);
+    }
+    (void)unlink(base);
+    for (i = 1; i <= 4; i++)
+    {
+        char seg_path[MAXPGPATH];
+
+        snprintf(seg_path, sizeof(seg_path), "%s.seg%d", base, i);
+        (void)unlink(seg_path);
+    }
+    if (s != NULL)
+    {
+        s->count = 0;
+        s->edge_count = 0;
+        s->stale = false;
+        s->dropped_count = 0;
+        s->sidecar_loaded = false;
+        s->truncations++;
+        s->last_build_time = GetCurrentTimestamp();
+        LWLockRelease(s->lock);
+    }
+    /* The base stays open across the unlink, as on the primary: its
+     * blocks are freed here, after the lock. */
+    if (fd >= 0)
+        close(fd);
+    {
+        int dfd = open(graph_store_dir(), O_RDONLY);
+
+        if (dfd >= 0)
+        {
+            (void)pg_fsync(dfd);
+            close(dfd);
+        }
+    }
+    ereport(LOG, (errmsg("redo emptied the graph store of database %u at a TRUNCATE's journal roll "
+                         "to segment %u",
+                         db, seq)));
+}
+
 PG_FUNCTION_INFO_V1(graph_store_truncate_trigger);
 Datum
 graph_store_truncate_trigger(PG_FUNCTION_ARGS)
@@ -31771,7 +31925,7 @@ graph_store_truncate_trigger(PG_FUNCTION_ARGS)
         if (slot != NULL)
             LWLockAcquire(slot->lock, LW_EXCLUSIVE);
         gs_base_journal_pos(&bp);
-        gs_journal_roll(MyDatabaseId, PDB_STORE_ALL_EDGES_GID, &bp);
+        gs_journal_roll(MyDatabaseId, PDB_STORE_ALL_EDGES_GID, &bp, true);
         gs_journal_tail_pos(MyDatabaseId, PDB_STORE_ALL_EDGES_GID, &floor);
         if (slot != NULL)
         {
