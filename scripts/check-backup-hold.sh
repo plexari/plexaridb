@@ -28,8 +28,9 @@
 #  2. The object access hook (src/engine/csr/graph_store.c) takes the hold
 #     on pg_backup_start and gives it back on pg_backup_stop.
 #  3. Redo of a property record whose journal entry is already there
-#     (src/engine/wal/pdb_csr_rmgr.c) still restores its bytes
+#     (src/engine/wal/pdb_csr_rmgr.c) still restores the bytes it carries
 #     (gs_blob_redo_restore): a backup can hold the entry without them.
+#     A tombstone's record carries none.
 #
 # test/tap/t/082_backup_hold.pl takes a backup by hand around two builds
 # and restores it.  Pass a repository root to check another tree.  Exit 0

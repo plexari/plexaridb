@@ -72,29 +72,29 @@ int plexaridb_backup_hold_max_mb = -1;
 
 typedef struct GsBackupHoldShared
 {
-    slock_t     mutex;
-    int         sessions;       /* sessions between pg_backup_start and its end */
-    int         last_pid;       /* the latest session to take a hold, for the log */
-    int         reported_pid;   /* the backup the log last said journal was
-                                 * kept for; 0 when none is running */
-    uint64      epoch;          /* moves when the holds are set aside */
+    slock_t mutex;
+    int sessions;     /* sessions between pg_backup_start and its end */
+    int last_pid;     /* the latest session to take a hold, for the log */
+    int reported_pid; /* the backup the log last said journal was
+                       * kept for; 0 when none is running */
+    uint64 epoch;     /* moves when the holds are set aside */
     /* The walsenders that were serving a backup when the cap was passed:
      * each is ignored until it leaves the backup state.  A walsender has
      * no hold to take away, so it is remembered instead. */
-    int         nignored;
-    int         ignored[GS_BACKUP_IGNORED];
-    bool        ignore_all;     /* more of them than the list holds: every
-                                 * walsender is ignored until none is in the
-                                 * backup state */
+    int nignored;
+    int ignored[GS_BACKUP_IGNORED];
+    bool ignore_all; /* more of them than the list holds: every
+                      * walsender is ignored until none is in the
+                      * backup state */
 } GsBackupHoldShared;
 
 static GsBackupHoldShared *gs_backup_hold = NULL;
 
 /* This session's hold, and the epoch it was taken in: a hold taken before
  * the holds were set aside is no longer counted and must not be given back. */
-static bool     gs_my_hold = false;
-static uint64   gs_my_hold_epoch = 0;
-static bool     gs_my_exit_registered = false;
+static bool gs_my_hold = false;
+static uint64 gs_my_hold_epoch = 0;
+static bool gs_my_exit_registered = false;
 
 Size
 gs_backup_hold_shmem_size(void)
@@ -107,10 +107,9 @@ gs_backup_hold_shmem_size(void)
 void
 gs_backup_hold_shmem_init(void)
 {
-    bool        found;
+    bool found;
 
-    gs_backup_hold = ShmemInitStruct("plexaridb_backup_hold",
-                                     gs_backup_hold_shmem_size(), &found);
+    gs_backup_hold = ShmemInitStruct("plexaridb_backup_hold", gs_backup_hold_shmem_size(), &found);
     if (!found)
     {
         SpinLockInit(&gs_backup_hold->mutex);
@@ -149,7 +148,7 @@ gs_backup_hold_note_start(void)
         return;
     if (!gs_my_exit_registered)
     {
-        before_shmem_exit(gs_backup_hold_at_exit, (Datum) 0);
+        before_shmem_exit(gs_backup_hold_at_exit, (Datum)0);
         gs_my_exit_registered = true;
     }
     SpinLockAcquire(&gs_backup_hold->mutex);
@@ -172,15 +171,15 @@ gs_backup_hold_note_stop(void)
 static int
 gs_backup_walsenders(int *pids, int max)
 {
-    int         i;
-    int         n = 0;
+    int i;
+    int n = 0;
 
     if (WalSndCtl == NULL)
         return 0;
     for (i = 0; i < max_wal_senders; i++)
     {
-        WalSnd     *w = &WalSndCtl->walsnds[i];
-        int         pid;
+        WalSnd *w = &WalSndCtl->walsnds[i];
+        int pid;
         WalSndState state;
 
         SpinLockAcquire(&w->mutex);
@@ -206,12 +205,12 @@ gs_backup_walsenders(int *pids, int max)
 bool
 gs_backup_hold_active(int *pid)
 {
-    int         senders[GS_BACKUP_IGNORED * 2];
-    int         nsenders;
-    int         sessions;
-    int         holder;
-    int         walsender = 0;
-    int         i, j, kept = 0;
+    int senders[GS_BACKUP_IGNORED * 2];
+    int nsenders;
+    int sessions;
+    int holder;
+    int walsender = 0;
+    int i, j, kept = 0;
 
     if (pid)
         *pid = 0;
@@ -227,17 +226,17 @@ gs_backup_hold_active(int *pid)
      * and find one that is serving and is not ignored. */
     for (i = 0; i < gs_backup_hold->nignored; i++)
     {
-        for (j = 0; j < Min(nsenders, (int) lengthof(senders)); j++)
+        for (j = 0; j < Min(nsenders, (int)lengthof(senders)); j++)
             if (senders[j] == gs_backup_hold->ignored[i])
                 break;
-        if (j < Min(nsenders, (int) lengthof(senders)))
+        if (j < Min(nsenders, (int)lengthof(senders)))
             gs_backup_hold->ignored[kept++] = gs_backup_hold->ignored[i];
     }
     gs_backup_hold->nignored = kept;
     if (!gs_backup_hold->ignore_all)
     {
-        if (nsenders > (int) lengthof(senders))
-            walsender = senders[0];     /* more than the list: one of them counts */
+        if (nsenders > (int)lengthof(senders))
+            walsender = senders[0]; /* more than the list: one of them counts */
         for (j = 0; walsender == 0 && j < nsenders; j++)
         {
             for (i = 0; i < kept; i++)
@@ -266,7 +265,7 @@ gs_backup_hold_active(int *pid)
 bool
 gs_backup_hold_first_report(int pid)
 {
-    bool        first;
+    bool first;
 
     if (gs_backup_hold == NULL)
         return false;
@@ -286,8 +285,8 @@ gs_backup_hold_first_report(int pid)
 void
 gs_backup_hold_set_aside(void)
 {
-    int         senders[GS_BACKUP_IGNORED];
-    int         nsenders;
+    int senders[GS_BACKUP_IGNORED];
+    int nsenders;
 
     if (gs_backup_hold == NULL)
         return;
@@ -296,8 +295,7 @@ gs_backup_hold_set_aside(void)
     gs_backup_hold->sessions = 0;
     gs_backup_hold->epoch++;
     gs_backup_hold->nignored = Min(nsenders, GS_BACKUP_IGNORED);
-    memcpy(gs_backup_hold->ignored, senders,
-           gs_backup_hold->nignored * sizeof(int));
+    memcpy(gs_backup_hold->ignored, senders, gs_backup_hold->nignored * sizeof(int));
     gs_backup_hold->ignore_all = nsenders > GS_BACKUP_IGNORED;
     SpinLockRelease(&gs_backup_hold->mutex);
 }

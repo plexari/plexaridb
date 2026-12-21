@@ -1398,10 +1398,7 @@ pdb_csr_janitor_register_gucs(void)
         "may have listed one it has yet to copy.  -1 keeps whatever that "
         "takes.  Otherwise, past this much the files are pruned and a warning "
         "says that the running backup must not be relied on.",
-        &plexaridb_backup_hold_max_mb,
-        -1, -1, 1048576,
-        PGC_SUSET,
-        GUC_UNIT_MB, NULL, NULL, NULL);
+        &plexaridb_backup_hold_max_mb, -1, -1, 1048576, PGC_SUSET, GUC_UNIT_MB, NULL, NULL, NULL);
 
     DefineCustomBoolVariable(
         "plexaridb.store_first_base",

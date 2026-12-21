@@ -1398,11 +1398,11 @@ gs_journal_prune(Oid db, int graph_id, const GsJournalPos *base_pos)
      * them: nothing is pruned until it ends (graph_backup_hold.c), unless
      * what that keeps passes plexaridb.backup_hold_max_mb. */
     {
-        int     backup_pid = 0;
+        int backup_pid = 0;
 
         if (gs_backup_hold_active(&backup_pid))
         {
-            int64   over = 0;
+            int64 over = 0;
 
             for (i = n - 2; i >= 0; i--)
             {
@@ -1412,33 +1412,33 @@ gs_journal_prune(Oid db, int graph_id, const GsJournalPos *base_pos)
                     continue;
                 if (stat(gs_journal_segment_path(db, graph_id, seqs[i]), &st) != 0)
                     continue;
-                below += (int64) st.st_size;
+                below += (int64)st.st_size;
                 if (below > keep_bytes)
-                    over += (int64) st.st_size;
+                    over += (int64)st.st_size;
             }
             below = 0;
             if (plexaridb_backup_hold_max_mb < 0 ||
-                over <= (int64) plexaridb_backup_hold_max_mb * 1024 * 1024)
+                over <= (int64)plexaridb_backup_hold_max_mb * 1024 * 1024)
             {
                 if (over > 0 && gs_backup_hold_first_report(backup_pid))
-                    ereport(LOG,
-                            (errmsg("CSR journal kept past plexaridb.csr_journal_keep_mb: "
-                                    "a base backup is running (pid %d) and may not have "
-                                    "copied it yet", backup_pid),
-                             errdetail("%lld MB are kept until the backup ends.",
-                                       (long long) (over / (1024 * 1024))),
-                             errhint("plexaridb.backup_hold_max_mb caps it.")));
+                    ereport(LOG, (errmsg("CSR journal kept past plexaridb.csr_journal_keep_mb: "
+                                         "a base backup is running (pid %d) and may not have "
+                                         "copied it yet",
+                                         backup_pid),
+                                  errdetail("%lld MB are kept until the backup ends.",
+                                            (long long)(over / (1024 * 1024))),
+                                  errhint("plexaridb.backup_hold_max_mb caps it.")));
                 pfree(seqs);
                 return;
             }
             gs_backup_hold_set_aside();
             ereport(WARNING,
                     (errmsg("CSR journal: the files a running base backup (pid %d) may not "
-                            "have copied yet are no longer kept for it", backup_pid),
+                            "have copied yet are no longer kept for it",
+                            backup_pid),
                      errdetail("Keeping them held %lld MB past plexaridb.csr_journal_keep_mb, "
                                "more than plexaridb.backup_hold_max_mb (%d MB).",
-                               (long long) (over / (1024 * 1024)),
-                               plexaridb_backup_hold_max_mb),
+                               (long long)(over / (1024 * 1024)), plexaridb_backup_hold_max_mb),
                      errhint("Do not rely on that backup: the store it holds may refuse to "
                              "open.  Take another.")));
         }
@@ -2630,8 +2630,10 @@ gs_blob_redo_write(Oid db, int graph_id, uint32 seq, int64 offset,
 /*
  * gs_blob_redo_restore -- redo's side for a property record whose journal
  * entry is already there: the bytes are written again unless the blob log
- * holds them.  Returns 0 when it held them, 1 when they were written, -1
- * when the write failed.
+ * holds them.  Returns 1 when they were written, -1 when the write failed,
+ * and 0 when nothing was written: the blob log held them, the record has
+ * no bytes, the journal's segment is gone, or redo has given up on this
+ * journal.
  *
  * After a crash the entry implies its bytes, since both were flushed
  * together.  A base backup copies the two files at different moments, and
@@ -2641,13 +2643,13 @@ gs_blob_redo_write(Oid db, int graph_id, uint32 seq, int64 offset,
  * Nothing is written for a segment that is no longer there.
  */
 static int
-gs_blob_redo_restore_body(Oid db, int graph_id, uint32 seq, int64 offset,
-                          const void *bytes, uint32 len, uint64 lsn)
+gs_blob_redo_restore_body(Oid db, int graph_id, uint32 seq, int64 offset, const void *bytes,
+                          uint32 len, uint64 lsn)
 {
     GsRedoState *st = gs_redo_state(db, graph_id);
     GsBlobHeader h;
-    int     fd;
-    bool    held = false;
+    int fd;
+    bool held = false;
 
     if (len == 0 || st->fd == -2)
         return 0;
@@ -2660,13 +2662,12 @@ gs_blob_redo_restore_body(Oid db, int graph_id, uint32 seq, int64 offset,
     fd = gs_redo_blob_fd(st, seq);
     if (fd < 0)
         return -1;
-    if (pread(fd, &h, sizeof(h), (off_t) offset) == (ssize_t) sizeof(h) &&
-        gs_blob_len_ok(h.len, MaxAllocSize) &&
-        h.len == len && h.crc == gs_blob_crc(bytes, len))
+    if (pread(fd, &h, sizeof(h), (off_t)offset) == (ssize_t)sizeof(h) &&
+        gs_blob_len_ok(h.len, MaxAllocSize) && h.len == len && h.crc == gs_blob_crc(bytes, len))
     {
-        char   *buf = palloc(len);
+        char *buf = palloc(len);
 
-        held = pread(fd, buf, len, (off_t) offset + (off_t) sizeof(h)) == (ssize_t) len &&
+        held = pread(fd, buf, len, (off_t)offset + (off_t)sizeof(h)) == (ssize_t)len &&
                memcmp(buf, bytes, len) == 0;
         pfree(buf);
     }
@@ -2676,10 +2677,10 @@ gs_blob_redo_restore_body(Oid db, int graph_id, uint32 seq, int64 offset,
 }
 
 int
-gs_blob_redo_restore(Oid db, int graph_id, uint32 seq, int64 offset,
-                     const void *bytes, uint32 len, uint64 lsn)
+gs_blob_redo_restore(Oid db, int graph_id, uint32 seq, int64 offset, const void *bytes, uint32 len,
+                     uint64 lsn)
 {
-    int     r;
+    int r;
 
     gs_redo_enter();
     r = gs_blob_redo_restore_body(db, graph_id, seq, offset, bytes, len, lsn);

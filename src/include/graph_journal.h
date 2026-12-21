@@ -304,8 +304,8 @@ extern void  gs_blob_cache_counters(int64 *hits, int64 *misses);
 extern void  gs_blob_window_counters(int64 *reads, int64 *served);
 extern bool  gs_blob_redo_write(Oid db, int graph_id, uint32 seq, int64 offset,
                                 const void *bytes, uint32 len, uint64 lsn);
-extern int   gs_blob_redo_restore(Oid db, int graph_id, uint32 seq, int64 offset,
-                                  const void *bytes, uint32 len, uint64 lsn);
+extern int gs_blob_redo_restore(Oid db, int graph_id, uint32 seq, int64 offset, const void *bytes,
+                                uint32 len, uint64 lsn);
 extern uint32 gs_journal_entry_crc(const GsJournalEntry *e);
 extern bool gs_journal_entry_valid(const GsJournalEntry *e);
 

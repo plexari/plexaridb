@@ -283,8 +283,9 @@ pdb_csr_redo(XLogReaderState *record)
          * unflushed window's bytes at the next startup.  A record whose
          * entry the journal already holds appends nothing, and a primary's
          * crash recovery replays mostly such records (its journal is
-         * fsynced at PRE_COMMIT).  Its bytes are compared with the blob
-         * log's all the same and written where they differ: after a crash
+         * fsynced at PRE_COMMIT).  Where such a record carries bytes (a
+         * tombstone carries none), they are compared with the blob log's
+         * all the same and written where they differ: after a crash
          * they are there, but a base backup copies the journal and the
          * blob log at different moments, and can hold the entry without
          * the bytes. */
@@ -301,17 +302,16 @@ pdb_csr_redo(XLogReaderState *record)
             pdb_csr_redo_props_held++;
             if (xlrec->in_default)
             {
-                int     r = gs_blob_redo_restore(xlrec->db_oid, (int) xlrec->graph_id,
-                                                 (uint32) xlrec->provenance, xlrec->to_node,
-                                                 bytes, len, (uint64) record->EndRecPtr);
+                int r = gs_blob_redo_restore(xlrec->db_oid, (int)xlrec->graph_id,
+                                             (uint32)xlrec->provenance, xlrec->to_node, bytes, len,
+                                             (uint64)record->EndRecPtr);
 
                 if (r > 0)
                     pdb_csr_redo_blob_restored++;
                 else if (r < 0)
-                    ereport(WARNING,
-                            (errcode_for_file_access(),
-                             errmsg("CSR blob log redo write failed for edge %lld: %m",
-                                    (long long) xlrec->edge_id)));
+                    ereport(WARNING, (errcode_for_file_access(),
+                                      errmsg("CSR blob log redo write failed for edge %lld: %m",
+                                             (long long)xlrec->edge_id)));
             }
             return;
         }
@@ -397,17 +397,15 @@ pdb_csr_cleanup(void)
     gs_journal_durable_after_recovery();
     gs_journal_redo_counters(&flushes, &timer_flushes, &cuts);
     if (pdb_csr_redo_props > 0 || cuts > 0)
-        elog(LOG, "CSR redo: %llu property records, %llu already journaled, "
+        elog(LOG,
+             "CSR redo: %llu property records, %llu already journaled, "
              "%llu blob writes, %llu flushes (%llu by the idle timer), "
              "%llu entries cut at startup, %llu journaled records' bytes "
              "written again",
-             (unsigned long long) pdb_csr_redo_props,
-             (unsigned long long) pdb_csr_redo_props_held,
-             (unsigned long long) pdb_csr_redo_blob_writes,
-             (unsigned long long) flushes,
-             (unsigned long long) timer_flushes,
-             (unsigned long long) cuts,
-             (unsigned long long) pdb_csr_redo_blob_restored);
+             (unsigned long long)pdb_csr_redo_props, (unsigned long long)pdb_csr_redo_props_held,
+             (unsigned long long)pdb_csr_redo_blob_writes, (unsigned long long)flushes,
+             (unsigned long long)timer_flushes, (unsigned long long)cuts,
+             (unsigned long long)pdb_csr_redo_blob_restored);
 }
 
 static void
