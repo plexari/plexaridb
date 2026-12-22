@@ -1,0 +1,44 @@
+# Sign-off check.
+#
+# An outside contributor certifies the Developer Certificate of Origin by
+# signing each commit off (CONTRIBUTING.md).  This runs
+# scripts/ci/sign-offs.sh over the commits of a pull request from a fork.
+#
+# A branch of this repository can only be pushed by somebody with write
+# access, so its commits are not read; the job still reports, which lets
+# `Sign-off` be a required status check on merges into main.
+#
+# The workflow and the script are the pull request's own, as in every
+# `pull_request` run, so a pull request that edits either needs a reader.
+
+name: Sign-off
+
+"on":
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sign-off-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Sign-off
+    # In the plexari organization only: a fork or copy elsewhere does not
+    # spend its owner's Actions minutes on it.
+    if: ${{ github.repository_owner == 'plexari' }}
+    runs-on: ubuntu-latest
+
+    steps:
+      # The commit checked out is the pull request merged into main: its
+      # first parent is main and its second the pull request's last commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Every commit is signed off by its author
+        if: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+        run: bash scripts/ci/sign-offs.sh HEAD^1 HEAD^2

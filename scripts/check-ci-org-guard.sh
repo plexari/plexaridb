@@ -7,8 +7,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # check-ci-org-guard.sh -- the GitHub Actions workflows ci.yml,
-# cross-version.yml and license-boundary.yml run in the plexari
-# organization only.
+# cross-version.yml, license-boundary.yml and sign-off.yml run in the
+# plexari organization only.
 #
 # THE CLASS
 #
@@ -19,7 +19,8 @@
 #
 # THE RULE
 #
-# In ci.yml, cross-version.yml and license-boundary.yml every job carries
+# In ci.yml, cross-version.yml, license-boundary.yml and sign-off.yml every
+# job carries
 # `if: ${{ github.repository_owner == 'plexari' }}` (alone or as a
 # conjunct), or needs a job that does.  A pull request from a fork runs in
 # the organization's repository, so the guard lets it through.  The check
@@ -36,7 +37,8 @@ import re, sys
 GUARD = re.compile(r"github\.repository_owner\s*==\s*'plexari'")
 bad = []
 for wf in (".github/workflows/ci.yml", ".github/workflows/cross-version.yml",
-           ".github/workflows/license-boundary.yml"):
+           ".github/workflows/license-boundary.yml",
+           ".github/workflows/sign-off.yml"):
     text = open(wf, encoding="utf-8").read()
     jm = re.search(r"^jobs:\s*$", text, re.M)
     if not jm:

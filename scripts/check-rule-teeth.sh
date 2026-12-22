@@ -4287,6 +4287,17 @@ MUTATIONS = [
      "  bolt:\n",
      "a job that runs outside the plexari organization",
      "job bolt has no organization guard"),
+    # check-sign-offs.sh
+    ("scripts/check-sign-offs.sh", "scripts/ci/sign-offs.sh",
+     '"signed-off-by: "*" <${author,,}>") signed=yes ;;',
+     '"signed-off-by: "*) signed=yes ;;',
+     "a sign-off by somebody other than the author",
+     "exits 0 for a sign-off by somebody else"),
+    ("scripts/check-sign-offs.sh", ".github/workflows/sign-off.yml",
+     "sign-offs.sh HEAD^1 HEAD^2\n",
+     "sign-offs.sh HEAD HEAD\n",
+     "a workflow that reads an empty range",
+     "has no line"),
     # check-actions-pinned.sh
     ("scripts/check-actions-pinned.sh", ".github/workflows/license-boundary.yml",
      "      - name: Run boundary check\n",
