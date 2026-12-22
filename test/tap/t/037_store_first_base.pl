@@ -144,11 +144,12 @@ my $masked = sub {
     my $b = pack('H*', $hex);
     # The header's build_xid_horizon (bytes 28-31), journal_seq,
     # build_id and journal_offset (bytes 88-103), and the store identity
-    # and its record's LSN (bytes 192-215): the copy's own, not the
-    # template's.
+    # and its record's LSN (bytes 192-215), and the build id again in the
+    # file's last four bytes: the copy's own, not the template's.
     substr($b, 28, 4) = "\0" x 4;
     substr($b, 88, 16) = "\0" x 16;
     substr($b, 192, 24) = "\0" x 24;
+    substr($b, -4) = "\0" x 4;
     return unpack('H*', $b);
 };
 ok($first_base ne '', 'its first read publishes a base');
