@@ -113,7 +113,7 @@ This section is for contributors and the curious; nothing above depends on it.
 
 ### The file
 
-Each projection is one file, mode 0600: `<projection_dir>/plexaridb_projection_<dboid>_<creator oid>_<name>.bin`, mmap-able by any backend of that database. `projection_dir` defaults to `plexaridb_projections` under the data directory. The header names the creator (format v4), and the format holds:
+Each projection is one file, mode 0600: `<projection_dir>/plexaridb_projection_<dboid>_<creator oid>_<name>.bin`, mmap-able by any backend of that database. `projection_dir` defaults to `plexaridb_projections` under the data directory. The header names the creator and holds an id drawn at random for the build, which the file's last bytes repeat, so a copy put together from two builds is refused. The format holds:
 
 - **Forward CSR** — offsets + neighbor arrays for out-edges,
 - **Reverse CSR** — the same for in-edges, so reverse expansion and algorithms that need in-degree (PageRank, HITS) don't pay a transpose at runtime,

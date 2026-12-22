@@ -44,16 +44,16 @@ typedef struct GsSegEntry
     int32   pad;            /* keeps the entry 32 bytes; writers zero it */
 } GsSegEntry;
 
-/* The fingerprint of the base a segment is valid against.  The base header
- * has no generation counter, and adding one would change the store format;
- * these three counts identify a build well enough that a segment left over
- * from before a rebuild is detected and discarded rather than merged with
- * the wrong base.  A future base format change could add a counter and
- * replace them. */
+/* The base a segment was written over, and the journal position it reaches.
+ * A segment is read only beside that base: over another one, its entries
+ * would bring back what a later build took out.  The build id tells one
+ * base from every other; the counts stand in for it where the base carries
+ * none (0), as a base of an older format may, and where the segment is of the
+ * version before it named one (GsSegment.names_base). */
 typedef struct GsSegFingerprint
 {
     int32   base_node_count;
-    int32   pad;
+    uint32 base_build_id;
     int64   base_total_neighbors;
     int64   base_sum_degree_squared;
     uint32  journal_seq;        /* the journal position this fold consumed
@@ -77,6 +77,7 @@ typedef struct GsSegment
     const uint64 *bloom;
     uint64      bloom_mask;     /* the filter's bit count minus 1 */
     GsSegFingerprint fp;
+    bool names_base; /* fp.base_build_id is recorded */
 } GsSegment;
 
 /* What the writer takes: one directed entry with its owner. */

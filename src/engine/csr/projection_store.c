@@ -68,6 +68,7 @@
 #include <dirent.h>
 
 #include "plexaridb.h"
+#include "pdb_file_trailer.h"
 #include "projection_store.h"
 
 /*
@@ -1596,7 +1597,6 @@ projection_cache_unmap(ProjectionCacheEntry *e)
     }
 }
 
-
 /*
  * Wire cache-entry pointers into the mmap region (helper used after open).
  *
@@ -1610,6 +1610,8 @@ projection_cache_unmap(ProjectionCacheEntry *e)
  *   rev_offsets[node_count+1]           int64
  *   rev_neighbors[edge_count]           int32 (dense)
  *   rev_weights[edge_count]             float8 (only if HAS_WEIGHTS)
+ *   zero bytes up to the trailer
+ *   PdbFileTrailer                      the file's last 8 bytes
  */
 /* Returns true on success, false if the header section sizes overflow
  * the actual mapped region.  Same defense-in-depth rationale as
@@ -1688,7 +1690,7 @@ projection_cache_wire(ProjectionCacheEntry *e, void *base, size_t size, ino_t in
     /* Bounds check — the accumulated section offsets must not exceed
      * the mapped file size.  If they do, the header is corrupted and
      * subsequent pointer dereferences would walk past the mapping. */
-    if (off > size)
+    if (off + sizeof(PdbFileTrailer) > size)
     {
         elog(LOG, "projection_store: header section sizes (%zu) "
              "exceed mapped file size (%zu); header corrupted",
@@ -1709,15 +1711,36 @@ projection_cache_wire(ProjectionCacheEntry *e, void *base, size_t size, ino_t in
 static bool
 projection_header_valid(const ProjectionHeader *hdr, Oid owner)
 {
-    return hdr->magic == PROJECTION_FILE_MAGIC &&
-           hdr->version == PROJECTION_FILE_VERSION &&
-           hdr->creator == owner &&
-           hdr->database == MyDatabaseId &&
+    return hdr->magic == PROJECTION_FILE_MAGIC && hdr->version == PROJECTION_FILE_VERSION &&
+           hdr->creator == owner && hdr->database == MyDatabaseId &&
            hdr->database_xmin == projection_row_xmin(DATABASEOID, MyDatabaseId) &&
-           hdr->creator_xmin == projection_row_xmin(AUTHOID, owner) &&
-           hdr->reserved1 == 0 && hdr->reserved2 == 0 &&
-           hdr->reserved3 == 0 && hdr->reserved5 == 0 &&
+           hdr->creator_xmin == projection_row_xmin(AUTHOID, owner) && hdr->reserved1 == 0 &&
+           hdr->reserved2 == 0 && hdr->reserved3 == 0 && hdr->build_id != 0 &&
            (hdr->flags & ~(PROJECTION_FLAG_HAS_WEIGHTS | PROJECTION_FLAG_SORTED_RUNS)) == 0;
+}
+
+/* Read and check the header of the projection file open at fd: false when it
+ * is not one of owner's, or when the file does not end where the header's
+ * build ended (pdb_file_trailer.h), which the server log then says. */
+static bool
+projection_header_read(int fd, const struct stat *st, const char *path, Oid owner,
+                       ProjectionHeader *hdr)
+{
+    PdbFileTrailer trailer;
+    const char *why;
+
+    if (st->st_size < (off_t)(sizeof(*hdr) + sizeof(trailer)) ||
+        pread(fd, hdr, sizeof(*hdr), 0) != (ssize_t)sizeof(*hdr) ||
+        !projection_header_valid(hdr, owner))
+        return false;
+    if (pread(fd, &trailer, sizeof(trailer), st->st_size - (off_t)sizeof(trailer)) !=
+        (ssize_t)sizeof(trailer))
+        why = "its end cannot be read";
+    else
+        why = pdb_file_trailer_invalid(&trailer, hdr->build_id);
+    if (why != NULL)
+        elog(LOG, "projection_store: %s is not read: %s", path, why);
+    return why == NULL;
 }
 
 /* Whether the file at path is a projection of owner's that the header
@@ -1732,9 +1755,7 @@ projection_file_header_ok(const char *path, Oid owner)
 
     if (fd < 0)
         return false;
-    ok = st.st_size >= (off_t) sizeof(hdr) &&
-         read(fd, &hdr, sizeof(hdr)) == (ssize_t) sizeof(hdr) &&
-         projection_header_valid(&hdr, owner);
+    ok = projection_header_read(fd, &st, path, owner, &hdr);
     close(fd);
     return ok;
 }
@@ -1754,9 +1775,7 @@ projection_cache_remap(ProjectionCacheEntry *e, Oid owner, const char *name)
     if (fd < 0)
         return false;
 
-    if (st.st_size < (off_t) sizeof(hdr) ||
-        read(fd, &hdr, sizeof(hdr)) != (ssize_t) sizeof(hdr) ||
-        !projection_header_valid(&hdr, owner))
+    if (!projection_header_read(fd, &st, path, owner, &hdr))
     {
         elog(LOG, "projection_store: invalid header at %s", path);
         close(fd);
@@ -1941,6 +1960,8 @@ projection_store_build(const char *name, void *config_jsonb)
     size_t          file_size = 0;
     void           *base = MAP_FAILED;
     ProjectionHeader hdr;
+    uint32 build_id;
+    PdbFileTrailer trailer;
 
     /* The name becomes a file name: checked before any work, whichever
      * entry called; and the slot it will need, before the work too. */
@@ -2256,15 +2277,15 @@ projection_store_build(const char *name, void *config_jsonb)
     elog(LOG, "projection_store_build: runs sorted");
 
     /* Step 5: compute file size and write tmp file. */
-    file_size = sizeof(ProjectionHeader)
-              + (size_t) node_count * sizeof(int64)              /* node_ids */
-              + ((size_t) node_count + 1) * sizeof(int64)        /* fwd_offsets */
-              + (size_t) edge_count * sizeof(int32)              /* fwd_neighbors */
-              + (size_t) edge_count * sizeof(float8)             /* fwd_weights */
-              + ((size_t) node_count + 1) * sizeof(int64)        /* rev_offsets */
-              + (size_t) edge_count * sizeof(int32)              /* rev_neighbors */
-              + (size_t) edge_count * sizeof(float8)             /* rev_weights */
-              + 32;                                              /* alignment: up to 4 bytes before each of 7 sections, rounded up */
+    file_size = sizeof(ProjectionHeader) + (size_t)node_count * sizeof(int64) /* node_ids */
+                + ((size_t)node_count + 1) * sizeof(int64)                    /* fwd_offsets */
+                + (size_t)edge_count * sizeof(int32)                          /* fwd_neighbors */
+                + (size_t)edge_count * sizeof(float8)                         /* fwd_weights */
+                + ((size_t)node_count + 1) * sizeof(int64)                    /* rev_offsets */
+                + (size_t)edge_count * sizeof(int32)                          /* rev_neighbors */
+                + (size_t)edge_count * sizeof(float8)                         /* rev_weights */
+                + 32 /* alignment: up to 4 bytes before each of 7 sections, rounded up */
+                + sizeof(PdbFileTrailer); /* the file's last bytes */
 
     /* Pad to at least one page to avoid mmap quirks on tiny files. Linux
      * is fine but POSIX is strictly only required to map page-aligned
@@ -2291,6 +2312,10 @@ projection_store_build(const char *name, void *config_jsonb)
     projection_dir_ensure();
     elog(LOG, "projection_store_build: tmp_path=%s live_path=%s file_size=%zu",
          tmp_path, live_path, file_size);
+
+    if (!pdb_file_build_id_draw(&build_id))
+        ereport(ERROR, (errcode(ERRCODE_INTERNAL_ERROR),
+                        errmsg("projection_store_build: could not draw a build id")));
 
     /* Clean stale tmp from a previous crashed build. */
     (void) unlink(tmp_path);
@@ -2346,6 +2371,7 @@ projection_store_build(const char *name, void *config_jsonb)
     hdr.database   = MyDatabaseId;
     hdr.database_xmin = projection_row_xmin(DATABASEOID, MyDatabaseId);
     hdr.creator_xmin  = projection_row_xmin(AUTHOID, owner);
+    hdr.build_id = build_id;
     memcpy(base, &hdr, sizeof(hdr));
     elog(LOG, "projection_store_build: header written");
 
@@ -2388,6 +2414,9 @@ projection_store_build(const char *name, void *config_jsonb)
         if (edge_count > 0)
             memcpy((char *) base + off, rev_weights,
                    (size_t) edge_count * sizeof(float8));
+
+        trailer = pdb_file_trailer(build_id);
+        memcpy((char *)base + file_size - sizeof(trailer), &trailer, sizeof(trailer));
 
         elog(LOG, "projection_store_build: sections written (nodes=%d edges=%lld)",
              node_count, (long long) edge_count);
@@ -2576,8 +2605,7 @@ projection_stats_of(Oid owner, const char *name, ProjectionStoreStats *out)
     fd = projection_open_checked(path, O_RDONLY, &st);
     if (fd < 0)
         return false;
-    if (read(fd, &hdr, sizeof(hdr)) != (ssize_t) sizeof(hdr) ||
-        !projection_header_valid(&hdr, owner))
+    if (!projection_header_read(fd, &st, path, owner, &hdr))
     {
         close(fd);
         return false;

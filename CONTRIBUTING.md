@@ -83,7 +83,7 @@ pg_regress    — 260 pg_regress tests: core ops, Cypher, APOC,
                 optimizer, vector, geo, full-text, projections  (test/sql/)
 isolation     — 104 isolation tests: concurrent reads, writes, algorithm
                 execution, snapshot consistency    (test/isolation/specs/)
-TAP           — 81 TAP tests: server lifecycle, crash recovery, multi-DB
+TAP           — 82 TAP tests: server lifecycle, crash recovery, multi-DB
                                                    (test/tap/t/)
 Python HTTP   — 46 Python health/metrics tests: the metrics port
                                                    (test/test_rest_api.py)

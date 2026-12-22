@@ -16,10 +16,14 @@
  * checks the on-disk contract without a store.
  *
  * A segment is written the way the base is: to a temporary file, fsynced,
- * then renamed with durable_rename (which fsyncs the directory).  A torn
- * segment can't be opened, because the reader checks every size against
- * the header, and a missing one can always be rebuilt, because the journal
- * still holds what it was written from.
+ * then renamed with durable_rename (which fsyncs the directory).  The
+ * reader opens none that is cut short or put together from two writes: it
+ * checks every size against the header, and the header's id against the
+ * trailer's (pdb_file_trailer.h), which a segment of the version before
+ * the trailer does not have.  A segment that is not opened loses
+ * nothing: the journal is kept from the base's own position on
+ * (gs_retention_journal_pos), so it still holds what the segment was
+ * written from, and replay starts after the last segment that is read.
  */
 #include "postgres.h"
 #include "fmgr.h"
@@ -33,12 +37,18 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "pdb_file_trailer.h"
 #include "pdb_graph_segment.h"
 
 #define GS_SEGMENT_MAGIC   0x50444253    /* 'PDBS' */
-#define GS_SEGMENT_VERSION 3   /* the reader opens only this version: entries
-                                * carry graph_id and in_default, and the
-                                * fingerprint carries a journal position */
+/* The file ends in a trailer and names its base's build id, entries carry
+ * graph_id and in_default, and the fingerprint carries a journal position. */
+#define GS_SEGMENT_VERSION 4
+/* The version before, without the trailer and the base's build id, is still
+ * opened: the engine that wrote it could prune the journal behind a segment,
+ * whose file is then the only copy of its changes.  Nothing shows that such
+ * a file was put together from two. */
+#define GS_SEGMENT_VERSION_NO_TRAILER 3
 
 typedef struct GsSegmentHeader
 {
@@ -47,7 +57,7 @@ typedef struct GsSegmentHeader
     int64   entry_count;
     int64   node_count;
     uint32  bloom_bits_log2;
-    uint32  flags;
+    uint32 build_id; /* this write's id; the trailer holds it too */
     GsSegFingerprint fp;
 } GsSegmentHeader;
 
@@ -112,6 +122,7 @@ gs_segment_write(const char *path, GsSegInput *in, int64 n,
     uint64     *bloom;
     uint64      bloom_bytes;
     uint32      lg;
+    PdbFileTrailer trailer;
 
     for (i = 0; i < n; i++)
         in[i].e.pad = (int32) i;    /* journal position = stable sort key */
@@ -153,6 +164,10 @@ gs_segment_write(const char *path, GsSegInput *in, int64 n,
     hdr.node_count = nn;
     hdr.bloom_bits_log2 = lg;
     hdr.fp = *fp;
+    if (!pdb_file_build_id_draw(&hdr.build_id))
+        ereport(ERROR, (errcode(ERRCODE_INTERNAL_ERROR),
+                        errmsg("could not draw an id for segment file \"%s\"", path)));
+    trailer = pdb_file_trailer(hdr.build_id);
 
     snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", path);
     fd = open(tmp_path, O_CREAT | O_TRUNC | O_WRONLY, 0600);
@@ -162,16 +177,21 @@ gs_segment_write(const char *path, GsSegInput *in, int64 n,
                  errmsg("could not create segment file \"%s\": %m", tmp_path)));
 
     {
-        struct iovec_like { const void *p; size_t len; } parts[5] = {
-            { &hdr, sizeof(hdr) },
-            { nodes, nn * sizeof(int64) },
-            { offs, (nn + 1) * sizeof(int64) },
-            { entries, n * sizeof(GsSegEntry) },
-            { bloom, bloom_bytes },
+        struct iovec_like
+        {
+            const void *p;
+            size_t len;
+        } parts[6] = {
+            {&hdr, sizeof(hdr)},
+            {nodes, nn * sizeof(int64)},
+            {offs, (nn + 1) * sizeof(int64)},
+            {entries, n * sizeof(GsSegEntry)},
+            {bloom, bloom_bytes},
+            {&trailer, sizeof(trailer)},
         };
         int p;
 
-        for (p = 0; p < 5; p++)
+        for (p = 0; p < 6; p++)
         {
             const char *buf = parts[p].p;
             size_t left = parts[p].len;
@@ -228,6 +248,7 @@ gs_segment_open(const char *path, GsSegment *seg)
     const GsSegmentHeader *hdr;
     size_t      expect;
     const char *base;
+    const char *why;
 
     memset(seg, 0, sizeof(*seg));
     fd = open(path, O_RDONLY);
@@ -235,6 +256,8 @@ gs_segment_open(const char *path, GsSegment *seg)
         return false;
     if (fstat(fd, &st) != 0 || (size_t) st.st_size < sizeof(GsSegmentHeader))
     {
+        elog(LOG, "PlexariDB: fold segment \"%s\" is not read: it is shorter than its header",
+             path);
         close(fd);
         return false;
     }
@@ -248,17 +271,30 @@ gs_segment_open(const char *path, GsSegment *seg)
     }
 
     hdr = (const GsSegmentHeader *) seg->map;
-    if (hdr->magic != GS_SEGMENT_MAGIC || hdr->version != GS_SEGMENT_VERSION)
+    why = "it is not a segment of a version this engine reads";
+    if (hdr->magic != GS_SEGMENT_MAGIC ||
+        (hdr->version != GS_SEGMENT_VERSION && hdr->version != GS_SEGMENT_VERSION_NO_TRAILER))
+        goto bad;
+    seg->names_base = hdr->version == GS_SEGMENT_VERSION;
+    why = !seg->names_base ? NULL
+                           : pdb_mapped_trailer_invalid(seg->map, seg->map_size,
+                                                        sizeof(GsSegmentHeader), hdr->build_id);
+    if (why != NULL)
         goto bad;
 
-    expect = sizeof(GsSegmentHeader)
-        + (size_t) hdr->node_count * sizeof(int64)
-        + ((size_t) hdr->node_count + 1) * sizeof(int64)
-        + (size_t) hdr->entry_count * sizeof(GsSegEntry)
-        + ((size_t) 1 << hdr->bloom_bits_log2) / 8;
-    if (expect != seg->map_size ||
-        hdr->node_count < 0 || hdr->entry_count < hdr->node_count ||
+    /* counts the file can hold, so that no size below overflows */
+    why = "its sizes do not match its header";
+    if (hdr->node_count < 0 || hdr->entry_count < hdr->node_count ||
+        (uint64)hdr->entry_count > seg->map_size / sizeof(GsSegEntry) ||
         hdr->bloom_bits_log2 < 10 || hdr->bloom_bits_log2 > 40)
+        goto bad;
+
+    expect = sizeof(GsSegmentHeader) + (size_t)hdr->node_count * sizeof(int64) +
+             ((size_t)hdr->node_count + 1) * sizeof(int64) +
+             (size_t)hdr->entry_count * sizeof(GsSegEntry) +
+             ((size_t)1 << hdr->bloom_bits_log2) / 8 +
+             (seg->names_base ? sizeof(PdbFileTrailer) : 0);
+    if (expect != seg->map_size)
         goto bad;
 
     base = (const char *) seg->map + sizeof(GsSegmentHeader);
@@ -279,6 +315,7 @@ gs_segment_open(const char *path, GsSegment *seg)
     {
         int64 ni;
 
+        why = "its offsets are out of order";
         if (seg->offs[0] != 0 || seg->offs[hdr->node_count] != hdr->entry_count)
             goto bad;
         for (ni = 0; ni < hdr->node_count; ni++)
@@ -288,6 +325,7 @@ gs_segment_open(const char *path, GsSegment *seg)
     return true;
 
 bad:
+    elog(LOG, "PlexariDB: fold segment \"%s\" is not read: %s", path, why);
     munmap(seg->map, seg->map_size);
     memset(seg, 0, sizeof(*seg));
     return false;
@@ -412,7 +450,7 @@ pdb_graph_store_segment_selftest(PG_FUNCTION_ARGS)
     memcpy(chk, in, sizeof(GsSegInput) * n * 2);
 
     {
-        GsSegFingerprint f = { 42, 0, 4242, 424242 };
+        GsSegFingerprint f = {42, 77, 4242, 424242};
 
         gs_segment_write(path, in, (int64) n * 2, &f);
     }
@@ -430,9 +468,8 @@ pdb_graph_store_segment_selftest(PG_FUNCTION_ARGS)
         if (seg.entry_count != (int64) n * 2)
             elog(ERROR, "segment selftest: entry_count %lld != %lld",
                  (long long) seg.entry_count, (long long) n * 2);
-        if (seg.fp.base_node_count != 42 ||
-            seg.fp.base_total_neighbors != 4242 ||
-            seg.fp.base_sum_degree_squared != 424242)
+        if (seg.fp.base_node_count != 42 || seg.fp.base_build_id != 77 ||
+            seg.fp.base_total_neighbors != 4242 || seg.fp.base_sum_degree_squared != 424242)
             elog(ERROR, "segment selftest: fingerprint did not round-trip");
 
         /* Every input entry must be found in its owner's run, in journal

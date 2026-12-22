@@ -268,8 +268,8 @@ claim = f.get("projection_registry_find_or_claim_locked", ("", ""))[1]
 if not re.search(r"s->db_oid\s*!=\s*MyDatabaseId\s*\|\|\s*s->owner\s*!=\s*owner", claim):
     bad.append(f"{P}: the eviction may take another role's slot")
 hdr = f.get("projection_header_valid", ("", ""))[1]
-if not ("hdr->creator == owner" in hdr and "hdr->reserved3 == 0" in hdr and "hdr->reserved5 == 0" in hdr):
-    bad.append(f"{P}: the header check does not require the file's creator and zero reserved bytes")
+if not ("hdr->creator == owner" in hdr and "hdr->reserved3 == 0" in hdr and "hdr->build_id != 0" in hdr):
+    bad.append(f"{P}: the header check does not require the file's creator, a build id and zero reserved bytes")
 # The OIDs in a file's name are given out again once their database or role
 # is gone: the header names the lifetimes the file was built in, and the
 # check requires this database's and this creator's.

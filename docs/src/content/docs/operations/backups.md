@@ -570,9 +570,10 @@ runs in tandem with PostgreSQL's:
   it empties its store as the `TRUNCATE` emptied the primary's (the same
   test).
 - A store base file names the journal position it was built from.
-  Compaction never truncates the journal: it records the position it
+  A build never truncates the journal: the new base records the position it
   consumed up to, and the entries before it become history that only an
-  older base backup needs.
+  older base backup needs. A minor fold (`plexaridb.segmented_store`) frees
+  no journal: the entries it took are kept until the next build.
 - A base backup copies the base and the journal as ordinary files. On
   the restored server, the first use of the store replays the journal
   entries after the base's position **under the recovered commit log**:
@@ -750,21 +751,32 @@ does not end in a trailer`.
   Turn the three settings off and reload, and do not run the rest. Then wait
   for a janitor or WAL-apply pass already running to finish: one pass can
   run several builds, and it may not see the new settings until it ends.
-  With `plexaridb.segmented_store` on, do not call
-  `pdb_graph_store_minor_fold()` on the source in that time either.
 - **To check it**, start the rewound server and run
   `SELECT count(*) FROM plexaridb.pdb_nodes` in each database that holds a
   graph. The file is checked when a session first reads it, not by
-  `pg_rewind`. This checks the base only, not the fold segments
-  (`plexaridb.segmented_store`, off by default) or the projection files:
-  create projections again after such a rewind.
+  `pg_rewind`.
 - **To repair it**, discard the rewound data directory and take a new base
   backup of the source with `pg_basebackup`. No rebuild on the rewound
   server can help: a build reads the base it replaces, and refuses it too.
 
+Fold segments (`plexaridb.segmented_store`, off by default) and projection
+files name their build at both ends too, and a torn one leaves the graph
+readable:
+
+- A fold segment copied in two parts, or one that was written over another
+  base than the copy holds, is not read. Its changes are in the base already
+  or come from the journal, and the next build removes it. A segment written
+  by 0.1.0 carries no build id, so a torn one is not noticed: a build on the
+  source before `pg_rewind` starts removes it.
+- A projection copied in two parts is not found, and is not listed. Create
+  it again with `pdb_projection_create`.
+
+The server log names the file and the reason in each case.
+`test/tap/t/085_torn_segment_projection.pl` is the proving test.
+
 A base written before this check existed names its build only at the
-beginning, so a torn copy of one is not always noticed, by the check above
-or by a build. Before `pg_rewind` starts, run
+beginning, so a torn copy of one is not always noticed, by the
+`SELECT count(*)` check above or by a build. Before `pg_rewind` starts, run
 `SELECT plexaridb.pdb_graph_store_build()` on the source in each database
 that holds a graph: that writes the current format. Do not run it on the
 rewound server instead: a build there can carry a torn base's wrong rows
