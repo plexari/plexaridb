@@ -13,8 +13,9 @@
 # old one, so a build between two calls leaves the copy the old base's
 # first megabytes and the new one's rest.  Where the two bases are the same
 # size the copy has the right length and every section in its place, and
-# only its rows are wrong.  Each base therefore names its build at both
-# ends, and a reader refuses one whose ends disagree.
+# only its rows are wrong.  A base of format 36 or later therefore names its
+# build at both ends, and a reader refuses one whose ends disagree.  An older
+# base names it only at the beginning.
 #
 # This test copies a base with pg_rewind's own calls, builds between two of
 # them, and starts a server over the copy.  The answers before the copy are

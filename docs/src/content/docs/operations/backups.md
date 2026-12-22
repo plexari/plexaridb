@@ -732,8 +732,9 @@ answering from it (for a base in an older format, see below):
 ERROR:  graph store base "..." is unreadable: its beginning and its end are from two different builds
 ```
 
-A copy of a base that grew between the pieces is cut at the old size, and
-the same error calls it truncated.
+A copy of a base that grew between the pieces is cut at the old size. The
+server refuses it too, and the error gives another reason: `truncated: it
+does not end in a trailer`.
 
 - **To avoid it**, rewind from a source that is shut down
   (`--source-pgdata`): it publishes nothing. With `--source-server`, no build
