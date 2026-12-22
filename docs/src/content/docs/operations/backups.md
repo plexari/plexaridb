@@ -765,7 +765,9 @@ readable:
 
 - A fold segment copied in two parts, or one that was written over another
   base than the copy holds, is not read. Its changes are in the base already
-  or come from the journal, and the next build removes it.
+  or come from the journal, and the next build removes it. A segment written
+  by 0.1.0 carries no build id, so a torn one is not noticed: a build on the
+  source before `pg_rewind` starts removes it.
 - A projection copied in two parts is not found, and is not listed. Create
   it again with `pdb_projection_create`.
 

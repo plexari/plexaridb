@@ -221,6 +221,25 @@ like($kept, qr{^120000/}, 'every relationship is read through the segments');
 ($rc, $out, $err) = $keep->psql('postgres', 'SELECT pdb_graph_store_build()');
 is($rc, 0, 'a build after folds and journal rolls has the journal it needs') or diag($err);
 is($keep->safe_psql('postgres', $sum), $kept, 'and keeps every relationship');
+
+# ---- a segment of the version before is still read ----
+# The engine that wrote it could have pruned the journal behind it, so its
+# file may be the only copy of its changes.  A planted segment is like that:
+# the journal never held its relationship.
+my $peek = 'SELECT 955999 = ANY(pdb_graph_store_segment_peek(955500))';
+is($keep->safe_psql('postgres', $peek), 'f', 'the relationship to plant is not there');
+my $planted = $keep->safe_psql('postgres', q{
+    SELECT pdb_graph_store_segment_plant(955500, 955999,
+        (SELECT pdb_edge_type_id('TAP_KEPT')), 9999999, 1)});
+is($keep->safe_psql('postgres', $peek), 't', 'the planted segment is read');
+$keep->stop;
+my $v3 = slurp_file($planted);
+substr($v3, 4, 4) = pack('L', 3);       # GsSegmentHeader.version
+substr($v3, 28, 4) = pack('L', 0);      # its build_id
+substr($v3, 36, 4) = pack('L', 0);      # its base's build id
+spew($planted, substr($v3, 0, length($v3) - 8));
+$keep->start;
+is($keep->safe_psql('postgres', $peek), 't', 'and so is the same segment in the version before');
 $keep->stop;
 
 done_testing();

@@ -19,7 +19,8 @@
  * then renamed with durable_rename (which fsyncs the directory).  The
  * reader opens none that is cut short or put together from two writes: it
  * checks every size against the header, and the header's id against the
- * trailer's (pdb_file_trailer.h).  A segment that is not opened loses
+ * trailer's (pdb_file_trailer.h), which a segment of the version before
+ * the trailer does not have.  A segment that is not opened loses
  * nothing: the journal is kept from the base's own position on
  * (gs_retention_journal_pos), so it still holds what the segment was
  * written from, and replay starts after the last segment that is read.
@@ -40,10 +41,14 @@
 #include "pdb_graph_segment.h"
 
 #define GS_SEGMENT_MAGIC   0x50444253    /* 'PDBS' */
-/* The reader opens only this version: the file ends in a trailer and names
- * its base's build id, entries carry graph_id and in_default, and the
- * fingerprint carries a journal position. */
+/* The file ends in a trailer and names its base's build id, entries carry
+ * graph_id and in_default, and the fingerprint carries a journal position. */
 #define GS_SEGMENT_VERSION 4
+/* The version before, without the trailer and the base's build id, is still
+ * opened: the engine that wrote it could prune the journal behind a segment,
+ * whose file is then the only copy of its changes.  Nothing shows that such
+ * a file was put together from two. */
+#define GS_SEGMENT_VERSION_NO_TRAILER 3
 
 typedef struct GsSegmentHeader
 {
@@ -266,11 +271,14 @@ gs_segment_open(const char *path, GsSegment *seg)
     }
 
     hdr = (const GsSegmentHeader *) seg->map;
-    why = "it is not a segment of this version";
-    if (hdr->magic != GS_SEGMENT_MAGIC || hdr->version != GS_SEGMENT_VERSION)
+    why = "it is not a segment of a version this engine reads";
+    if (hdr->magic != GS_SEGMENT_MAGIC ||
+        (hdr->version != GS_SEGMENT_VERSION && hdr->version != GS_SEGMENT_VERSION_NO_TRAILER))
         goto bad;
-    why =
-        pdb_mapped_trailer_invalid(seg->map, seg->map_size, sizeof(GsSegmentHeader), hdr->build_id);
+    seg->names_base = hdr->version == GS_SEGMENT_VERSION;
+    why = !seg->names_base ? NULL
+                           : pdb_mapped_trailer_invalid(seg->map, seg->map_size,
+                                                        sizeof(GsSegmentHeader), hdr->build_id);
     if (why != NULL)
         goto bad;
 
@@ -284,7 +292,8 @@ gs_segment_open(const char *path, GsSegment *seg)
     expect = sizeof(GsSegmentHeader) + (size_t)hdr->node_count * sizeof(int64) +
              ((size_t)hdr->node_count + 1) * sizeof(int64) +
              (size_t)hdr->entry_count * sizeof(GsSegEntry) +
-             ((size_t)1 << hdr->bloom_bits_log2) / 8 + sizeof(PdbFileTrailer);
+             ((size_t)1 << hdr->bloom_bits_log2) / 8 +
+             (seg->names_base ? sizeof(PdbFileTrailer) : 0);
     if (expect != seg->map_size)
         goto bad;
 

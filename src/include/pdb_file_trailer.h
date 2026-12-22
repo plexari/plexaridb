@@ -21,8 +21,8 @@
  * together from two files has the header of the earlier one and the trailer
  * of the later one, or no trailer, where the later file is larger and the
  * copy stops at the earlier one's size, or is shorter than what was copied
- * already.  No rows are read from either.  A base of a format older than the
- * trailer cannot be checked.
+ * already.  No rows are read from either.  A base or a fold segment of a
+ * format older than the trailer cannot be checked.
  */
 #ifndef PDB_FILE_TRAILER_H
 #define PDB_FILE_TRAILER_H

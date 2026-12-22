@@ -14,7 +14,9 @@ Each entry names the test that proves it.
   half from the next is refused, not read with wrong rows.**  The store's
   base, the fold segments and the projection files name their build at both
   ends.  A torn base raises an error; a torn fold segment is passed over and
-  the journal read instead; a torn projection is not found.  `backups.md`
+  the journal read instead; a torn projection is not found.  A base or a
+  fold segment written by 0.1.0 is still read, without this check, until the
+  next build.  `backups.md`
   says how to avoid, check for and repair a torn base.
   - **Breaking:** a projection built by 0.1.0 is not found after the upgrade:
     create it again with `pdb_projection_create`.

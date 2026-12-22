@@ -3445,7 +3445,7 @@ gs_segment_is_of_base(const GsSegment *seg, const GraphStoreHeader *hdr)
     GsSegFingerprint base;
 
     gs_segment_name_base(&base, hdr);
-    return seg->fp.base_build_id == base.base_build_id &&
+    return (!seg->names_base || seg->fp.base_build_id == base.base_build_id) &&
            seg->fp.base_node_count == base.base_node_count &&
            seg->fp.base_total_neighbors == base.base_total_neighbors &&
            seg->fp.base_sum_degree_squared == base.base_sum_degree_squared;

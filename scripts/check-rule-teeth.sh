@@ -859,7 +859,9 @@ MUTATIONS = [
      "a fold segment written without its trailer",
      "gs_segment_write does not write the trailer"),
     ("scripts/check-file-trailers.sh", "src/engine/csr/graph_store_segment.c",
-     "    why =\n        pdb_mapped_trailer_invalid(seg->map, seg->map_size, sizeof(GsSegmentHeader), hdr->build_id);\n",
+     "    why = !seg->names_base ? NULL\n"
+     "                           : pdb_mapped_trailer_invalid(seg->map, seg->map_size,\n"
+     "                                                        sizeof(GsSegmentHeader), hdr->build_id);\n",
      "    why = NULL;\n",
      "a fold segment opened without its trailer read",
      "gs_segment_open does not check the trailer"),
@@ -879,7 +881,7 @@ MUTATIONS = [
      "a fold segment read beside a base it does not name",
      "gs_segments_load does not ask gs_segment_is_of_base"),
     ("scripts/check-file-trailers.sh", "src/engine/csr/graph_store.c",
-     "    return seg->fp.base_build_id == base.base_build_id &&\n           seg->fp",
+     "    return (!seg->names_base || seg->fp.base_build_id == base.base_build_id) &&\n           seg->fp",
      "    return seg->fp",
      "a fold segment matched to a base by its counts alone",
      "gs_segment_is_of_base does not compare the build id"),

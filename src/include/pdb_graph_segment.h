@@ -48,7 +48,8 @@ typedef struct GsSegEntry
  * A segment is read only beside that base: over another one, its entries
  * would bring back what a later build took out.  The build id tells one
  * base from every other; the counts stand in for it where the base carries
- * none (0), which only a base of an older format does. */
+ * none (0), as a base of an older format may, and where the segment is of the
+ * version before it named one (GsSegment.names_base). */
 typedef struct GsSegFingerprint
 {
     int32   base_node_count;
@@ -76,6 +77,7 @@ typedef struct GsSegment
     const uint64 *bloom;
     uint64      bloom_mask;     /* the filter's bit count minus 1 */
     GsSegFingerprint fp;
+    bool names_base; /* fp.base_build_id is recorded */
 } GsSegment;
 
 /* What the writer takes: one directed entry with its owner. */
