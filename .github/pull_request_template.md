@@ -9,6 +9,17 @@
 ## Why
 <!-- The "why" — what problem this solves.  Keep it specific. -->
 
+## Before review
+<!-- For contributors from outside the project; maintainers delete this
+     section.  The rules are in CONTRIBUTING.md, "What to Send, and How"
+     and "Sign Your Commits Off". -->
+
+- [ ] The issue where a maintainer agreed to the approach, or invited this
+      pull request: #
+      (delete this line for documentation, a test, or a small fix for a
+      clear bug that needs no issue)
+- [ ] Every commit is signed off (`git commit -s`)
+
 ## Security checklist
 <!-- Tier-2 prompts from docs/security/playbook.md.  Skip rows that
      clearly don't apply.  When in doubt, run `make audit` and consult

@@ -2,6 +2,37 @@
 
 Thank you for your interest in contributing to PlexariDB! This guide will help you get started.
 
+## What to Send, and How
+
+Bug reports are among the most useful contributions, and need no patch.  For
+a pull request, what comes first depends on the change:
+
+| Change | How to start |
+|---|---|
+| Documentation, a test, or a small fix for a clear bug | Open a pull request directly |
+| Anything else: a feature, a refactoring, a new dependency, a change in behavior | Open an issue first, and wait for a maintainer to agree to the approach there |
+| The graph store and its on-disk format, WAL and crash recovery, row security, or the C interface other extensions build against | Open an issue to discuss the design; send a pull request only if a maintainer invites one |
+
+A code change in the last row's areas follows the last row, however small;
+documentation and tests for them can still come directly.  Mistakes in that
+code can lose data or show one tenant another's rows, and passing tests are
+not enough to rule that out.
+
+A pull request that needed an agreed issue and has none may be closed without
+review.  That is no judgement of the code; open the issue and the work can
+be picked up from there.
+
+Code written with an AI assistant is welcome and held to the same standard as
+any other.  You answer for all of it: read it, test it, and be able to explain
+it in review.
+
+Maintainers review as time allows, and there is no promised response time
+for issues or pull requests.  Agreement on an issue means the approach is
+welcome, not that the result will be merged.
+
+Report a security vulnerability privately, as [SECURITY.md](SECURITY.md)
+describes, never in an issue or a pull request.
+
 ## Prerequisites
 
 - **PostgreSQL development headers** (PG15-18): `postgresql-server-dev-XX` (Debian/Ubuntu) or `postgresql-devel` (RHEL/Fedora)
@@ -287,19 +318,22 @@ Follow this checklist when adding a new SQL-callable function:
 
 ## Pull Request Process
 
-1. **Fork** the repository and create a feature branch from `main`
-2. **Branch naming**: `feat/description`, `fix/description`, `test/description`, or `docs/description`
-3. **Make your changes** following the code style guidelines above
-4. **Add a CHANGELOG entry** under Unreleased for a change a user would
+1. **Check whether the change needs an issue first**: see
+   [What to Send, and How](#what-to-send-and-how)
+2. **Fork** the repository and create a feature branch from `main`
+3. **Branch naming**: `feat/description`, `fix/description`, `test/description`, or `docs/description`
+4. **Make your changes** following the code style guidelines above
+5. **Add a CHANGELOG entry** under Unreleased for a change a user would
    notice, with its `**Test:**` line, and a `**Breaking:**` line saying what
    a user must change when code or configuration that worked with the last
    release stops working.  The entries decide the next version
    ([RELEASING.md](RELEASING.md)).
-5. **Run the full test suite**: `bash test/run_regress.sh all && bash scripts/ci/isolation.sh`
-6. **Commit** using conventional commit messages (see below)
-7. **Push** your branch and open a Pull Request against `main`
-8. **Fill out the PR template** completely
-9. **Address review feedback** promptly
+6. **Run the full test suite**: `bash test/run_regress.sh all && bash scripts/ci/isolation.sh`
+7. **Commit** using conventional commit messages, signed off with
+   `git commit -s` (both described below)
+8. **Push** your branch and open a Pull Request against `main`
+9. **Fill out the PR template** completely
+10. **Address review feedback** promptly
 
 ### Commit Message Format
 
@@ -357,6 +391,39 @@ Refs: #123
 Measurements belong in the body, not in code comments: a number in a
 comment goes stale on the next machine, and the commit records the
 conditions it was taken under.
+
+### Sign Your Commits Off
+
+Every commit from an outside contributor needs a sign-off, a line at the
+end of its message:
+
+```
+Signed-off-by: Your Name <you@example.com>
+```
+
+By adding it you certify the [Developer Certificate of Origin
+1.1](https://developercertificate.org/): in short, that you wrote the change
+or otherwise have the right to submit it under this project's license, and
+that the contribution and your sign-off are public and kept indefinitely.
+Read the full text; it is short, and it is what you are agreeing to.  If your
+employer may own what you write, get its permission first.
+
+`git commit -s` adds the line from your Git name and email.  Use an address
+you are content to have public.  To add it to commits you have already made,
+on your branch:
+
+```bash
+git fetch https://github.com/plexari/plexaridb.git main
+git rebase --signoff FETCH_HEAD
+git push --force-with-lease origin HEAD
+```
+
+This also moves your branch onto the current `main`.  Fetch first: against an
+out-of-date `main`, the rebase can sign other people's commits in your
+name.
+
+You keep the copyright in your contribution: the sign-off assigns nothing,
+and there is no contributor license agreement to sign.
 
 ## License boundary
 

@@ -203,10 +203,17 @@ the procedure: `agents/skills/comment-style.md`.
 
 ## When to stop and ask
 
-Stop and ask the person you are working for (or say so plainly in the pull
-request) before: schema changes, new dependencies, API/ABI contract changes, anything
-crossing the license boundary, or irreversible ops (data deletion, force push).
+Stop and ask the person you are working for before: schema changes, new
+dependencies, API/ABI contract changes, anything crossing the license
+boundary, or irreversible ops (data deletion, force push).
 "Make tests pass" means fix the code, not delete the test.
+
+An outside contribution may need more than that person's yes: most changes
+need an issue a maintainer has agreed to before the pull request, and code in
+some areas needs an invitation.  Read "What to Send, and How" in
+`CONTRIBUTING.md` before opening one, and tell the person if the change needs
+an issue first.  The commit sign-off is that person's certification: never add
+it unless they have told you to.
 
 ## Pointers
 
