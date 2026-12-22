@@ -122,7 +122,7 @@ Each projection is one file, mode 0600: `<projection_dir>/plexaridb_projection_<
 
 ### Atomic rebuild
 
-Rebuilds never leave a torn file and never block readers. The builder writes a temporary file and `rename(2)`s it over the live path. Readers that already mapped the old file keep reading their consistent snapshot until they next resolve the name; new resolutions get the new file. No barriers, no quiesce.
+Rebuilds never leave a torn file and never block readers. The builder writes a temporary file, syncs it to disk (unless `fsync` is off), and `rename(2)`s it over the live path. A crash of the operating system then leaves the old file (none, for a first build) or the new one, whole. Readers that already mapped the old file keep reading their consistent snapshot until they next resolve the name; new resolutions get the new file. No barriers, no quiesce.
 
 A running statement may hold pointers into a mapping. So when a transaction took a CSR handle into a mapping and the backend then replaces it, the old mapping stays mapped until the transaction ends. A transaction holds at most 16 such mappings, totalling at most four times `plexaridb.projection_max_file_mb`. Past that:
 

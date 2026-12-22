@@ -15,7 +15,7 @@
  * creator, name): a projection belongs to the role that built it.  Each is
  * a single file, mode 0600,
  *   <projection_dir>/plexaridb_projection_<dboid>_<creator oid>_<name>.bin
- * written atomically via tmp-file + rename(2).  projection_dir defaults to
+ * written atomically via tmp-file, fsync and rename(2).  projection_dir defaults to
  * plexaridb_projections under the data directory.
  *
  * Only its creator may use a projection.  A name resolves to the caller's own

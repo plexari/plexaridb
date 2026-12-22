@@ -15153,10 +15153,11 @@ gs_delta_index_on_release(GsDeltaIndex *ix)
  * WAL flush on the same volume would wait behind it, stopping writers for
  * the length of the sync.  Between pieces the flushes take their turn.  The
  * pieces start on page boundaries (the mapping's start plus a multiple of
- * the piece), and the caller still fsyncs the descriptor after.
+ * the piece), and the caller still fsyncs the descriptor after.  A cancel
+ * is an error raised between pieces.
  */
 #define GS_SYNC_PIECE   ((size_t) 2 * 1024 * 1024)
-static int
+int
 gs_msync_pieces(void *base, size_t len)
 {
     size_t  off;

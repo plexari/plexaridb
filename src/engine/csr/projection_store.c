@@ -12,7 +12,7 @@
  *
  * Projection files are written to $plexaridb.projection_dir (default
  * plexaridb_projections under the data directory), mode 0600, atomically
- * via tmp + rename(2), and any backend mmaps the result.
+ * via tmp, fsync and rename(2), and any backend mmaps the result.
  *
  * A projection belongs to the role that built it (see projection_store.h):
  * the registry, the file name and the file header all carry the creator,
@@ -2422,9 +2422,25 @@ projection_store_build(const char *name, void *config_jsonb)
              node_count, (long long) edge_count);
     }
 
-    /* Start an asynchronous write-back, unmap, close.  The file is not yet
-     * durable on disk here: the OS writes the pages in the background. */
-    msync(base, file_size, MS_ASYNC);
+    /* With fsync on, the whole file is on disk before the rename publishes
+     * it.  Otherwise a crash of the operating system could keep the new name
+     * and lose some of the pages behind it, and the trailer, one of the pages
+     * that may have been written, would not show it. */
+    PG_TRY();
+    {
+        if ((enableFsync && gs_msync_pieces(base, file_size) != 0) || pg_fsync(fd) != 0)
+            ereport(ERROR,
+                    (errcode_for_file_access(),
+                     errmsg("projection_store_build: cannot sync the projection's file: %m")));
+    }
+    PG_CATCH();
+    {
+        munmap(base, file_size);
+        close(fd);
+        (void)unlink(tmp_path);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
     munmap(base, file_size);
     base = MAP_FAILED;
     close(fd);
