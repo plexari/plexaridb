@@ -149,7 +149,7 @@ is($node->safe_psql('postgres', "SELECT pdb_edge_props_read(1)::text"),
 is($node->safe_psql('postgres', 'SELECT pdb_graph_store_build()'), 't',
     'the store-sourced rebuild over the v30 base succeeds');
 like($node->safe_psql('postgres', 'SELECT pdb_graph_store_info()'),
-    qr/version=35.*label_index=1/, 'and publishes the current format with its label-keyed section');
+    qr/version=36.*label_index=1/, 'and publishes the current format with its label-keyed section');
 is($node->safe_psql('postgres', 'SELECT count(*) FROM pdb_edges_topology'),
     '60', 'the rebuilt base carries every v30 edge');
 
@@ -204,7 +204,7 @@ is($node->safe_psql('postgres', 'SELECT count(*) FROM pdb_edges_topology'),
 is($node->safe_psql('postgres', 'SELECT pdb_graph_store_build()'), 't',
     'the store-sourced rebuild over the previous base succeeds');
 $info = $node->safe_psql('postgres', 'SELECT pdb_graph_store_info()');
-like($info, qr/version=35/, 'the rebuilt base is the current format');
+like($info, qr/version=36/, 'the rebuilt base is the current format');
 like($info, qr/label_index=1/, 'and carries the label-keyed section');
 is($node->safe_psql('postgres', "SELECT count(*) FROM pdb_label_nodes('V28N')"),
     '40', 'which answers the label lookup');
@@ -242,7 +242,7 @@ $node->safe_psql('postgres', "SELECT pdb_store_register_hot_property('k', 'V28N'
 is($node->safe_psql('postgres', 'SELECT pdb_graph_store_build()'), 't',
     'the store-sourced rebuild over the v32 base succeeds');
 $info = $node->safe_psql('postgres', 'SELECT pdb_graph_store_info()');
-like($info, qr/version=35/, 'and publishes the current format');
+like($info, qr/version=36/, 'and publishes the current format');
 like($info, qr/node_payload=1, node_payload_bytes=(\d+), node_covered=39/,
     'with the one record and 39 covered nodes');
 is($node->safe_psql('postgres', "SELECT properties::text FROM pdb_nodes WHERE node_id = 40"),
@@ -309,7 +309,7 @@ start_after_crash($node);
 is($node->safe_psql('postgres', 'SELECT count(*) FROM pdb_edges_topology'),
     '5', 'after a crash the current-format base serves every edge');
 like($node->safe_psql('postgres', 'SELECT pdb_graph_store_info()'),
-    qr/version=35/, 'and reports its version');
+    qr/version=36/, 'and reports its version');
 
 $node->stop;
 done_testing();

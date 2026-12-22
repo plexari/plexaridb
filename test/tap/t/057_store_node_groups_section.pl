@@ -71,8 +71,9 @@ sub spew
     close($fh);
 }
 
-# The section is the file's last block: its size names the bytes from its
-# start to the end, and it counts the base's nodes.
+# The section is the file's last block before the 8-byte trailer: its size
+# names the bytes from its start to the trailer, and it counts the base's
+# nodes.
 my $base = slurp($pristine);
 my $size = length($base);
 my $sec;
@@ -80,7 +81,7 @@ for (my $s = $size - 16; $s >= 0; $s -= 8)
 {
     my ($bytes) = unpack('q<', substr($base, $s, 8));
     my ($n) = unpack('l<', substr($base, $s + 12, 4));
-    if ($bytes == $size - $s && $n == $nodes)
+    if ($bytes == $size - 8 - $s && $n == $nodes)
     {
         $sec = $s;
         last;
@@ -131,7 +132,7 @@ refused('a count past the base\'s nodes', edited($meta, pack('q<', 9223372036854
         qr/node-groups section .*: a group's count is not within the base's nodes/);
 refused('counts summing past the base\'s nodes', edited($meta, pack('q<', $nodes)),
         qr/node-groups section .*: its groups count more than the base's nodes/);
-refused('a file cut short', substr($base, 0, $size - 8));
+refused('a file cut short', substr($base, 0, $size - 8), qr/does not end in a trailer/);
 
 copy($pristine, $store) or die "cannot restore $store: $!";
 $node->start;

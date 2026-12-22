@@ -720,6 +720,41 @@ backup keeps files past `csr_journal_keep_mb`, the server log says so,
 with how many megabytes it keeps then. Set a cap where running out of
 disk would cost more than taking the backup again.
 
+`pg_rewind --source-server` is one of the tools the server does not see.
+It copies each file of the running source a megabyte at a time and opens
+the file again for each piece. If the source publishes a build of its
+store between two pieces, the copy of the base is the old build's
+beginning and the new one's end. Every base names its build at both ends,
+so the rewound server refuses such a copy instead of answering from it:
+
+```text
+ERROR:  graph store base "..." is unreadable: its beginning and its end are from two different builds
+```
+
+A copy of a base that grew between the pieces is cut at the old size, and
+the same error calls it truncated.
+
+- **To avoid it**, rewind from a source that is shut down
+  (`--source-pgdata`): it publishes nothing. With `--source-server`, no build
+  may run on the source until `pg_rewind` is done, and several things run
+  one: the janitor (`plexaridb.csr_janitor_enabled`), the WAL-apply worker
+  (`plexaridb.wal_apply_auto_rebuild_csr`), a mapped graph's refresh, a bulk
+  function that rebuilds the store at its end, and a call of
+  `pdb_graph_store_build()`. Turn the two settings off and reload, stop the
+  rest, and wait for a build already running to finish.
+- **To check it**, start the rewound server and run
+  `SELECT count(*) FROM pdb_nodes` in each database that holds a graph. The
+  file is checked when it is first read, not by `pg_rewind`.
+- **To repair it**, discard the rewound data directory and take a new base
+  backup of the source with `pg_basebackup`. No rebuild on the rewound
+  server can help: a build reads the base it replaces, and refuses it too.
+
+A base written before this check existed names its build only at the
+beginning, so a torn copy of one is not always noticed. The next build
+writes the current format. `test/tap/t/084_store_torn_base.pl` is the
+proving test: it copies a base with the calls `pg_rewind` makes, builds
+between two of them, and starts a server over the copy.
+
 If `plexaridb.store_directory` points outside the data directory, your
 backup tool does not copy it: include that directory in the backup, or
 leave the store under `$PGDATA`.

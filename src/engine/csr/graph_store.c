@@ -124,7 +124,7 @@
 
 /* File format constants */
 #define GRAPH_STORE_MAGIC   0x50444247  /* "PDBG" */
-#define GRAPH_STORE_VERSION_PREV 34    /* the newest older format the reader maps */
+#define GRAPH_STORE_VERSION_PREV 35    /* the newest older format the reader maps */
 #define GRAPH_STORE_VERSION_MIN  30    /* the oldest: the reader maps every format
                                         * from here to the current one, since a
                                         * database is upgraded over whichever of
@@ -138,10 +138,13 @@
  * computation in the build); a mapped file may exceed the sum of its
  * declared sections by at most this much. */
 #define GS_LAYOUT_SLACK 128
-#define GRAPH_STORE_VERSION 35         /* the base file's format.  The reader
+#define GRAPH_STORE_VERSION 36         /* the base file's format.  The reader
                                         * maps every format from
                                         * GRAPH_STORE_VERSION_MIN on; what each
                                         * newer one added:
+                                        *   36: a trailer at the file's end
+                                        *   repeating the header's build id
+                                        *   (GraphStoreTrailer).
                                         *   35: the store's identity at the
                                         *   header's end (store_id, and the
                                         *   LSN of its WAL record); an older
@@ -812,6 +815,54 @@ gs_header_size(int version)
     return sizeof(GraphStoreHeader);
 }
 
+/*
+ * The file's last bytes, on an 8-byte boundary after its last section: the
+ * id of the build that wrote it, which the header names too.
+ *
+ * A build replaces the base by renaming a new file over it, so a reader
+ * that opens the base once reads one build whole.  A copy that opens it
+ * again for each piece does not: pg_rewind --source-server asks the
+ * running source for each file a megabyte at a time, and a build published
+ * between two pieces leaves the copy the old build's first part and the
+ * new one's rest.  Where the two files are the same size, nothing else in
+ * the copy shows it, and its rows are wrong.  The pieces are copied in
+ * order, so such a copy always has the header of an earlier build than its
+ * trailer, and graph_store_load refuses it.
+ */
+typedef struct {
+    uint32  magic;              /* GS_TRAILER_MAGIC */
+    uint32  build_id;           /* the header's build_id */
+} GraphStoreTrailer;
+
+#define GS_TRAILER_MAGIC    0x45444247  /* "GBDE" */
+#define GS_VERSION_TRAILER  36          /* the first format with the trailer */
+
+/* The trailer's on-disk size by format. */
+static inline size_t
+gs_trailer_size(int version)
+{
+    return version >= GS_VERSION_TRAILER ? sizeof(GraphStoreTrailer) : 0;
+}
+
+/* Why the mapped file's end is not the end of the build its header names,
+ * or NULL when it is.  A format without a trailer cannot say. */
+static const char *
+gs_trailer_invalid(const void *base, size_t size, const GraphStoreHeader *hdr)
+{
+    GraphStoreTrailer t;
+
+    if (hdr->version < GS_VERSION_TRAILER)
+        return NULL;
+    if (size < gs_header_size(hdr->version) + sizeof(t))
+        return "truncated: it ends before its trailer";
+    memcpy(&t, (const char *) base + size - sizeof(t), sizeof(t));
+    if (t.magic != GS_TRAILER_MAGIC)
+        return "truncated: it does not end in a trailer";
+    if (t.build_id != hdr->build_id)
+        return "its beginning and its end are from two different builds";
+    return NULL;
+}
+
 #define GRAPH_STORE_FLAG_BIDIRECTIONAL    0x1
 #define GRAPH_STORE_FLAG_NEIGHBOR_INDICES 0x2
 #define GRAPH_STORE_FLAG_EDGE_TYPES       0x4
@@ -1206,8 +1257,9 @@ gs_type_table_bytes(int version, int32 edge_type_count)
  *   neighbor_edge_ids:   total_neighbors × int64  — edge ID per neighbor
  *   neighbor_dirs:       total_neighbors × int8   — 0=outgoing, 1=incoming
  * then the optional sections, each declared by a GRAPH_STORE_FLAG_* bit and
- * each aligned to its widest element.  The reader refuses a file whose
- * size its declared sections do not account for.
+ * each aligned to its widest element, and last the GraphStoreTrailer.  The
+ * reader refuses a file whose size its declared sections do not account
+ * for, and one whose trailer names another build than its header.
  */
 
 /* Delta entry — a single edge mutation (int64 node IDs) */
@@ -9514,12 +9566,12 @@ graph_store_close(void)
  * calls for a rebuild: log it and report "not loaded".  For a store-backed
  * topology the file IS the table's storage, and "not loaded" would read as
  * zero rows (a truncated base would count no edges), so the read fails
- * closed,
- * naming the file and the recovery: the base is published whole (fsync,
- * then rename), so a torn one is storage damage, restored from a base
- * backup, after which the journal replays every change since.  Outside a
- * transaction the catalog cannot say which mode this is, and the cache
- * answer is the safe one there.
+ * closed, naming the file and the recovery.  The base is published whole
+ * (fsync, then rename), so a torn one is either storage damage or a copy
+ * taken in pieces while a build replaced the file (GraphStoreTrailer).
+ * Either way the file comes from a base backup, after which the journal
+ * replays every change since.  Outside a transaction the catalog cannot
+ * say which mode this is, and the cache answer is the safe one there.
  */
 static void
 gs_load_refuse(const char *what)
@@ -9531,7 +9583,9 @@ gs_load_refuse(const char *what)
                         graph_store_path(), what),
                  errdetail("The file is the edge topology's storage.  It is published "
                            "whole, fsynced and then renamed into place, so a torn "
-                           "one is storage damage, not an interrupted write."),
+                           "one is storage damage, or a copy pg_rewind took from a "
+                           "running server while a build replaced the file; it is "
+                           "not an interrupted write."),
                  errhint("Restore the file from a base backup; the store's journal "
                          "replays every change made since.")));
     elog(LOG, "PlexariDB: CSR base \"%s\" is unreadable (%s), rebuild required",
@@ -9850,6 +9904,8 @@ gs_write_empty_base_tmp(const GsJournalPos *pos, uint32 *build_id, const char **
     const char *tmp = graph_store_first_base_tmp_path();
     size_t      offset;
     size_t      names_at;
+    size_t      trailer_at;
+    GraphStoreTrailer trailer;
     char        unknown[NODE_TYPE_NAME_LEN];
     int         fd;
     int         err;
@@ -9882,7 +9938,7 @@ gs_write_empty_base_tmp(const GsJournalPos *pos, uint32 *build_id, const char **
     /* The reader's order (graph_store_load): the header, the edge type
      * names, the node ids and the offsets (one, zero), the empty edge
      * sections, then the node type ids, the name table and the
-     * cleanliness bytes. */
+     * cleanliness bytes, and the trailer. */
     offset = gs_header_size(GRAPH_STORE_VERSION);
     offset += gs_type_table_bytes(GRAPH_STORE_VERSION, 0);
     offset += sizeof(int64);
@@ -9893,6 +9949,11 @@ gs_write_empty_base_tmp(const GsJournalPos *pos, uint32 *build_id, const char **
     offset = CSR_ALIGN_TO(offset, 2);   /* the node type ids */
     names_at = offset;
     offset += NODE_TYPE_TABLE_SIZE + MAX_NODE_TYPES;
+    offset = CSR_ALIGN_TO(offset, 8);
+    trailer_at = offset;
+    offset += sizeof(trailer);
+    trailer.magic = GS_TRAILER_MAGIC;
+    trailer.build_id = hdr.build_id;
 
     memset(unknown, 0, sizeof(unknown));
     strncpy(unknown, "\x7funknown", NODE_TYPE_NAME_LEN - 1);
@@ -9914,6 +9975,8 @@ gs_write_empty_base_tmp(const GsJournalPos *pos, uint32 *build_id, const char **
         *what = "write the header of";
     else if (pwrite(fd, unknown, sizeof(unknown), (off_t) names_at) != (ssize_t) sizeof(unknown))
         *what = "write the node type names of";
+    else if (pwrite(fd, &trailer, sizeof(trailer), (off_t) trailer_at) != (ssize_t) sizeof(trailer))
+        *what = "write the trailer of";
     else if (pg_fsync(fd) != 0)
         *what = "flush";
     else if (close(fd) != 0)
@@ -10256,6 +10319,18 @@ graph_store_load(void)
         gs_store_presence_judged = false;   /* judged again, without the file */
         gs_refuse_lost_store();
         return false;
+    }
+    /* Before anything the header counts is used: they are the counts of
+     * the build the header is from. */
+    {
+        const char *why = gs_trailer_invalid(base, (size_t) st.st_size, hdr);
+
+        if (why != NULL)
+        {
+            munmap(base, st.st_size);
+            gs_load_refuse(why);
+            return false;
+        }
     }
     flags = gs_effective_flags(hdr);
     /* The section behind flag 0x20 is no longer written, but a file that
@@ -10685,6 +10760,10 @@ graph_store_load(void)
             offset += (size_t) gbytes;
         }
     }
+
+    /* The trailer, checked above, is the file's last bytes. */
+    if (gs_trailer_size(hdr->version) > 0)
+        offset = CSR_ALIGN_TO(offset, 8) + gs_trailer_size(hdr->version);
 
     /* Defense in depth: validate the accumulated offset against the
      * mapped file's size.  Each `offset += (size_t)hdr->X * sizeof(...)`
@@ -29530,6 +29609,7 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
          * file (which would SIGBUS the build or trip the load offset>mmap_size
          * defense). */
         file_size += 16;
+        file_size += 8 + gs_trailer_size(GRAPH_STORE_VERSION);     /* the trailer (+align) */
         if (edge_tids)
             file_size += (size_t)total_neighbors * sizeof(ItemPointerData);
         if (node_types_captured)
@@ -30747,6 +30827,27 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
             node_pairs_bytes > 0 || (hdr->flags & GRAPH_STORE_FLAG_NODE_KEYS) ||
             (hdr->flags & GRAPH_STORE_FLAG_NODE_GROUPS))
             final_file_size = CSR_ALIGN_TO(offset, 8);
+
+        /* The trailer ends the file.  Its place is reserved in file_size;
+         * a file cut anywhere but right after it would be refused by every
+         * reader, so the build stops here rather than publish one. */
+        {
+            GraphStoreTrailer trailer;
+
+            if (final_file_size < offset ||
+                final_file_size + sizeof(trailer) > file_size)
+            {
+                (void) munmap(base, file_size);
+                (void) close(fd);
+                (void) unlink(graph_store_tmp_path());
+                elog(ERROR, "graph_store_build: no room for the trailer: the sections end at %zu, "
+                     "the file at %zu", offset, file_size);
+            }
+            trailer.magic = GS_TRAILER_MAGIC;
+            trailer.build_id = hdr->build_id;
+            memcpy((char *) base + final_file_size, &trailer, sizeof(trailer));
+            final_file_size += sizeof(trailer);
+        }
 
         /* the functional tally -- one pass over the now-sorted
          * runs; a (type, dir) sub-run of length >= 2 at any node
