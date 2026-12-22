@@ -28,6 +28,13 @@ Each entry names the test that proves it.
   from the base's position until the next build, which takes more disk
   between builds.
   - **Test:** `test/tap/t/085_torn_segment_projection.pl`.
+- **A projection is on disk before it is published.**  Its file was renamed
+  into place while the operating system was still writing it, so a power
+  failure could leave a damaged projection that was then read.  With `fsync`
+  on, a build now syncs the file first and waits for the disk, so it can take
+  longer.
+  - **Test:** `scripts/check-file-trailers.sh` holds the sync before the
+    rename in the source; no test cuts the power.
 
 ## [0.1.0] - 2026-12-17
 

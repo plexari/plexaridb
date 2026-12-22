@@ -1185,6 +1185,7 @@ extern void   graph_store_pin(void);
 extern void   graph_store_pin_serial(void);
 extern void   graph_store_unpin(void);
 extern bool   graph_store_mapped_build_id(uint32 *id);
+extern int gs_msync_pieces(void *base, size_t len);
 extern int    graph_store_mapped_seg_count(void);
 extern int64  graph_store_mapped_build_time(void);
 extern int32  graph_store_node_count(void);

@@ -33,6 +33,11 @@
 # 5. A segment that is not read loses nothing: each journal roll prunes from
 #    gs_retention_journal_pos, the base's own position, so the journal the
 #    segments were written from stays until a build.
+# 6. Each publisher calls pg_fsync before its rename (durable_rename does so
+#    itself).  A crash of the operating system could otherwise keep the new
+#    name and lose pages behind it, which a trailer does not show.  The
+#    store's base skips the sync where plexaridb.csr_wal_enabled is off: it
+#    is then a cache the heap can rebuild.
 #
 # Usage: check-file-trailers.sh [tree]
 
@@ -116,6 +121,12 @@ for path in sorted(glob.glob("src/**/*.c", recursive=True)):
 for key in PUBLISHERS:
     if key not in seen:
         bad.append(f"{key[0]}: {key[1]} is listed and renames nothing: remove it from the list")
+
+for path, name in PUBLISHERS:
+    body = funcs.get(path, {}).get(name, "")
+    first = re.search(r"(?<!durable_)\brename\s*\(", body)
+    if first and "pg_fsync(" not in body[:first.start()]:
+        bad.append(f"{path}: {name} renames a file it has not synced")
 
 for path, name in WRITERS:
     body = funcs.get(path, {}).get(name, "")
