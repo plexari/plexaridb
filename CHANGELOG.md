@@ -8,6 +8,25 @@ Each entry names the test that proves it.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A store file `pg_rewind --source-server` copied half from one build and
+  half from the next is refused, not read with wrong rows.**  The store's
+  base, the fold segments and the projection files name their build at both
+  ends.  A torn base raises an error; a torn fold segment is passed over and
+  the journal read instead; a torn projection is not found.  `backups.md`
+  says how to avoid, check for and repair a torn base.
+  - **Breaking:** a projection built by 0.1.0 is not found after the upgrade:
+    create it again with `pdb_projection_create`.
+  - **Test:** `test/tap/t/084_store_torn_base.pl`,
+    `test/tap/t/085_torn_segment_projection.pl`.
+- **A build after minor folds finds the journal it needs.**  With
+  `plexaridb.segmented_store` on, a journal roll could delete journal the next
+  build still reads, and that build then failed.  The journal is now kept
+  from the base's position until the next build, which takes more disk
+  between builds.
+  - **Test:** `test/tap/t/085_torn_segment_projection.pl`.
+
 ## [0.1.0] - 2026-12-17
 
 The first public release: a PostgreSQL extension that adds Cypher and the Bolt
