@@ -565,7 +565,10 @@ runs in tandem with PostgreSQL's:
   recovery and standbys roll where those records say, whatever their own
   `csr_journal_segment_mb`, so a journal position names the same entry
   on a primary, its standbys and a restored backup
-  (`test/tap/t/083_journal_roll_replay.pl`).
+  (`test/tap/t/083_journal_roll_replay.pl`).  A `TRUNCATE`'s roll is
+  marked as one in its record, and a standby or a recovery that replays
+  it empties its store as the `TRUNCATE` emptied the primary's (the same
+  test).
 - A store base file names the journal position it was built from.
   Compaction never truncates the journal: it records the position it
   consumed up to, and the entries before it become history that only an
@@ -702,10 +705,72 @@ seen; a file-system snapshot taken at one instant does not need to be.
 A session that calls `pg_backup_start()` and stays connected without
 stopping the backup keeps the journal for as long as it is connected,
 and so does one whose `pg_backup_start()` failed.
+
 `test/tap/t/082_backup_hold.pl` takes a backup by hand with two store
 rebuilds between its listing and its copy, at a retention of zero, and
 restores it; it also covers the session that ends without stopping, the
 walsender and the cap.
+
+There is no cap by default because a capped hold can turn a slow backup
+into one whose store refuses to open after the restore, and the backup
+tool still reports success: only a warning, in the server log and to the
+session whose write passed the cap, says so. Without a cap the cost is
+disk: the journal grows for as long as the backup runs. The first time a
+backup keeps files past `csr_journal_keep_mb`, the server log says so,
+with how many megabytes it keeps then. Set a cap where running out of
+disk would cost more than taking the backup again.
+
+`pg_rewind --source-server` is one of the tools the server does not see.
+It copies each file of the running source a megabyte at a time and opens
+the file again for each piece. If the source publishes a build of its
+store between two pieces, the copy of the base is the old build's
+beginning and the new one's end. A base in the current format names its
+build at both ends, so the rewound server refuses such a copy instead of
+answering from it (for a base in an older format, see below):
+
+```text
+ERROR:  graph store base "..." is unreadable: its beginning and its end are from two different builds
+```
+
+A copy of a base that grew between the pieces is cut at the old size. The
+server refuses it too, and the error gives another reason: `truncated: it
+does not end in a trailer`.
+
+- **To avoid it**, rewind from a source that is shut down
+  (`--source-pgdata`): it publishes nothing. With `--source-server`, no build
+  may run on the source until `pg_rewind` is done. These run one:
+  - the janitor (`plexaridb.csr_janitor_enabled`);
+  - the WAL-apply worker (`plexaridb.wal_apply_auto_rebuild_csr`, and
+    `plexaridb.wal_apply_auto_refresh` through the mapped graphs it
+    refreshes);
+  - registering a mapped graph's tables, or syncing or refreshing the graph;
+  - `pdb_graph_bulk_load()`, unless `rebuild_csr` is false;
+  - `pdb_graph_store_build()` and `pdb_graph_store_rebuild()`.
+
+  Turn the three settings off and reload, and do not run the rest. Then wait
+  for a janitor or WAL-apply pass already running to finish: one pass can
+  run several builds, and it may not see the new settings until it ends.
+  With `plexaridb.segmented_store` on, do not call
+  `pdb_graph_store_minor_fold()` on the source in that time either.
+- **To check it**, start the rewound server and run
+  `SELECT count(*) FROM plexaridb.pdb_nodes` in each database that holds a
+  graph. The file is checked when a session first reads it, not by
+  `pg_rewind`. This checks the base only, not the fold segments
+  (`plexaridb.segmented_store`, off by default) or the projection files:
+  create projections again after such a rewind.
+- **To repair it**, discard the rewound data directory and take a new base
+  backup of the source with `pg_basebackup`. No rebuild on the rewound
+  server can help: a build reads the base it replaces, and refuses it too.
+
+A base written before this check existed names its build only at the
+beginning, so a torn copy of one is not always noticed, by the check above
+or by a build. Before `pg_rewind` starts, run
+`SELECT plexaridb.pdb_graph_store_build()` on the source in each database
+that holds a graph: that writes the current format. Do not run it on the
+rewound server instead: a build there can carry a torn base's wrong rows
+into a new base that passes the check. `test/tap/t/084_store_torn_base.pl` is the
+proving test: it copies a base with the calls `pg_rewind` makes, builds
+between two of them, and starts a server over the copy.
 
 If `plexaridb.store_directory` points outside the data directory, your
 backup tool does not copy it: include that directory in the backup, or

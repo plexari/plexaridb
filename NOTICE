@@ -5,7 +5,8 @@ This product includes software developed by Matthew Alford and the
 PlexariDB contributors.
 
 "The PlexariDB Authors", in a source file's header, means Matthew Alford
-and the PlexariDB contributors; the copyright is held as stated above.
+and the PlexariDB contributors, each holding the copyright in what they
+wrote.
 
 PlexariDB (everything outside enterprise/) is licensed under the Apache
 License, Version 2.0. See LICENSE.

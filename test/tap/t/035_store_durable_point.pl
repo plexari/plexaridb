@@ -223,9 +223,9 @@ is($edges->('tap_roll'), '9', 'a delete after the crash takes its edge away');
 }
 
 # ---------------------------------------------------------------------------
-# 3. TRUNCATE, then a crash.  TRUNCATE rolls the journal, and the roll is
-#    all the WAL says of it; redo replays the edges before it, and the
-#    watermark keeps them out of the new segment.
+# 3. TRUNCATE, then a crash.  TRUNCATE rolls the journal, and the roll's
+#    record says it is a TRUNCATE's; redo replays the edges before it, and
+#    the watermark keeps them out of the new segment.
 # ---------------------------------------------------------------------------
 $node->safe_psql('postgres', 'CHECKPOINT');
 $node->safe_psql('postgres', q{

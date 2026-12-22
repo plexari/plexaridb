@@ -38,6 +38,7 @@ sourced by the others — not run directly.
 | Script | Purpose |
 |--------|---------|
 | [`ci/build-matrix.sh`](ci/build-matrix.sh) | Build matrix over PG 15, 16, 17, 18 and a PG 16 assertion build: cold build, the main pg_regress schedule and the pgvector tests per entry; isolation and TAP as well on the assertion build. Same instrument the CI matrix runs. |
+| [`ci/sign-offs.sh`](ci/sign-offs.sh) | Does every commit in a range carry its author's sign-off? The sign-off workflow runs it on pull requests from forks; `check-sign-offs.sh` tests it in the gate. Usage: `bash scripts/ci/sign-offs.sh <base> <head>`. |
 | [`ci/isolation.sh`](ci/isolation.sh) | PostgreSQL isolation (concurrency) tests — discovers all spec files. |
 | [`ci/sanitizer.sh`](ci/sanitizer.sh) | ASan + UBSan sanitizer build and test. |
 | [`ci/memleak_check.sh`](ci/memleak_check.sh) | Memory leak detection (two strategies). |

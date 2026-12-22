@@ -1314,9 +1314,13 @@ gs_journal_create_segment(Oid db, int graph_id, uint32 closing_seq, uint32 seq,
  * it is a PANIC, and crash recovery makes the file from the record.  A
  * full disk at a roll therefore restarts the server where it once skipped
  * the roll: the same answer PostgreSQL gives a WAL segment it cannot make.
+ *
+ * With truncate, the roll is a TRUNCATE's and its record says so: the
+ * caller empties the store behind the roll, and whatever replays the
+ * record empties its own (gs_journal_redo_roll).
  */
 void
-gs_journal_roll(Oid db, int graph_id, const GsJournalPos *base_pos)
+gs_journal_roll(Oid db, int graph_id, const GsJournalPos *base_pos, bool truncate)
 {
     uint32 seq = gs_journal_active_seq(db, graph_id, NULL);
     GsJournalHeader h;
@@ -1338,7 +1342,7 @@ gs_journal_roll(Oid db, int graph_id, const GsJournalPos *base_pos)
     delayed = (MyProc->delayChkptFlags & DELAY_CHKPT_START) != 0;
     START_CRIT_SECTION();
     MyProc->delayChkptFlags |= DELAY_CHKPT_START;
-    XLogFlush(pdb_csr_log_roll(db, graph_id, seq + 1));
+    XLogFlush(pdb_csr_log_roll(db, graph_id, seq + 1, truncate));
     if (gs_journal_create_segment(db, graph_id, seq, seq + 1, &h) < 0)
         ereport(PANIC, (errcode_for_file_access(),
                         errmsg("could not roll CSR journal to \"%s\": %m",
@@ -1359,7 +1363,7 @@ gs_journal_roll_if_needed(Oid db, int graph_id, const GsJournalPos *base_pos)
         return false;
     if (st.st_size < (off_t) plexaridb_csr_journal_segment_mb * 1024 * 1024)
         return false;
-    gs_journal_roll(db, graph_id, base_pos);
+    gs_journal_roll(db, graph_id, base_pos, false);
     return gs_journal_active_seq(db, graph_id, NULL) == seq + 1;
 }
 
@@ -3346,19 +3350,75 @@ gs_journal_redo_append(Oid db, int graph_id, const GsJournalEntry *e)
  * number, so that later positions agree with the primary's, and the gap
  * stays: a scan from a position below it reports a missing segment, and
  * that store is rebuilt and never served from the entries it has.
+ *
+ * A TRUNCATE's roll (truncate) also empties the store, as the TRUNCATE did
+ * on the primary once its roll was made: nothing else in the WAL says the
+ * store was emptied, and a standby, or a restored backup holding a base
+ * from before the TRUNCATE, would go on serving every row of it.  The
+ * store is emptied when redo makes seq, and also when it finds seq already
+ * there: a primary that stopped between its roll and the removal of its
+ * base, or a backup that copied the base before the TRUNCATE and the
+ * journal after.
+ *
+ * The record does not name its store, and a recovery passes the records of
+ * a store the database had before, dropped and created again since.  Such
+ * a record is told by the identity the journal's files carry, the files
+ * being the ones the end of the WAL left: a store's first identity record
+ * precedes every record of that store, so a segment made under an identity
+ * record at or after this record is a later store's, and the record does
+ * nothing to its journal.  The identity redo itself holds for the database
+ * does not tell: it is the one in force at this point of the WAL, the
+ * earlier store's.  A store is emptied only where the segment's identity
+ * is known, older than the record, and the one redo holds if it holds one.
  */
+typedef enum GsRollOwner
+{
+    GS_ROLL_OURS,    /* the segment's identity is known and precedes the record */
+    GS_ROLL_UNKNOWN, /* the segment names no identity, or does not read */
+    GS_ROLL_LATER    /* the segment is a later store's */
+} GsRollOwner;
+
+static GsRollOwner
+gs_journal_redo_roll_owner(Oid db, int graph_id, uint32 seq, uint64 lsn, uint8 *id)
+{
+    GsRedoIdentity *r = gs_redo_identity_find(db);
+    bool has_id = false;
+    uint64 made_under = 0;
+
+    if (!gs_journal_file_identity(gs_journal_segment_path(db, graph_id, seq), &has_id, id,
+                                  &made_under) ||
+        !has_id || made_under == 0)
+        return GS_ROLL_UNKNOWN;
+    if (made_under >= lsn)
+        return GS_ROLL_LATER;
+    if (r != NULL && memcmp(r->id, id, GS_STORE_ID_LEN) != 0)
+        return GS_ROLL_LATER;
+    return GS_ROLL_OURS;
+}
+
 static void
-gs_journal_redo_roll_body(Oid db, int graph_id, uint32 seq, uint64 lsn)
+gs_journal_redo_roll_body(Oid db, int graph_id, uint32 seq, uint64 lsn, bool truncate)
 {
     GsRedoState *st = gs_redo_state(db, graph_id);
     uint32 active;
     GsJournalHeader h;
+    uint8 id[GS_STORE_ID_LEN];
+    GsRollOwner owner;
 
+    /* Only the store of all relationships is emptied by a TRUNCATE. */
+    if (graph_id != PDB_STORE_ALL_EDGES_GID)
+        truncate = false;
     if (st->fd == -2)
         return; /* marked broken earlier in this recovery */
     active = gs_journal_active_seq(db, graph_id, NULL);
-    if (active == 0 || seq <= active)
+    if (active == 0)
         return;
+    if (seq <= active)
+    {
+        if (truncate && gs_journal_redo_roll_owner(db, graph_id, seq, lsn, id) == GS_ROLL_OURS)
+            graph_store_redo_truncate(db, seq, id);
+        return;
+    }
     /* A roll follows the last entry of the segment it closes, so a record
      * at or below the newest segment's last LSN is not this journal's: it
      * was written by an earlier store of the database, dropped and made
@@ -3367,6 +3427,13 @@ gs_journal_redo_roll_body(Oid db, int graph_id, uint32 seq, uint64 lsn)
      * (gs_journal_redo_append); a new journal's first file takes the
      * WAL's insert position as its watermark, above all of them. */
     if (lsn <= st->last_lsn)
+        return;
+    /* Nor is a record the newest segment's identity shows to be an earlier
+     * store's, which holds where the comparison above has nothing to go
+     * by: a journal whose newest segment redo made, with no entry in it
+     * yet. */
+    owner = gs_journal_redo_roll_owner(db, graph_id, active, lsn, id);
+    if (owner == GS_ROLL_LATER)
         return;
     gs_redo_flush_state(st);
     if (st->fd == -2)
@@ -3399,14 +3466,17 @@ gs_journal_redo_roll_body(Oid db, int graph_id, uint32 seq, uint64 lsn)
                                     "the store rebuilds from the heap.")));
         gs_journal_mark_broken(db, graph_id, "redo could not roll the journal");
         st->fd = -2;
+        return;
     }
+    if (truncate && owner == GS_ROLL_OURS)
+        graph_store_redo_truncate(db, seq, id);
 }
 
 void
-gs_journal_redo_roll(Oid db, int graph_id, uint32 seq, uint64 lsn)
+gs_journal_redo_roll(Oid db, int graph_id, uint32 seq, uint64 lsn, bool truncate)
 {
     gs_redo_enter();
-    gs_journal_redo_roll_body(db, graph_id, seq, lsn);
+    gs_journal_redo_roll_body(db, graph_id, seq, lsn, truncate);
     gs_redo_leave();
 }
 
