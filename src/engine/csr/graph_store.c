@@ -34,6 +34,7 @@
 #include "pdb_error_codes.h"   /* pdb_error_never_swallowed */
 #include "graph_constraints.h"
 #include "commands/sequence.h"
+#include "pdb_file_trailer.h"
 #include "pdb_graph_segment.h"
 #include "utils/array.h"
 #include "catalog/pg_type.h"
@@ -143,7 +144,7 @@
  * The base file's format.  The reader maps every format from
  * GRAPH_STORE_VERSION_MIN on; what each newer one added:
  *   36: a trailer at the file's end repeating the header's build id
- *       (GraphStoreTrailer).
+ *       (PdbFileTrailer).
  *   35: the store's identity at the header's end (store_id, and the LSN of
  *       its WAL record); an older file has none, and is the store's own only
  *       where the identity row says so (legacy_ok).
@@ -802,35 +803,15 @@ gs_header_size(int version)
     return sizeof(GraphStoreHeader);
 }
 
-/*
- * The file's last bytes, on an 8-byte boundary after its last section: the
- * id of the build that wrote it, which the header names too.
- *
- * A build replaces the base by renaming a new file over it, so a reader
- * that opens the base once reads one build whole.  A copy that opens it
- * again for each piece does not: pg_rewind --source-server asks the
- * running source for each file a megabyte at a time, and a build published
- * between two pieces leaves the copy the old build's first part and the
- * new one's rest.  Where the two files are the same size, nothing else in
- * the copy shows it, and its rows are wrong.  The pieces are copied in
- * order, so such a copy has the header of an earlier build than its
- * trailer, or no trailer where the later base is larger and the copy stops
- * at the earlier one's size.  graph_store_load refuses both.
- */
-typedef struct
-{
-    uint32 magic;    /* GS_TRAILER_MAGIC */
-    uint32 build_id; /* the header's build_id */
-} GraphStoreTrailer;
-
-#define GS_TRAILER_MAGIC 0x45444247 /* "GBDE" */
+/* The base ends in a PdbFileTrailer (pdb_file_trailer.h says why), on an
+ * 8-byte boundary after its last section, holding the header's build id. */
 #define GS_VERSION_TRAILER 36       /* the first format with the trailer */
 
 /* The trailer's on-disk size by format. */
 static inline size_t
 gs_trailer_size(int version)
 {
-    return version >= GS_VERSION_TRAILER ? sizeof(GraphStoreTrailer) : 0;
+    return version >= GS_VERSION_TRAILER ? sizeof(PdbFileTrailer) : 0;
 }
 
 /* Why the mapped file's end is not the end of the build its header names,
@@ -838,18 +819,9 @@ gs_trailer_size(int version)
 static const char *
 gs_trailer_invalid(const void *base, size_t size, const GraphStoreHeader *hdr)
 {
-    GraphStoreTrailer t;
-
     if (hdr->version < GS_VERSION_TRAILER)
         return NULL;
-    if (size < gs_header_size(hdr->version) + sizeof(t))
-        return "truncated: it ends before its trailer";
-    memcpy(&t, (const char *)base + size - sizeof(t), sizeof(t));
-    if (t.magic != GS_TRAILER_MAGIC)
-        return "truncated: it does not end in a trailer";
-    if (t.build_id != hdr->build_id)
-        return "its beginning and its end are from two different builds";
-    return NULL;
+    return pdb_mapped_trailer_invalid(base, size, gs_header_size(hdr->version), hdr->build_id);
 }
 
 #define GRAPH_STORE_FLAG_BIDIRECTIONAL    0x1
@@ -1246,7 +1218,7 @@ gs_type_table_bytes(int version, int32 edge_type_count)
  *   neighbor_edge_ids:   total_neighbors × int64  — edge ID per neighbor
  *   neighbor_dirs:       total_neighbors × int8   — 0=outgoing, 1=incoming
  * then the optional sections, each declared by a GRAPH_STORE_FLAG_* bit and
- * each aligned to its widest element, and last the GraphStoreTrailer.  The
+ * each aligned to its widest element, and last the PdbFileTrailer.  The
  * reader refuses a file whose size its declared sections do not account
  * for, and one whose trailer names another build than its header.
  */
@@ -3333,6 +3305,7 @@ static int64 gs_epoch_live_now(void);
  * and after (load).
  */
 static void gs_base_journal_pos_ex(GsJournalPos *pos, bool with_segments);
+static void gs_retention_journal_pos(GsJournalPos *pos);
 
 /*
  * The floor: the journal position a TRUNCATE rolled to, kept in a file
@@ -3444,6 +3417,40 @@ gs_base_journal_pos(GsJournalPos *pos)
     gs_base_journal_pos_ex(pos, true);
 }
 
+/* Where the journal must still be read from, which is where a roll's pruning
+ * stops: the base's own position, not the last fold's.  A build reads the
+ * journal from there, and so does a server whose segment is not read. */
+static void
+gs_retention_journal_pos(GsJournalPos *pos)
+{
+    gs_base_journal_pos_ex(pos, false);
+}
+
+/* What a segment written over this base records of it. */
+static void
+gs_segment_name_base(GsSegFingerprint *fp, const GraphStoreHeader *hdr)
+{
+    fp->base_node_count = hdr->node_count;
+    fp->base_build_id = (hdr->flags & GRAPH_STORE_FLAG_BUILD_ID) ? hdr->build_id : 0;
+    fp->base_total_neighbors = hdr->total_neighbors;
+    fp->base_sum_degree_squared = hdr->sum_degree_squared;
+}
+
+/* Whether a segment was written over the base with this header.  The counts
+ * alone do not tell: a build that replaces relationships by as many others
+ * leaves them as they were. */
+static bool
+gs_segment_is_of_base(const GsSegment *seg, const GraphStoreHeader *hdr)
+{
+    GsSegFingerprint base;
+
+    gs_segment_name_base(&base, hdr);
+    return seg->fp.base_build_id == base.base_build_id &&
+           seg->fp.base_node_count == base.base_node_count &&
+           seg->fp.base_total_neighbors == base.base_total_neighbors &&
+           seg->fp.base_sum_degree_squared == base.base_sum_degree_squared;
+}
+
 /* With with_segments false, the base's own position, before any minor
  * fold: where a build reads the journal from, since it does not read
  * segments.  A minor fold, which runs only with plexaridb.segmented_store
@@ -3492,9 +3499,7 @@ gs_base_journal_pos_ex(GsJournalPos *pos, bool with_segments)
         snprintf(seg_path, sizeof(seg_path), "%s.seg%d", graph_store_path(), i + 1);
         if (!gs_segment_open(seg_path, &seg))
             break;
-        if (seg.fp.base_node_count != hdr.node_count ||
-            seg.fp.base_total_neighbors != hdr.total_neighbors ||
-            seg.fp.base_sum_degree_squared != hdr.sum_degree_squared)
+        if (!gs_segment_is_of_base(&seg, &hdr))
         {
             gs_segment_close(&seg);
             break;
@@ -7340,7 +7345,7 @@ gs_group_write(DeltaSlot *slot, const uint32 *members, int8 *dec, int n)
     {
         GsJournalPos bp;
 
-        gs_base_journal_pos(&bp);
+        gs_retention_journal_pos(&bp);
         if (gs_journal_roll_if_needed(MyDatabaseId, PDB_STORE_ALL_EDGES_GID, &bp))
             gs_slot_set_tail(slot, jseq + 1, 0);
     }
@@ -7897,7 +7902,7 @@ gs_publish_solo(DeltaSlot *slot, uint64 *ticket_out, bool *flush_out)
         {
             GsJournalPos bp;
 
-            gs_base_journal_pos(&bp);
+            gs_retention_journal_pos(&bp);
             if (gs_journal_roll_if_needed(MyDatabaseId, PDB_STORE_ALL_EDGES_GID, &bp))
                 gs_slot_set_tail(slot, jseq + 1, 0);
         }
@@ -9479,11 +9484,10 @@ gs_segments_close_all(void)
  * Discover and map fold segments next to the store file: <store>.seg1..4,
  * in order, stopping at the first missing slot (segments are ordered; a
  * gap means everything after it postdates a fold that consumed them).
- * A fingerprint mismatch means the base was rebuilt underneath the
- * segment: ignore it and everything after — its content is already in
- * the new base (a build takes the segments' changes in) or recoverable
- * from the journal; merging it would apply its changes a second time, to
- * a base they were not written against.
+ * A fingerprint mismatch means the segment was written over another base:
+ * ignore it and everything after.  Its changes are in this base (a build
+ * takes them in from the journal) or in the journal after it; merging it
+ * would apply them to a base they were not written against.
  */
 static void
 gs_segments_load(void)
@@ -9510,12 +9514,12 @@ gs_segments_load(void)
                  graph_store_path(), i + 1);
         if (!gs_segment_open(seg_path, &seg))
             break;
-        if (seg.fp.base_node_count != gs.header->node_count ||
-            seg.fp.base_total_neighbors != gs.header->total_neighbors ||
-            seg.fp.base_sum_degree_squared != gs.header->sum_degree_squared)
+        if (!gs_segment_is_of_base(&seg, gs.header))
         {
-            elog(LOG, "PlexariDB: segment %s does not match the mapped base "
-                 "(built against an older store) — ignored", seg_path);
+            elog(LOG,
+                 "PlexariDB: segment %s does not match the mapped base "
+                 "(it was written over another one) — ignored",
+                 seg_path);
             gs_segment_close(&seg);
             break;
         }
@@ -9557,7 +9561,7 @@ graph_store_close(void)
  * zero rows (a truncated base would count no edges), so the read fails
  * closed, naming the file and the recovery.  The base is published whole
  * (fsync, then rename), so a torn one is either storage damage or a copy
- * taken in pieces while a build replaced the file (GraphStoreTrailer).
+ * taken in pieces while a build replaced the file (pdb_file_trailer.h).
  * Either way the file comes from a base backup, after which the journal
  * replays every change since.  Outside a transaction the catalog cannot
  * say which mode this is, and the cache answer is the safe one there.
@@ -9893,7 +9897,7 @@ gs_write_empty_base_tmp(const GsJournalPos *pos, uint32 *build_id, const char **
     size_t      offset;
     size_t      names_at;
     size_t trailer_at;
-    GraphStoreTrailer trailer;
+    PdbFileTrailer trailer;
     char        unknown[NODE_TYPE_NAME_LEN];
     int         fd;
     int         err;
@@ -9915,7 +9919,7 @@ gs_write_empty_base_tmp(const GsJournalPos *pos, uint32 *build_id, const char **
     hdr.node_type_count = 1;        /* slot 0, the reserved "unknown" */
     hdr.journal_seq = pos->seq;
     hdr.journal_offset = pos->offset;
-    if (!pg_strong_random(&hdr.build_id, sizeof(hdr.build_id)) || hdr.build_id == 0)
+    if (!pdb_file_build_id_draw(&hdr.build_id))
     {
         *what = "draw a build id for";
         errno = 0;
@@ -9940,8 +9944,7 @@ gs_write_empty_base_tmp(const GsJournalPos *pos, uint32 *build_id, const char **
     offset = CSR_ALIGN_TO(offset, 8);
     trailer_at = offset;
     offset += sizeof(trailer);
-    trailer.magic = GS_TRAILER_MAGIC;
-    trailer.build_id = hdr.build_id;
+    trailer = pdb_file_trailer(hdr.build_id);
 
     memset(unknown, 0, sizeof(unknown));
     strncpy(unknown, "\x7funknown", NODE_TYPE_NAME_LEN - 1);
@@ -29715,12 +29718,8 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
         hdr->hot_eprop_reserved = 0;
         hdr->journal_seq      = pre_build_journal_pos.seq;
         hdr->journal_offset   = pre_build_journal_pos.offset;
-        hdr->build_id         = 0;
-        while (hdr->build_id == 0)
-        {
-            if (!pg_strong_random(&hdr->build_id, sizeof(hdr->build_id)))
-                elog(ERROR, "graph_store_build: could not generate a build id");
-        }
+        if (!pdb_file_build_id_draw(&hdr->build_id))
+            elog(ERROR, "graph_store_build: could not generate a build id");
         published_build_id = hdr->build_id;
         hdr->flags |= GRAPH_STORE_FLAG_BUILD_ID;
         hdr->flags |= GRAPH_STORE_FLAG_TYPE_COUNTS;   /* written after the fill */
@@ -30820,7 +30819,7 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
          * a file cut anywhere but right after it would be refused by every
          * reader, so the build stops here rather than publish one. */
         {
-            GraphStoreTrailer trailer;
+            PdbFileTrailer trailer = pdb_file_trailer(hdr->build_id);
 
             if (final_file_size < offset || final_file_size + sizeof(trailer) > file_size)
             {
@@ -30832,8 +30831,6 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
                      "the file at %zu",
                      offset, file_size);
             }
-            trailer.magic = GS_TRAILER_MAGIC;
-            trailer.build_id = hdr->build_id;
             memcpy((char *)base + final_file_size, &trailer, sizeof(trailer));
             final_file_size += sizeof(trailer);
         }
@@ -31014,9 +31011,9 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
 
     /* A build folds every fold segment in: the new base (whether built
      * from the heap or from the store) holds what the segments recorded,
-     * so their files are removed.  Without this, a rebuild whose figures
-     * happen to match the old base's would leave stale segments that pass
-     * the fingerprint check and re-apply changes the base already holds. */
+     * so their files are removed.  A reader would ignore one left behind,
+     * since it names the old base (gs_segment_is_of_base), but it would
+     * keep its place among the four a fold may write. */
     {
         int seg_i;
 
@@ -32014,7 +32011,7 @@ graph_store_truncate_trigger(PG_FUNCTION_ARGS)
          * committing writer appending meanwhile would leave short. */
         if (slot != NULL)
             LWLockAcquire(slot->lock, LW_EXCLUSIVE);
-        gs_base_journal_pos(&bp);
+        gs_retention_journal_pos(&bp);
         gs_journal_roll(MyDatabaseId, PDB_STORE_ALL_EDGES_GID, &bp, true);
         gs_journal_tail_pos(MyDatabaseId, PDB_STORE_ALL_EDGES_GID, &floor);
         if (slot != NULL)
@@ -32282,10 +32279,7 @@ graph_store_minor_fold_locked(int64 *folded, const char **why)
             in[i].e.in_default = src[i].in_default ? 1 : 0;
         }
 
-        fp.base_node_count = gs.header->node_count;
-        fp.pad = 0;
-        fp.base_total_neighbors = gs.header->total_neighbors;
-        fp.base_sum_degree_squared = gs.header->sum_degree_squared;
+        gs_segment_name_base(&fp, gs.header);
         fp.journal_seq = fold_cut.seq;
         fp.journal_reserved = 0;
         fp.journal_offset = fold_cut.offset;
@@ -32405,10 +32399,7 @@ graph_store_segment_plant_pg(PG_FUNCTION_ARGS)
     in[1].e.dir = 1;
     in[1].e.op = (int8) op;
 
-    fp.base_node_count = gs.header->node_count;
-    fp.pad = 0;
-    fp.base_total_neighbors = gs.header->total_neighbors;
-    fp.base_sum_degree_squared = gs.header->sum_degree_squared;
+    gs_segment_name_base(&fp, gs.header);
     /* A planted segment consumes no journal entry: it records the position
      * the base and its segments already reach, so replay and a later fold
      * read on from there.  The position must be set: a fold after a plant

@@ -35,12 +35,16 @@
 
 #define PROJECTION_NAME_MAX     64
 #define PROJECTION_FILE_MAGIC   0x004A5250   /* "PRJ\0" */
-#define PROJECTION_FILE_VERSION 6            /* node ids are int64, the
-                                              * header names the creator and
-                                              * the database and role
-                                              * lifetimes it was built in, and
-                                              * int64 and float8 sections are
-                                              * naturally aligned */
+#define PROJECTION_FILE_VERSION                                                                    \
+    7 /* the file ends in a trailer                                                                \
+       * (pdb_file_trailer.h) that                                                                 \
+       * repeats the header's build                                                                \
+       * id, node ids are int64, the                                                               \
+       * header names the creator and                                                              \
+       * the database and role                                                                     \
+       * lifetimes it was built in, and                                                            \
+       * int64 and float8 sections are                                                             \
+       * naturally aligned */
 
 /* Header flags. */
 #define PROJECTION_FLAG_HAS_WEIGHTS  0x1
@@ -82,7 +86,7 @@ typedef struct ProjectionHeader
     uint32  database_xmin;  /* raw xmin of that database's pg_database row */
     uint32  creator_xmin;   /* raw xmin of the creator's pg_authid row; 0
                              * when the creator is 0 */
-    uint32  reserved5;      /* zero */
+    uint32 build_id;        /* this build's id; the trailer holds it too */
 } ProjectionHeader;
 
 /* The functions other files call ---------------------------------------- */
