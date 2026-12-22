@@ -90,8 +90,9 @@ done.  CI runs on pushes and pull requests to plexari/plexaridb:
 cold build and the main schedule on PostgreSQL 15-18, and the assertion
 build, which also runs the isolation specs and TAP); `ci.yml` runs the
 sanitizer build, the Bolt server's checks, the runtime images, the
-secret scan and the source checks; and `license-boundary.yml`
-checks the license boundary.  The local gate covers more (the full regress
+secret scan and the source checks; `license-boundary.yml`
+checks the license boundary; and `sign-off.yml` checks that the commits of
+a pull request from a fork are signed off.  The local gate covers more (the full regress
 suite, the health/metrics and Bolt suites, the fast-path differential), so
 CI does not substitute for it.  `release-artifacts.yml` only builds tarballs on
 version tags.
