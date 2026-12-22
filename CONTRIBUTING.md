@@ -22,6 +22,10 @@ A pull request that needed an agreed issue and has none may be closed without
 review.  That is no judgement of the code; open the issue and the work can
 be picked up from there.
 
+Code written with an AI assistant is welcome and held to the same standard as
+any other.  You answer for all of it: read it, test it, and be able to explain
+it in review.
+
 Maintainers review as time allows, and there is no promised response time
 for issues or pull requests.  Agreement on an issue means the approach is
 welcome, not that the result will be merged.
