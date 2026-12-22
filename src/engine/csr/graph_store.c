@@ -826,8 +826,9 @@ gs_header_size(int version)
  * between two pieces leaves the copy the old build's first part and the
  * new one's rest.  Where the two files are the same size, nothing else in
  * the copy shows it, and its rows are wrong.  The pieces are copied in
- * order, so such a copy always has the header of an earlier build than its
- * trailer, and graph_store_load refuses it.
+ * order, so such a copy has the header of an earlier build than its
+ * trailer, or no trailer where the later base is larger and the copy stops
+ * at the earlier one's size.  graph_store_load refuses both.
  */
 typedef struct {
     uint32  magic;              /* GS_TRAILER_MAGIC */
