@@ -124,7 +124,7 @@
 
 /* File format constants */
 #define GRAPH_STORE_MAGIC   0x50444247  /* "PDBG" */
-#define GRAPH_STORE_VERSION_PREV 35    /* the newest older format the reader maps */
+#define GRAPH_STORE_VERSION_PREV 35     /* the newest older format the reader maps */
 #define GRAPH_STORE_VERSION_MIN  30    /* the oldest: the reader maps every format
                                         * from here to the current one, since a
                                         * database is upgraded over whichever of
@@ -138,43 +138,30 @@
  * computation in the build); a mapped file may exceed the sum of its
  * declared sections by at most this much. */
 #define GS_LAYOUT_SLACK 128
-#define GRAPH_STORE_VERSION 36         /* the base file's format.  The reader
-                                        * maps every format from
-                                        * GRAPH_STORE_VERSION_MIN on; what each
-                                        * newer one added:
-                                        *   36: a trailer at the file's end
-                                        *   repeating the header's build id
-                                        *   (GraphStoreTrailer).
-                                        *   35: the store's identity at the
-                                        *   header's end (store_id, and the
-                                        *   LSN of its WAL record); an older
-                                        *   file has none, and is the store's
-                                        *   own only where the identity row
-                                        *   says so (legacy_ok).
-                                        *   34: the edge type name table holds
-                                        *   a name for each type id the base
-                                        *   uses (edge_type_count), not
-                                        *   MAX_EDGE_TYPES of them
-                                        *   (gs_type_table_bytes).
-                                        *   33: a node payload record holds
-                                        *   only the pairs its type's typed
-                                        *   columns do not carry
-                                        *   (GRAPH_STORE_FLAG_NODE_REMAINDERS).
-                                        *   32: the label-keyed section, the
-                                        *   timestamps' null bitmaps and the
-                                        *   value-sorted pairs section.
-                                        *   31: the node payload section and
-                                        *   the header fields from
-                                        *   node_payload_count on
-                                        *   (gs_header_size).
-                                        * A new header flag always comes with a
-                                        * new version: a reader must be able to
-                                        * tell a file written before a section
-                                        * existed from one that omits it.
-                                        * Otherwise a file that lacks a flag
-                                        * only because it is older reads as one
-                                        * built without the feature, and its
-                                        * readers refuse it with no error. */
+
+/*
+ * The base file's format.  The reader maps every format from
+ * GRAPH_STORE_VERSION_MIN on; what each newer one added:
+ *   36: a trailer at the file's end repeating the header's build id
+ *       (GraphStoreTrailer).
+ *   35: the store's identity at the header's end (store_id, and the LSN of
+ *       its WAL record); an older file has none, and is the store's own only
+ *       where the identity row says so (legacy_ok).
+ *   34: the edge type name table holds a name for each type id the base uses
+ *       (edge_type_count), not MAX_EDGE_TYPES of them (gs_type_table_bytes).
+ *   33: a node payload record holds only the pairs its type's typed columns
+ *       do not carry (GRAPH_STORE_FLAG_NODE_REMAINDERS).
+ *   32: the label-keyed section, the timestamps' null bitmaps and the
+ *       value-sorted pairs section.
+ *   31: the node payload section and the header fields from
+ *       node_payload_count on (gs_header_size).
+ * A new header flag always comes with a new version: a reader must be able
+ * to tell a file written before a section existed from one that omits it.
+ * Otherwise a file that lacks a flag only because it is older reads as one
+ * built without the feature, and its readers refuse it with no error.
+ */
+#define GRAPH_STORE_VERSION 36
+
 /* CSR_ALIGN_TO — round offset up to a multiple of align (must be power of 2).
  * Used to keep reinterpret-cast targets on their natural alignment after
  * variable-sized int8 sections. */
@@ -830,13 +817,14 @@ gs_header_size(int version)
  * trailer, or no trailer where the later base is larger and the copy stops
  * at the earlier one's size.  graph_store_load refuses both.
  */
-typedef struct {
-    uint32  magic;              /* GS_TRAILER_MAGIC */
-    uint32  build_id;           /* the header's build_id */
+typedef struct
+{
+    uint32 magic;    /* GS_TRAILER_MAGIC */
+    uint32 build_id; /* the header's build_id */
 } GraphStoreTrailer;
 
-#define GS_TRAILER_MAGIC    0x45444247  /* "GBDE" */
-#define GS_VERSION_TRAILER  36          /* the first format with the trailer */
+#define GS_TRAILER_MAGIC 0x45444247 /* "GBDE" */
+#define GS_VERSION_TRAILER 36       /* the first format with the trailer */
 
 /* The trailer's on-disk size by format. */
 static inline size_t
@@ -856,7 +844,7 @@ gs_trailer_invalid(const void *base, size_t size, const GraphStoreHeader *hdr)
         return NULL;
     if (size < gs_header_size(hdr->version) + sizeof(t))
         return "truncated: it ends before its trailer";
-    memcpy(&t, (const char *) base + size - sizeof(t), sizeof(t));
+    memcpy(&t, (const char *)base + size - sizeof(t), sizeof(t));
     if (t.magic != GS_TRAILER_MAGIC)
         return "truncated: it does not end in a trailer";
     if (t.build_id != hdr->build_id)
@@ -9580,8 +9568,7 @@ gs_load_refuse(const char *what)
     if (IsTransactionState() && !gs_topology_is_heap())
         ereport(ERROR,
                 (errcode(ERRCODE_DATA_CORRUPTED),
-                 errmsg("graph store base \"%s\" is unreadable: %s",
-                        graph_store_path(), what),
+                 errmsg("graph store base \"%s\" is unreadable: %s", graph_store_path(), what),
                  errdetail("The file is the edge topology's storage.  It is published "
                            "whole, fsynced and then renamed into place, so a torn "
                            "one is storage damage, or a copy pg_rewind took from a "
@@ -9905,7 +9892,7 @@ gs_write_empty_base_tmp(const GsJournalPos *pos, uint32 *build_id, const char **
     const char *tmp = graph_store_first_base_tmp_path();
     size_t      offset;
     size_t      names_at;
-    size_t      trailer_at;
+    size_t trailer_at;
     GraphStoreTrailer trailer;
     char        unknown[NODE_TYPE_NAME_LEN];
     int         fd;
@@ -9976,7 +9963,7 @@ gs_write_empty_base_tmp(const GsJournalPos *pos, uint32 *build_id, const char **
         *what = "write the header of";
     else if (pwrite(fd, unknown, sizeof(unknown), (off_t) names_at) != (ssize_t) sizeof(unknown))
         *what = "write the node type names of";
-    else if (pwrite(fd, &trailer, sizeof(trailer), (off_t) trailer_at) != (ssize_t) sizeof(trailer))
+    else if (pwrite(fd, &trailer, sizeof(trailer), (off_t)trailer_at) != (ssize_t)sizeof(trailer))
         *what = "write the trailer of";
     else if (pg_fsync(fd) != 0)
         *what = "flush";
@@ -10324,7 +10311,7 @@ graph_store_load(void)
     /* Before anything the header counts is used: they are the counts of
      * the build the header is from. */
     {
-        const char *why = gs_trailer_invalid(base, (size_t) st.st_size, hdr);
+        const char *why = gs_trailer_invalid(base, (size_t)st.st_size, hdr);
 
         if (why != NULL)
         {
@@ -29610,7 +29597,7 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
          * file (which would SIGBUS the build or trip the load offset>mmap_size
          * defense). */
         file_size += 16;
-        file_size += 8 + gs_trailer_size(GRAPH_STORE_VERSION);     /* the trailer (+align) */
+        file_size += 8 + gs_trailer_size(GRAPH_STORE_VERSION); /* the trailer (+align) */
         if (edge_tids)
             file_size += (size_t)total_neighbors * sizeof(ItemPointerData);
         if (node_types_captured)
@@ -30835,18 +30822,19 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
         {
             GraphStoreTrailer trailer;
 
-            if (final_file_size < offset ||
-                final_file_size + sizeof(trailer) > file_size)
+            if (final_file_size < offset || final_file_size + sizeof(trailer) > file_size)
             {
-                (void) munmap(base, file_size);
-                (void) close(fd);
-                (void) unlink(graph_store_tmp_path());
-                elog(ERROR, "graph_store_build: no room for the trailer: the sections end at %zu, "
-                     "the file at %zu", offset, file_size);
+                (void)munmap(base, file_size);
+                (void)close(fd);
+                (void)unlink(graph_store_tmp_path());
+                elog(ERROR,
+                     "graph_store_build: no room for the trailer: the sections end at %zu, "
+                     "the file at %zu",
+                     offset, file_size);
             }
             trailer.magic = GS_TRAILER_MAGIC;
             trailer.build_id = hdr->build_id;
-            memcpy((char *) base + final_file_size, &trailer, sizeof(trailer));
+            memcpy((char *)base + final_file_size, &trailer, sizeof(trailer));
             final_file_size += sizeof(trailer);
         }
 
