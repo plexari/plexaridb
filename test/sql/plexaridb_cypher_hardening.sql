@@ -454,6 +454,104 @@ SELECT pdb_escape_string('hello ''world''') AS escaped;
 SELECT pdb_validate_identifier('valid_name') AS valid_ident;
 SELECT pdb_safe_cypher('RETURN 1 AS n'::text, VARIADIC ARRAY[]::text[]) IS NOT NULL AS safe_ok;
 
+-- pdb_safe_cypher fills the template's own placeholders and nothing else:
+-- a value that holds the text of a placeholder stays that text, $12 is the
+-- twelfth value and not the first followed by "2", and a placeholder with
+-- no value is left alone.  Each built statement returns the values given.
+SELECT pdb_safe_cypher('RETURN $1 AS a, $2 AS b', 'holds $2 inside', 'it''s') AS built;
+SELECT pdb_cypher(pdb_safe_cypher('RETURN $1 AS a, $2 AS b', 'holds $2 inside', 'it''s')) AS values_back;
+SELECT pdb_cypher(pdb_safe_cypher('RETURN $1 AS a, $2 AS b', '$2', ' OR true //')) AS values_back;
+SELECT pdb_cypher(pdb_safe_cypher('RETURN $1 AS a, $12 AS l',
+    'one', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', 'twelve')) AS twelfth;
+SELECT pdb_safe_cypher('RETURN $1 AS a, $3 AS c, $0 AS z', 'x', NULL) AS unfilled_left;
+SELECT pdb_safe_cypher('RETURN $1 AS a, $99999999999999999999 AS big', 'x') AS huge_left;
+-- The values are one list numbered from 1: an array of two dimensions, or
+-- one whose first index is not 1, is refused, since $n would not name its
+-- nth value.
+SELECT pdb_safe_cypher('RETURN $1 AS a', VARIADIC ARRAY[['x', 'y']]) AS two_dimensions;
+SELECT pdb_safe_cypher('RETURN $1 AS a', VARIADIC '[0:1]={x,y}'::text[]) AS starts_at_zero;
+
+-- A numeric function over a property is evaluated by the Filter, on the
+-- rows the scan returns, and answers as Cypher does: a string that is no
+-- number makes the predicate null, it does not raise with the value in the
+-- message.  Inside a CALL subquery the literal reaches the planner as
+-- written, which is where such a predicate used to be cast in SQL.  Under
+-- a tenant the other tenant's value is not read at all.
+SELECT count(*) AS made FROM pdb_cypher('UNWIND range(1, 5) AS i CREATE (:NumPush {v: i, tenant_id: ''t1''})');
+SELECT count(*) AS made FROM pdb_cypher('CREATE (:NumPush {v: ''not-a-number'', tenant_id: ''t2''}), (:NumPush {v: ''42'', tenant_id: ''t2''})');
+SELECT count(*) AS made FROM pdb_cypher('MATCH (a:NumPush {v: 1}), (b:NumPush {v: 2}) CREATE (a)-[:NUMPUSH_R {s: 7}]->(b), (b)-[:NUMPUSH_R {s: ''not-a-number''}]->(a)');
+SELECT f.fn, r.r AS in_call, p.r AS plain
+FROM unnest(ARRAY['toInteger', 'toFloat', 'abs', 'ceil', 'floor', 'round', 'sign']) AS f(fn),
+     LATERAL (SELECT string_agg(x::text, ' ' ORDER BY x::text) AS r FROM pdb_cypher(format(
+        'CALL { MATCH (n:NumPush) WHERE %s(n.v) > 3 RETURN n } RETURN n.v AS v', f.fn)) x) r,
+     LATERAL (SELECT string_agg(x::text, ' ' ORDER BY x::text) AS r FROM pdb_cypher(format(
+        'MATCH (n:NumPush) WITH n, %s(n.v) AS c WHERE c > 3 RETURN n.v AS v', f.fn)) x) p
+ORDER BY f.fn;
+SELECT * FROM pdb_cypher('CALL { MATCH (n:NumPush) WHERE toInteger(n.v) > 3 RETURN n } RETURN count(*) AS c');
+SELECT * FROM pdb_cypher('CALL { MATCH ()-[r:NUMPUSH_R]->() WHERE toInteger(r.s) > 3 RETURN r } RETURN count(*) AS c');
+SET plexaridb.tenant_id = 't1';
+SELECT * FROM pdb_cypher('CALL { MATCH (n:NumPush) WHERE toInteger(n.v) > 3 RETURN n } RETURN count(*) AS c');
+SELECT * FROM pdb_cypher('CALL { MATCH (n:NumPush) WHERE toFloat(n.v) > 3 RETURN n } RETURN count(*) AS c');
+RESET plexaridb.tenant_id;
+
+-- A function predicate may narrow the scan's SQL, and the Filter still
+-- decides it.  Each row asks the same predicate three ways: inside a CALL
+-- subquery, where the literal reaches the planner as written; in a plain
+-- MATCH; and as a value in RETURN, which no scan's SQL can stand in for,
+-- with the true rows picked in SQL.  The answers agree: no predicate is
+-- dropped, a value of another type is neither matched nor refused through
+-- its text, white space is stripped as Cypher strips it, and the list's
+-- size is its element count.
+SELECT count(*) AS made FROM pdb_cypher('CREATE (:FnPush {v: ''abc'', k: 1}), (:FnPush {v: ''  ABC'', k: 2}), (:FnPush {v: 123, k: 3}), (:FnPush {v: true, k: 4}), (:FnPush {v: [1, 2, 3], k: 5}), (:FnPush {k: 6}), (:FnPush {v: ''b'', k: 7}), (:FnPush {v: ''ABC\n'', k: 8}), (:FnPush {v: ''\tabc'', k: 9})');
+CREATE FUNCTION pg_temp.fnpush_ks(q text) RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE r text;
+BEGIN
+    SELECT coalesce(string_agg(x->>'k', ',' ORDER BY x->>'k'), '') INTO r FROM pdb_cypher(q) x
+    WHERE NOT (x ? 'keep') OR x->>'keep' = 'true';
+    RETURN r;
+EXCEPTION WHEN OTHERS THEN
+    RETURN 'raises';
+END $f$;
+SELECT p.pred,
+       pg_temp.fnpush_ks(format('CALL { MATCH (n:FnPush) WHERE %s RETURN n } RETURN n.k AS k', p.pred)) AS in_call,
+       pg_temp.fnpush_ks(format('MATCH (n:FnPush) WHERE %s RETURN n.k AS k', p.pred)) AS in_match,
+       pg_temp.fnpush_ks(format('MATCH (n:FnPush) RETURN n.k AS k, (%s) AS keep', p.pred)) AS by_value
+FROM unnest(ARRAY[
+    $p$toUpper(n.v) = 'ABC'$p$,
+    $p$toUpper(n.v) = '123'$p$,
+    $p$toUpper(n.v) STARTS WITH '1'$p$,
+    $p$toLower(n.v) <> 'abc'$p$,
+    $p$toLower(n.v) > 'a'$p$,
+    $p$trim(n.v) = 'ABC'$p$,
+    $p$ltrim(n.v) = 'abc'$p$,
+    $p$rtrim(n.v) <> 'ABC'$p$,
+    $p$reverse(n.v) <> 'x'$p$,
+    $p$toUpper(n.v) =~ 'A.*'$p$,
+    $p$toLower(n.v) ENDS WITH 'c'$p$,
+    $p$toString(n.v) <> '123'$p$,
+    $p$left(n.v, 0) = ''$p$,
+    $p$replace(n.v, '', 'x') = 'abc'$p$,
+    $p$coalesce(n.v, 'none') <> 'none'$p$,
+    $p$toString(n.v) = '123'$p$,
+    $p$toString(n.v) = 'true'$p$,
+    $p$toString(n.v) CONTAINS 'b'$p$,
+    $p$left(n.v, 1) = 'a'$p$,
+    $p$right(n.v, 2) = 'bc'$p$,
+    $p$substring(n.v, 1) = 'bc'$p$,
+    $p$substring(n.v, 1, 1) = 'b'$p$,
+    $p$replace(n.v, 'a', 'x') = 'xbc'$p$,
+    $p$coalesce(n.v, 'none') = 'none'$p$,
+    $p$coalesce(n.v, 0) = 0$p$,
+    $p$coalesce(n.v, 0) > 100$p$,
+    $p$size(n.v) = 3$p$,
+    $p$size(n.v) > 3$p$,
+    $p$toUpper(n.v) = 5$p$,
+    $p$toInteger(n.v) = 123$p$,
+    $p$abs(n.v) > 100$p$
+]) WITH ORDINALITY AS p(pred, o)
+ORDER BY p.o;
+SELECT count(*) AS removed FROM pdb_cypher('MATCH (n) WHERE n:NumPush OR n:FnPush DETACH DELETE n RETURN 1');
+
 -- The list of sensitive (redacted) properties can be read.
 SELECT pdb_add_sensitive_property('w585pin') IS NOT NULL AS sensitive_added;
 SELECT property_key FROM pdb_list_sensitive_properties() ORDER BY 1;
@@ -756,6 +854,12 @@ GROUP BY l ORDER BY l;
 SELECT l AS limit_rows, count(*) AS rows, string_agg(r->>'x', ' ') AS in_order
 FROM (VALUES (536870912), (4294967297), (9223372036854775807)) AS v(l),
      LATERAL pdb_cypher(format('UNWIND [3, 1, 2, 3, 1, 2, 5, 4, 4, 5] AS x RETURN DISTINCT x ORDER BY x DESC LIMIT %s', l)) r
+GROUP BY l ORDER BY l;
+-- The same under an aggregate that is ordered by: every group, not as many
+-- as the limit's low 32 bits say.
+SELECT l AS limit_rows, count(*) AS groups, string_agg(r->>'x', ' ') AS in_order
+FROM (VALUES (4294967297), (4294967298), (9223372036854775807)) AS v(l),
+     LATERAL pdb_cypher(format('UNWIND [3, 1, 2, 3, 1, 3] AS x RETURN x, count(*) AS c ORDER BY c DESC LIMIT %s', l)) r
 GROUP BY l ORDER BY l;
 -- A SKIP past the end of an int skips every row, and one beside a LIMIT at
 -- the end of its type keeps the rest.

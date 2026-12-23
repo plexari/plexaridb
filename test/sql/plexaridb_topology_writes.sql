@@ -399,6 +399,30 @@ UPDATE pdb_mapped_graph_mappings SET anchor_oid = :tf_anchor WHERE graph_name = 
 SELECT pdb_mapped_graph_drop('tf_n') IS NOT NULL AS dropped;
 RESET ROLE;
 SELECT count(*) AS anchors_kept FROM pg_class WHERE oid = :tf_anchor;
+-- The guard reads the catalogs with the system's own operators, whatever
+-- the writer's search path puts first.  The writer here has the first
+-- graph's owner's rights, so the anchor's ownership refuses nothing, and
+-- an "=" of its own that calls every two oids equal: the first graph's
+-- anchor is still not the anchor of another table.
+CREATE TABLE tf.other (id INT PRIMARY KEY);
+ALTER TABLE tf.other OWNER TO tf_new;
+GRANT tf_owner TO tf_new;
+CREATE SCHEMA tf_ops;
+GRANT USAGE ON SCHEMA tf_ops TO tf_new;
+CREATE FUNCTION tf_ops.always(oid, oid) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT true';
+CREATE OPERATOR tf_ops.= (LEFTARG = oid, RIGHTARG = oid, FUNCTION = tf_ops.always);
+SET ROLE tf_new;
+SET client_min_messages = error;
+SELECT nodes_synced FROM pdb_mapped_graph_create('tf_n2', 'tf.other', ARRAY['id'], 'TfOther');
+RESET client_min_messages;
+SET search_path = tf_ops, plexaridb, pg_catalog, public;
+UPDATE pdb_mapped_graph_mappings SET anchor_oid = :tf_anchor WHERE graph_name = 'tf_n2';
+RESET search_path;
+SELECT pdb_mapped_graph_drop('tf_n2') IS NOT NULL AS dropped;
+RESET ROLE;
+REVOKE tf_owner FROM tf_new;
+DROP SCHEMA tf_ops CASCADE;
+DROP TABLE tf.other;
 -- A graph with no owner row syncs for no one, a create included; and with
 -- its registrations in place it is not renamed or deleted by a role that
 -- holds the tables.

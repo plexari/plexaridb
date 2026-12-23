@@ -68,7 +68,7 @@ configuration, never blended with hot numbers.
 | Layer | Pinned by |
 |---|---|
 | Engine code | image build from the repo at a known commit — record `git rev-parse HEAD` and the image digest |
-| Base image | `postgres:16@sha256:468e1f…` (digest, in `docker/Dockerfile`) |
+| Base image | the `postgres:16` digest pinned in `docker/Dockerfile` |
 | CPU target | `MARCH=x86-64-v3` build arg — runs on any AVX2 host; never `native` for an image that leaves the build machine |
 | Engine config | `postgres -c` flags in `docker-compose.yml`, all env-overridable |
 | Neo4j | `neo4j:${NEO4J_IMAGE:-5.26-community}` (the release measured is recorded in each result file's `metadata.engine`; heap/pagecache via `NEO4J_HEAP` / `NEO4J_PAGECACHE` — size both engines deliberately and record both) |

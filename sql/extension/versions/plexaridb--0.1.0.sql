@@ -32728,9 +32728,13 @@ REVOKE EXECUTE ON FUNCTION _pdb_mapped_storage_guard() FROM PUBLIC;
 -- it may read and that source's own anchor, and only the table's owner
 -- truncates them.  The trigger's name puts it
 -- before the storage guard, so a refused row is judged by nothing else.
+-- The guards fire in the writer's session and read the catalogs there, so
+-- each pins its search path: the writer's own path could otherwise put an
+-- operator of the writer's ahead of the system's.
 CREATE OR REPLACE FUNCTION _pdb_mapped_mappings_guard()
 RETURNS TRIGGER
-AS 'MODULE_PATHNAME', '_pdb_mapped_mappings_guard' LANGUAGE C;
+AS 'MODULE_PATHNAME', '_pdb_mapped_mappings_guard' LANGUAGE C
+SET search_path = pg_catalog, pg_temp;
 REVOKE EXECUTE ON FUNCTION _pdb_mapped_mappings_guard() FROM PUBLIC;
 DROP TRIGGER IF EXISTS aa_pdb_mapped_mappings_guard ON pdb_mapped_graph_mappings;
 CREATE TRIGGER aa_pdb_mapped_mappings_guard
@@ -32746,7 +32750,8 @@ CREATE TRIGGER aa_pdb_mapped_mappings_truncate_guard
 -- its mappings find it by name.
 CREATE OR REPLACE FUNCTION _pdb_mapped_graph_row_guard()
 RETURNS TRIGGER
-AS 'MODULE_PATHNAME', '_pdb_mapped_graph_row_guard' LANGUAGE C;
+AS 'MODULE_PATHNAME', '_pdb_mapped_graph_row_guard' LANGUAGE C
+SET search_path = pg_catalog, pg_temp;
 REVOKE EXECUTE ON FUNCTION _pdb_mapped_graph_row_guard() FROM PUBLIC;
 DROP TRIGGER IF EXISTS ab_pdb_mapped_graph_row_guard ON pdb_graphs;
 CREATE TRIGGER ab_pdb_mapped_graph_row_guard
@@ -55191,23 +55196,48 @@ LANGUAGE plpgsql IMMUTABLE
 SET search_path = plexaridb, pg_catalog, pg_temp
 AS $$
 DECLARE
-    v_result TEXT := p_template;
-    v_idx INT;
+    v_rest   TEXT := p_template;
+    v_result TEXT := '';
+    v_count  INT := coalesce(array_length(p_params, 1), 0);
+    v_mark   TEXT;
+    v_at     INT;
+    v_idx    NUMERIC;
 BEGIN
-    -- Replace $1, $2, etc. with escaped parameter values
-    FOR v_idx IN 1..array_length(p_params, 1) LOOP
-        v_result := replace(v_result, '$' || v_idx::text, pdb_escape_string(p_params[v_idx]));
+    -- The values are read by position, from 1: an array of another shape
+    -- would give NULL for every one of them, silently.
+    IF v_count > 0 AND (array_ndims(p_params) <> 1 OR array_lower(p_params, 1) <> 1) THEN
+        RAISE EXCEPTION 'pdb_safe_cypher: the values must be a one-dimensional array that starts at 1'
+            USING ERRCODE = 'invalid_parameter_value';
+    END IF;
+    -- One pass over the template: each $N of the template itself is
+    -- replaced by the escaped value N, and what has been written is never
+    -- read again, so a value that holds "$2" stays that text.  The whole
+    -- number is read, so $12 is value 12, not value 1 followed by "2".
+    -- A $N with no value N is left as it is.
+    LOOP
+        v_mark := substring(v_rest from '[$][0-9]+');
+        EXIT WHEN v_mark IS NULL;
+        v_at := position(v_mark in v_rest);
+        v_idx := substr(v_mark, 2)::numeric;
+        v_result := v_result || left(v_rest, v_at - 1)
+            || CASE WHEN v_idx BETWEEN 1 AND v_count
+                    THEN pdb_escape_string(p_params[v_idx::int])
+                    ELSE v_mark END;
+        v_rest := substr(v_rest, v_at + length(v_mark));
     END LOOP;
 
-    RETURN v_result;
+    RETURN v_result || v_rest;
 END;
 $$;
 
 COMMENT ON FUNCTION pdb_safe_cypher(TEXT, VARIADIC TEXT[]) IS
 'Build a Cypher query string with safely escaped parameters.
 
-Replaces $1, $2, etc. placeholders with properly escaped string values.
-Prevents Cypher injection by ensuring all parameters are properly quoted.
+Replaces the $1, $2, etc. placeholders of the template with escaped string
+values, in one pass: a placeholder that appears inside a value is not
+replaced.  A placeholder with no value is left as it is.  Where the
+statement can take parameters, pass them to pdb_cypher as its second
+argument instead; they are never part of the text.
 
 Parameters:
   p_template: Cypher query template with $1, $2, ... placeholders

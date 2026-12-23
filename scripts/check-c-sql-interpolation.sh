@@ -744,6 +744,9 @@ ALLOW = {
      "call_shown_name((const CypherPlanCall *) denied)"): MESSAGE,
     ("src/query/cypher/cypher_exec.c", "scan_anti_join_audit", "scan_sql"): SCOPE,
     ("src/query/cypher/cypher_exec_agg.c", "try_aggregate_pushdown", "node_join"): SCOPE,
+    ("src/query/cypher/cypher_exec_helpers.c", "append_pushed_where_leaf", "term"):
+        "the comparison this function has just written into the same buffer, every "
+        "value in it quoted as it was written, taken back out to be wrapped",
     ("src/query/cypher/cypher_exec_helpers.c", "append_exact_cmp_sql", "qv"): EXACT,
     ("src/query/cypher/cypher_exec_helpers.c", "append_exact_cmp_sql", "valtxt"): EXACT,
     ("src/query/cypher/cypher_exec_helpers.c", "append_exact_eq_sql", "value_sql"): EXACT,
