@@ -14,7 +14,8 @@
 #
 # Options:
 #   --pg-version         PostgreSQL major version (auto-detected if omitted)
-#   --version            PlexariDB version to install (default: latest)
+#   --version            PlexariDB version to install (default: the latest
+#                        release)
 #   --package FILE       Install from a local tarball instead of downloading
 #   --checksums FILE     The release's checksum file for --package; the
 #                        tarball is installed only if its SHA-256 is in it
@@ -29,11 +30,11 @@
 #                        --package and --checksums, verify the tarball
 #
 # A downloaded tarball is always verified against the release's checksum
-# file, which is downloaded from the same place.
+# file, which is downloaded from the same GitHub release.
 
 set -euo pipefail
 
-BASE_URL="https://plexari.com/releases"
+RELEASES_URL="https://github.com/plexari/plexaridb/releases"
 PDB_VERSION="latest"
 PG_VERSION=""
 LOCAL_PACKAGE=""
@@ -52,12 +53,22 @@ while [[ $# -gt 0 ]]; do
         --configure-preload) CONFIGURE_PRELOAD=1; shift ;;
         --check)             CHECK_ONLY=1; shift ;;
         -h|--help)
-            sed -n '9,32p' "$0" | sed 's/^# \?//'
+            sed -n '9,33p' "$0" | sed 's/^# \?//'
             exit 0
             ;;
         *) echo "Unknown option: $1"; exit 1 ;;
     esac
 done
+
+# Both values become part of file names and addresses.
+if [[ -n "$PG_VERSION" && ! "$PG_VERSION" =~ ^[0-9]+$ ]]; then
+    echo "Error: --pg-version takes a major version, such as 17"
+    exit 1
+fi
+if [[ ! "$PDB_VERSION" =~ ^[0-9A-Za-z][0-9A-Za-z.-]*$ ]]; then
+    echo "Error: --version takes a PlexariDB version, such as 0.1.0"
+    exit 1
+fi
 
 echo "==============================="
 echo "  PlexariDB Installer"
@@ -146,6 +157,18 @@ sha256_of() {
     elif command -v shasum &>/dev/null; then
         shasum -a 256 "$1" | cut -d' ' -f1
     else
+        return 1
+    fi
+}
+
+# download URL FILE: fetches URL into FILE, following redirects.
+download() {
+    if command -v curl &>/dev/null; then
+        curl -fsSL "$1" -o "$2"
+    elif command -v wget &>/dev/null; then
+        wget -q "$1" -O "$2"
+    else
+        echo "Error: curl or wget required"
         return 1
     fi
 }
@@ -259,20 +282,35 @@ if [ -n "$LOCAL_PACKAGE" ]; then
     fi
     cp "$LOCAL_PACKAGE" "$TMPDIR/plexaridb.tar.gz"
 else
-    PACKAGE="plexaridb-${PDB_VERSION}-pg${PG_VERSION}-${OS}-${ARCH}.tar.gz"
-    DOWNLOAD_URL="${BASE_URL}/${PDB_VERSION}/${PACKAGE}"
     # The release build writes one checksum file per platform.
     SUMS="SHA256SUMS-${OS}-${ARCH}"
-    SUMS_URL="${BASE_URL}/${PDB_VERSION}/${SUMS}"
-    echo "==> Downloading $PACKAGE ..."
-    if command -v curl &>/dev/null; then
-        curl -fsSL "$DOWNLOAD_URL" -o "$TMPDIR/plexaridb.tar.gz"
-        curl -fsSL "$SUMS_URL" -o "$TMPDIR/$SUMS"
-    elif command -v wget &>/dev/null; then
-        wget -q "$DOWNLOAD_URL" -O "$TMPDIR/plexaridb.tar.gz"
-        wget -q "$SUMS_URL" -O "$TMPDIR/$SUMS"
+    if [ "$PDB_VERSION" = "latest" ]; then
+        SUMS_URL="${RELEASES_URL}/latest/download/${SUMS}"
     else
-        echo "Error: curl or wget required"
+        PDB_VERSION=${PDB_VERSION#v}
+        SUMS_URL="${RELEASES_URL}/download/v${PDB_VERSION}/${SUMS}"
+    fi
+    if ! download "$SUMS_URL" "$TMPDIR/$SUMS"; then
+        echo "Error: could not download $SUMS_URL"
+        echo "    Check that the release exists and has a build for $OS/$ARCH."
+        exit 1
+    fi
+    # GitHub serves the latest release's files without saying which version
+    # they are, and a tarball's name holds its version.  The checksum file
+    # lists the tarballs by name, so the version is read from there.
+    if [ "$PDB_VERSION" = "latest" ]; then
+        PDB_VERSION=$(sed -n "s/^[0-9a-f]\{64\} [ *]plexaridb-\([0-9][0-9A-Za-z.-]*\)-pg${PG_VERSION}-${OS}-${ARCH}\.tar\.gz\$/\1/p" "$TMPDIR/$SUMS" | sed -n '1p')
+        if [ -z "$PDB_VERSION" ]; then
+            echo "Error: the latest release has no build for PostgreSQL $PG_VERSION on $OS/$ARCH."
+            exit 1
+        fi
+        echo "==> Latest release is PlexariDB $PDB_VERSION"
+    fi
+    PACKAGE="plexaridb-${PDB_VERSION}-pg${PG_VERSION}-${OS}-${ARCH}.tar.gz"
+    DOWNLOAD_URL="${RELEASES_URL}/download/v${PDB_VERSION}/${PACKAGE}"
+    echo "==> Downloading $PACKAGE ..."
+    if ! download "$DOWNLOAD_URL" "$TMPDIR/plexaridb.tar.gz"; then
+        echo "Error: could not download $DOWNLOAD_URL"
         exit 1
     fi
     verify_package "$TMPDIR/plexaridb.tar.gz" "$TMPDIR/$SUMS" "$PACKAGE"

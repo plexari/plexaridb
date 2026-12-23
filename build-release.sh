@@ -140,4 +140,4 @@ echo ""
 echo "==> Release artifacts:"
 ls -lh dist/
 echo ""
-echo "Upload these to your site under /releases/${VERSION}/"
+echo "install-remote.sh downloads these from the GitHub release v${VERSION}"

@@ -12,7 +12,8 @@
 #
 # Pushing the tag is the whole release: the GitHub release takes its notes
 # from the tag's message, which scripts/release.sh tag wrote from the
-# changelog.
+# changelog.  The release also carries install-remote.sh, as install.sh:
+# https://plexari.com/install.sh redirects to the latest release's copy.
 
 name: Release artifacts
 
@@ -26,7 +27,7 @@ on:
         required: false
 
 permissions:
-  contents: write   # attach tarballs to the release
+  contents: read
 
 jobs:
   build:
@@ -94,12 +95,26 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  # One job publishes, once both builds are done.  `gh release create` keeps
+  # the release a draft until every file is uploaded, so the release that
+  # installers take as the latest is never one with files missing.
+  publish:
+    name: publish
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write   # create the release
+      actions: read     # read this run's tarballs
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
       - name: Release notes from the tag's message
-        if: github.ref_type == 'tag'
         # The checkout leaves a plain reference where the annotated tag
         # was, so the tag is fetched again as it is on the server.
         run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
           [ "$(git cat-file -t "$GITHUB_REF_NAME")" = tag ] || {
             echo "::error::$GITHUB_REF_NAME is not an annotated tag; cut it with scripts/release.sh tag"; exit 1; }
@@ -108,11 +123,16 @@ jobs:
           git cat-file tag "$GITHUB_REF_NAME" | sed '1,/^$/d' > "$RUNNER_TEMP/notes.md"
           [ -s "$RUNNER_TEMP/notes.md" ]
 
-      - name: Attach to release
-        if: github.ref_type == 'tag'
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
-        with:
-          body_path: ${{ runner.temp }}/notes.md
-          files: |
-            dist/plexaridb-*.tar.gz
-            dist/SHA256SUMS-*
+      - name: Publish the release
+        run: |
+          gh run download "$GITHUB_RUN_ID" --dir "$RUNNER_TEMP/builds"
+          mkdir "$RUNNER_TEMP/release"
+          mv "$RUNNER_TEMP"/builds/*/* "$RUNNER_TEMP/release/"
+          cp install-remote.sh "$RUNNER_TEMP/release/install.sh"
+          # A version with a hyphen, such as 0.2.0-rc.1, is a pre-release,
+          # which GitHub never serves as the latest release.
+          prerelease=()
+          case "$GITHUB_REF_NAME" in *-*) prerelease=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" \
+            "${prerelease[@]}" "$RUNNER_TEMP"/release/*

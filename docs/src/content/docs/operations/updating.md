@@ -56,7 +56,8 @@ the catalog up to date. After the update `match` is true.
 
 ## What the installer checks
 
-- **The download.** The installer downloads the release's checksum file with the tarball and
+- **The download.** The installer downloads from the GitHub release you name with `--version`,
+  or from the latest one. It downloads the release's checksum file with the tarball and
   installs the tarball only when its SHA-256 is in that file. A mismatch, or a checksum file
   that does not name the tarball, stops the install before any file is unpacked. For a tarball
   you downloaded yourself, pass the checksum file too:
@@ -68,9 +69,10 @@ the catalog up to date. After the update `match` is true.
 - **Each database.** A database whose update fails is named with the version it is left at.
   The installer goes on to the other databases and exits non-zero at the end.
 
-`test/tap/t/077_installer_update.pl` checks the checksum cases and `--update` over databases
-with and without the extension, including one that cannot be updated. This tree holds one
-version of the extension, so that test does not run an update that changes a version.
+`test/tap/t/077_installer_update.pl` checks the checksum cases, which release the installer
+downloads from (with a stand-in for `curl`), and `--update` over databases with and without the
+extension, including one that cannot be updated. This tree holds one version of the extension,
+so that test does not run an update that changes a version.
 
 ## What a release carries
 
