@@ -263,6 +263,20 @@ is($node->safe_psql('postgres', q{
      WHERE g.graph_name = 'wad_k'}),
    '0', 'a delete the worker logged takes its node');
 
+# The worker does not take its search_path from the database: under a
+# setting that names only an empty schema it starts, finds the extension's
+# tables and goes on logging.
+$node->safe_psql('postgres', q{
+    CREATE SCHEMA wad_elsewhere;
+    ALTER DATABASE postgres SET search_path = wad_elsewhere;
+});
+$node->restart;
+$node->safe_psql('postgres', q{INSERT INTO public.wad_person VALUES (50, 'w', 'p')});
+ok($node->poll_query_until('postgres',
+       q{SELECT count(*) = 1 FROM plexaridb.pdb_mapped_change_log
+          WHERE source_table = 'wad_person' AND op = 'I' AND source_pk = '50'}),
+   'the worker logs under a database search_path that names none of its schemas');
+
 my $log = slurp_file($node->logfile);
 my @warned = ($log =~ /change to "public\.wad_full" carries no value for its key/g);
 is(scalar @warned, 1, 'the missing key is warned about once for the table');

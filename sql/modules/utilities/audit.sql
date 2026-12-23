@@ -184,18 +184,21 @@ BEGIN
         SELECT string_agg(v_row ->> k, ',' ORDER BY o) INTO v_key
           FROM unnest(TG_ARGV[0]::text[]) WITH ORDINALITY u(k, o);
     END IF;
+    -- The log is named with its schema: it is created on demand, and while it
+    -- does not exist a bare name would be looked up further along the path,
+    -- in the caller's temporary schema.
     IF TG_OP = 'INSERT' THEN
-        INSERT INTO pdb_audit_log (operation, table_name, row_id, new_data, source)
+        INSERT INTO plexaridb.pdb_audit_log (operation, table_name, row_id, new_data, source)
         VALUES ('INSERT', TG_TABLE_NAME, v_key, v_row,
                 current_setting('pdb.audit_source', true));
         RETURN NEW;
     ELSIF TG_OP = 'UPDATE' THEN
-        INSERT INTO pdb_audit_log (operation, table_name, row_id, old_data, new_data, source)
+        INSERT INTO plexaridb.pdb_audit_log (operation, table_name, row_id, old_data, new_data, source)
         VALUES ('UPDATE', TG_TABLE_NAME, v_key, to_jsonb(OLD), v_row,
                 current_setting('pdb.audit_source', true));
         RETURN NEW;
     ELSIF TG_OP = 'DELETE' THEN
-        INSERT INTO pdb_audit_log (operation, table_name, row_id, old_data, source)
+        INSERT INTO plexaridb.pdb_audit_log (operation, table_name, row_id, old_data, source)
         VALUES ('DELETE', TG_TABLE_NAME, v_key, v_row,
                 current_setting('pdb.audit_source', true));
         RETURN OLD;
@@ -350,7 +353,7 @@ DECLARE
     v_id BIGINT;
 BEGIN
     PERFORM pdb_json_require(p_details, 'object', 'p_details');
-    INSERT INTO pdb_audit_log(operation, table_name, row_id, new_data, source)
+    INSERT INTO plexaridb.pdb_audit_log(operation, table_name, row_id, new_data, source)
     VALUES (p_action, COALESCE(p_entity_type, 'unknown'), COALESCE(p_entity_id::text, ''), p_details, 'api')
     RETURNING id INTO v_id;
     RETURN v_id;
@@ -414,7 +417,7 @@ AS $$
 DECLARE
     v_id BIGINT;
 BEGIN
-    INSERT INTO pdb_audit_log(operation, table_name, row_id, old_data, new_data, source)
+    INSERT INTO plexaridb.pdb_audit_log(operation, table_name, row_id, old_data, new_data, source)
     VALUES (p_operation, p_table_name, p_row_id, p_old, p_new, p_source)
     RETURNING id INTO v_id;
     RETURN v_id;

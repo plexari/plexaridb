@@ -10,6 +10,19 @@ Each entry names the test that proves it.
 
 ### Fixed
 
+- **Background workers, the installer and the audit trigger resolve names
+  only in the extension's schema and the system catalogs.**  The store
+  janitor, the store flusher and the WAL apply worker run as the bootstrap
+  superuser and took the `search_path` a database's settings name;
+  `install-remote.sh --update` ran its queries as a superuser under the same
+  setting; and the audit trigger wrote to an unqualified `pdb_audit_log`,
+  which, while the log did not exist, could resolve to a temporary table.
+  Each worker now pins its path when it connects, the installer pins it for
+  every statement, and the trigger names the log with its schema.
+  - **Test:** `test/tap/t/060_wal_apply_drain.pl`,
+    `test/tap/t/077_installer_update.pl`,
+    `test/sql/plexaridb_cypher_hardening.sql`; rule:
+    `scripts/check-worker-spi-qualified.sh`.
 - **Functions and plans answer or refuse values at the ends of their
   types.**  Algorithm functions and Cypher expressions that were given a
   label, a count, a length or a month outside what they were written for

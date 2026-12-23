@@ -79,6 +79,7 @@
 #include "utils/backend_status.h"
 #include "utils/timestamp.h"
 #include "utils/wait_event.h"
+#include "pdb_worker.h"
 
 bool    plexaridb_csr_journal_flush_at_commit = false;
 int     plexaridb_csr_journal_flush_ms = 1000;
@@ -235,6 +236,7 @@ pdb_store_flusher_main(Datum arg)
     pqsignal(SIGHUP, SignalHandlerForConfigReload);
     BackgroundWorkerUnblockSignals();
     BackgroundWorkerInitializeConnection(NULL, NULL, 0);
+    pdb_worker_pin_search_path();
     before_shmem_exit(pdb_store_flusher_exit, (Datum) 0);
 
     StartTransactionCommand();

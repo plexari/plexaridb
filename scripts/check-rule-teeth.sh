@@ -1135,6 +1135,11 @@ MUTATIONS = [
      '    int32 *rank_a = palloc_extended((Size) n * sizeof(int32), MCXT_ALLOC_HUGE);',
      '    int32 *rank_a = palloc_extended((max_a - min_a + 1) * sizeof(int32), MCXT_ALLOC_HUGE);',
      "a table sized by the spread of a caller's labels", "clustering_comparison.c"),
+    # check-worker-spi-qualified.sh: a worker that keeps the database's search_path
+    ("scripts/check-worker-spi-qualified.sh", "src/engine/csr/graph_store_flusher.c",
+     "    BackgroundWorkerInitializeConnection(NULL, NULL, 0);\n    pdb_worker_pin_search_path();\n",
+     "    BackgroundWorkerInitializeConnection(NULL, NULL, 0);\n",
+     "a worker connection with no search_path pin", "graph_store_flusher.c"),
     # check-omp-cancel.sh: a superlinear parallel loop that never stops for a cancel
     ("scripts/check-omp-cancel.sh", "src/engine/storage/graph_projection.c",
      "    pdb_omp_cancel_end();         /* before any count is written back */\n",

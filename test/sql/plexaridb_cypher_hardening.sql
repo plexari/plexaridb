@@ -532,6 +532,16 @@ UPDATE w533_keyed SET v = 'y';
 INSERT INTO w533_unkeyed VALUES ('z');
 SELECT operation, table_name, row_id FROM pdb_audit_log
  WHERE table_name IN ('w533_keyed', 'w533_unkeyed') ORDER BY id;
+-- The audit log is created on demand.  While it does not exist, a write to an
+-- audited table is refused with an error that names the log in the
+-- extension's schema: the trigger looks for it nowhere else.
+BEGIN;
+DROP TABLE plexaridb.pdb_audit_log;
+\set VERBOSITY terse
+INSERT INTO w533_keyed VALUES (43, 'no log');
+\set VERBOSITY default
+ROLLBACK;
+SELECT count(*) AS rows_kept FROM w533_keyed;
 SELECT pdb_disable_audit('pdb_nodes') IS NOT NULL AS audit_disabled,
        pdb_disable_audit('pdb_edges_topology') IS NOT NULL AS edges_disabled;
 DROP TABLE w533_keyed, w533_unkeyed;
