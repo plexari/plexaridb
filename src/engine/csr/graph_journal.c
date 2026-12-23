@@ -38,10 +38,12 @@
 #include "fmgr.h"
 #include "miscadmin.h"
 #include "utils/builtins.h"
+#include "port/atomics.h"
 #include "port/pg_crc32c.h"
 #include "storage/fd.h"
 #include "storage/ipc.h"
 #include "storage/proc.h"
+#include "storage/shmem.h"
 #include "utils/hsearch.h"
 #include "utils/memutils.h"
 #include "utils/timeout.h"
@@ -983,24 +985,64 @@ gs_journal_retained_seqs(Oid db, int graph_id, int *n_out)
     return seqs;
 }
 
+/* What the processes of one server share about its journals. */
+typedef struct GsJournalShared
+{
+    /* The rolls that passed over segment numbers, in any database's
+     * journal, since shared memory was set up.  Redo alone adds to it. */
+    pg_atomic_uint64 gap_rolls;
+} GsJournalShared;
+
+static GsJournalShared *gs_journal_shared = NULL;
+
+Size
+gs_journal_shmem_size(void)
+{
+    return MAXALIGN(sizeof(GsJournalShared));
+}
+
+/* Called with AddinShmemInitLock held, from the store's shared memory
+ * startup. */
+void
+gs_journal_shmem_init(void)
+{
+    bool found;
+
+    gs_journal_shared = ShmemInitStruct("plexaridb_journal", gs_journal_shmem_size(), &found);
+    if (!found)
+        pg_atomic_init_u64(&gs_journal_shared->gap_rolls, 0);
+}
+
 /* The active file's seq (the highest), or 0 when there is no journal.
  *
  * The directory is scanned once and the answer cached per backend; a
  * cached seq is validated by two stats instead of a scan: the next seq's
  * file must not exist (nobody rolled past it) and the seq's own file must
  * (nobody unlinked the journal -- a DROP EXTENSION, an empty build).  A
- * roll is always to seq + 1, so a stale cache fails the first stat. */
+ * primary's roll is always to seq + 1, so a stale cache fails the first
+ * stat.  Redo's may pass over numbers (gs_journal_redo_roll_body), which
+ * the stats do not show, so it counts those rolls and a cached seq is good
+ * only while the count stands where it was before the scan.  Otherwise a
+ * session that lives through a promotion would append to the segment it
+ * remembered from before such a roll, behind the position of the next
+ * base, and its relationships would be lost. */
 static Oid    gs_journal_cache_db = InvalidOid;
 static int    gs_journal_cache_gid = 0;
 static uint32 gs_journal_cache_seq = 0;
+static uint64 gs_journal_cache_gap_rolls = 0;
 
 static uint32
 gs_journal_active_seq(Oid db, int graph_id, int64 *entries_out)
 {
     uint32  seq = 0;
     uint32 *seqs = NULL;
+    uint64  gap_rolls = gs_journal_shared != NULL
+        ? pg_atomic_read_u64(&gs_journal_shared->gap_rolls) : 0;
 
-    if (gs_journal_cache_seq != 0 &&
+    /* Before the files are looked at: redo counts a roll after its file is
+     * there, so a scan that missed the file is kept under the old count. */
+    pg_read_barrier();
+    if (gs_journal_cache_seq != 0 && gs_journal_cache_gap_rolls == gap_rolls &&
         gs_journal_cache_db == db && gs_journal_cache_gid == graph_id)
     {
         struct stat st;
@@ -1021,6 +1063,7 @@ gs_journal_active_seq(Oid db, int graph_id, int64 *entries_out)
         gs_journal_cache_db = db;
         gs_journal_cache_gid = graph_id;
         gs_journal_cache_seq = seq;
+        gs_journal_cache_gap_rolls = gap_rolls;
     }
 
     if (entries_out)
@@ -3468,6 +3511,10 @@ gs_journal_redo_roll_body(Oid db, int graph_id, uint32 seq, uint64 lsn, bool tru
         st->fd = -2;
         return;
     }
+    /* After the file exists: the backends that remember the segment before
+     * the gap look at the directory again (gs_journal_active_seq). */
+    if (seq != active + 1 && gs_journal_shared != NULL)
+        (void) pg_atomic_fetch_add_u64(&gs_journal_shared->gap_rolls, 1);
     if (truncate && owner == GS_ROLL_OURS)
         graph_store_redo_truncate(db, seq, id);
 }

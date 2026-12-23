@@ -5310,6 +5310,7 @@ graph_store_shmem_startup_hook(void)
         gs_group_areas_init();
 
     gs_backup_hold_shmem_init();
+    gs_journal_shmem_init();
 
     LWLockRelease(AddinShmemInitLock);
 }
@@ -5332,6 +5333,7 @@ graph_store_shmem_request_hook(void)
     RequestAddinShmemSpace(graph_store_shmem_size());
     RequestAddinShmemSpace(mul_size((Size) MaxBackends, GS_GROUP_AREA_BYTES));
     RequestAddinShmemSpace(gs_backup_hold_shmem_size());
+    RequestAddinShmemSpace(gs_journal_shmem_size());
     RequestNamedLWLockTranche("plexaridb_delta", 1 + 4 * n);
 }
 
