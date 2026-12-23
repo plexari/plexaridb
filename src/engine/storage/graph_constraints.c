@@ -2352,6 +2352,8 @@ gc_keys_build_arrived(const GcConstraint *c)
     char *label = pstrdup(c->label);
     bool dup = false;
 
+    /* Taken outside the subtransaction, whose abort would let it go. */
+    LockRelationOid(pdb_relid("pdb_nodes"), ShareRowExclusiveLock);
     BeginInternalSubTransaction(NULL);
     MemoryContextSwitchTo(oldcxt);
     PG_TRY();
