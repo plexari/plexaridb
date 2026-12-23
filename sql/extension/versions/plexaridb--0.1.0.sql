@@ -3306,8 +3306,8 @@ ALTER TABLE pdb_declared_constraints ADD COLUMN IF NOT EXISTS keys_in_store BOOL
 -- row that pg_dump carried arrives with the state of the database it came
 -- from, where the keys were whole; here pdb_node_unique_keys may hold none
 -- of them yet, and a lookup that trusted the row would find no duplicate.
--- With the state cleared the lookup reads every node of the label until
--- pdb_graph_constraints_validate() builds the keys and records them whole.
+-- With the state cleared no lookup uses the keys in that table until
+-- pdb_graph_constraints_validate() builds them and records them whole.
 CREATE OR REPLACE FUNCTION _pdb_declared_constraint_arrives()
 RETURNS trigger
 LANGUAGE plpgsql

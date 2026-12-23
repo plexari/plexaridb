@@ -19,7 +19,9 @@ Each entry names the test that proves it.
   as the constraint's row arrives.  Where two of them already share a value,
   a warning names the constraint; it is kept, but a new node may repeat a
   value of a node loaded before it until the duplicates are removed and
-  `pdb_graph_constraints_validate()` is run.
+  `pdb_graph_constraints_validate()` is run.  A restore with triggers off
+  (`--disable-triggers`, or `session_replication_role = replica`) builds no
+  keys, as before, and needs that call.
   - **Test:** `test/tap/t/075_dump_manifest_roundtrip.pl`.
 - **A numeric function over a property no longer raises on a string that
   is no number.**  `toInteger`, `toFloat`, `abs`, `ceil`, `floor`, `round` and

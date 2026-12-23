@@ -298,8 +298,8 @@ such a view.
     duplicate from the start, whichever of the graph and the constraint
     the restore loads first, unless the restore ran with triggers off
     (`--disable-triggers`, or `session_replication_role = replica`): then
-    it holds from that call on.  Until the call, a lookup by the key reads
-    every node of the label.  If the source already held a duplicate, the
+    it holds from that call on.  Until the call, no lookup uses the keys
+    in `pdb_node_unique_keys`.  If the source already held a duplicate, the
     restore fails on the graph when the constraint was loaded first.  When
     the graph was, the constraint is restored; if it keeps its keys in
     `pdb_node_unique_keys`, as every constraint on more than one property
