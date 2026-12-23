@@ -6,8 +6,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# check-image-pins.sh -- every image stage that starts from PostgreSQL is
-# pinned by digest and refuses an old minor release.
+# check-image-pins.sh -- every stage of docker/Dockerfile that starts from
+# PostgreSQL is pinned by digest and refuses an old minor release.  The
+# other Dockerfiles in docker/ build test images and are not read here.
 #
 # THE CLASS
 #
