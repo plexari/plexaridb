@@ -10,6 +10,19 @@ Each entry names the test that proves it.
 
 ### Fixed
 
+- **A restored uniqueness constraint refuses a duplicate whichever of the
+  graph and the constraint was loaded first.**  A constraint that keeps its
+  keys in `pdb_node_unique_keys` (every one on more than one property) had
+  none for nodes restored before its row.  `pg_restore -j` can load them in
+  that order, and a duplicate was then accepted until
+  `pdb_graph_constraints_validate()` was run.  The nodes now get their keys
+  as the constraint's row arrives.  Where two of them already share a value,
+  a warning names the constraint; it is kept, but a new node may repeat a
+  value of a node loaded before it until the duplicates are removed and
+  `pdb_graph_constraints_validate()` is run.  A restore with triggers off
+  (`--disable-triggers`, or `session_replication_role = replica`) builds no
+  keys, as before, and needs that call.
+  - **Test:** `test/tap/t/075_dump_manifest_roundtrip.pl`.
 - **A numeric function over a property no longer raises on a string that
   is no number.**  `toInteger`, `toFloat`, `abs`, `ceil`, `floor`, `round` and
   `sign` in a `WHERE` could be run as a SQL cast inside the scan (in a

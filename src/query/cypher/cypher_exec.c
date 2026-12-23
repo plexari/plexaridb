@@ -11787,7 +11787,16 @@ exec_create_constraint(CypherPlanCreateConstraint *cc, CypherExecContext *ctx)
         props.data,
         (cc->kind == CYP_CONSTRAINT_TYPE_CHECK && cc->type_name)
             ? quote_literal_cstr(cc->type_name) : "NULL::text");
-    ret = SPI_execute(sql.data, false, 1);
+    pdb_graph_constraint_creating = true;
+    PG_TRY();
+    {
+        ret = SPI_execute(sql.data, false, 1);
+    }
+    PG_FINALLY();
+    {
+        pdb_graph_constraint_creating = false;
+    }
+    PG_END_TRY();
     if (ret != SPI_OK_SELECT || SPI_processed != 1)
         elog(ERROR, "CREATE CONSTRAINT: writing the constraint failed: %d", ret);
     {

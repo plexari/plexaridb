@@ -294,11 +294,22 @@ such a view.
   - **Derived again after the restore**: the full-text documents
     (`SELECT plexaridb.pdb_node_fulltext_rebuild()`) and the uniqueness
     keys (`SELECT plexaridb.pdb_graph_constraints_validate()`).  Run both
-    once the restore ends.  A restored uniqueness constraint holds from the
-    start: until its keys are built, a write looks for a duplicate among
-    the nodes.  Immutability rules travel but the triggers that enforce
-    them do not: run `SELECT plexaridb.pdb_enable_immutable_checks()` if
-    the source had them enabled.  The same goes for auditing a table with
+    once the restore ends.  A restored uniqueness constraint refuses a
+    duplicate from the start, whichever of the graph and the constraint
+    the restore loads first, unless the restore ran with triggers off
+    (`--disable-triggers`, or `session_replication_role = replica`): then
+    it holds from that call on.  Until the call, no lookup uses the keys
+    in `pdb_node_unique_keys`.  If the source already held a duplicate, the
+    restore fails on the graph when the constraint was loaded first.  When
+    the graph was, the constraint is restored; if it keeps its keys in
+    `pdb_node_unique_keys`, as every constraint on more than one property
+    does, a warning names it, and it accepts a new node that repeats a
+    value of a node loaded before it.  Remove the duplicates and make the
+    call: it raises on the first one left, and builds the keys once there
+    is none.
+    Immutability rules travel but the triggers that enforce them do not:
+    run `SELECT plexaridb.pdb_enable_immutable_checks()` if the source had
+    them enabled.  The same goes for auditing a table with
     `pdb_enable_audit()`: call it again for each audited graph table.
   - **Refused**: rows a dump cannot yet restore in a working state.  These
     are node embeddings with the vector index registry and the automatic

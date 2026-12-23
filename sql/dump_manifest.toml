@@ -131,7 +131,7 @@ reason = "The full-text index registry."
 name = "pdb_declared_constraints"
 class = "mark"
 after_restore = "pdb_graph_constraints_validate()"
-reason = "Constraints declared in Cypher. A restored row arrives saying its keys are not built, so uniqueness is checked against the nodes until the keys are."
+reason = "Constraints declared in Cypher. A restored row arrives saying its keys are not known whole, so no lookup uses them until the call builds them again. The keys that refuse a duplicate are written as the nodes load, or as the row arrives after them; a row that arrives over a duplicate gets none, with a warning."
 
 [[table]]
 name = "pdb_cypher_udfs"
