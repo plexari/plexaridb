@@ -1,15 +1,11 @@
-<h1>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./docs/src/assets/plexaridb-lockup-dark.svg">
-    <img alt="PlexariDB" src="./docs/src/assets/plexaridb-lockup-light.svg" height="56">
-  </picture>
-</h1>
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/src/assets/plexaridb-lockup-dark.svg">
+  <img alt="PlexariDB" src="./docs/src/assets/plexaridb-lockup-light.svg" height="56">
+</picture>
 
 **A full graph database, inside Postgres.**
-
-PlexariDB is a PostgreSQL extension that adds Cypher, Neo4j drivers over Bolt,
-and 100+ graph algorithms, on a store built for traversal. Your existing tables
-can be the graph, and graph queries read the same snapshot as your SQL.
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](./LICENSE)
 [![PostgreSQL 15–18](https://img.shields.io/badge/PostgreSQL-15–18-336791.svg)](#install)
@@ -20,6 +16,12 @@ can be the graph, and graph queries read the same snapshot as your SQL.
 [Benchmarks](#benchmarks) ·
 [Known issues](https://docs.plexari.com/plexaridb/reference/known-issues/) ·
 [Blog](https://plexari.com/blog/)
+
+</div>
+
+PlexariDB is a PostgreSQL extension that adds Cypher, Neo4j drivers over Bolt,
+and 100+ graph algorithms, on a store built for traversal. Your existing tables
+can be the graph, and graph queries read the same snapshot as your SQL.
 
 > [!IMPORTANT]
 > **PlexariDB is in preview, and it needs a Postgres you manage yourself**, on
