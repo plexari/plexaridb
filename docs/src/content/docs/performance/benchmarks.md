@@ -270,8 +270,6 @@ NEO4J_CONTAINER=plexaridb-bench-neo4j ./bench/load_ldbc_neo4j.sh sf100
 - On its default path PlexariDB's load ends by writing the store a second time,
   in its final form. If it warns that this second build failed, run
   `SELECT pdb_graph_store_build()` before measuring the store's size.
-- Do not restart Neo4j between its load and the runs. The graph its algorithm
-  queries use (`ldbcGraph`) is held in memory and is lost with a restart.
 - The kit uses the latest Neo4j 5.26 release. The record used 5.26.30; export
   `NEO4J_IMAGE=5.26.30-community` with the settings above to match it. The kit
   does not pin Neo4j's Graph Data Science plugin; the record used 2.13.12.

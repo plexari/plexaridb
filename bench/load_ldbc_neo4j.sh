@@ -10,7 +10,7 @@
 # Mirrors bench/load_ldbc.sh on the PG side — same node/edge types so a
 # head-to-head comparison sees identical graphs on both engines.
 #
-# Usage: ./bench/load_ldbc_neo4j.sh [sf1|sf10|sf30]
+# Usage: ./bench/load_ldbc_neo4j.sh [sf1|sf10|sf30|sf100]
 #
 # How this works:
 #   1. LDBC ships CSVs with `|` separator and pipe-separated headers like
@@ -128,11 +128,18 @@ docker exec --user root "$CONTAINER" chown -R neo4j:neo4j "$CONTAINER_IMPORT"
 
 # ---------------------------------------------------------------------------
 # Stop Neo4j (admin import requires database offline) and run the import
+#
+# Neo4j is the container's main process, so `neo4j stop` inside it ends the
+# container, and a restart policy brings it back with the database online,
+# which the import refuses.  The container is stopped instead, and the import
+# runs in a temporary container of the same image on the same volumes.
 # ---------------------------------------------------------------------------
 
+IMAGE=$(docker inspect --format '{{.Config.Image}}' "$CONTAINER")
 echo "=== Stopping Neo4j for offline import ==="
-docker exec --user root "$CONTAINER" neo4j stop || true
-sleep 2
+docker stop --time 120 "$CONTAINER" > /dev/null
+# Whatever happens next, do not leave the container stopped.
+trap 'docker start "$CONTAINER" > /dev/null' EXIT
 
 echo "=== Running neo4j-admin database import full ==="
 START_TIME=$(date +%s)
@@ -140,8 +147,10 @@ START_TIME=$(date +%s)
 H="$CONTAINER_IMPORT/headers"
 D="$CONTAINER_IMPORT/data"
 
-docker exec --user root "$CONTAINER" \
-    neo4j-admin database import full \
+# The database name comes first: after --nodes or --relationships it would be
+# read as one more input file.
+docker run --rm --volumes-from "$CONTAINER" "$IMAGE" \
+    neo4j-admin database import full "$DATABASE" \
     --overwrite-destination \
     --id-type=integer \
     --delimiter='|' \
@@ -177,19 +186,15 @@ docker exec --user root "$CONTAINER" \
     --relationships="IS_LOCATED_IN=$H/h_org_locin.csv,$D/organisation_isLocatedIn_place_0_0.csv" \
     --relationships="IS_PART_OF=$H/h_place_part.csv,$D/place_isPartOf_place_0_0.csv" \
     --relationships="HAS_TYPE=$H/h_tag_type.csv,$D/tag_hasType_tagclass_0_0.csv" \
-    --relationships="IS_SUBCLASS_OF=$H/h_tagclass_sub.csv,$D/tagclass_isSubclassOf_tagclass_0_0.csv" \
-    "$DATABASE"
-
-# Restore ownership (importer ran as root)
-docker exec --user root "$CONTAINER" chown -R neo4j:neo4j /data
+    --relationships="IS_SUBCLASS_OF=$H/h_tagclass_sub.csv,$D/tagclass_isSubclassOf_tagclass_0_0.csv"
 
 END_TIME=$(date +%s)
 ELAPSED=$((END_TIME - START_TIME))
 echo ""
-echo "=== Import done in ${ELAPSED}s, restarting Neo4j ==="
+echo "=== Import done in ${ELAPSED}s, starting Neo4j ==="
 
-# Full container restart is the most reliable way to bring Neo4j back up
-docker restart "$CONTAINER" > /dev/null
+trap - EXIT
+docker start "$CONTAINER" > /dev/null
 
 # Wait for Bolt to accept connections
 for i in $(seq 1 60); do
@@ -204,7 +209,7 @@ echo "Neo4j ready"
 # person_id, every `MATCH (p:Person {id: 933})` is a label-scan over every
 # Person node and the bench doesn't measure planner work fairly.
 # IF NOT EXISTS so re-running the loader is idempotent.
-echo "=== Creating Person indexes ==="
+echo "=== Creating indexes ==="
 docker exec "$CONTAINER" cypher-shell -u neo4j -p benchmark \
     "CREATE INDEX person_id IF NOT EXISTS FOR (p:Person) ON (p.id);" 2>&1 | tail -1
 docker exec "$CONTAINER" cypher-shell -u neo4j -p benchmark \
@@ -216,6 +221,10 @@ docker exec "$CONTAINER" cypher-shell -u neo4j -p benchmark \
     "CREATE INDEX post_id IF NOT EXISTS FOR (p:Post) ON (p.id);" 2>&1 | tail -1
 docker exec "$CONTAINER" cypher-shell -u neo4j -p benchmark \
     "CREATE INDEX comment_id IF NOT EXISTS FOR (c:Comment) ON (c.id);" 2>&1 | tail -1
+docker exec "$CONTAINER" cypher-shell -u neo4j -p benchmark \
+    "CREATE INDEX tag_id IF NOT EXISTS FOR (t:Tag) ON (t.id);" 2>&1 | tail -1
+docker exec "$CONTAINER" cypher-shell -u neo4j -p benchmark \
+    "CREATE INDEX tagclass_id IF NOT EXISTS FOR (t:TagClass) ON (t.id);" 2>&1 | tail -1
 docker exec "$CONTAINER" cypher-shell -u neo4j -p benchmark \
     "CALL db.awaitIndexes()" 2>&1 | tail -1
 
