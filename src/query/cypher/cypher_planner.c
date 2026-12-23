@@ -5531,10 +5531,14 @@ is_pushable_func(const char *func_name)
 {
     /* Single-arg text functions */
     if (pg_strcasecmp(func_name, "toUpper") == 0 || pg_strcasecmp(func_name, "toLower") == 0 ||
-        pg_strcasecmp(func_name, "trim") == 0 || pg_strcasecmp(func_name, "ltrim") == 0 ||
-        pg_strcasecmp(func_name, "rtrim") == 0 || pg_strcasecmp(func_name, "reverse") == 0 ||
-        pg_strcasecmp(func_name, "toString") == 0)
+        pg_strcasecmp(func_name, "reverse") == 0 || pg_strcasecmp(func_name, "toString") == 0)
         return true;
+
+    /* trim, ltrim and rtrim are not here: Cypher strips every kind of
+     * white space, SQL's one-argument forms only the space character, so
+     * their SQL would refuse rows the Filter keeps.  coalesce is not here
+     * either: it hands back a value of any type unchanged, and SQL over
+     * the property's text cannot say what that value compares as. */
 
     /* The numeric functions (toInteger, toFloat, abs, ceil, floor, round,
      * sign) are not here.  Their SQL form casts the property's text, and a
@@ -5546,9 +5550,7 @@ is_pushable_func(const char *func_name)
      * Filter evaluates all of these, on the rows the scan returns. */
 
     /* Two-arg functions */
-    if (pg_strcasecmp(func_name, "left") == 0 ||
-        pg_strcasecmp(func_name, "right") == 0 ||
-        pg_strcasecmp(func_name, "coalesce") == 0)
+    if (pg_strcasecmp(func_name, "left") == 0 || pg_strcasecmp(func_name, "right") == 0)
         return true;
 
     /* Two-or-three-arg functions */
@@ -5603,13 +5605,14 @@ func_extra_args_are_literals(CypherAstFuncCall *fc)
 }
 
 /*
- * Whether `func(var.prop, ...) OP right` is a shape the scan's SQL renders
- * exactly.  A predicate that passes here leaves the Filter, so this must
- * admit nothing the SQL writer (append_pushed_where_leaf) would render
- * differently or not at all: a predicate pushed and not rendered is a
- * predicate dropped.  Every pushable function yields a string, so the
- * right-hand side is a string literal; the extra arguments are the ones
- * the writer has a form for, and counts that SQL and Cypher read alike.
+ * Whether `func(var.prop, ...) OP right` is a shape the scan's SQL can
+ * narrow rows by.  The predicate stays in the Filter whatever this answers
+ * (is_scalar_pred_pushed): the SQL writer (append_pushed_where_leaf) only
+ * refuses rows whose property is a string the SQL form answers false for,
+ * and passes every other row on for the Filter to decide.  This admits the
+ * shapes the writer has a form for: a comparison operator it renders, a
+ * string literal on the right, since every pushable function yields a
+ * string, and extra arguments in counts that SQL and Cypher read alike.
  */
 static bool
 pushable_func_shape(CypherAstBinaryOp *bop)
@@ -5620,6 +5623,10 @@ pushable_func_shape(CypherAstBinaryOp *bop)
     int i;
 
     if (!is_pushable_func(name))
+        return false;
+    if (bop->op != CYP_OP_EQ && bop->op != CYP_OP_NEQ && bop->op != CYP_OP_LT &&
+        bop->op != CYP_OP_GT && bop->op != CYP_OP_LTE && bop->op != CYP_OP_GTE &&
+        bop->op != CYP_OP_STARTS_WITH && bop->op != CYP_OP_ENDS_WITH && bop->op != CYP_OP_CONTAINS)
         return false;
     if (!bop->right || bop->right->tag != CYP_AST_LITERAL_STRING)
         return false;
@@ -5645,8 +5652,6 @@ pushable_func_shape(CypherAstBinaryOp *bop)
     if (pg_strcasecmp(name, "replace") == 0)
         return n == 3 && fc->args.items[1]->tag == CYP_AST_LITERAL_STRING &&
                fc->args.items[2]->tag == CYP_AST_LITERAL_STRING;
-    if (pg_strcasecmp(name, "coalesce") == 0)
-        return n == 2 && fc->args.items[1]->tag == CYP_AST_LITERAL_STRING;
     return n == 1;
 }
 
@@ -5685,8 +5690,8 @@ try_push_func_predicate(CypherAstNode *expr, CypherPlanNode *plan)
 
     fc = (CypherAstFuncCall *) bop->left;
 
-    /* The function, its arguments and the right-hand side must be a
-     * shape the scan's SQL renders exactly. */
+    /* The function, its arguments, the operator and the right-hand side
+     * must be a shape the scan's SQL has a form for. */
     if (!pushable_func_shape(bop))
         return false;
 
@@ -7926,13 +7931,11 @@ is_scalar_pred_pushed(CypherAstNode *expr, CypherPlanNode *plan)
 
     /* Simple binary predicate: var.prop OP literal.
      *
-     * Skip when LHS is a function call — those go through the
-     * function-wrapped branch below, which gates on is_pushable_func.
-     * Without this skip, extract_pred_var_name() would dive into the
-     * func call's first arg and return its var name, falsely claiming
-     * the predicate was pushed when in fact try_push_func_predicate
-     * declined it (e.g. cosineSimilarity, which is intentionally not
-     * pushable). */
+     * Not when the left side is a function call: the Filter keeps every
+     * function predicate (see the end of this function).  Without the
+     * test, extract_pred_var_name() would read the call's first argument
+     * and name its variable, and the predicate would be counted as
+     * decided by SQL that at most narrows the rows for it. */
     if ((bop->op == CYP_OP_EQ || bop->op == CYP_OP_NEQ ||
          bop->op == CYP_OP_LT || bop->op == CYP_OP_GT ||
          bop->op == CYP_OP_LTE || bop->op == CYP_OP_GTE ||
@@ -8033,31 +8036,12 @@ is_scalar_pred_pushed(CypherAstNode *expr, CypherPlanNode *plan)
             return true;
     }
 
-    /* Function-wrapped predicate: func(var.prop) OP literal.  Must
-     * mirror try_push_func_predicate's eligibility — only functions
-     * in is_pushable_func() actually got pushed; everything else is
-     * still in the residual WHERE and the Filter must keep it.
-     * Without this guard, cosineSimilarity (intentionally not
-     * in the pushable list) would be silently stripped because a
-     * matching Expand exists for its dst_var. */
-    if (bop->left && bop->left->tag == CYP_AST_FUNC_CALL &&
-        bop->op != CYP_OP_AND && bop->op != CYP_OP_OR)
-    {
-        if (!pushable_func_shape(bop))
-            return false;
-
-        var_name = extract_pred_var_name(expr);
-        if (!var_name)
-            return false;
-        if (!is_literal_constant(bop->right) &&
-            !(bop->right && bop->right->tag == CYP_AST_LITERAL_STRING))
-            return false;
-
-        return (find_expand_for_dst_var(plan, var_name, expr) != NULL ||
-                find_expand_for_edge_var(plan, var_name, expr) != NULL ||
-                find_scan_for_var(plan, var_name, expr) != NULL);
-    }
-
+    /* Function-wrapped predicate, func(var.prop) OP literal: kept in the
+     * residual Filter, pushed or not.  The SQL a pushed one becomes
+     * (try_push_func_predicate, pushable_func_shape) refuses only rows
+     * whose property is a string that its SQL form answers false for; a
+     * value of any other type, and any difference between a SQL function
+     * and Cypher's, is the Filter's to decide. */
     return false;
 }
 

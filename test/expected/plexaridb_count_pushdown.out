@@ -3139,6 +3139,55 @@ SELECT r FROM pdb_cypher((SELECT q FROM cp99_shapes WHERE nm = 'main')) r;
 (2 rows)
 
 SET plexaridb.count_store_paths = on;
+-- A friend of a friend whose id is a number past the 64-bit integers: the
+-- meet cannot order by it, so it declines (the counter stays still) and
+-- the rows, that friend's among them, are those of the query without the
+-- fast path.
+INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties) VALUES
+ (968010,'W110P',ARRAY['W110P'],'{"id": 123456789012345678901234, "fn": "F10", "ln": "L10"}');
+INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type) VALUES
+ (968213, 968002, 968010, 'W110K'), (968313, 968010, 968101, 'W110I');
+SELECT public.test_store_build() AS cp99_wide_built;
+NOTICE:  graph_store_build: node payload staged: 18 rows, 1 covered by the typed columns, 17 records planned
+ cp99_wide_built 
+-----------------
+ t
+(1 row)
+
+SELECT pdb_gai_stats_reset();
+ pdb_gai_stats_reset 
+---------------------
+ 
+(1 row)
+
+CREATE TEMP TABLE cp99_wide AS SELECT 'on' AS mode, r FROM pdb_cypher((SELECT q FROM cp99_shapes WHERE nm = 'main')) r;
+SELECT pdb_fof_meet_hits() AS cp99_wide_hits;
+ cp99_wide_hits 
+----------------
+              0
+(1 row)
+
+SET plexaridb.count_store_paths = off;
+INSERT INTO cp99_wide SELECT 'off', r FROM pdb_cypher((SELECT q FROM cp99_shapes WHERE nm = 'main')) r;
+SET plexaridb.count_store_paths = on;
+SELECT (SELECT count(*) FROM cp99_wide WHERE mode = 'on') AS n_on,
+       (SELECT count(*) FROM cp99_wide WHERE mode = 'off') AS n_off,
+       (SELECT count(*) FROM (SELECT r FROM cp99_wide WHERE mode = 'on' EXCEPT ALL SELECT r FROM cp99_wide WHERE mode = 'off') d) AS only_on,
+       (SELECT count(*) FROM cp99_wide WHERE mode = 'on' AND r->>'firstName' = 'F10') AS wide_rows;
+ n_on | n_off | only_on | wide_rows 
+------+-------+---------+-----------
+    3 |     3 |       0 |         1
+(1 row)
+
+DELETE FROM pdb_edges WHERE edge_id IN (968213, 968313);
+DELETE FROM pdb_nodes WHERE node_id = 968010;
+SELECT public.test_store_build() AS cp99_wide_removed;
+NOTICE:  graph_store_build: node payload staged: 17 rows, 1 covered by the typed columns, 16 records planned
+ cp99_wide_removed 
+-------------------
+ t
+(1 row)
+
 -- Cleanup (scoped; hot registration too)
 DROP TABLE cp99, cp99_shapes;
 DELETE FROM pdb_edges WHERE edge_type IN ('W110K','W110I','W110QK','W110QI');

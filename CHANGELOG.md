@@ -19,17 +19,22 @@ Each entry names the test that proves it.
   The Filter now evaluates these functions, on the rows the scan returns.
   - **Test:** `test/sql/plexaridb_cypher_hardening.sql`; rule:
     `scripts/check-pushed-casts.sh`.
-- **A function predicate the scan's SQL could not render is no longer
-  dropped.**  In the same shapes (a `CALL` subquery, many literals) a
+- **A function predicate is decided by the Filter, never by the scan's SQL
+  alone.**  In a `CALL` subquery, or a statement with many literals, a
   predicate such as `coalesce(n.v, 0) > 100` or `substring(n.v, 1.5) = 'x'`
-  left the Filter and was written as nothing, so every row passed.  A
-  string function also matched a number or a list through its text
-  (`toUpper(n.v) = '123'` for the number 123), and `size` of a list was
-  the length of its text.  A function predicate is now pushed only in the
-  shapes SQL renders exactly, tests the value's type first, and compares
-  strings by code point; `size` and `length` stay with the Filter.
-  - **Test:** `test/sql/plexaridb_cypher_hardening.sql`, each shape against
-    the Filter's own answer; rule: `scripts/check-pushed-casts.sh`.
+  left the Filter and was written as nothing, so every row passed; so did
+  `toUpper(n.v) =~ 'A.*'` in any `MATCH`.  Where the SQL was written it
+  could differ from Cypher: `trim` left tabs and newlines in place, and
+  `size` of a list was the length of its text.  The scan's SQL now only
+  narrows the rows, for `toUpper`, `toLower`, `reverse`, `toString`,
+  `left`, `right`, `substring` and `replace` over a string property
+  compared with a string, and passes on every row whose property is not a
+  string; the Filter evaluates every function predicate.  One visible
+  change: `toString` of a list in a `WHERE` now raises its type error in
+  every statement, where a pushed predicate used to skip the row.
+  - **Test:** `test/sql/plexaridb_cypher_hardening.sql`, each shape in a
+    `CALL` subquery and in a `MATCH` against the predicate's value in
+    `RETURN`; rule: `scripts/check-pushed-casts.sh`.
 - **`ORDER BY` an aggregate under a `LIMIT` above 2,147,483,647 returns
   every group.**  The limit was cast to an int for the aggregate's hint, so
   `LIMIT 4294967297` kept one group.

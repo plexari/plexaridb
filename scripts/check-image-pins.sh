@@ -40,6 +40,9 @@ stages = 0
 first_from = next((i for i, l in enumerate(lines) if l.startswith("FROM ")), len(lines))
 if not any(re.match(r"ARG PG_MIN_MINOR=\d+\s*$", l) for l in lines[:first_from]):
     bad.append(f"{rel}: PG_MIN_MINOR is not set before the first stage")
+if sum(1 for l in lines if re.match(r"\s*ARG\s+PG_MIN_MINOR\s*=", l)) != 1:
+    bad.append(f"{rel}: PG_MIN_MINOR is given a value more than once: the stages would not all "
+               "check the same minor")
 for i, l in enumerate(lines):
     if not re.match(r"FROM\s+postgres:", l):
         continue

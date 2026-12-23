@@ -2800,17 +2800,8 @@ append_pushed_where_leaf(StringInfo sql, const char *alias,
                 appendStringInfo(&func_buf, "upper(%s.properties->>%s)",
                                  alias, quote_literal_cstr(fprop));
             else if (pg_strcasecmp(fc->func_name, "toLower") == 0)
-                appendStringInfo(&func_buf, "lower(%s.properties->>%s)",
-                                 alias, quote_literal_cstr(fprop));
-            else if (pg_strcasecmp(fc->func_name, "trim") == 0)
-                appendStringInfo(&func_buf, "trim(%s.properties->>%s)",
-                                 alias, quote_literal_cstr(fprop));
-            else if (pg_strcasecmp(fc->func_name, "ltrim") == 0)
-                appendStringInfo(&func_buf, "ltrim(%s.properties->>%s)",
-                                 alias, quote_literal_cstr(fprop));
-            else if (pg_strcasecmp(fc->func_name, "rtrim") == 0)
-                appendStringInfo(&func_buf, "rtrim(%s.properties->>%s)",
-                                 alias, quote_literal_cstr(fprop));
+                appendStringInfo(&func_buf, "lower(%s.properties->>%s)", alias,
+                                 quote_literal_cstr(fprop));
             else if (pg_strcasecmp(fc->func_name, "reverse") == 0)
                 appendStringInfo(&func_buf, "reverse(%s.properties->>%s)",
                                  alias, quote_literal_cstr(fprop));
@@ -2870,26 +2861,13 @@ append_pushed_where_leaf(StringInfo sql, const char *alias,
                     quote_literal_cstr(from_str->value),
                     quote_literal_cstr(to_str->value));
             }
-            /* coalesce(n.prop, default) */
-            else if (pg_strcasecmp(fc->func_name, "coalesce") == 0 &&
-                     fc->args.count == 2 &&
-                     fc->args.items[1]->tag == CYP_AST_LITERAL_STRING)
-            {
-                CypherAstLiteralString *def = (CypherAstLiteralString *) fc->args.items[1];
-                appendStringInfo(&func_buf,
-                    "coalesce(%s.properties->>%s, %s)",
-                    alias, quote_literal_cstr(fprop),
-                    quote_literal_cstr(def->value));
-            }
 
-            /* The function is applied only to a value of the type Cypher
-             * applies it to, and the type is tested first: a CASE fixes
-             * the order, where two terms of an AND may run in either.  A
-             * value of another type gives null, as the function does in
-             * Cypher, so the comparison is not true; without the test
-             * the number 123 would match '1%' through its text.  toString
-             * takes a string, a number or a boolean; coalesce passes a
-             * missing property's default through.  Strings compare by
+            /* The function is applied only to a string, and the type is
+             * tested first: a CASE fixes the order, where two terms of an
+             * AND may run in either.  A value of another type gives null
+             * here, which the comparison below passes on, so the Filter
+             * decides that row: without the test the number 123 would be
+             * refused or matched through its text.  Strings compare by
              * code point, whatever the database's collation. */
             if (func_buf.len > 0)
             {
@@ -2897,23 +2875,10 @@ append_pushed_where_leaf(StringInfo sql, const char *alias,
                 char *expr = pstrdup(func_buf.data);
 
                 resetStringInfo(&func_buf);
-                if (pg_strcasecmp(fc->func_name, "toString") == 0)
-                    appendStringInfo(&func_buf,
-                                     "(CASE WHEN jsonb_typeof(%s.properties->%s) IN"
-                                     " ('string', 'number', 'boolean') THEN %s END)"
-                                     " COLLATE \"C\"",
-                                     alias, qp, expr);
-                else if (pg_strcasecmp(fc->func_name, "coalesce") == 0)
-                    appendStringInfo(&func_buf,
-                                     "(CASE WHEN %s.properties->%s IS NULL OR"
-                                     " jsonb_typeof(%s.properties->%s) IN ('string', 'null')"
-                                     " THEN %s END) COLLATE \"C\"",
-                                     alias, qp, alias, qp, expr);
-                else
-                    appendStringInfo(&func_buf,
-                                     "(CASE WHEN jsonb_typeof(%s.properties->%s) = 'string'"
-                                     " THEN %s END) COLLATE \"C\"",
-                                     alias, qp, expr);
+                appendStringInfo(&func_buf,
+                                 "(CASE WHEN jsonb_typeof(%s.properties->%s) = 'string'"
+                                 " THEN %s END) COLLATE \"C\"",
+                                 alias, qp, expr);
                 pfree(expr);
                 func_guard = NULL;
             }
@@ -2921,6 +2886,8 @@ append_pushed_where_leaf(StringInfo sql, const char *alias,
             /* If a SQL function expression was generated, emit the comparison */
             if (func_buf.len > 0)
             {
+                int term_start = sql->len;
+
                 /* Determine SQL operator */
                 switch (bop->op)
                 {
@@ -3067,6 +3034,27 @@ append_pushed_where_leaf(StringInfo sql, const char *alias,
                     appendStringInfo(sql, " AND %s %s %s",
                                      func_buf.data, sql_func_op,
                                      lit->value ? "true" : "false");
+                }
+
+                /* The term written above is true or false for a string and
+                 * null for a value of any other type.  The Filter still
+                 * evaluates the predicate, so the SQL must refuse no row
+                 * the Filter could keep or raise on: a null passes.  A
+                 * row without the property is refused, since every
+                 * function pushed here gives null for null in Cypher. */
+                if (sql->len > term_start)
+                {
+                    char *term = pstrdup(sql->data + term_start + strlen(" AND "));
+                    char *qp = quote_literal_cstr(fprop);
+
+                    sql->len = term_start;
+                    sql->data[sql->len] = '\0';
+                    appendStringInfo(sql,
+                                     " AND (%s.properties->%s IS NOT NULL AND"
+                                     " COALESCE((%s), true))",
+                                     alias, qp, term);
+                    pfree(term);
+                    pfree(qp);
                 }
 
                 pfree(func_buf.data);

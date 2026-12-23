@@ -230,9 +230,10 @@ SELECT pdb_cypher('MATCH (n:W109P) WHERE n.p STARTS WITH ''tr'' RETURN collect(n
 SELECT pdb_cypher('MATCH (n:W109P) WHERE n.p STARTS WITH ''a'' RETURN collect(n.id) AS ids');
 SELECT pdb_cypher('MATCH (n:W109P) WHERE n.p CONTAINS ''%'' RETURN collect(n.id) AS ids');
 SELECT pdb_cypher('MATCH (n:W109P) WHERE n.p CONTAINS ''_'' RETURN collect(n.id) AS ids');
--- A function on the left side: toLower and toUpper take only strings, so
--- they exclude the rest; toString turns any value into text (see the
--- difference from Neo4j above).
+-- A function on the left side: the Filter decides it, whatever the scan's
+-- SQL narrowed.  toLower and toUpper match no row here but the string's;
+-- toString raises Cypher's type error on the list, as it does wherever it
+-- is evaluated.
 SELECT pdb_cypher('MATCH (n:W109P) WHERE toLower(n.p) STARTS WITH ''a'' RETURN collect(n.id) AS ids');
 SELECT pdb_cypher('MATCH (n:W109P) WHERE toUpper(n.p) STARTS WITH ''A'' RETURN collect(n.id) AS ids');
 SELECT pdb_cypher('MATCH (n:W109P) WHERE toString(n.p) STARTS WITH ''1'' RETURN collect(n.id) AS ids');

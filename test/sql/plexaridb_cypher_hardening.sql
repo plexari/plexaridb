@@ -489,25 +489,28 @@ SELECT * FROM pdb_cypher('CALL { MATCH (n:NumPush) WHERE toInteger(n.v) > 3 RETU
 SELECT * FROM pdb_cypher('CALL { MATCH (n:NumPush) WHERE toFloat(n.v) > 3 RETURN n } RETURN count(*) AS c');
 RESET plexaridb.tenant_id;
 
--- A function predicate goes into the scan's SQL only in a shape the SQL
--- renders exactly; any other stays with the Filter.  Each row asks the
--- same predicate two ways: inside a CALL subquery, where the literal
--- reaches the planner as written, and through WITH, which the Filter
--- always evaluates.  The answers agree: no predicate is dropped, a value
--- of another type does not match through its text, and the list's size is
--- its element count.
-SELECT count(*) AS made FROM pdb_cypher('CREATE (:FnPush {v: ''abc'', k: 1}), (:FnPush {v: ''  ABC'', k: 2}), (:FnPush {v: 123, k: 3}), (:FnPush {v: true, k: 4}), (:FnPush {v: [1, 2, 3], k: 5}), (:FnPush {k: 6}), (:FnPush {v: ''b'', k: 7})');
+-- A function predicate may narrow the scan's SQL, and the Filter still
+-- decides it.  Each row asks the same predicate three ways: inside a CALL
+-- subquery, where the literal reaches the planner as written; in a plain
+-- MATCH; and as a value in RETURN, which no scan's SQL can stand in for,
+-- with the true rows picked in SQL.  The answers agree: no predicate is
+-- dropped, a value of another type is neither matched nor refused through
+-- its text, white space is stripped as Cypher strips it, and the list's
+-- size is its element count.
+SELECT count(*) AS made FROM pdb_cypher('CREATE (:FnPush {v: ''abc'', k: 1}), (:FnPush {v: ''  ABC'', k: 2}), (:FnPush {v: 123, k: 3}), (:FnPush {v: true, k: 4}), (:FnPush {v: [1, 2, 3], k: 5}), (:FnPush {k: 6}), (:FnPush {v: ''b'', k: 7}), (:FnPush {v: ''ABC\n'', k: 8}), (:FnPush {v: ''\tabc'', k: 9})');
 CREATE FUNCTION pg_temp.fnpush_ks(q text) RETURNS text LANGUAGE plpgsql AS $f$
 DECLARE r text;
 BEGIN
-    SELECT coalesce(string_agg(x->>'k', ',' ORDER BY x->>'k'), '') INTO r FROM pdb_cypher(q) x;
+    SELECT coalesce(string_agg(x->>'k', ',' ORDER BY x->>'k'), '') INTO r FROM pdb_cypher(q) x
+    WHERE NOT (x ? 'keep') OR x->>'keep' = 'true';
     RETURN r;
 EXCEPTION WHEN OTHERS THEN
     RETURN 'raises';
 END $f$;
 SELECT p.pred,
        pg_temp.fnpush_ks(format('CALL { MATCH (n:FnPush) WHERE %s RETURN n } RETURN n.k AS k', p.pred)) AS in_call,
-       pg_temp.fnpush_ks(format('MATCH (n:FnPush) WITH n, (%s) AS keep WHERE keep RETURN n.k AS k', p.pred)) AS by_filter
+       pg_temp.fnpush_ks(format('MATCH (n:FnPush) WHERE %s RETURN n.k AS k', p.pred)) AS in_match,
+       pg_temp.fnpush_ks(format('MATCH (n:FnPush) RETURN n.k AS k, (%s) AS keep', p.pred)) AS by_value
 FROM unnest(ARRAY[
     $p$toUpper(n.v) = 'ABC'$p$,
     $p$toUpper(n.v) = '123'$p$,
@@ -515,6 +518,15 @@ FROM unnest(ARRAY[
     $p$toLower(n.v) <> 'abc'$p$,
     $p$toLower(n.v) > 'a'$p$,
     $p$trim(n.v) = 'ABC'$p$,
+    $p$ltrim(n.v) = 'abc'$p$,
+    $p$rtrim(n.v) <> 'ABC'$p$,
+    $p$reverse(n.v) <> 'x'$p$,
+    $p$toUpper(n.v) =~ 'A.*'$p$,
+    $p$toLower(n.v) ENDS WITH 'c'$p$,
+    $p$toString(n.v) <> '123'$p$,
+    $p$left(n.v, 0) = ''$p$,
+    $p$replace(n.v, '', 'x') = 'abc'$p$,
+    $p$coalesce(n.v, 'none') <> 'none'$p$,
     $p$toString(n.v) = '123'$p$,
     $p$toString(n.v) = 'true'$p$,
     $p$toString(n.v) CONTAINS 'b'$p$,

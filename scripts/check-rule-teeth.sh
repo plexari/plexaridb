@@ -970,8 +970,8 @@ MUTATIONS = [
 
     # check-pushed-casts.sh: a pushed function predicate cannot raise on a property's value
     ("scripts/check-pushed-casts.sh", "src/query/cypher/cypher_planner.c",
-     "        pg_strcasecmp(func_name, \"toString\") == 0)\n        return true;",
-     "        pg_strcasecmp(func_name, \"toString\") == 0 ||\n"
+     "pg_strcasecmp(func_name, \"toString\") == 0)\n        return true;",
+     "pg_strcasecmp(func_name, \"toString\") == 0 ||\n"
      "        pg_strcasecmp(func_name, \"toInteger\") == 0)\n        return true;",
      "a numeric function pushed into the scan",
      "is_pushable_func names toInteger"),
@@ -981,11 +981,21 @@ MUTATIONS = [
      "a pushed function casting a property to a number",
      "a pushed function casts a property to numeric"),
     ("scripts/check-pushed-casts.sh", "src/query/cypher/cypher_planner.c",
-     "        if (!pushable_func_shape(bop))\n            return false;\n",
-     "        if (!is_pushable_func(((CypherAstFuncCall *)bop->left)->func_name))\n"
-     "            return false;\n",
-     "a predicate counted as pushed by its function's name alone",
-     "is_pushable_func is asked outside pushable_func_shape"),
+     "     * and Cypher's, is the Filter's to decide. */\n    return false;",
+     "     * and Cypher's, is the Filter's to decide. */\n"
+     "    return bop->left && bop->left->tag == CYP_AST_FUNC_CALL && pushable_func_shape(bop);",
+     "a function predicate counted as pushed, so that it leaves the Filter",
+     "is_scalar_pred_pushed counts a function predicate as pushed"),
+    ("scripts/check-pushed-casts.sh", "src/query/cypher/cypher_exec_helpers.c",
+     "\" COALESCE((%s), true))\",",
+     "\" (%s))\",",
+     "a pushed comparison that refuses a value of another type",
+     "comparison is not wrapped to pass a null on"),
+    ("scripts/check-pushed-casts.sh", "src/query/cypher/cypher_exec_agg.c",
+     "~ '^-?[0-9]{1,18}$' THEN\"",
+     "~ '^-?[0-9]+$' THEN\"",
+     "a cast to bigint of digits of any length",
+     "cast to bigint without a test of at most 18 digits"),
     # check-image-pins.sh: a PostgreSQL stage is pinned by digest and checks its minor
     ("scripts/check-image-pins.sh", "docker/Dockerfile",
      " AS runtime\nARG PG_MIN_MINOR\nRUN postgres --version",
