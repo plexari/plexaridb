@@ -229,11 +229,25 @@ works as the Postgres superuser, and Postgres and Neo4j with the passwords in
 `bench/kit/docker-compose.yml`.
 :::
 
-Download the SF100 archive as `data/ldbc/sf100.tar.zst` (the bench kit's
-README shows the command for SF30), then run these from the repository's top
-directory, in one shell:
+Before you start:
+
+- Stop every other PlexariDB container, the quickstart's included
+  (`docker compose down`). The kit's Postgres uses the same port, 5434, and the
+  record was taken with the other PlexariDB containers stopped.
+- Install `zstd`, and the Python drivers the harness needs on the host, with
+  `(cd bench/kit && ./run.sh deps)`. If the drivers are missing, the runs fail
+  but the script carries on.
+- Have well over 500 GB of disk free, counting the volumes Docker keeps: the
+  archive is 26 GB, its files are unpacked and then copied for Neo4j, and the
+  two databases came to 278 GB in the record.
+
+Then run these from the repository's top directory, in one shell:
 
 ```bash
+mkdir -p data/ldbc
+wget -c https://datasets.ldbcouncil.org/snb-interactive-v1/social_network-sf100-CsvBasic-LongDateFormatter.tar.zst \
+     -O data/ldbc/sf100.tar.zst
+
 # The memory settings of the record. Without them the kit starts both
 # engines with 4 GB caches.
 export PDB_SHARED_BUFFERS=64GB PDB_EFFECTIVE_CACHE=160GB PDB_MAINT_MEM=8GB PDB_SHM_SIZE=48gb
@@ -241,7 +255,8 @@ export NEO4J_HEAP=16G NEO4J_PAGECACHE=64G
 
 # Load PlexariDB, then start both engines with their normal settings.
 (cd bench/kit && ./run.sh build && LOAD_CONTENT=1 ./run.sh load-fast sf100 6 && ./run.sh up --neo4j)
-# Load the same files into the kit's Neo4j.
+# Load the same files into the kit's Neo4j. The script stops Neo4j for the
+# import and starts it again itself.
 NEO4J_CONTAINER=plexaridb-bench-neo4j ./bench/load_ldbc_neo4j.sh sf100
 # Three runs of each engine.
 ./bench/run_ldbc.sh real_sf100 3 all
@@ -255,8 +270,11 @@ NEO4J_CONTAINER=plexaridb-bench-neo4j ./bench/load_ldbc_neo4j.sh sf100
 - On its default path PlexariDB's load ends by writing the store a second time,
   in its final form. If it warns that this second build failed, run
   `SELECT pdb_graph_store_build()` before measuring the store's size.
-- The kit uses the latest Neo4j 5.26 release. The record used 5.26.30; set
-  `NEO4J_IMAGE=5.26.30-community` to match it.
+- Do not restart Neo4j between its load and the runs. The graph its algorithm
+  queries use (`ldbcGraph`) is held in memory and is lost with a restart.
+- The kit uses the latest Neo4j 5.26 release. The record used 5.26.30; export
+  `NEO4J_IMAGE=5.26.30-community` with the settings above to match it. The kit
+  does not pin Neo4j's Graph Data Science plugin; the record used 2.13.12.
 
 ## Real LDBC SF100 under row security — 2026-12-04
 
