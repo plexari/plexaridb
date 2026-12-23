@@ -222,6 +222,8 @@ extern int plexaridb_csr_redo_flush_records;
 extern int plexaridb_csr_redo_flush_ms;
 extern int plexaridb_csr_journal_keep_mb;
 extern int plexaridb_csr_pin_journal_max_mb;
+extern Size gs_journal_shmem_size(void);
+extern void gs_journal_shmem_init(void);
 /* The hold a running base backup places on the store's files
  * (graph_backup_hold.c). */
 extern int plexaridb_backup_hold_max_mb;

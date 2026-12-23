@@ -38,10 +38,12 @@
 #include "fmgr.h"
 #include "miscadmin.h"
 #include "utils/builtins.h"
+#include "port/atomics.h"
 #include "port/pg_crc32c.h"
 #include "storage/fd.h"
 #include "storage/ipc.h"
 #include "storage/proc.h"
+#include "storage/shmem.h"
 #include "utils/hsearch.h"
 #include "utils/memutils.h"
 #include "utils/timeout.h"
@@ -983,25 +985,79 @@ gs_journal_retained_seqs(Oid db, int graph_id, int *n_out)
     return seqs;
 }
 
+/* What the processes of one server share about its journals. */
+typedef struct GsJournalShared
+{
+    /* Moves whenever a segment number may be left without a file below the
+     * newest segment, in any database's journal: redo makes a segment past
+     * numbers it never had, or a prune removes one from between. */
+    pg_atomic_uint64 gaps;
+} GsJournalShared;
+
+static GsJournalShared *gs_journal_shared = NULL;
+
+Size
+gs_journal_shmem_size(void)
+{
+    return MAXALIGN(sizeof(GsJournalShared));
+}
+
+/* Called with AddinShmemInitLock held, from the store's shared memory
+ * startup. */
+void
+gs_journal_shmem_init(void)
+{
+    bool found;
+
+    gs_journal_shared = ShmemInitStruct("plexaridb_journal", gs_journal_shmem_size(), &found);
+    if (!found)
+        pg_atomic_init_u64(&gs_journal_shared->gaps, 0);
+}
+
+static uint64
+gs_journal_gaps(void)
+{
+    return gs_journal_shared != NULL ? pg_atomic_read_u64(&gs_journal_shared->gaps) : 0;
+}
+
+static void
+gs_journal_note_gap(void)
+{
+    if (gs_journal_shared != NULL)
+        (void)pg_atomic_fetch_add_u64(&gs_journal_shared->gaps, 1);
+}
+
 /* The active file's seq (the highest), or 0 when there is no journal.
  *
  * The directory is scanned once and the answer cached per backend; a
  * cached seq is validated by two stats instead of a scan: the next seq's
  * file must not exist (nobody rolled past it) and the seq's own file must
  * (nobody unlinked the journal -- a DROP EXTENSION, an empty build).  A
- * roll is always to seq + 1, so a stale cache fails the first stat. */
+ * primary's roll is always to seq + 1, so a roll since the scan shows in
+ * the first stat as long as that file is there.  It may not be: redo's roll
+ * may pass over numbers (gs_journal_redo_roll_body), and a prune removes a
+ * segment with no entries while an older one stays (gs_journal_prune).
+ * Both move the count of gaps, and a cached seq is good only while the
+ * count stands where it was before the scan.  Otherwise a session would
+ * append to the segment it remembered, behind the position of the next
+ * base, and its relationships would be lost. */
 static Oid    gs_journal_cache_db = InvalidOid;
 static int    gs_journal_cache_gid = 0;
 static uint32 gs_journal_cache_seq = 0;
+static uint64 gs_journal_cache_gaps = 0;
 
 static uint32
 gs_journal_active_seq(Oid db, int graph_id, int64 *entries_out)
 {
     uint32  seq = 0;
     uint32 *seqs = NULL;
+    uint64 gaps = gs_journal_gaps();
 
-    if (gs_journal_cache_seq != 0 &&
-        gs_journal_cache_db == db && gs_journal_cache_gid == graph_id)
+    /* The count before the files: redo moves it once its file is there, so
+     * a scan that missed the file is kept under the old count. */
+    pg_read_barrier();
+    if (gs_journal_cache_seq != 0 && gs_journal_cache_gaps == gaps && gs_journal_cache_db == db &&
+        gs_journal_cache_gid == graph_id)
     {
         struct stat st;
 
@@ -1010,7 +1066,14 @@ gs_journal_active_seq(Oid db, int graph_id, int64 *entries_out)
             errno == ENOENT &&
             stat(gs_journal_segment_path(db, graph_id,
                                          gs_journal_cache_seq), &st) == 0)
-            seq = gs_journal_cache_seq;
+        {
+            /* A prune moves the count before it removes a file, so one that
+             * took the next seq's file from under the first stat shows
+             * here. */
+            pg_read_barrier();
+            if (gs_journal_gaps() == gaps)
+                seq = gs_journal_cache_seq;
+        }
     }
     if (seq == 0)
     {
@@ -1021,6 +1084,7 @@ gs_journal_active_seq(Oid db, int graph_id, int64 *entries_out)
         gs_journal_cache_db = db;
         gs_journal_cache_gid = graph_id;
         gs_journal_cache_seq = seq;
+        gs_journal_cache_gaps = gaps;
     }
 
     if (entries_out)
@@ -1438,6 +1502,7 @@ gs_journal_prune(Oid db, int graph_id, const GsJournalPos *base_pos)
     int     holder = 0;
     bool    held = false;
     bool    held_logged = false;
+    bool gap_noted = false;
 
     if (n == 0)
     {
@@ -1575,6 +1640,14 @@ gs_journal_prune(Oid db, int graph_id, const GsJournalPos *base_pos)
          * listing would pay for each. */
         if (below > keep_bytes || GS_PRUNE_EMPTY(st))
         {
+            /* An older segment may stay: before the file goes, the backends
+             * that remember it are told to look at the directory again
+             * (gs_journal_active_seq). */
+            if (!gap_noted)
+            {
+                gs_journal_note_gap();
+                gap_noted = true;
+            }
             if (unlink(p) == 0)
             {
                 elog(DEBUG1, "pruned CSR journal segment %s", p);
@@ -3468,6 +3541,10 @@ gs_journal_redo_roll_body(Oid db, int graph_id, uint32 seq, uint64 lsn, bool tru
         st->fd = -2;
         return;
     }
+    /* After the file exists: the backends that remember the segment before
+     * the gap look at the directory again (gs_journal_active_seq). */
+    if (seq != active + 1)
+        gs_journal_note_gap();
     if (truncate && owner == GS_ROLL_OURS)
         graph_store_redo_truncate(db, seq, id);
 }

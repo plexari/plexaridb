@@ -139,6 +139,7 @@ HOLDERS = {
     "src/engine/tam/tam_external.c:ext_maps": "config: the topology mappings, which name tables and hold no row; a source read runs as its caller",
     "src/engine/tam/tam_external.c:ext_joins": "config: a topology graph's join tables, by name and relationship type, with the row-security verdict for one (user, outer user, statement, command, transaction); no row",
     "src/engine/csr/graph_backup_hold.c:gs_backup_hold": "config: the shared count of sessions taking a base backup; no graph data",
+    "src/engine/csr/graph_journal.c:gs_journal_shared": "config: the shared count of gaps left in the journals' segment numbers; no graph data",
     "src/engine/csr/graph_journal.c:gs_blob_cache": STORE,
     "src/engine/csr/graph_journal.c:gs_blob_cache_cxt": STORE,
     "src/engine/csr/graph_journal.c:gs_redo": "store: the startup process's redo state",
