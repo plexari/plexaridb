@@ -285,7 +285,7 @@ and the project's own words only as the
 | `bolt/` | The Bolt server `plexaridb-bolt` (Rust), with its HTTP port serving `/health` and `/metrics` |
 | `sql/extension/` | SQL bundled into `CREATE EXTENSION plexaridb` (Apache 2.0) |
 | `sql/modules/` | SQL modules (Apache 2.0): the default ones are appended to the same install script, the ones under `optional/` are loaded on request |
-| `enterprise/` | The commercially licensed enterprise extension (audit, SIEM export, field encryption, graph-aware access control); not in this repository |
+| `enterprise/` | The commercially licensed enterprise extension (tamper-evident audit chain, SIEM export, field encryption, graph-aware access control); not in this repository |
 | `test/sql/` | pg_regress SQL tests |
 | `test/expected/` | Expected pg_regress output |
 | `test/isolation/` | Concurrent-safety specs (`pg_isolation_regress`) |

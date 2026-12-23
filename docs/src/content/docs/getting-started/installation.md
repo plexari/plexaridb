@@ -11,6 +11,8 @@ PlexariDB is a PostgreSQL extension. There is no separate server to operate: the
 
 The repository ships a Docker environment with PostgreSQL 16, the extension preloaded, and the Bolt server already listening.
 
+You need Git and Docker with Compose. `psql` on the host is optional: the helper script below runs it inside the container. The default memory settings fit a machine with about 8 GB of RAM; [Settings](#settings) has the variables that change them.
+
 ```bash
 git clone https://github.com/plexari/plexaridb.git
 cd plexaridb
@@ -87,7 +89,8 @@ Rebuilding the extension after a change, running the tests and the other develop
 - For the Bolt server only, the Rust toolchain that `bolt/rust-toolchain.toml` pins: `scripts/install-rust.sh` installs it (rustup checked against pinned hashes). The server needs neither libpq nor OpenSSL headers.
 
 ```bash
-# Ubuntu/Debian (replace 16 with your server version)
+# Ubuntu/Debian (replace 16 with your server version; add PostgreSQL's apt
+# repository, https://wiki.postgresql.org/wiki/Apt, if your release lacks it)
 sudo apt install postgresql-server-dev-16 postgresql-16-pgvector build-essential
 ```
 

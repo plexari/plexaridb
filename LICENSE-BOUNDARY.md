@@ -2,8 +2,9 @@
 
 Everything in this repository is licensed under the Apache License 2.0.
 
-A separate PostgreSQL extension, `plexaridb_enterprise`, adds audit,
-SIEM export, field encryption and graph-aware access control.  It is
+A separate PostgreSQL extension, `plexaridb_enterprise`, adds a
+tamper-evident audit chain, SIEM export, field encryption and graph-aware
+access control.  It is
 commercially licensed, available on request, and not in this repository.
 It installs beside `plexaridb` and depends on it; the two build to
 separate libraries.
