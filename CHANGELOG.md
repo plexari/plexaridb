@@ -36,6 +36,14 @@ Each entry names the test that proves it.
   - **Test:** `scripts/check-file-trailers.sh` holds the sync before the
     rename in the source; no test cuts the power.
 
+- **A session that sat idle no longer writes to an old journal file.**  A
+  session remembered which file of the graph store's journal was the newest.
+  After several `TRUNCATE`s of a graph table with no write between them, or
+  after a standby that had lost journal files was promoted, it could go on
+  with the old file.  Relationships and nodes it then committed were read
+  until the next restart and were missing from the graph afterwards.
+  - **Test:** `test/tap/t/086_remembered_segment.pl`.
+
 ## [0.1.0] - 2026-12-17
 
 The first public release: a PostgreSQL extension that adds Cypher and the Bolt

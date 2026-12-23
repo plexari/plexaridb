@@ -5,19 +5,25 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 #
-# 086_promoted_session_segment.pl -- a session opened on a standby writes to
-# the journal's newest segment once the standby is promoted.
+# 086_remembered_segment.pl -- a session that stays open writes to the
+# journal's newest segment, whatever segment it wrote to or read before.
 #
-# A backend remembers the number of the journal's active segment and trusts
-# it while the next number has no file.  On a primary every roll goes to the
-# next number.  Replay can pass over numbers: a standby that lost its newest
-# segments makes the segment the primary's next roll record names.  A session
-# that read the store before that roll, and was still open at the promotion,
-# must not go on with the segment it remembered: what it appended there would
-# lie before the position of the next base, and the build of that base would
-# leave the relationship out.
+# A backend remembers the number of the journal's active segment and looks
+# for the next number's file to learn that the journal has rolled.  Two
+# things leave the next number without a file though the journal went on:
 #
-# The roll across the missing numbers is a TRUNCATE's, which empties the
+#   1. replay passes over numbers: a standby that lost its newest segments
+#      makes the segment the primary's next roll record names.  A session
+#      that read the store before that roll writes after the promotion;
+#   2. a roll prunes a segment that holds nothing and keeps the older one
+#      before it that holds entries: several TRUNCATEs with no write between
+#      them do that, beside a session that idles.
+#
+# What such a session appended to the segment it remembered would lie before
+# the position of the next base, and the build of that base would leave the
+# relationship out.
+#
+# In 1 the roll across the missing numbers is a TRUNCATE's, which empties the
 # standby's store as it does the primary's, so the store is whole afterwards
 # and lacks nothing the lost segments held.
 
@@ -40,9 +46,9 @@ $primary->safe_psql('postgres',
     'ALTER DATABASE postgres SET search_path = plexaridb, public');
 $primary->safe_psql('postgres', q{
     INSERT INTO pdb_nodes (node_id, node_type, node_labels)
-    SELECT i, 'TapPromote', ARRAY['TapPromote'] FROM generate_series(986001, 986009) i;
+    SELECT i, 'TapRemember', ARRAY['TapRemember'] FROM generate_series(986001, 986009) i;
     INSERT INTO pdb_edges (from_node, to_node, edge_type)
-    VALUES (986001, 986002, 'TAP_PROMOTE');
+    VALUES (986001, 986002, 'TAP_REMEMBER');
 });
 $primary->safe_psql('postgres', 'SELECT pdb_graph_store_build()');
 
@@ -64,7 +70,19 @@ sub segments
 # Each segment's number and size, to tell which one a write went to.
 sub sizes
 {
-    return { map { basename($_) =~ /(\d{8})$/ ? ($1 => -s $_) : () } segments($standby) };
+    my ($node) = @_;
+    return { map { basename($_) =~ /(\d{8})$/ ? ($1 => -s $_) : () } segments($node) };
+}
+
+# What a write by the given means does to a server's segments: the numbers of
+# those that grew.
+sub grew
+{
+    my ($node, $write) = @_;
+    my $before = sizes($node);
+    $write->();
+    my $after = sizes($node);
+    return join(' ', grep { $after->{$_} > ($before->{$_} // 0) } sort keys %$after);
 }
 
 sub caught_up
@@ -76,13 +94,16 @@ my $edges_sql = q{
     SELECT coalesce(string_agg(from_node || '>' || to_node, ' ' ORDER BY from_node, to_node), '')
       FROM pdb_edges_topology WHERE from_node BETWEEN 986000 AND 986999};
 
+# ---------------------------------------------------------------------------
+# 1. A roll that replay makes across missing numbers, and a promotion.
+#
 # Two rolls by size, then the standby loses the two segments they made, with
 # its restartpoint past them.
 for my $i (1 .. 2)
 {
     $primary->safe_psql('postgres', qq{
         INSERT INTO pdb_edges (from_node, to_node, edge_type)
-        SELECT 986003, 986004, 'TAP_PROMOTE_FILL_$i' FROM generate_series(1, 40000)});
+        SELECT 986003, 986004, 'TAP_REMEMBER_FILL_$i' FROM generate_series(1, 40000)});
 }
 $primary->safe_psql('postgres', 'CHECKPOINT');
 caught_up();
@@ -101,9 +122,9 @@ $session->query_safe($edges_sql);
 $primary->safe_psql('postgres', 'TRUNCATE pdb_nodes');
 $primary->safe_psql('postgres', q{
     INSERT INTO pdb_nodes (node_id, node_type, node_labels)
-    SELECT i, 'TapPromote', ARRAY['TapPromote'] FROM generate_series(986001, 986009) i;
+    SELECT i, 'TapRemember', ARRAY['TapRemember'] FROM generate_series(986001, 986009) i;
     INSERT INTO pdb_edges (from_node, to_node, edge_type)
-    VALUES (986001, 986002, 'TAP_PROMOTE');
+    VALUES (986001, 986002, 'TAP_REMEMBER');
 });
 caught_up();
 ok($standby->log_contains('rolls to segment'),
@@ -116,29 +137,19 @@ is($session->query_safe($edges_sql), '986001>986002',
 $standby->promote;
 $primary->stop;
 
-# What a write by the given means does to the segments: the numbers of those
-# that grew.
-sub grew
-{
-    my ($write) = @_;
-    my $before = sizes();
-    $write->();
-    my $after = sizes();
-    return join(' ', grep { $after->{$_} > ($before->{$_} // 0) } sort keys %$after);
-}
-my $newest = (sort keys %{sizes()})[-1];
+my $newest = (sort keys %{sizes($standby)})[-1];
 
-is(grew(sub {
+is(grew($standby, sub {
        $standby->safe_psql('postgres',
-           "INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (986002, 986003, 'TAP_PROMOTE')");
+           "INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (986002, 986003, 'TAP_REMEMBER')");
    }), $newest, 'a new session writes to the newest segment');
-is(grew(sub {
+is(grew($standby, sub {
        $session->query_safe(
-           "INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (986003, 986004, 'TAP_PROMOTE')");
+           "INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (986003, 986004, 'TAP_REMEMBER')");
    }), $newest, 'the session opened on the standby writes to the newest segment');
-is(grew(sub {
+is(grew($standby, sub {
        $standby->safe_psql('postgres',
-           "INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (986004, 986005, 'TAP_PROMOTE')");
+           "INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (986004, 986005, 'TAP_REMEMBER')");
    }), $newest, 'and so does a new session after it');
 $session->quit;
 
@@ -151,6 +162,34 @@ is($standby->safe_psql('postgres', $edges_sql), $all,
 $standby->safe_psql('postgres', 'SELECT pdb_graph_store_build()');
 is($standby->safe_psql('postgres', $edges_sql), $all,
    'and a build keeps every one');
+
+
+# ---------------------------------------------------------------------------
+# 2. Empty segments pruned from between, on one server.
+# ---------------------------------------------------------------------------
+my $idle = $standby->background_psql('postgres');
+$idle->query_safe(
+    "INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (986005, 986006, 'TAP_REMEMBER')");
+my $remembered = (sort keys %{sizes($standby)})[-1];
+$standby->safe_psql('postgres', 'TRUNCATE pdb_nodes') for 1 .. 4;
+my @left = sort keys %{sizes($standby)};
+ok((grep { $_ eq $remembered } @left) && !(grep { $_ == $remembered + 1 } @left)
+     && $left[-1] > $remembered + 1,
+   'fixture: the segment the idle session wrote to is kept and the next one is pruned')
+    or diag("remembered $remembered, left: @left");
+is(grew($standby, sub {
+       $idle->query_safe(q{
+           INSERT INTO pdb_nodes (node_id, node_type, node_labels)
+           SELECT i, 'TapRemember', ARRAY['TapRemember'] FROM generate_series(986001, 986009) i;
+           INSERT INTO pdb_edges (from_node, to_node, edge_type)
+           VALUES (986006, 986007, 'TAP_REMEMBER')});
+   }), $left[-1], 'the idle session writes to the newest segment');
+$idle->quit;
+$standby->restart;
+is($standby->safe_psql('postgres', $edges_sql), '986006>986007',
+   'and its relationship is read after a restart');
+$standby->safe_psql('postgres', 'SELECT pdb_graph_store_build()');
+is($standby->safe_psql('postgres', $edges_sql), '986006>986007', 'and kept by a build');
 
 $standby->stop;
 done_testing();
