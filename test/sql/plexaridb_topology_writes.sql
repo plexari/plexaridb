@@ -340,7 +340,95 @@ ROLLBACK;
 \set VERBOSITY default
 RESET plexaridb.current_graph;
 
+-- The sync a create or delete runs for the graph is run as the graph's
+-- recorded owner, as a refresh is: with the owner's rights on the source and
+-- no one else's.  tf_owner registers its table; tf_writer, with rights on the
+-- table and none on the graph, creates through it.
 SET client_min_messages = warning;
+DROP ROLE IF EXISTS tf_owner;
+DROP ROLE IF EXISTS tf_writer;
+DROP ROLE IF EXISTS tf_new;
+CREATE ROLE tf_owner NOLOGIN;
+CREATE ROLE tf_writer NOLOGIN;
+CREATE ROLE tf_new NOLOGIN;
+GRANT USAGE ON SCHEMA plexaridb TO tf_owner, tf_new;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA plexaridb TO tf_owner, tf_new;
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA plexaridb TO tf_owner, tf_new;
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA plexaridb TO tf_owner, tf_new;
+REVOKE ALL ON plexaridb.pdb_mapped_graph_owner FROM tf_owner, tf_new;
+SELECT pdb_grant_tenant_access('tf_writer') IS NOT NULL AS granted;
+CREATE SCHEMA tf;
+GRANT USAGE, CREATE ON SCHEMA tf TO tf_owner;
+GRANT USAGE ON SCHEMA tf TO tf_writer, tf_new;
+SET ROLE tf_owner;
+CREATE TABLE tf.item (id serial PRIMARY KEY, name text);
+INSERT INTO tf.item (name) VALUES ('a');
+GRANT SELECT, INSERT, DELETE ON tf.item TO tf_writer;
+GRANT USAGE ON SEQUENCE tf.item_id_seq TO tf_writer;
+SET client_min_messages = error;
+SELECT nodes_synced FROM pdb_mapped_graph_create_topology('tf_g', 'tf.item', ARRAY['id'], 'TfItem');
+RESET ROLE;
+RESET client_min_messages;
+SET plexaridb.current_graph = 'tf_g';
+SET ROLE tf_writer;
+SELECT * FROM pdb_cypher('CREATE (n:TfItem {name: ''b''}) RETURN n.name AS name');
+SELECT * FROM pdb_cypher('MATCH (n:TfItem) RETURN count(n) AS items');
+RESET ROLE;
+-- The table passes to another owner, and the graph's owner holds nothing on
+-- it: the create's sync cannot read the source, and the create is refused
+-- whole.  With SELECT granted back it goes through.
+ALTER TABLE tf.item OWNER TO tf_new;
+\set VERBOSITY terse
+SET ROLE tf_writer;
+SELECT * FROM pdb_cypher('CREATE (n:TfItem {name: ''c''}) RETURN n.name AS name');
+RESET ROLE;
+SELECT count(*) AS rows_after_the_refusal FROM tf.item;
+GRANT SELECT ON tf.item TO tf_owner;
+SET ROLE tf_writer;
+SELECT * FROM pdb_cypher('CREATE (n:TfItem {name: ''c''}) RETURN n.name AS name');
+RESET ROLE;
+-- The table's new owner registers it in a graph of its own.  That graph's
+-- mapping does not take the first graph's anchor, though it is an anchor of
+-- the same table: an anchor is its graph's owner's.
+SELECT m.anchor_oid AS tf_anchor FROM pdb_mapped_graph_mappings m WHERE m.graph_name = 'tf_g' \gset
+SET ROLE tf_new;
+SET client_min_messages = error;
+SELECT nodes_synced FROM pdb_mapped_graph_create('tf_n', 'tf.item', ARRAY['id'], 'TfCopy');
+RESET client_min_messages;
+UPDATE pdb_mapped_graph_mappings SET anchor_oid = :tf_anchor WHERE graph_name = 'tf_n';
+SELECT pdb_mapped_graph_drop('tf_n') IS NOT NULL AS dropped;
+RESET ROLE;
+SELECT count(*) AS anchors_kept FROM pg_class WHERE oid = :tf_anchor;
+-- A graph with no owner row syncs for no one, a create included; and with
+-- its registrations in place it is not renamed or deleted by a role that
+-- holds the tables.
+DELETE FROM pdb_mapped_graph_owner o USING pdb_graphs g
+ WHERE g.graph_id = o.graph_id AND g.graph_name = 'tf_g';
+SET ROLE tf_new;
+UPDATE pdb_graphs SET graph_name = 'tf_taken' WHERE graph_name = 'tf_g';
+DELETE FROM pdb_graphs WHERE graph_name = 'tf_g';
+RESET ROLE;
+SET ROLE tf_writer;
+SELECT * FROM pdb_cypher('CREATE (n:TfItem {name: ''d''}) RETURN n.name AS name');
+RESET ROLE;
+SELECT string_agg(name, ' ' ORDER BY id) AS rows_kept FROM tf.item;
+\set VERBOSITY default
+-- The sync's entry is the access method's: no SQL function starts it, and
+-- the function it runs answers only inside the owner's switch.
+SELECT count(*) AS sql_entries FROM pg_proc WHERE proname = 'pdb_mapped_follow_as_owner';
+SELECT _pdb_mapped_follow_node(g.graph_id, 'tf.item'::regclass, 'tf', 'item', ARRAY['1'])
+  FROM pdb_graphs g WHERE g.graph_name = 'tf_g';
+RESET plexaridb.current_graph;
+SELECT pdb_mapped_graph_set_owner('tf_g', 'tf_owner');
+
+SET client_min_messages = warning;
+SELECT pdb_mapped_graph_drop('tf_g') IS NOT NULL AS dropped;
+DROP SCHEMA tf CASCADE;
+REVOKE ALL ON SCHEMA plexaridb FROM tf_owner, tf_writer, tf_new;
+DROP OWNED BY tf_owner, tf_writer, tf_new;
+DROP ROLE tf_owner;
+DROP ROLE tf_writer;
+DROP ROLE tf_new;
 SELECT pdb_mapped_graph_drop('tw_g') IS NOT NULL AS dropped;
 SELECT pdb_mapped_graph_drop('tw_copy') IS NOT NULL AS dropped;
 SELECT pdb_mapped_graph_drop('tc_g') IS NOT NULL AS dropped;

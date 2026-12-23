@@ -271,6 +271,15 @@ $node->safe_psql('postgres', 'CREATE DATABASE upd_b');
 $node->safe_psql('postgres', 'CREATE DATABASE upd_none');
 $node->safe_psql($_, 'CREATE EXTENSION plexaridb') for qw(upd_a upd_b);
 my $version = $node->safe_psql('upd_a', q{SELECT extversion FROM pg_extension WHERE extname = 'plexaridb'});
+# A database whose sessions start with a search_path of its owner's choosing,
+# naming a schema that holds an empty table called pg_extension ahead of the
+# system catalogs.  The installer reads the catalogs all the same: it finds
+# the extension there and reports the database as current.
+$node->safe_psql('upd_b', q{
+    CREATE SCHEMA upd_elsewhere;
+    CREATE TABLE upd_elsewhere.pg_extension (extname text, extversion text);
+    ALTER DATABASE upd_b SET search_path = upd_elsewhere, pg_catalog;
+});
 
 local $ENV{PGHOST} = $node->host;
 local $ENV{PGPORT} = $node->port;

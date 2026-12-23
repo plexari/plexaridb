@@ -117,6 +117,13 @@ EXTDIR=$(pg_config --sharedir)/extension
 MODDIR=$(pg_config --sharedir)/plexaridb
 BINDIR=/usr/local/bin
 
+# Every statement this script runs is a superuser's, in databases whose
+# owners choose the search_path their sessions start with.  The path is
+# pinned for each psql below, which a connection option does over a
+# database's or a role's setting, so a name resolves in pg_catalog or in the
+# schema the statement writes.
+PSQL_PATH_PIN='-c search_path=pg_catalog'
+
 # Runs one SQL statement against the local server as the postgres superuser
 # (falling back to the current user). Prints tuples-only output; returns
 # non-zero if no server is reachable. SQL passed here must not contain
@@ -125,12 +132,12 @@ psql_super() {
     local sql=$1
     if [ "$(id -u)" -eq 0 ] && id postgres &>/dev/null; then
         if command -v sudo &>/dev/null; then
-            sudo -u postgres psql -X -tAc "$sql" 2>/dev/null
+            sudo -u postgres env PGOPTIONS="$PSQL_PATH_PIN" psql -X -tAc "$sql" 2>/dev/null
         else
-            su postgres -c "psql -X -tAc \"$sql\"" 2>/dev/null
+            PGOPTIONS="$PSQL_PATH_PIN" su postgres -c "psql -X -tAc \"$sql\"" 2>/dev/null
         fi
     else
-        psql -X -tAc "$sql" 2>/dev/null
+        PGOPTIONS="$PSQL_PATH_PIN" psql -X -tAc "$sql" 2>/dev/null
     fi
 }
 
@@ -141,12 +148,12 @@ psql_db() {
     local db=$1 sql=$2
     if [ "$(id -u)" -eq 0 ] && id postgres &>/dev/null; then
         if command -v sudo &>/dev/null; then
-            sudo -u postgres env PGDATABASE="$db" psql -X -tAc "$sql"
+            sudo -u postgres env PGDATABASE="$db" PGOPTIONS="$PSQL_PATH_PIN" psql -X -tAc "$sql"
         else
-            PGDATABASE="$db" su postgres -c "psql -X -tAc \"$sql\""
+            PGDATABASE="$db" PGOPTIONS="$PSQL_PATH_PIN" su postgres -c "psql -X -tAc \"$sql\""
         fi
     else
-        PGDATABASE="$db" psql -X -tAc "$sql"
+        PGDATABASE="$db" PGOPTIONS="$PSQL_PATH_PIN" psql -X -tAc "$sql"
     fi
 }
 
@@ -201,18 +208,18 @@ verify_package() {
 # New files and a restart give the server the new library; each database's
 # catalog records the version it was created at until ALTER EXTENSION runs there.
 if [ "$UPDATE_ONLY" -eq 1 ]; then
-    if ! AVAILABLE=$(psql_super "SELECT default_version FROM pg_available_extensions WHERE name = 'plexaridb'") \
+    if ! AVAILABLE=$(psql_super "SELECT default_version FROM pg_catalog.pg_available_extensions WHERE name = 'plexaridb'") \
             || [ -z "$AVAILABLE" ]; then
         echo "Error: no running PostgreSQL server with PlexariDB's files installed was found."
         exit 1
     fi
     echo "==> Installed files are PlexariDB $AVAILABLE"
-    DATABASES=$(psql_super "SELECT datname FROM pg_database WHERE datallowconn ORDER BY datname")
+    DATABASES=$(psql_super "SELECT datname FROM pg_catalog.pg_database WHERE datallowconn ORDER BY datname")
     FAILED=0
     FOUND=0
     while IFS= read -r db; do
         [ -n "$db" ] || continue
-        CATALOG=$(psql_db "$db" "SELECT extversion FROM pg_extension WHERE extname = 'plexaridb'" 2>/dev/null || true)
+        CATALOG=$(psql_db "$db" "SELECT extversion FROM pg_catalog.pg_extension WHERE extname = 'plexaridb'" 2>/dev/null || true)
         [ -n "$CATALOG" ] || continue
         FOUND=$((FOUND + 1))
         LOADED=$(psql_db "$db" "SELECT binary_version FROM plexaridb.pdb_check_version()" 2>/dev/null || true)

@@ -9338,10 +9338,10 @@ try_pair_case_sums(CypherPlanAggregate *agg, CypherExecContext *ctx)
 
     /* e2: (m)-[:T2]-(g); e1: (s)-[:T1]-(m); distinct types (the trail
      * rule between two hops of one type is not enforced here) */
-    if (strcmp(e2->dst_var, gvar) != 0 || e2->src_var == NULL)
+    if (e2->dst_var == NULL || strcmp(e2->dst_var, gvar) != 0 || e2->src_var == NULL)
         W207_DECLINE("hop vars");
     mvar = e2->src_var;
-    if (strcmp(e1->dst_var, mvar) != 0 || e1->src_var == NULL)
+    if (e1->dst_var == NULL || strcmp(e1->dst_var, mvar) != 0 || e1->src_var == NULL)
         W207_DECLINE("hop vars");
     svar = e1->src_var;
     if (strcmp(svar, mvar) == 0 || strcmp(svar, gvar) == 0 ||
@@ -14326,6 +14326,10 @@ try_gai_hub_aggregate_pushdown(CypherPlanAggregate *agg,
             e->same_src_dst ||
             e->edge_already_bound || e->triadic_src_var ||
             e->sample_limit > 0)
+            return NULL;
+        /* The walk follows one relationship type a hop, read from
+         * edge_types[0]: a hop of any type, or of several, has none. */
+        if (e->edge_type_count != 1 || e->edge_types == NULL)
             return NULL;
     }
 

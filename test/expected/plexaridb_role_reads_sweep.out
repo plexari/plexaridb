@@ -401,7 +401,7 @@ SELECT u.fn AS listed_but_exercised
 SELECT count(*) AS not_exercised FROM public.rr_unexercised;
  not_exercised 
 ---------------
-           457
+           458
 (1 row)
 
 -- pdb_default_graph_rederive() writes the departure marker as the marker's

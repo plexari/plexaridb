@@ -98,7 +98,7 @@ def sql_bodies(name):
     out = []
     for rel, t in sql.items():
         for m in re.finditer(r"CREATE OR REPLACE FUNCTION (?:plexaridb\.)?" + re.escape(name) +
-                             r"\s*\(.*?\bAS\s+(\$\w*\$)(.*?)\1", t, re.S):
+                             r"\s*\([^;]*?\bAS\s+(\$\w*\$)(.*?)\1", t, re.S):
             out.append((rel, m.group(2)))
     return out
 
@@ -106,7 +106,7 @@ def sql_bodies(name):
 def c_symbol(name):
     for rel, t in sql.items():
         m = re.search(r"CREATE OR REPLACE FUNCTION (?:plexaridb\.)?" + re.escape(name) +
-                      r"\s*\([^;]*?AS\s+'MODULE_PATHNAME'\s*,\s*'(\w+)'", t, re.S)
+                      r"\s*\([^;]*?AS\s+'(?:MODULE_PATHNAME|\$libdir/plexaridb)'\s*,\s*'(\w+)'", t, re.S)
         if m:
             return m.group(1)
     return None
@@ -173,6 +173,9 @@ def report(where, hits):
                    f"REPEATABLE READ): insert a row per writer instead")
 
 
+# A trigger function that is pdb_definer_trigger hands its call to the SQL
+# function of its name with _rows added: that body is the trigger's.
+trig_fns |= {fn + "_rows" for fn in trig_fns if c_symbol(fn) == "pdb_definer_trigger"}
 for fn in sorted(trig_fns):
     for rel, body in sql_bodies(fn):
         report(f"{rel}: trigger function {fn}", write_hits(body))

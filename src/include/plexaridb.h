@@ -714,6 +714,8 @@ extern bool plexaridb_mapped_auto_refresh;
 /* The background workers' refresh, each graph run as its owner
  * (mapped_graph_owner.c). */
 extern bool pdb_mapped_refresh_isolated(int ngids, const int32 *gids);
+extern int64 pdb_mapped_follow_as_owner(int32 graph_id, Oid source, const char *schema,
+                                        const char *table, Datum pk);
 /* A committed transaction declared a node index (graph_store.c); the janitor
  * builds it when plexaridb.csr_janitor_build_indexes is on. */
 extern bool graph_store_index_take_pending(void);

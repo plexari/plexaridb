@@ -1326,3 +1326,61 @@ def test_a_copied_row_refuses_every_bolt_write():
 
 
 ALL_TESTS.append(test_a_copied_row_refuses_every_bolt_write)
+
+
+def test_a_connection_that_never_handshakes_gives_its_place_back():
+    """A connection that ends before it logs in leaves its address's count.
+
+    An address may hold a fixed number of connections that have not logged
+    in.  More connections than that number, each sending bytes that are no
+    Bolt handshake and closing, must leave the address able to connect."""
+    import socket
+    from neo4j import GraphDatabase
+    for _ in range(200):
+        s = socket.create_connection((BOLT_HOST, BOLT_PORT), timeout=5)
+        try:
+            s.sendall(b"not a bolt handshake")
+            # The server closes on the bad preamble; wait for it, so one
+            # connection is counted at a time.
+            s.settimeout(5)
+            try:
+                while s.recv(64):
+                    pass
+            except OSError:
+                pass
+        finally:
+            s.close()
+    driver = GraphDatabase.driver(f"bolt://{BOLT_HOST}:{BOLT_PORT}", auth=BOLT_AUTH)
+    try:
+        with driver.session() as session:
+            assert session.run("RETURN 1 AS n").single()["n"] == 1
+    finally:
+        driver.close()
+    print("PASS")
+
+
+ALL_TESTS.append(test_a_connection_that_never_handshakes_gives_its_place_back)
+
+
+def test_a_map_with_a_malformed_offset_comes_back_as_a_map():
+    """A map shaped like a time whose offset is not one is returned as a map.
+
+    The server reads a returned map with the keys of a temporal value as
+    that value when its fields are valid.  An offset holding a character of
+    several bytes is not valid, in whatever place the character stands."""
+    from neo4j import GraphDatabase
+    driver = GraphDatabase.driver(f"bolt://{BOLT_HOST}:{BOLT_PORT}", auth=BOLT_AUTH)
+    try:
+        with driver.session() as session:
+            for zone in ["+1\u00e91", "+\u00e91", "+1\u00e9:00", "+01:\u00e90:00", "\u00e9"]:
+                p = {"hour": 1, "minute": 0, "second": 0, "timezone": zone}
+                got = session.run("RETURN $p AS p", p=p).single()["p"]
+                assert got == p, (zone, got)
+            # The same connection still answers.
+            assert session.run("RETURN 1 AS n").single()["n"] == 1
+    finally:
+        driver.close()
+    print("PASS")
+
+
+ALL_TESTS.append(test_a_map_with_a_malformed_offset_comes_back_as_a_map)

@@ -116,8 +116,16 @@ def c_func(text, name):
 run = c_func(owner_c, "as_owner_run")
 if "SECURITY_RESTRICTED_OPERATION" not in run or "SetUserIdAndSecContext(owner" not in run:
     errors.append("as_owner_run does not switch to the owner in a security-restricted operation")
-if "resolve_owner(graph_id, true, true)" not in run:
+if "resolve_owner(graph_id, check, true)" not in run:
     errors.append("as_owner_run does not check the caller has the owner's privileges")
+# Only the sync after a Cypher write the access method has checked runs
+# without the caller's check; every entry SQL can reach asks for it.
+unchecked = [m.start() for m in re.finditer(r"as_owner_run\([^;]*,\s*false\);", owner_c)]
+follow = c_func(owner_c, "pdb_mapped_follow_as_owner")
+if len(unchecked) != 1 or len(re.findall(r"as_owner_run\([^;]*,\s*false\);", follow)) != 1:
+    errors.append("as_owner_run is called without the caller's check outside pdb_mapped_follow_as_owner")
+if "PG_FUNCTION_INFO_V1(pdb_mapped_follow_as_owner)" in owner_c:
+    errors.append("pdb_mapped_follow_as_owner is callable from SQL")
 for fn in ("_pdb_mapped_owner_guard", "_pdb_mapped_as_caller"):
     if "InSecurityRestrictedOperation()" not in c_func(owner_c, fn):
         errors.append(f"{fn} does not check that it runs in the owner's restricted operation")

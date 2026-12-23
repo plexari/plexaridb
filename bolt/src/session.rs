@@ -29,7 +29,7 @@ use tokio_postgres::types::Type;
 use crate::auth::{Auth, Refusal};
 use crate::config::Config;
 use crate::json::{self, Json};
-use crate::limits::Limits;
+use crate::limits::{ConnSlot, Limits};
 use crate::metrics::{Metrics, OP_BOLT};
 use crate::packstream::{self, Decoder, Value};
 use crate::pool::{self, Backend, Pool, SwitchError};
@@ -82,7 +82,7 @@ pub struct Shared {
     pub auth: Auth,
     pub pool: Arc<Pool>,
     pub metrics: Arc<Metrics>,
-    pub limits: Limits,
+    pub limits: Arc<Limits>,
     /// The statements that name the extension's schema.
     pub sql: crate::sql::Statements,
     /// Whether parameters go in the packed form: set when --packed-params is
@@ -184,6 +184,9 @@ struct Session<W> {
     v: Version,
     id: u64,
     peer: Peer,
+    /// The connection's place in its address's counts; None for a Unix
+    /// socket, which has no address, and after finish() gave it back.
+    slot: Option<ConnSlot>,
     state: State,
     hello_done: bool,
     authenticated: bool,
@@ -554,7 +557,7 @@ async fn refuse_unread<R: AsyncRead + Unpin>(r: &mut R, tx: &mpsc::Sender<Event>
 }
 
 /// Serves one client from its first byte to its last.
-pub async fn serve<S>(stream: S, peer: Peer, shared: Arc<Shared>)
+pub async fn serve<S>(stream: S, peer: Peer, slot: Option<ConnSlot>, shared: Arc<Shared>)
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -603,6 +606,7 @@ where
         v,
         id,
         peer,
+        slot,
         state: State::Authentication,
         hello_done: false,
         authenticated: false,
@@ -867,6 +871,9 @@ impl<W: AsyncWrite + Unpin> Session<W> {
         let auth = f.first().unwrap_or(&empty);
         // A new login starts from nothing the last one held.
         self.authenticated = false;
+        if let Some(slot) = self.slot.as_mut() {
+            slot.logged_off();
+        }
         self.link.authenticated.store(false, Ordering::Relaxed);
         self.clear_results();
         self.next_qid = 0;
@@ -892,6 +899,9 @@ impl<W: AsyncWrite + Unpin> Session<W> {
             self.shared.pool.release(b).await;
         }
         self.authenticated = false;
+        if let Some(slot) = self.slot.as_mut() {
+            slot.logged_off();
+        }
         self.link.authenticated.store(false, Ordering::Relaxed);
         self.clear_results();
         self.next_qid = 0;
@@ -977,10 +987,8 @@ impl<W: AsyncWrite + Unpin> Session<W> {
                 }
             }
         }
-        if !self.authenticated {
-            if let Some(ip) = self.peer.ip() {
-                shared.limits.authenticated(ip);
-            }
+        if let Some(slot) = self.slot.as_mut() {
+            slot.authenticated();
         }
         self.authenticated = true;
         self.link.authenticated.store(true, Ordering::Relaxed);
@@ -1357,9 +1365,7 @@ impl<W: AsyncWrite + Unpin> Session<W> {
         if let Some(h) = sent {
             let _ = h.await;
         }
-        if let Some(ip) = self.peer.ip() {
-            self.shared.limits.disconnect(ip, self.authenticated);
-        }
+        self.slot = None;
         let Some(b) = self.backend.as_ref() else { return };
         let c = b.client();
         if self.in_tx || self.state == State::Failed {

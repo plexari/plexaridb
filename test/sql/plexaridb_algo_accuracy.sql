@@ -463,6 +463,21 @@ SELECT 'modularity' AS algorithm,
            AS mismatches
 FROM acc_karate_ref r;
 
+-- A community id only names its community: the same split under negative
+-- ids and under ids at the two ends of the type scores the same.
+SELECT 'modularity, any integer as an id' AS algorithm,
+       count(*) AS nodes_checked,
+       (NOT coalesce(bool_and(abs(pdb_modularity(ids, relabelled)
+                         - (SELECT value FROM acc_karate_scalar
+                            WHERE metric = 'club_split_modularity')) <= 1e-6), false))::int
+           AS mismatches
+FROM (SELECT array_agg(r.node_id::int ORDER BY r.node_id) AS ids,
+             array_agg(-7 - r.club ORDER BY r.node_id) AS negative,
+             array_agg(CASE r.club WHEN (SELECT min(club) FROM acc_karate_ref)
+                                   THEN -2147483648 ELSE 2147483647 END ORDER BY r.node_id) AS extremes
+      FROM acc_karate_ref r) k,
+     LATERAL (VALUES (k.negative), (k.extremes)) AS v(relabelled);
+
 -- Community detection is not unique, so the partition is not compared with
 -- NetworkX: it must cover every node exactly once, and its modularity, as
 -- pdb_modularity scores it (checked above), must reach a floor.  The best
@@ -2481,6 +2496,20 @@ DELETE FROM pdb_nodes WHERE node_type = 'AccTri';
 SELECT pdb_edge_jaccard(ARRAY[5772101, NULL]::bigint[], ARRAY[5772101]::bigint[]);
 SELECT pdb_graph_edit_distance(ARRAY[5772101]::bigint[], ARRAY[NULL]::bigint[]);
 SELECT pdb_nmi(ARRAY[1, NULL]::int[], ARRAY[1, 2]::int[]);
+
+-- Any integer is a label.  A clustering's labels only name its clusters, so
+-- the extremes of the type, negative labels and labels far apart score as
+-- scikit-learn 1.9.1 scores them (normalized_mutual_info_score and
+-- adjusted_rand_score: 0.26935583490799103 and -0.2631578947368421), and a
+-- relabelling of either side leaves both scores where they were.
+WITH c(a, b) AS (VALUES
+    (ARRAY[-2147483648, 2147483647, -2147483648, 7, 7, 2147483647, 7, 0],
+     ARRAY[5, 5, -1, -1, 0, 0, 5, -1]),
+    (ARRAY[1, 2, 1, 3, 3, 2, 3, 4],
+     ARRAY[2147483647, 2147483647, -2147483648, -2147483648, 0, 0, 2147483647, -2147483648]))
+SELECT abs(pdb_nmi(a, b) - 0.26935583490799103) <= 1e-9 AS nmi_matches_sklearn,
+       abs(pdb_adjusted_rand_index(a, b) - -0.2631578947368421) <= 1e-9 AS ari_matches_sklearn
+FROM c;
 
 -- ============================================================================
 -- Directed walks: strongly connected components, the condensation and the

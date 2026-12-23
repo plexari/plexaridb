@@ -225,7 +225,9 @@ SELECT COALESCE(c.tbl, i.tbl) AS tbl, COALESCE(c.trg, i.trg) AS trg,
            AND cl.relname IN ('pdb_nodes', 'pdb_edges_topology', 'pdb_edge_payload')
            AND NOT t.tgisinternal
            AND t.tgtype & 1 = 1            -- FOR EACH ROW
-           AND l.lanname NOT IN ('c', 'internal')) c
+           -- pdb_definer_trigger is a C front that hands each call to a
+           -- PL/pgSQL function, so a trigger on it costs a PL/pgSQL call a row
+           AND (l.lanname NOT IN ('c', 'internal') OR p.prosrc = 'pdb_definer_trigger')) c
   FULL JOIN w459w_row_triggers i ON i.tbl = c.tbl AND i.trg = c.trg
  WHERE c.trg IS NULL OR i.trg IS NULL
  ORDER BY 1, 2;

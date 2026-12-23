@@ -2338,7 +2338,8 @@ pdb_external_write_node(int32 gid, int64 node_id, Jsonb *patch, bool replace, Js
  * A node created or deleted at its source: the graph follows in this
  * transaction (_pdb_mapped_follow_node), the sync a refresh would run for
  * this key, so the node is there, or gone, for the rest of the statement.
- * It runs as the map's owner, as the map is the owner's alone, after the
+ * It runs as the graph's recorded owner (pdb_mapped_follow_as_owner), as
+ * every sync of the graph does, after the
  * write and outside its depth: the sync writes this graph's node rows, which
  * the access method reads through this file.  ExtFollow holds what it needs,
  * since the mapping list may reload once the depth is back to zero.
@@ -2371,47 +2372,11 @@ ext_follow_set(ExtFollow *f, ExtMapping *m, Datum pk, MemoryContext outer)
 static int64
 ext_follow(const ExtFollow *f)
 {
-    Oid     argtypes[5] = {INT4OID, OIDOID, TEXTOID, TEXTOID, TEXTARRAYOID};
-    Datum   args[5];
-    Oid     owner = pdb_rel_owner("pdb_mapped_node_map");
-    Oid     save_userid;
-    int     save_sec, nest, ret;
-    int64   id = -1;
-    char   *q;
+    int64 id;
 
-    if (!OidIsValid(owner))
-        elog(ERROR, "pdb_mapped_node_map not found");
-    args[0] = Int32GetDatum(f->graph_id);
-    args[1] = ObjectIdGetDatum(f->source);
-    args[2] = CStringGetTextDatum(f->schema);
-    args[3] = CStringGetTextDatum(f->table);
-    args[4] = f->pk;
     if (SPI_connect() != SPI_OK_CONNECT)
         elog(ERROR, "SPI_connect failed syncing a topology graph");
-    q = psprintf("SELECT %s($1, $2, $3, $4, $5)", pdb_ext_qualified("_pdb_mapped_follow_node"));
-    GetUserIdAndSecContext(&save_userid, &save_sec);
-    nest = pdb_owner_search_path_pin();
-    SetUserIdAndSecContext(owner, save_sec | SECURITY_LOCAL_USERID_CHANGE |
-                           SECURITY_RESTRICTED_OPERATION);
-    PG_TRY();
-    {
-        ret = SPI_execute_with_args(q, 5, argtypes, args, NULL, false, 0);
-    }
-    PG_FINALLY();
-    {
-        SetUserIdAndSecContext(save_userid, save_sec);
-        pdb_owner_search_path_restore(nest);
-    }
-    PG_END_TRY();
-    if (ret != SPI_OK_SELECT || SPI_processed != 1)
-        elog(ERROR, "the sync of a topology graph's node failed: %s", SPI_result_code_string(ret));
-    {
-        bool    isnull;
-        Datum   d = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull);
-
-        if (!isnull)
-            id = DatumGetInt64(d);
-    }
+    id = pdb_mapped_follow_as_owner(f->graph_id, f->source, f->schema, f->table, f->pk);
     SPI_finish();
     return id;
 }

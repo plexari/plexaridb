@@ -511,7 +511,13 @@ pdb_core_periphery_quality(PG_FUNCTION_ARGS)
             }
         }
 
-        /* Compute quality for best partition */
+        /* Compute quality for best partition.  A graph with no node has no
+         * core: the search above tried no size, so the default of one node
+         * does not apply. */
+        if (best_k > n)
+            best_k = n;
+        if (n < 2)
+            best_fitness = 0.0; /* no size was tried, so no fit was measured */
         memset(is_core, 0, n * sizeof(bool));
         for (i = 0; i < best_k; i++)
             is_core[rank_order[i]] = true;

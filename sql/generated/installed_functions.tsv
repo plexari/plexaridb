@@ -38,6 +38,7 @@ _pdb_edge_buf_clear	void
 _pdb_edge_buf_kinds	integer
 _pdb_edge_buf_rows	record
 _pdb_edge_cascade_delete	trigger
+_pdb_edge_cascade_delete_rows	trigger
 _pdb_edge_creator_stamp	trigger
 _pdb_edge_props	jsonb
 _pdb_edge_scope_due	trigger
@@ -45,8 +46,10 @@ _pdb_edge_scope_maintain	trigger
 _pdb_edge_scope_rows	trigger
 _pdb_edge_type_counts_apply	void
 _pdb_edge_type_counts_maintain_del	trigger
+_pdb_edge_type_counts_maintain_del_rows	trigger
 _pdb_edge_type_counts_maintain_ins	trigger
 _pdb_edge_type_counts_maintain_upd	trigger
+_pdb_edge_type_counts_maintain_upd_rows	trigger
 _pdb_edge_type_counts_rows_ins	trigger
 _pdb_edge_type_latest	integer[]
 _pdb_edge_type_lock	void
@@ -90,6 +93,7 @@ _pdb_hooks_changed	trigger
 _pdb_join_side	record
 _pdb_join_side_of	void
 _pdb_label_counts_maintain_del	trigger
+_pdb_label_counts_maintain_del_rows	trigger
 _pdb_label_counts_maintain_ins	trigger
 _pdb_label_counts_maintain_upd	trigger
 _pdb_label_counts_stage	void
@@ -117,6 +121,7 @@ _pdb_mapped_follow_renames	event_trigger
 _pdb_mapped_forget_dropped	event_trigger
 _pdb_mapped_graph_refresh_body	record
 _pdb_mapped_graph_refresh_incremental_body	record
+_pdb_mapped_graph_row_guard	trigger
 _pdb_mapped_identity_covers	void
 _pdb_mapped_identity_miss	text
 _pdb_mapped_is_topology	boolean
@@ -127,6 +132,7 @@ _pdb_mapped_key_types_stable	void
 _pdb_mapped_key_unique	boolean
 _pdb_mapped_keyed_source	text
 _pdb_mapped_mappings_forget	void
+_pdb_mapped_mappings_guard	trigger
 _pdb_mapped_node_delete_guard	trigger
 _pdb_mapped_node_write_guard	trigger
 _pdb_mapped_note_pending	void
@@ -164,6 +170,7 @@ _pdb_node_fulltext_maintain_upd	trigger
 _pdb_node_fulltext_rows_ins	trigger
 _pdb_node_fulltext_rows_upd	trigger
 _pdb_node_graphs_maintain	trigger
+_pdb_node_graphs_maintain_rows	trigger
 _pdb_node_unique_keys_truncate	trigger
 _pdb_nodes_default_membership	trigger
 _pdb_nodes_delete_guard	trigger
@@ -208,6 +215,7 @@ _pdb_store_eprop_epoch_rows	trigger
 _pdb_store_node_column_dropped	trigger
 _pdb_store_node_epoch_bump	trigger
 _pdb_store_node_epoch_bump_del	trigger
+_pdb_store_node_epoch_bump_del_rows	trigger
 _pdb_store_node_epoch_bump_ins	trigger
 _pdb_store_node_epoch_bump_upd	trigger
 _pdb_store_node_epoch_touch	void
@@ -217,17 +225,23 @@ _pdb_store_resolve_index_kinds	void
 _pdb_topology_label_free	boolean
 _pdb_topology_label_guard	trigger
 _pdb_topology_source	oid
+_pdb_trigger_forwarded	void
 _pdb_triple_counts_apply	void
 _pdb_triple_counts_maintain_del	trigger
+_pdb_triple_counts_maintain_del_rows	trigger
 _pdb_triple_counts_maintain_ins	trigger
 _pdb_triple_counts_maintain_upd	trigger
+_pdb_triple_counts_maintain_upd_rows	trigger
 _pdb_triple_counts_rows_ins	trigger
 _pdb_vchange_key_columns	text[]
 _pdb_vchange_key_expr	text
 _pdb_vchange_source	boolean
 _pdb_vchange_stmt_delete	trigger
+_pdb_vchange_stmt_delete_rows	trigger
 _pdb_vchange_stmt_insert	trigger
+_pdb_vchange_stmt_insert_rows	trigger
 _pdb_vchange_stmt_update	trigger
+_pdb_vchange_stmt_update_rows	trigger
 _pdb_vector_index_rows	bigint
 _pdb_view_tracking_sync	trigger
 _pdb_visible_edges	plexaridb.pdb_edges

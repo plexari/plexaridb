@@ -45,6 +45,8 @@
 #include "catalog/namespace.h"
 #include "catalog/pg_authid.h"
 #include "catalog/pg_class.h"
+#include "catalog/pg_depend.h"
+#include "catalog/pg_rewrite.h"
 #include "catalog/pg_namespace.h"
 #include "catalog/pg_type.h"
 #include "commands/trigger.h"
@@ -75,6 +77,8 @@ PG_FUNCTION_INFO_V1(_pdb_mapped_owner_check);
 PG_FUNCTION_INFO_V1(_pdb_mapped_owns);
 PG_FUNCTION_INFO_V1(_pdb_mapped_release_owner);
 PG_FUNCTION_INFO_V1(_pdb_mapped_change_log_guard);
+PG_FUNCTION_INFO_V1(_pdb_mapped_mappings_guard);
+PG_FUNCTION_INFO_V1(_pdb_mapped_graph_row_guard);
 PG_FUNCTION_INFO_V1(_pdb_mapped_anchor_put);
 PG_FUNCTION_INFO_V1(_pdb_mapped_anchor_drop);
 PG_FUNCTION_INFO_V1(_pdb_mapped_anchor_columns);
@@ -96,6 +100,8 @@ typedef struct OwnerSwitch
 } OwnerSwitch;
 
 static OwnerSwitch owner_switch = {false, 0, InvalidOid, InvalidOid, 0};
+
+static Oid anchor_namespace(void);
 
 /* The extension's schema, quoted, for the fixed SQL below (palloc'd). */
 static char *
@@ -217,6 +223,25 @@ owner_row(int32 graph_id, Oid *owner_oid, char **owner_name)
                                                 SPI_tuptable->tupdesc, 1, &isnull));
     *owner_name = SPI_getvalue(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 2);
     return true;
+}
+
+/* Whether any mapping names the graph.  The caller is connected to SPI. */
+static bool
+graph_has_mappings(int32 graph_id)
+{
+    Oid types[1] = {INT4OID};
+    Datum vals[1];
+    bool isnull;
+
+    vals[0] = Int32GetDatum(graph_id);
+    if (spi_as_table_owner("pdb_mapped_graph_mappings",
+                           psprintf("SELECT EXISTS (SELECT 1 FROM %s.pdb_mapped_graph_mappings m"
+                                    " WHERE m.graph_id = $1)",
+                                    ext_schema()),
+                           1, types, vals, false) != SPI_OK_SELECT ||
+        SPI_processed != 1)
+        elog(ERROR, "mapped graph %d: its mappings could not be read", graph_id);
+    return DatumGetBool(SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull));
 }
 
 /*
@@ -373,6 +398,12 @@ action_sql(const char *action)
         return psprintf("SELECT %s._pdb_mapped_sync_join($2[1]::integer)::text", nsp);
     if (strcmp(action, "verify") == 0)
         return psprintf("SELECT %s._pdb_mapped_verify_body($1, $2[1]::boolean)::text", nsp);
+    /* Not in validate_mapped_action's list: no SQL call names it, only
+     * pdb_mapped_follow_as_owner below. */
+    if (strcmp(action, "follow") == 0)
+        return psprintf("SELECT %s._pdb_mapped_follow_node($2[1]::integer, $2[2]::oid, $2[3],"
+                        " $2[4], $2[5]::text[])::text",
+                        nsp);
     ereport(ERROR,
             (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
              errmsg("unknown mapped graph action \"%s\"", action)));
@@ -382,12 +413,14 @@ action_sql(const char *action)
 /*
  * Run an action for a graph as its owner.  The caller is connected to SPI;
  * the result is allocated in the caller's memory context (NULL for a NULL).
+ * With check, the current role must have the owner's rights; without, the
+ * caller has established by other means that the action is due.
  */
 static char *
-as_owner_run(int32 graph_id, const char *graph_name, const char *action,
-             Datum args, bool args_null)
+as_owner_run(int32 graph_id, const char *graph_name, const char *action, Datum args, bool args_null,
+             bool check)
 {
-    Oid             owner = resolve_owner(graph_id, true, true);
+    Oid owner = resolve_owner(graph_id, check, true);
     char           *sql;
     Oid             save_userid;
     int             save_sec;
@@ -442,6 +475,39 @@ as_owner_run(int32 graph_id, const char *graph_name, const char *action,
 }
 
 /*
+ * pdb_mapped_follow_as_owner -- the sync of one source row a Cypher write
+ * just created or deleted, run as the graph's recorded owner like every
+ * other sync of the graph.  The writer need not have the owner's rights:
+ * the access method checked its right to write the source row before it
+ * wrote, and the follow only brings the graph in step with that row.  The
+ * sync reads the source and evaluates what the source's types define, which
+ * is why it runs as the role that chose the source and not as the
+ * extension's owner.  Returns the node's id, or -1 when its row is gone.
+ * The caller is connected to SPI; not SQL-callable.
+ */
+int64
+pdb_mapped_follow_as_owner(int32 graph_id, Oid source, const char *schema, const char *table,
+                           Datum pk)
+{
+    Datum elems[5];
+    ArrayType *args;
+    char *result;
+    Oid out;
+    bool varlena;
+
+    getTypeOutputInfo(TEXTARRAYOID, &out, &varlena);
+    elems[0] = CStringGetTextDatum(psprintf("%d", graph_id));
+    elems[1] = CStringGetTextDatum(psprintf("%u", source));
+    elems[2] = CStringGetTextDatum(schema);
+    elems[3] = CStringGetTextDatum(table);
+    elems[4] = CStringGetTextDatum(OidOutputFunctionCall(out, pk));
+    args = construct_array(elems, 5, TEXTOID, -1, false, TYPALIGN_INT);
+    result = as_owner_run(graph_id, graph_display_name(graph_id), "follow", PointerGetDatum(args),
+                          false, false);
+    return result ? pg_strtoint64(result) : -1;
+}
+
+/*
  * _pdb_mapped_as_owner(graph_name, action, args) RETURNS text
  */
 Datum
@@ -474,9 +540,8 @@ _pdb_mapped_as_owner(PG_FUNCTION_ARGS)
         ereport(ERROR,
                 (errcode(ERRCODE_UNDEFINED_OBJECT),
                  errmsg("Mapped graph \"%s\" does not exist", graph_name)));
-    result = as_owner_run(gid, graph_name, action,
-                          PG_ARGISNULL(2) ? (Datum) 0 : PG_GETARG_DATUM(2),
-                          PG_ARGISNULL(2));
+    result = as_owner_run(gid, graph_name, action, PG_ARGISNULL(2) ? (Datum)0 : PG_GETARG_DATUM(2),
+                          PG_ARGISNULL(2), true);
     if (result != NULL)
         result = MemoryContextStrdup(fn_cxt, result);
     SPI_finish();
@@ -583,6 +648,21 @@ _pdb_mapped_claim_owner(PG_FUNCTION_ARGS)
     vals[0] = Int32GetDatum(gid);
     vals[1] = ObjectIdGetDatum(me);
     vals[2] = CStringGetTextDatum(GetUserNameFromId(me, false));
+    /* The first registrant owns a graph that has no registration yet.  A
+     * graph that has registrations and no owner lost its owner row; whoever
+     * registered next would become the owner of what another role
+     * registered, so only a superuser's pdb_mapped_graph_set_owner gives it
+     * one. */
+    if (!owner_row(gid, &owner, &name) && graph_has_mappings(gid))
+    {
+        char *g = graph_display_name(gid);
+
+        ereport(
+            ERROR,
+            (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+             errmsg("mapped graph \"%s\" has no owner", g),
+             errhint("A superuser assigns one with pdb_mapped_graph_set_owner('%s', role).", g)));
+    }
     if (spi_as_table_owner("pdb_mapped_graph_owner",
                            psprintf("INSERT INTO %s.pdb_mapped_graph_owner"
                                     " (graph_id, owner_oid, owner_name) VALUES ($1, $2, $3)"
@@ -698,6 +778,282 @@ _pdb_mapped_change_log_guard(PG_FUNCTION_ARGS)
 }
 
 /*
+ * The registration tables are granted to every role that registers mapped
+ * graphs, and a refresh reads them as the graph's owner.  The two row
+ * triggers below hold a writer of those tables to the graphs it has the
+ * owner's rights on, whatever statement the write comes from.
+ */
+
+/* A column of a trigger's row by name; *isnull tells a null. */
+static Datum
+guard_attr(HeapTuple tup, TupleDesc desc, const char *name, bool *isnull)
+{
+    int att = SPI_fnumber(desc, name);
+
+    if (att <= 0)
+        elog(ERROR, "the guarded table has no column %s", name);
+    return heap_getattr(tup, att, desc, isnull);
+}
+
+/*
+ * Whether the current user may read nothing of `rel`: neither the table
+ * nor any column of it.  *missing is set when the relation is gone.
+ */
+static bool
+missing_ok_select(Oid rel, bool *missing)
+{
+    if (pg_class_aclcheck_ext(rel, GetUserId(), ACL_SELECT, missing) == ACLCHECK_OK)
+        return false;
+    if (*missing)
+        return true;
+    return pg_attribute_aclcheck_all(rel, GetUserId(), ACL_SELECT, ACLMASK_ANY) != ACLCHECK_OK;
+}
+
+/* Whether the current role writes the guarded table as one of its owner's
+ * roles: a superuser, the extension's owner, and the extension's definer
+ * functions, which run as that owner. */
+static bool
+guard_table_owner(TriggerData *td)
+{
+    return has_privs_of_role(GetUserId(), td->tg_relation->rd_rel->relowner);
+}
+
+/* Refuse unless the current role has the rights of the graph's recorded
+ * owner; a graph with no owner row is refused too.  A refresh inside the
+ * owner switch is the owner.  The caller is connected to SPI. */
+static void
+guard_graph_owner(int32 graph_id)
+{
+    if (owner_switch.active && owner_switch.graph_id == graph_id &&
+        GetUserId() == owner_switch.owner)
+        return;
+    (void)resolve_owner(graph_id, true, true);
+}
+
+/* Refuse a mapping whose graph_name is not the name pdb_graphs holds for its
+ * graph_id: the registration functions find a graph by name and its owner
+ * by id, and the two must be one graph.  The caller is connected to SPI. */
+static void
+guard_graph_name(int32 graph_id, const char *graph_name)
+{
+    Oid types[1] = {INT4OID};
+    Datum vals[1];
+    char *held = NULL;
+
+    vals[0] = Int32GetDatum(graph_id);
+    if (spi_as_table_owner(
+            "pdb_graphs",
+            psprintf("SELECT g.graph_name FROM %s.pdb_graphs g WHERE g.graph_id = $1",
+                     ext_schema()),
+            1, types, vals, false) == SPI_OK_SELECT &&
+        SPI_processed == 1)
+        held = SPI_getvalue(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1);
+    if (held == NULL || strcmp(held, graph_name) != 0)
+        ereport(ERROR,
+                (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                 errmsg("a mapping must carry the name of the graph its graph_id names"),
+                 errdetail("The mapping names \"%s\"; graph %d is %s%s%s.", graph_name, graph_id,
+                           held ? "\"" : "", held ? held : "not in pdb_graphs", held ? "\"" : "")));
+}
+
+/* Refuse an anchor that is not a view of the anchors' schema over the
+ * mapping's own source: dropping a graph drops the anchors its mappings
+ * name, and an anchor is what keeps another graph's source from being
+ * dropped or altered. */
+static void
+guard_anchor(Oid anchor, Oid source)
+{
+    HeapTuple tp = SearchSysCache1(RELOID, ObjectIdGetDatum(anchor));
+    bool ok = false;
+
+    if (HeapTupleIsValid(tp))
+    {
+        Form_pg_class c = (Form_pg_class)GETSTRUCT(tp);
+
+        /* An anchor belongs to its graph's owner, so one of another
+         * owner's graph over the same source is refused here.  One role
+         * that owns both graphs may name either's. */
+        ok = c->relkind == RELKIND_VIEW && c->relnamespace == anchor_namespace() &&
+             has_privs_of_role(GetUserId(), c->relowner);
+        ReleaseSysCache(tp);
+    }
+    if (ok && OidIsValid(source))
+    {
+        Oid types[2] = {OIDOID, OIDOID};
+        Datum vals[2];
+        bool isnull;
+
+        vals[0] = ObjectIdGetDatum(anchor);
+        vals[1] = ObjectIdGetDatum(source);
+        ok =
+            SPI_execute_with_args(
+                "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_rewrite r"
+                " JOIN pg_catalog.pg_depend d ON d.classid = "
+                "'pg_catalog.pg_rewrite'::pg_catalog.regclass"
+                " AND d.objid = r.oid AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass"
+                " WHERE r.ev_class = $1 AND d.refobjid = $2)",
+                2, types, vals, NULL, true, 1) == SPI_OK_SELECT &&
+            SPI_processed == 1 &&
+            DatumGetBool(SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull));
+    }
+    else
+        ok = false;
+    if (!ok)
+        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                        errmsg("a mapping's anchor must be the anchor of its own source")));
+}
+
+/*
+ * _pdb_mapped_mappings_guard() -- a row trigger on
+ * pdb_mapped_graph_mappings, before every insert, update and delete, and a
+ * statement trigger before a truncate, which only the table's owner runs.  A
+ * role that is not one of the table owner's must have the rights of the
+ * recorded owner of the graph the row names, before the write and after
+ * it; the row's graph name and graph id must be one graph; a source it
+ * sets must be a relation the role may read; and an anchor it sets must be
+ * the anchor of that source.
+ */
+Datum
+_pdb_mapped_mappings_guard(PG_FUNCTION_ARGS)
+{
+    TriggerData *td = (TriggerData *)fcinfo->context;
+    TupleDesc desc;
+    HeapTuple oldtup = NULL;
+    HeapTuple newtup = NULL;
+    HeapTuple result;
+    bool isnull;
+
+    if (!CALLED_AS_TRIGGER(fcinfo) || !TRIGGER_FIRED_BEFORE(td->tg_event))
+        ereport(ERROR, (errcode(ERRCODE_E_R_I_E_TRIGGER_PROTOCOL_VIOLATED),
+                        errmsg("_pdb_mapped_mappings_guard runs as a trigger before the write")));
+    /* A TRUNCATE empties every graph's registrations at once, so it is the
+     * table owner's alone. */
+    if (TRIGGER_FIRED_BY_TRUNCATE(td->tg_event))
+    {
+        if (!guard_table_owner(td))
+            ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                            errmsg("only the owner of \"%s\" may truncate it",
+                                   RelationGetRelationName(td->tg_relation))));
+        return PointerGetDatum(NULL);
+    }
+    if (!TRIGGER_FIRED_FOR_ROW(td->tg_event))
+        ereport(
+            ERROR,
+            (errcode(ERRCODE_E_R_I_E_TRIGGER_PROTOCOL_VIOLATED),
+             errmsg(
+                 "_pdb_mapped_mappings_guard runs for each row of an insert, update or delete")));
+    desc = RelationGetDescr(td->tg_relation);
+    if (TRIGGER_FIRED_BY_INSERT(td->tg_event))
+        result = newtup = td->tg_trigtuple;
+    else if (TRIGGER_FIRED_BY_UPDATE(td->tg_event))
+    {
+        oldtup = td->tg_trigtuple;
+        result = newtup = td->tg_newtuple;
+    }
+    else
+        result = oldtup = td->tg_trigtuple;
+    if (guard_table_owner(td))
+        return PointerGetDatum(result);
+
+    if (SPI_connect() != SPI_OK_CONNECT)
+        elog(ERROR, "_pdb_mapped_mappings_guard: SPI_connect failed");
+    if (oldtup != NULL)
+        guard_graph_owner(DatumGetInt32(guard_attr(oldtup, desc, "graph_id", &isnull)));
+    if (newtup != NULL)
+    {
+        int32 gid = DatumGetInt32(guard_attr(newtup, desc, "graph_id", &isnull));
+        Datum d;
+        Oid source = InvalidOid;
+        Oid anchor = InvalidOid;
+        Oid old_source = InvalidOid;
+        Oid old_anchor = InvalidOid;
+
+        guard_graph_owner(gid);
+        d = guard_attr(newtup, desc, "graph_name", &isnull);
+        guard_graph_name(gid, isnull ? "" : TextDatumGetCString(d));
+        d = guard_attr(newtup, desc, "source_oid", &isnull);
+        if (!isnull)
+            source = DatumGetObjectId(d);
+        d = guard_attr(newtup, desc, "anchor_oid", &isnull);
+        if (!isnull)
+            anchor = DatumGetObjectId(d);
+        if (oldtup != NULL)
+        {
+            d = guard_attr(oldtup, desc, "source_oid", &isnull);
+            if (!isnull)
+                old_source = DatumGetObjectId(d);
+            d = guard_attr(oldtup, desc, "anchor_oid", &isnull);
+            if (!isnull)
+                old_anchor = DatumGetObjectId(d);
+        }
+        if (OidIsValid(source) && source != old_source)
+        {
+            bool missing = false;
+
+            /* SELECT on the table, or on any column of it: an owner may
+             * hold only the columns the graph reads, and the refresh,
+             * which runs as that owner, is what reads them. */
+            if (missing_ok_select(source, &missing) || missing)
+                ereport(ERROR,
+                        (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                         errmsg("a mapping's source must be a relation its writer may read")));
+        }
+        if (OidIsValid(anchor) && (anchor != old_anchor || source != old_source))
+            guard_anchor(anchor, source);
+    }
+    SPI_finish();
+    return PointerGetDatum(result);
+}
+
+/*
+ * _pdb_mapped_graph_row_guard() -- a row trigger on pdb_graphs, before an
+ * update or a delete.  A graph that has an owner row or a registration is
+ * renamed, renumbered or deleted only by a role with its owner's rights: the owner row goes
+ * with the graph's row, and the mappings find their graph by its name.
+ */
+Datum
+_pdb_mapped_graph_row_guard(PG_FUNCTION_ARGS)
+{
+    TriggerData *td = (TriggerData *)fcinfo->context;
+    TupleDesc desc;
+    HeapTuple oldtup;
+    HeapTuple result;
+    int32 gid;
+    bool isnull;
+    Oid owner;
+    char *name;
+
+    if (!CALLED_AS_TRIGGER(fcinfo) || !TRIGGER_FIRED_FOR_ROW(td->tg_event) ||
+        !TRIGGER_FIRED_BEFORE(td->tg_event) || TRIGGER_FIRED_BY_INSERT(td->tg_event))
+        ereport(ERROR, (errcode(ERRCODE_E_R_I_E_TRIGGER_PROTOCOL_VIOLATED),
+                        errmsg("_pdb_mapped_graph_row_guard runs as a row trigger before an update "
+                               "or a delete")));
+    desc = RelationGetDescr(td->tg_relation);
+    oldtup = td->tg_trigtuple;
+    result = TRIGGER_FIRED_BY_UPDATE(td->tg_event) ? td->tg_newtuple : oldtup;
+    if (guard_table_owner(td))
+        return PointerGetDatum(result);
+    gid = DatumGetInt32(guard_attr(oldtup, desc, "graph_id", &isnull));
+    if (TRIGGER_FIRED_BY_UPDATE(td->tg_event))
+    {
+        char *was = TextDatumGetCString(guard_attr(oldtup, desc, "graph_name", &isnull));
+        char *now = TextDatumGetCString(guard_attr(td->tg_newtuple, desc, "graph_name", &isnull));
+
+        if (gid == DatumGetInt32(guard_attr(td->tg_newtuple, desc, "graph_id", &isnull)) &&
+            strcmp(was, now) == 0)
+            return PointerGetDatum(result);
+    }
+    if (SPI_connect() != SPI_OK_CONNECT)
+        elog(ERROR, "_pdb_mapped_graph_row_guard: SPI_connect failed");
+    /* With no owner row and registrations, guard_graph_owner refuses: such
+     * a graph waits for a superuser to name its owner. */
+    if (owner_row(gid, &owner, &name) || graph_has_mappings(gid))
+        guard_graph_owner(gid);
+    SPI_finish();
+    return PointerGetDatum(result);
+}
+
+/*
  * pdb_mapped_refresh_isolated -- the janitor's and the WAL apply worker's
  * refresh: each graph with changes not yet applied (of gids, when given), as
  * its owner, in its own subtransaction.  A graph's failure is reported to the
@@ -790,7 +1146,7 @@ pdb_mapped_refresh_isolated(int ngids, const int32 *gids)
         MemoryContextSwitchTo(oldcxt);
         PG_TRY();
         {
-            (void) as_owner_run(ids[i], names[i], "refresh_incremental", (Datum) 0, true);
+            (void)as_owner_run(ids[i], names[i], "refresh_incremental", (Datum)0, true, true);
             ReleaseCurrentSubTransaction();
             MemoryContextSwitchTo(oldcxt);
             CurrentResourceOwner = oldowner;

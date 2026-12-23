@@ -856,6 +856,11 @@ leiden_local_move_phase(NativeGraph *graph, LeidenPartition *partition,
      * Replace with a direct-mapped scratch:
      *   weight_scratch[c]   = 0 (cleared) or accumulated edge weight to c
      *   touched_comms[0..touched_count] = list of touched community IDs
+     *   touched_mark[c]     = whether c is on that list
+     *
+     * The mark, not a zero weight, says whether a community is already
+     * listed: weights are the caller's and may be zero or cancel to zero,
+     * and the list holds one slot per community.
      *
      * Per-node:
      *   build:    O(degree)        — direct-index increment
@@ -871,6 +876,8 @@ leiden_local_move_phase(NativeGraph *graph, LeidenPartition *partition,
     if (scratch_capacity < 16) scratch_capacity = 16;
     float4 *weight_scratch = palloc_extended(scratch_capacity * sizeof(float4), MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);
     int32 *touched_comms = palloc_extended(scratch_capacity * sizeof(int32), MCXT_ALLOC_HUGE);
+    bool *touched_mark =
+        palloc_extended(scratch_capacity * sizeof(bool), MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);
     int32 touched_count = 0;
 
     /* next_queue allocated once and reused across passes.  Sized to
@@ -902,21 +909,26 @@ leiden_local_move_phase(NativeGraph *graph, LeidenPartition *partition,
      * reused across all passes):
      *   weight_scratch_pool[t][scratch_capacity]   community-weight accumulator
      *   touched_comms_pool[t][scratch_capacity]    list of touched communities
+     *   touched_mark_pool[t][scratch_capacity]     whether a community is on that list
      *   next_queue_pool[t][graph->node_count]      thread-local next-pass queue
      *   next_queue_sizes[t]                        per-thread queue size
      */
     float4 **weight_scratch_pool = NULL;
     int32 **touched_comms_pool = NULL;
+    bool **touched_mark_pool = NULL;
     int32 **next_queue_pool = NULL;
     int32 *next_queue_sizes = NULL;
     if (num_workers > 0) {
         weight_scratch_pool = palloc_extended(num_workers * sizeof(float4 *), MCXT_ALLOC_HUGE);
         touched_comms_pool = palloc_extended(num_workers * sizeof(int32 *), MCXT_ALLOC_HUGE);
+        touched_mark_pool = palloc_extended(num_workers * sizeof(bool *), MCXT_ALLOC_HUGE);
         next_queue_pool = palloc_extended(num_workers * sizeof(int32 *), MCXT_ALLOC_HUGE);
         next_queue_sizes = palloc_extended(num_workers * sizeof(int32), MCXT_ALLOC_HUGE);
         for (int t = 0; t < num_workers; t++) {
             weight_scratch_pool[t] = palloc_extended(scratch_capacity * sizeof(float4), MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);
             touched_comms_pool[t] = palloc_extended(scratch_capacity * sizeof(int32), MCXT_ALLOC_HUGE);
+            touched_mark_pool[t] =
+                palloc_extended(scratch_capacity * sizeof(bool), MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);
             next_queue_pool[t] = palloc_extended(graph->node_count * sizeof(int32), MCXT_ALLOC_HUGE);
         }
     }
@@ -965,6 +977,7 @@ leiden_local_move_phase(NativeGraph *graph, LeidenPartition *partition,
 #endif
                 float4 *ws = weight_scratch_pool[tid];
                 int32 *tc = touched_comms_pool[tid];
+                bool *tm = touched_mark_pool[tid];
                 int32 tcn = 0;
 
                 int32 current_comm = partition->node_to_community[node_idx];
@@ -981,8 +994,11 @@ leiden_local_move_phase(NativeGraph *graph, LeidenPartition *partition,
                     int32 neighbor_comm = partition->node_to_community[neighbor_idx];
                     if (neighbor_comm < 0 || neighbor_comm >= scratch_capacity) continue;
                     float4 edge_weight = edges[j].weight;
-                    if (ws[neighbor_comm] == 0.0f)
+                    if (!tm[neighbor_comm])
+                    {
+                        tm[neighbor_comm] = true;
                         tc[tcn++] = neighbor_comm;
+                    }
                     ws[neighbor_comm] += edge_weight;
                 }
 
@@ -1018,7 +1034,11 @@ leiden_local_move_phase(NativeGraph *graph, LeidenPartition *partition,
                 }
 
                 /* Reset scratch (touched only). */
-                for (int32 t = 0; t < tcn; t++) ws[tc[t]] = 0.0f;
+                for (int32 t = 0; t < tcn; t++)
+                {
+                    ws[tc[t]] = 0.0f;
+                    tm[tc[t]] = false;
+                }
 
                 /* Apply move: update community_weights/sizes via atomic;
                  * write node_to_community (single-writer per node — only
@@ -1217,8 +1237,11 @@ leiden_local_move_phase(NativeGraph *graph, LeidenPartition *partition,
                 int32 neighbor_comm = partition->node_to_community[neighbor_idx];
                 if (neighbor_comm < 0 || neighbor_comm >= scratch_capacity) continue;
                 float4 edge_weight = graph->nodes[node_idx].edges[j].weight;
-                if (weight_scratch[neighbor_comm] == 0.0f)
+                if (!touched_mark[neighbor_comm])
+                {
+                    touched_mark[neighbor_comm] = true;
                     touched_comms[touched_count++] = neighbor_comm;
+                }
                 weight_scratch[neighbor_comm] += edge_weight;
             }
 
@@ -1280,7 +1303,11 @@ leiden_local_move_phase(NativeGraph *graph, LeidenPartition *partition,
             /* Reset only the touched entries (O(touched_count), not O(N)) */
             {
                 int32 t;
-                for (t = 0; t < touched_count; t++) weight_scratch[touched_comms[t]] = 0.0f;
+                for (t = 0; t < touched_count; t++)
+                {
+                    weight_scratch[touched_comms[t]] = 0.0f;
+                    touched_mark[touched_comms[t]] = false;
+                }
                 touched_count = 0;
             }
 
@@ -1441,14 +1468,17 @@ leiden_local_move_phase(NativeGraph *graph, LeidenPartition *partition,
     pfree(comm_prev);
     pfree(weight_scratch);
     pfree(touched_comms);
+    pfree(touched_mark);
     if (num_workers > 0) {
         for (int t = 0; t < num_workers; t++) {
             pfree(weight_scratch_pool[t]);
             pfree(touched_comms_pool[t]);
+            pfree(touched_mark_pool[t]);
             pfree(next_queue_pool[t]);
         }
         pfree(weight_scratch_pool);
         pfree(touched_comms_pool);
+        pfree(touched_mark_pool);
         pfree(next_queue_pool);
         pfree(next_queue_sizes);
     }
@@ -2117,6 +2147,21 @@ create_aggregated_graph(NativeGraph *graph, LeidenPartition *refined_partition,
     return agg_graph;
 }
 
+/* The most iterations a caller may ask for. */
+#define LEIDEN_MAX_ITERATIONS 1000
+
+/* Refuse an iteration count outside 1..LEIDEN_MAX_ITERATIONS.  The entry
+ * points call it on the caller's argument before they start, where the
+ * error reaches the caller. */
+static void
+leiden_check_iterations(int32 max_iterations)
+{
+    if (max_iterations < 1 || max_iterations > LEIDEN_MAX_ITERATIONS)
+        ereport(ERROR,
+                (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                 errmsg("leiden: max_iterations must be between 1 and %d", LEIDEN_MAX_ITERATIONS)));
+}
+
 /*
  * Main Leiden algorithm
  */
@@ -2124,6 +2169,11 @@ static LeidenPartition *
 leiden_algorithm(NativeGraph *graph, float4 initial_gamma, float4 theta,
                 int32 max_iterations, float4 tolerance)
 {
+    /* The iteration count sizes the three per-iteration arrays below, and
+     * the selection of the final partition reads the slot after the last
+     * iteration's, so the arrays hold two slots more than the count. */
+    leiden_check_iterations(max_iterations);
+
     /* DEBUG: Log algorithm start */
     elog(DEBUG1, "LEIDEN_DEBUG: Algorithm start gamma=%.2f", initial_gamma);
 
@@ -2167,10 +2217,15 @@ leiden_algorithm(NativeGraph *graph, float4 initial_gamma, float4 theta,
     /* Main iteration loop */
     NativeGraph *current_graph = graph;
     NativeGraph *aggregated_graph = NULL;
-    LeidenPartition **partition_hierarchy = palloc_extended(max_iterations * sizeof(LeidenPartition*), MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);
+    LeidenPartition **partition_hierarchy = palloc_extended(
+        ((Size)max_iterations + 2) * sizeof(LeidenPartition *), MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);
     int32 hierarchy_level = 0;
-    int32 **node_mappings = palloc_extended(max_iterations * sizeof(int32*), MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);  /* Track node->community mappings */
-    float4 *modularities = palloc_extended(max_iterations * sizeof(float4), MCXT_ALLOC_HUGE);  /* Track modularity at each iteration */
+    int32 **node_mappings =
+        palloc_extended(((Size)max_iterations + 2) * sizeof(int32 *),
+                        MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO); /* Track node->community mappings */
+    float4 *modularities =
+        palloc_extended(((Size)max_iterations + 2) * sizeof(float4),
+                        MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO); /* Track modularity at each iteration */
 
     for (iteration = 0; iteration < max_iterations; iteration++) {
         elog(LOG, "PlexariDB Leiden: Iteration %d starting with %d nodes, %d communities",
@@ -2685,6 +2740,7 @@ pdb_leiden_communities(PG_FUNCTION_ARGS)
     if (PG_NARGS() >= 2 && !PG_ARGISNULL(1)) gamma = PG_GETARG_FLOAT4(1);
     if (PG_NARGS() >= 3 && !PG_ARGISNULL(2)) theta = PG_GETARG_FLOAT4(2);
     if (PG_NARGS() >= 4 && !PG_ARGISNULL(3)) max_iterations = PG_GETARG_INT32(3);
+    leiden_check_iterations(max_iterations);
 
     deconstruct_array(node_array, INT8OID, 8, true, 'd',
                      &node_datums, NULL, &node_count);
@@ -2884,6 +2940,7 @@ pdb_leiden_communities_proj(PG_FUNCTION_ARGS)
     if (PG_NARGS() >= 2 && !PG_ARGISNULL(1)) gamma = PG_GETARG_FLOAT4(1);
     if (PG_NARGS() >= 3 && !PG_ARGISNULL(2)) theta = PG_GETARG_FLOAT4(2);
     if (PG_NARGS() >= 4 && !PG_ARGISNULL(3)) max_iterations = PG_GETARG_INT32(3);
+    leiden_check_iterations(max_iterations);
 
     rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
     if (!rsinfo || !IsA(rsinfo, ReturnSetInfo))
@@ -3025,6 +3082,7 @@ pdb_leiden_write(PG_FUNCTION_ARGS)
     if (PG_NARGS() >= 3 && !PG_ARGISNULL(2)) gamma = PG_GETARG_FLOAT4(2);
     if (PG_NARGS() >= 4 && !PG_ARGISNULL(3)) theta = PG_GETARG_FLOAT4(3);
     if (PG_NARGS() >= 5 && !PG_ARGISNULL(4)) max_iterations = PG_GETARG_INT32(4);
+    leiden_check_iterations(max_iterations);
 
     rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
     if (!rsinfo || !IsA(rsinfo, ReturnSetInfo))

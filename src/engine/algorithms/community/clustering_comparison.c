@@ -42,12 +42,18 @@
 #include <math.h>
 #include <string.h>
 
+#include "pdb_dense.h" /* pdb_dense_ranks, pdb_rect_alloc: tables indexed by a caller's labels */
+
 PG_FUNCTION_INFO_V1(pdb_nmi);
 PG_FUNCTION_INFO_V1(pdb_adjusted_rand_index);
 
 /*
- * Helper: build contingency table from two label arrays.
- * Returns the contingency matrix, row sums, col sums, and dimensions.
+ * Build the contingency table of two label arrays of n elements each: cell
+ * (i, j) counts the elements that carry the i-th distinct label of A and
+ * the j-th distinct label of B.  Returns the table, its row and column
+ * sums and its dimensions.  The labels are the caller's, so the table is
+ * indexed by each label's rank among the distinct labels (pdb_dense_ranks)
+ * and never by the label's value.
  */
 static void
 build_contingency(int32 *labels_a, int32 *labels_b, int n,
@@ -55,54 +61,21 @@ build_contingency(int32 *labels_a, int32 *labels_b, int n,
                   int *num_a, int *num_b, MemoryContext ctx)
 {
     int i, j;
-    int32 max_a = 0, max_b = 0;
-    int32 *unique_a, *unique_b;
-    int na = 0, nb = 0;
-    int *map_a, *map_b;
-    int32 min_a = labels_a[0], min_b = labels_b[0];
+    int na, nb;
+    int32 *rank_a = palloc_extended((Size)n * sizeof(int32), MCXT_ALLOC_HUGE);
+    int32 *rank_b = palloc_extended((Size)n * sizeof(int32), MCXT_ALLOC_HUGE);
 
-    /* Find range of labels */
-    for (i = 0; i < n; i++) {
-        if (labels_a[i] > max_a) max_a = labels_a[i];
-        if (labels_b[i] > max_b) max_b = labels_b[i];
-        if (labels_a[i] < min_a) min_a = labels_a[i];
-        if (labels_b[i] < min_b) min_b = labels_b[i];
-    }
+    na = pdb_dense_ranks(labels_a, n, rank_a);
+    nb = pdb_dense_ranks(labels_b, n, rank_b);
 
-    /* Build unique label sets and mapping */
-    unique_a = palloc_extended((max_a - min_a + 1) * sizeof(int32), MCXT_ALLOC_HUGE);
-    unique_b = palloc_extended((max_b - min_b + 1) * sizeof(int32), MCXT_ALLOC_HUGE);
-    map_a = palloc_extended((max_a - min_a + 1) * sizeof(int), MCXT_ALLOC_HUGE);
-    map_b = palloc_extended((max_b - min_b + 1) * sizeof(int), MCXT_ALLOC_HUGE);
+    *contingency = pdb_rect_alloc(ctx, na, nb, sizeof(int64), true, "clustering comparison");
+    *row_sums = MemoryContextAllocExtended(ctx, (Size)na * sizeof(int64),
+                                           MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);
+    *col_sums = MemoryContextAllocExtended(ctx, (Size)nb * sizeof(int64),
+                                           MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);
 
-    memset(map_a, -1, (max_a - min_a + 1) * sizeof(int));
-    memset(map_b, -1, (max_b - min_b + 1) * sizeof(int));
-
-    for (i = 0; i < n; i++) {
-        int idx_a = labels_a[i] - min_a;
-        int idx_b = labels_b[i] - min_b;
-        if (map_a[idx_a] < 0) {
-            map_a[idx_a] = na;
-            unique_a[na] = labels_a[i];
-            na++;
-        }
-        if (map_b[idx_b] < 0) {
-            map_b[idx_b] = nb;
-            unique_b[nb] = labels_b[i];
-            nb++;
-        }
-    }
-
-    /* Build contingency table */
-    *contingency = MemoryContextAllocZero(ctx, na * nb * sizeof(int64));
-    *row_sums = MemoryContextAllocExtended(ctx, na * sizeof(int64), MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);
-    *col_sums = MemoryContextAllocExtended(ctx, nb * sizeof(int64), MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);
-
-    for (i = 0; i < n; i++) {
-        int ra = map_a[labels_a[i] - min_a];
-        int cb = map_b[labels_b[i] - min_b];
-        (*contingency)[ra * nb + cb]++;
-    }
+    for (i = 0; i < n; i++)
+        (*contingency)[rank_a[i] * nb + rank_b[i]]++;
 
     for (i = 0; i < na; i++) {
         CHECK_FOR_INTERRUPTS();
@@ -115,10 +88,8 @@ build_contingency(int32 *labels_a, int32 *labels_b, int n,
     *num_a = na;
     *num_b = nb;
 
-    pfree(unique_a);
-    pfree(unique_b);
-    pfree(map_a);
-    pfree(map_b);
+    pfree(rank_a);
+    pfree(rank_b);
 }
 
 /*

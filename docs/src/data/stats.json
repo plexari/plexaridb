@@ -2,7 +2,7 @@
   "_generated_by": "docs/scripts/generate-stats.mjs — do not edit by hand",
   "code": {
     "cSourceFiles": 201,
-    "headerFiles": 33,
+    "headerFiles": 34,
     "algorithmFiles": 131,
     "algorithmsApprox": "100+",
     "publicFunctions": 1191
@@ -12,7 +12,7 @@
     "isolationSpecs": 104,
     "tapScripts": 83,
     "restTests": 46,
-    "boltTests": 139,
+    "boltTests": 141,
     "pgRange": "15–18"
   },
   "tck": {

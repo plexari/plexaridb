@@ -3170,6 +3170,13 @@ UNION ALL SELECT 'dir both', pdb_varexpand_trail_floor(946021, 1, 4, 'both', ARR
 UNION ALL SELECT 'k20 both', pdb_varexpand_trail_floor(946301, 1, 4, 'both', ARRAY['W131K'])
 UNION ALL SELECT 'k20 2..4', pdb_varexpand_trail_floor(946301, 2, 4, 'both', ARRAY['W131K'])
 UNION ALL SELECT 'k20 1..6', pdb_varexpand_trail_floor(946301, 1, 6, 'both', ARRAY['W131K']);
+-- A relationship type named twice is one type: the estimate is the one the
+-- type gives named once.
+SELECT fx,
+       pdb_varexpand_trail_floor(src, 1, 4, 'both', ARRAY[t, t, t]) =
+       pdb_varexpand_trail_floor(src, 1, 4, 'both', ARRAY[t]) AS repeated_type_same_floor
+FROM (VALUES ('tri', 946001, 'W131T'), ('multi', 946011, 'W131M'), ('k20', 946301, 'W131K')) AS v(fx, src, t)
+ORDER BY fx;
 -- The DFS's own per-depth counts (what the floor bounds).
 SELECT * FROM pdb_cypher('MATCH (a:W131Tri {id: 1})-[r:W131T*1..1]-(f) RETURN count(*) AS d1');
 SELECT * FROM pdb_cypher('MATCH (a:W131Tri {id: 1})-[r:W131T*2..2]-(f) RETURN count(*) AS d2');

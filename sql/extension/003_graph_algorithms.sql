@@ -1645,7 +1645,7 @@ Parameters:
   node_ids: Array of node IDs to analyze
   gamma: Resolution parameter (default: 1.0, higher = more communities)
   theta: Quality threshold for refinement (default: 0.01)
-  max_iterations: Maximum optimization iterations (default: 10)
+  max_iterations: Maximum optimization iterations, 1 to 1000 (default: 10)
 
 Returns: Table with node_id, community_id, and final modularity score
 
@@ -5220,7 +5220,7 @@ Resource Allocation, and Preferential Attachment.
 Returns the top-k highest-scoring non-existing edges.
 
 Parameters:
-  top_k - number of predictions to return (default 10)
+  top_k - number of predictions to return, 0 or more (default 10)
 
 Examples:
   SELECT * FROM pdb_link_prediction(5);

@@ -47,6 +47,18 @@
 PG_FUNCTION_INFO_V1(pdb_longest_path_dag);
 PG_FUNCTION_INFO_V1(pdb_dag_levels);
 
+/* Whether the first count entries of an adjacency row hold node index v. */
+static bool
+dag_row_has(const int *row, int count, int v)
+{
+    int k;
+
+    for (k = 0; k < count; k++)
+        if (row[k] == v)
+            return true;
+    return false;
+}
+
 /*
  * pdb_longest_path_dag
  *
@@ -140,7 +152,11 @@ pdb_longest_path_dag(PG_FUNCTION_ARGS)
                 if (node_ids[j] == tn) ti = j;
                 if (fi >= 0 && ti >= 0) break;
             }
-            if (fi >= 0 && ti >= 0 && fi != ti) {
+            /* A row of out_list has room for each other node once, so a
+             * second relationship between the same two nodes adds nothing. */
+            if (fi >= 0 && ti >= 0 && fi != ti &&
+                !dag_row_has(&out_list[fi * n], out_count[fi], ti))
+            {
                 out_list[fi * n + out_count[fi]++] = ti;
                 in_degree[ti]++;
             }
@@ -336,7 +352,11 @@ pdb_dag_levels(PG_FUNCTION_ARGS)
                 if (node_ids[j] == tn) ti = j;
                 if (fi >= 0 && ti >= 0) break;
             }
-            if (fi >= 0 && ti >= 0 && fi != ti) {
+            /* Each row has room for each other node once (see
+             * pdb_longest_path_dag). */
+            if (fi >= 0 && ti >= 0 && fi != ti &&
+                !dag_row_has(&out_list[fi * n], out_count[fi], ti))
+            {
                 out_list[fi * n + out_count[fi]++] = ti;
                 in_list[ti * n + in_count[ti]++] = fi;
             }

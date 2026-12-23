@@ -57,6 +57,11 @@ files = sorted(glob.glob(f"{root}/sql/extension/*.sql") + glob.glob(f"{root}/sql
 for full in files:
     path = full[len(root) + 1:]
     src = open(full, encoding="utf-8").read()
+    # A function written in C has no body here; left in, its definition
+    # would be read as far as the next function's body.  Its lines stay, so
+    # the line numbers reported hold.
+    src = re.sub(r"CREATE OR REPLACE FUNCTION[^;$]*?AS\s+'(?:MODULE_PATHNAME|\$libdir/plexaridb)'[^;]*;",
+                 lambda m: "\n" * m.group(0).count("\n"), src)
     for m in FUNC.finditer(src):
         name, head, body = m.group(1).split(".")[-1], m.group(2), m.group(4)
         bodies[name] = body
@@ -74,7 +79,7 @@ for name in EXEMPT:
     if name not in seen:
         errors.append(f"EXEMPT names {name}, which no longer converts to json")
 
-for trig in ("_pdb_vchange_stmt_insert", "_pdb_vchange_stmt_delete", "_pdb_vchange_stmt_update"):
+for trig in ("_pdb_vchange_stmt_insert_rows", "_pdb_vchange_stmt_delete_rows", "_pdb_vchange_stmt_update_rows"):
     body = bodies.get(trig)
     if body is None:
         errors.append(f"{trig} not found")

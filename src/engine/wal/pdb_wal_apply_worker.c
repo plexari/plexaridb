@@ -85,6 +85,7 @@
 #include "utils/snapmgr.h"
 
 #include "plexaridb.h"  /* graph_store_is_stale, graph_store_dropped_count */
+#include "pdb_worker.h"
 #include "utils/wait_event.h"
 #include "catalog/pg_type.h"
 
@@ -442,6 +443,7 @@ pdb_wal_apply_worker_main(Datum main_arg)
         snprintf(slot_name, sizeof(slot_name), "pdb_apply_%s", db_name);
 
     BackgroundWorkerInitializeConnection(db_name, NULL, 0);
+    pdb_worker_pin_search_path();
 
     ereport(LOG,
             (errmsg("pdb_wal_apply_worker: started "

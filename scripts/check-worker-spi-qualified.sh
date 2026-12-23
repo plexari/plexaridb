@@ -23,6 +23,13 @@
 # SPI_execute / SPI_execute_with_args call sites and flagging bare pdb_
 # names. 'pdb_logical' is allowlisted: it is an output-plugin name,
 # resolved on the filesystem, not via search_path.
+#
+# A SECOND RULE, for the names the first cannot see.  A worker's connection
+# does take the search_path the database's settings name, and the worker
+# runs as the bootstrap superuser: an unqualified function, operator or
+# aggregate in its SQL would be looked up in a schema the database's owner
+# chose.  Every BackgroundWorkerInitializeConnection* call is therefore
+# followed at once by pdb_worker_pin_search_path() (src/include/pdb_worker.h).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -55,6 +62,27 @@ for f in $workers; do
     fi
 done
 
+unpinned=0
+for f in $workers; do
+    hits=$(awk '
+        want && /pdb_worker_pin_search_path\(\);/ { want=0; next }
+        want && !/^[[:space:]]*$/ { print FILENAME ":" ln ": the connection is not followed by pdb_worker_pin_search_path()"; want=0 }
+        /BackgroundWorkerInitializeConnection(ByOid)?\(/ { want=1; ln=FNR }
+    ' "$f" || true)
+    if [ -n "$hits" ]; then
+        echo "$hits"
+        unpinned=1
+    fi
+done
+if [ "$unpinned" -ne 0 ]; then
+    echo
+    echo "check-worker-spi-qualified: a background worker connects without pinning"
+    echo "its search_path.  Call pdb_worker_pin_search_path() on the line after"
+    echo "BackgroundWorkerInitializeConnection*: the worker is a superuser, and the"
+    echo "database's own search_path setting would otherwise resolve its SQL."
+    exit 1
+fi
+
 if [ "$fail" -ne 0 ]; then
     echo
     echo "check-worker-spi-qualified: a background worker's SPI references a"
@@ -62,6 +90,6 @@ if [ "$fail" -ne 0 ]; then
     echo "the database search_path; qualify the name (see header for the"
     echo "four-instance history of this class)."
 else
-    echo "check-worker-spi-qualified: OK (worker SPI is schema-qualified)"
+    echo "check-worker-spi-qualified: OK (worker SPI is schema-qualified; every worker pins its search_path)"
 fi
 exit "$fail"

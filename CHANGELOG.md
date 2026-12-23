@@ -10,6 +10,98 @@ Each entry names the test that proves it.
 
 ### Fixed
 
+- **A statement keeps nothing that a statement nested in it gives back.**
+  Three reads of freed memory, each of which could stop the server: a plan
+  the cache did not keep (the plan cache switched off, or its entry gone)
+  ran on the planner's one variable table, which a subquery body's planning
+  starts over for each row; a row-invariant operand in a `COLLECT`,
+  `EXISTS` or `COUNT` subquery body was remembered from one outer row to
+  the next after the row's memory was freed; and a multi-hop statement
+  whose inlined `pdb_sql` text ran Cypher could have its kept plan pushed
+  out of the cache by the inner statement while it was still running.
+  - **Test:** `test/sql/plexaridb_cypher_subqueries.sql`, which fails on
+    an assertion-enabled server without the fix
+    (`bash scripts/ci/build-matrix.sh 16-cassert`); rule:
+    `scripts/check-subquery-lifetimes.sh`.
+- **A mapped graph's registrations, and the work done for it, belong to its
+  owner.**  The registration tables are granted to every role that registers
+  a graph, and three things did not hold a role to its own graphs.  A role
+  could write the registrations of a graph another role owns; they are now
+  written only with the owner's rights, under the graph's own name, with a
+  source the writer may read and that source's own anchor, and a graph with
+  an owner is renamed or deleted in `pdb_graphs` only with those rights.  A
+  Cypher `CREATE` or `DELETE` on a topology graph synced the graph as the
+  extension's owner; it now syncs as the graph's owner, like a refresh, and a
+  key of a domain type is compared in the domain's base type.  And the
+  PL/pgSQL trigger functions that read a statement's rows with their
+  owner's rights could be attached to another table; each now runs only
+  from the trigger the extension attaches it to.  The trigger functions
+  written in C that read those rows themselves (the label-count
+  maintainers among them) are not yet held to their table, and the node
+  map and refresh state of a mapped graph are not yet held to its owner:
+  keep `TRIGGER` on the extension's tables ungranted, and give the
+  registration grants only to roles trusted with every mapped graph.
+  - **Test:** `test/sql/plexaridb_mapped_graph.sql`,
+    `test/sql/plexaridb_topology_writes.sql`,
+    `test/sql/plexaridb_definer_functions.sql`; rule:
+    `scripts/check-definer-functions.sh`.
+- **Background workers, the installer and the audit trigger resolve names
+  only in the extension's schema and the system catalogs.**  The store
+  janitor, the store flusher and the WAL apply worker run as the bootstrap
+  superuser and took the `search_path` a database's settings name;
+  `install-remote.sh --update` ran its queries as a superuser under the same
+  setting; and the audit trigger wrote to an unqualified `pdb_audit_log`,
+  which, while the log did not exist, could resolve to a temporary table.
+  Each worker now pins its path when it connects, the installer pins it for
+  every statement, and the trigger names the log with its schema.
+  - **Test:** `test/tap/t/060_wal_apply_drain.pl`,
+    `test/tap/t/077_installer_update.pl`,
+    `test/sql/plexaridb_cypher_hardening.sql`; rule:
+    `scripts/check-worker-spi-qualified.sh`.
+- **Functions and plans answer or refuse values at the ends of their
+  types.**  Algorithm functions and Cypher expressions that were given a
+  label, a count, a length or a month outside what they were written for
+  could read or write memory that was not theirs.  They now compute on any
+  value or raise an error:
+  - modularity and the clustering comparisons (NMI, ARI) accept any integer
+    as a community or cluster label, negative ones included;
+  - **Breaking:** Leiden's `max_iterations` must be between 1 and 1000, and
+    `pdb_link_prediction`'s `top_k` must not be negative; neither was
+    checked before;
+  - `substring()` with a length near the 64-bit limit, an `ORDER BY` under a
+    `LIMIT` above 536,870,911, `label()` of a hand-built map,
+    `duration.between()` of maps whose month is not 1 to 12 (now an error,
+    month 0 included),
+    a `CALL` of a function that returns `name`, a pattern comprehension over
+    more paths than 64 bits count (now an error), a relationship type named
+    twice in a pattern (it is one type: the fast paths counted its
+    relationships twice), a `LIMIT` or `SKIP` above 2,147,483,647 (the
+    `LIMIT` was refused as negative), `pdb_cypher_lint`, and
+    `pdb_cypher_template_stats` after plans were evicted;
+  - an aggregate over a pattern whose last node has no name, or over a hop
+    of any type or of several types, answers as the plain path does;
+  - `pdb_longest_path_dag` and `pdb_dag_levels` take parallel relationships
+    as one, so `pdb_dag_levels` counts distinct predecessors and successors;
+    `pdb_approx_betweenness` and `pdb_approx_closeness` pass over a
+    relationship that leaves the named graph; the overlap and Dice
+    coefficients answer for a node with no neighbours; and
+    `pdb_core_periphery_quality` answers a fitness of 0, not -2, for a graph
+    of fewer than two nodes.
+  - **Test:** `test/sql/plexaridb_algorithms.sql`,
+    `test/sql/plexaridb_algo_accuracy.sql` (against NetworkX and
+    scikit-learn), `test/sql/plexaridb_cypher_hardening.sql`,
+    `test/sql/plexaridb_count_pushdown.sql`.
+- **The Bolt server gives a connection's place back however the connection
+  ends.**  A connection that closed before it finished the handshake kept
+  its place in its address's count of unauthenticated connections, so an
+  address could come to be refused until the server restarted; a returned
+  map shaped like a time with a malformed offset could end the connection's
+  task without giving its place back either.  Both counts are now released
+  when the connection's task ends, in any way.
+  - **Test:** `drivers/python/tests/test_driver.py`
+    (`test_a_connection_that_never_handshakes_gives_its_place_back`,
+    `test_a_map_with_a_malformed_offset_comes_back_as_a_map`), and the
+    server's unit tests (`make bolt-test`).
 - **A store file `pg_rewind --source-server` copied half from one build and
   half from the next is refused, not read with wrong rows.**  The store's
   base, the fold segments and the projection files name their build at both

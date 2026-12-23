@@ -2912,6 +2912,37 @@ BEGIN
 END $$;
 REVOKE EXECUTE ON FUNCTION _pdb_mapped_storage_guard() FROM PUBLIC;
 
+-- The mappings are granted to every role that registers a mapped graph, and
+-- a refresh reads them as the graph's owner.  A role writes only the mappings
+-- of graphs it has the owner's rights on, with the graph's own name, a source
+-- it may read and that source's own anchor, and only the table's owner
+-- truncates them.  The trigger's name puts it
+-- before the storage guard, so a refused row is judged by nothing else.
+CREATE OR REPLACE FUNCTION _pdb_mapped_mappings_guard()
+RETURNS TRIGGER
+AS 'MODULE_PATHNAME', '_pdb_mapped_mappings_guard' LANGUAGE C;
+REVOKE EXECUTE ON FUNCTION _pdb_mapped_mappings_guard() FROM PUBLIC;
+DROP TRIGGER IF EXISTS aa_pdb_mapped_mappings_guard ON pdb_mapped_graph_mappings;
+CREATE TRIGGER aa_pdb_mapped_mappings_guard
+    BEFORE INSERT OR UPDATE OR DELETE ON pdb_mapped_graph_mappings
+    FOR EACH ROW EXECUTE FUNCTION _pdb_mapped_mappings_guard();
+DROP TRIGGER IF EXISTS aa_pdb_mapped_mappings_truncate_guard ON pdb_mapped_graph_mappings;
+CREATE TRIGGER aa_pdb_mapped_mappings_truncate_guard
+    BEFORE TRUNCATE ON pdb_mapped_graph_mappings
+    FOR EACH STATEMENT EXECUTE FUNCTION _pdb_mapped_mappings_guard();
+
+-- A graph that has an owner is renamed, renumbered or deleted only with
+-- that owner's rights: its owner row goes with its row of pdb_graphs, and
+-- its mappings find it by name.
+CREATE OR REPLACE FUNCTION _pdb_mapped_graph_row_guard()
+RETURNS TRIGGER
+AS 'MODULE_PATHNAME', '_pdb_mapped_graph_row_guard' LANGUAGE C;
+REVOKE EXECUTE ON FUNCTION _pdb_mapped_graph_row_guard() FROM PUBLIC;
+DROP TRIGGER IF EXISTS ab_pdb_mapped_graph_row_guard ON pdb_graphs;
+CREATE TRIGGER ab_pdb_mapped_graph_row_guard
+    BEFORE UPDATE OR DELETE ON pdb_graphs
+    FOR EACH ROW EXECUTE FUNCTION _pdb_mapped_graph_row_guard();
+
 DROP TRIGGER IF EXISTS pdb_mapped_storage_guard ON pdb_mapped_graph_mappings;
 CREATE TRIGGER pdb_mapped_storage_guard
     BEFORE INSERT OR UPDATE ON pdb_mapped_graph_mappings

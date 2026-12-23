@@ -2462,6 +2462,111 @@ SELECT pdb_mapped_refresh_pending() AS refreshed;
 (1 row)
 
 RESET ROLE;
+-- The registration tables are granted to every registering role.  A role
+-- writes the mappings of the graphs it has the owner's rights on, and no
+-- other: not a row into another owner's graph, not a row of its own graph's
+-- id under another graph's name, not a row moved across, changed or deleted.
+SELECT 'ow.people_t'::regclass::oid AS ow_people_oid \gset
+SET ROLE ow_other;
+SET client_min_messages TO error;
+SELECT nodes_synced FROM pdb_mapped_graph_create('ow_o', 'public.ow_other_t', ARRAY['id'], 'OwOther');
+ nodes_synced 
+--------------
+            1
+(1 row)
+
+RESET client_min_messages;
+\set VERBOSITY terse
+INSERT INTO pdb_mapped_graph_mappings (graph_name, graph_id, mapping_type, source_schema, source_table, id_columns, source_oid)
+SELECT 'ow_g', g.graph_id, 'node', 'public', 'ow_other_t', ARRAY['id'], 'public.ow_other_t'::regclass
+  FROM pdb_graphs g WHERE g.graph_name = 'ow_g';
+ERROR:  permission denied for mapped graph "ow_g"
+INSERT INTO pdb_mapped_graph_mappings (graph_name, graph_id, mapping_type, source_schema, source_table, id_columns, source_oid)
+SELECT 'ow_g', g.graph_id, 'node', 'public', 'ow_other_t', ARRAY['id'], 'public.ow_other_t'::regclass
+  FROM pdb_graphs g WHERE g.graph_name = 'ow_o';
+ERROR:  a mapping must carry the name of the graph its graph_id names
+UPDATE pdb_mapped_graph_mappings m SET graph_name = 'ow_g', graph_id = g.graph_id
+  FROM pdb_graphs g WHERE g.graph_name = 'ow_g' AND m.graph_name = 'ow_o';
+ERROR:  permission denied for mapped graph "ow_g"
+UPDATE pdb_mapped_graph_mappings SET label_expr = '''Taken''' WHERE graph_name = 'ow_g';
+ERROR:  permission denied for mapped graph "ow_g"
+DELETE FROM pdb_mapped_graph_mappings WHERE graph_name = 'ow_g';
+ERROR:  permission denied for mapped graph "ow_g"
+-- Nor does it point a mapping of its own at a table it may not read, or at
+-- an anchor that is not its source's.
+UPDATE pdb_mapped_graph_mappings SET source_oid = :ow_people_oid WHERE graph_name = 'ow_o';
+ERROR:  a mapping's source must be a relation its writer may read
+UPDATE pdb_mapped_graph_mappings SET anchor_oid = 'pg_catalog.pg_class'::regclass WHERE graph_name = 'ow_o';
+ERROR:  a mapping's anchor must be the anchor of its own source
+-- Reading one column of the table is reading it, for this purpose: an owner
+-- may hold only the columns its graph reads.  The same change is admitted.
+RESET ROLE;
+GRANT SELECT (id) ON ow.people_t TO ow_other;
+SET ROLE ow_other;
+BEGIN;
+UPDATE pdb_mapped_graph_mappings SET source_oid = :ow_people_oid WHERE graph_name = 'ow_o'
+RETURNING graph_name, source_oid = :ow_people_oid AS source_changed;
+ graph_name | source_changed 
+------------+----------------
+ ow_o       | t
+(1 row)
+
+ROLLBACK;
+RESET ROLE;
+REVOKE SELECT (id) ON ow.people_t FROM ow_other;
+SET ROLE ow_other;
+-- TRUNCATE is not among the grants a registering role is given; a role that
+-- was given it all the same does not empty every graph's registrations.
+RESET ROLE;
+GRANT TRUNCATE ON pdb_mapped_graph_mappings TO ow_other;
+SET ROLE ow_other;
+TRUNCATE pdb_mapped_graph_mappings;
+ERROR:  only the owner of "pdb_mapped_graph_mappings" may truncate it
+RESET ROLE;
+REVOKE TRUNCATE ON pdb_mapped_graph_mappings FROM ow_other;
+SET ROLE ow_other;
+-- It does not rename or delete another owner's graph either.
+UPDATE pdb_graphs SET graph_name = 'ow_taken' WHERE graph_name = 'ow_g';
+ERROR:  permission denied for mapped graph "ow_g"
+DELETE FROM pdb_graphs WHERE graph_name = 'ow_g';
+ERROR:  permission denied for mapped graph "ow_g"
+\set VERBOSITY default
+-- Its own mappings it writes.
+UPDATE pdb_mapped_graph_mappings SET label_expr = label_expr WHERE graph_name = 'ow_o';
+RESET ROLE;
+SELECT graph_name, count(*) AS mappings FROM pdb_mapped_graph_mappings
+ WHERE graph_name IN ('ow_g', 'ow_o') GROUP BY graph_name ORDER BY graph_name;
+ graph_name | mappings 
+------------+----------
+ ow_g       |        3
+ ow_o       |        1
+(2 rows)
+
+-- A graph left with mappings and no owner row is not claimed by the next
+-- role to register into it: a superuser names its owner.
+DELETE FROM pdb_mapped_graph_owner o USING pdb_graphs g
+ WHERE g.graph_id = o.graph_id AND g.graph_name = 'ow_o';
+SET ROLE ow_owner;
+SELECT nodes_synced FROM pdb_mapped_graph_create('ow_o', 'ow.pets', ARRAY['id'], 'OwPet');
+ERROR:  mapped graph "ow_o" has no owner
+HINT:  A superuser assigns one with pdb_mapped_graph_set_owner('ow_o', role).
+CONTEXT:  SQL statement "SELECT _pdb_mapped_claim_owner(v_graph_id)"
+PL/pgSQL function pdb_mapped_graph_create(text,text,text[],text,text[]) line 55 at PERFORM
+RESET ROLE;
+SELECT pdb_mapped_graph_set_owner('ow_o', 'ow_other');
+ pdb_mapped_graph_set_owner 
+----------------------------
+ 
+(1 row)
+
+SET ROLE ow_other;
+SELECT pdb_mapped_graph_drop('ow_o') IS NOT NULL AS dropped_by_its_owner;
+ dropped_by_its_owner 
+----------------------
+ t
+(1 row)
+
+RESET ROLE;
 -- A graph whose owner role was dropped refuses to refresh; the other graphs go
 -- on, and a superuser names a new owner.
 GRANT SELECT ON public.ow_other_t TO ow_gone, ow_heir;
@@ -2513,7 +2618,12 @@ SELECT pdb_mapped_refresh_pending() AS refreshed;
 
 -- A key of a domain over a domain over a built-in type is logged as the sync
 -- keys it, so an update reaches its node.
-CREATE DOMAIN ow.d1 AS bigint;
+CREATE FUNCTION ow.noted(v bigint) RETURNS BOOLEAN LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+    INSERT INTO ow.seen VALUES ('check');
+    RETURN true;
+END $$;
+CREATE DOMAIN ow.d1 AS bigint CHECK (ow.noted(VALUE));
 CREATE DOMAIN ow.d2 AS ow.d1;
 CREATE TABLE ow.ev (at ow.d2 PRIMARY KEY, what TEXT);
 INSERT INTO ow.ev VALUES (20260102030405, 'start');
@@ -2533,10 +2643,20 @@ SELECT pdb_mapped_graph_install_triggers('ow_ev') AS triggers;
 
 RESET client_min_messages;
 UPDATE ow.ev SET what = 'moved';
+DELETE FROM ow.seen;
 SELECT changes_processed, nodes_affected FROM pdb_mapped_graph_refresh_incremental('ow_ev');
  changes_processed | nodes_affected 
 -------------------+----------------
                  1 |              1
+(1 row)
+
+-- The refresh compares the logged key with the column in the domain's base
+-- type: the domain's check, which the row passed when it was written, is not
+-- run again for the key.
+SELECT count(*) AS checks_run_by_the_refresh FROM ow.seen WHERE who = 'check';
+ checks_run_by_the_refresh 
+---------------------------
+                         0
 (1 row)
 
 SELECT count(*) AS nodes, min(n.properties->>'what') AS what

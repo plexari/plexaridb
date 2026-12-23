@@ -113,7 +113,7 @@ compute_lp_score(int32 a, int32 b, bool *adj_matrix, int32 *degrees,
  * likelihood score. Returns the top-k most likely missing links.
  *
  * Parameters:
- *   top_k: INTEGER - number of predictions to return (default 10)
+ *   top_k: INTEGER - number of predictions to return, 0 or more (default 10)
  *
  * Returns:
  *   SET OF (node_a BIGINT, node_b BIGINT, score DOUBLE PRECISION)
@@ -142,6 +142,11 @@ pdb_link_prediction(PG_FUNCTION_ARGS)
 
         funcctx = SRF_FIRSTCALL_INIT();
         caller_ctx = CurrentMemoryContext;
+
+        /* top_k becomes the number of rows copied to the result. */
+        if (top_k < 0)
+            ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                            errmsg("link_prediction: top_k must not be negative")));
 
         if (SPI_connect() != SPI_OK_CONNECT)
             elog(ERROR, "SPI_connect failed");

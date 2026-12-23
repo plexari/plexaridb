@@ -75,6 +75,7 @@
 #include <errno.h>
 
 #include "plexaridb.h"
+#include "pdb_worker.h"
 #include "projection_store.h"
 #include "graph_journal.h"  /* graph_store_is_stale, graph_store_dropped_count */
 #include "pdb_error_codes.h"
@@ -946,6 +947,7 @@ pdb_csr_janitor_launcher_main(Datum main_arg)
     pqsignal(SIGHUP,  pdb_csr_janitor_sighup);
     BackgroundWorkerUnblockSignals();
     BackgroundWorkerInitializeConnection(NULL, NULL, 0);
+    pdb_worker_pin_search_path();
     ereport(LOG,
             (errmsg("pdb_csr_janitor: launcher started (a one-shot janitor per "
                     "database with a store to maintain; scan every %d ms)",
@@ -1045,9 +1047,13 @@ pdb_csr_janitor_main(Datum main_arg)
     {
         janitor_debug_pause_at(JANITOR_DEBUG_PAUSE_CONNECT, dboid);
         BackgroundWorkerInitializeConnectionByOid(dboid, InvalidOid, 0);
+        pdb_worker_pin_search_path();
     }
     else
+    {
         BackgroundWorkerInitializeConnection(db_name, NULL, 0);
+        pdb_worker_pin_search_path();
+    }
 
     /* a worker the launcher started for a database it found in
      * pg_database serves only a database that holds the extension; any
@@ -1559,6 +1565,7 @@ pdb_store_identity_worker_main(Datum main_arg)
 
     BackgroundWorkerUnblockSignals();
     BackgroundWorkerInitializeConnectionByOid(db, InvalidOid, 0);
+    pdb_worker_pin_search_path();
     SetCurrentStatementStartTimestamp();
     StartTransactionCommand();
     PushActiveSnapshot(GetTransactionSnapshot());
