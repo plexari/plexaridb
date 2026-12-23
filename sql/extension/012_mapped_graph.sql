@@ -2918,9 +2918,13 @@ REVOKE EXECUTE ON FUNCTION _pdb_mapped_storage_guard() FROM PUBLIC;
 -- it may read and that source's own anchor, and only the table's owner
 -- truncates them.  The trigger's name puts it
 -- before the storage guard, so a refused row is judged by nothing else.
+-- The guards fire in the writer's session and read the catalogs there, so
+-- each pins its search path: the writer's own path could otherwise put an
+-- operator of the writer's ahead of the system's.
 CREATE OR REPLACE FUNCTION _pdb_mapped_mappings_guard()
 RETURNS TRIGGER
-AS 'MODULE_PATHNAME', '_pdb_mapped_mappings_guard' LANGUAGE C;
+AS 'MODULE_PATHNAME', '_pdb_mapped_mappings_guard' LANGUAGE C
+SET search_path = pg_catalog, pg_temp;
 REVOKE EXECUTE ON FUNCTION _pdb_mapped_mappings_guard() FROM PUBLIC;
 DROP TRIGGER IF EXISTS aa_pdb_mapped_mappings_guard ON pdb_mapped_graph_mappings;
 CREATE TRIGGER aa_pdb_mapped_mappings_guard
@@ -2936,7 +2940,8 @@ CREATE TRIGGER aa_pdb_mapped_mappings_truncate_guard
 -- its mappings find it by name.
 CREATE OR REPLACE FUNCTION _pdb_mapped_graph_row_guard()
 RETURNS TRIGGER
-AS 'MODULE_PATHNAME', '_pdb_mapped_graph_row_guard' LANGUAGE C;
+AS 'MODULE_PATHNAME', '_pdb_mapped_graph_row_guard' LANGUAGE C
+SET search_path = pg_catalog, pg_temp;
 REVOKE EXECUTE ON FUNCTION _pdb_mapped_graph_row_guard() FROM PUBLIC;
 DROP TRIGGER IF EXISTS ab_pdb_mapped_graph_row_guard ON pdb_graphs;
 CREATE TRIGGER ab_pdb_mapped_graph_row_guard

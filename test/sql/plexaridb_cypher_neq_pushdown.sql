@@ -201,9 +201,9 @@ SELECT public.test_store_build() IS NOT NULL AS w104_cleanup_rebuild;
 -- matches Neo4j: in WHERE the string predicates exclude every non-string,
 -- and IN keeps typed equality (the number 5 equals 5.0; '5' does not; a
 -- null element adds nothing; a nested-list element matches a list value).
--- Two differences from Neo4j: `123 =~ ...` outside WHERE is a type error
--- in Neo4j and null here (in WHERE both drop the row), and toString of a
--- container is an error in Neo4j and returns its text here.
+-- One difference from Neo4j: `123 =~ ...` outside WHERE is a type error
+-- in Neo4j and null here (in WHERE both drop the row).  toString of a
+-- container is a type error in both.
 --   The values of p: 5.0 | 5 | '5' | 123 | true | [1,2] | 'abc' | absent.
 -- ============================================================================
 DELETE FROM pdb_nodes WHERE node_type = 'W109P';
@@ -230,9 +230,10 @@ SELECT pdb_cypher('MATCH (n:W109P) WHERE n.p STARTS WITH ''tr'' RETURN collect(n
 SELECT pdb_cypher('MATCH (n:W109P) WHERE n.p STARTS WITH ''a'' RETURN collect(n.id) AS ids');
 SELECT pdb_cypher('MATCH (n:W109P) WHERE n.p CONTAINS ''%'' RETURN collect(n.id) AS ids');
 SELECT pdb_cypher('MATCH (n:W109P) WHERE n.p CONTAINS ''_'' RETURN collect(n.id) AS ids');
--- A function on the left side: toLower and toUpper take only strings, so
--- they exclude the rest; toString turns any value into text (see the
--- difference from Neo4j above).
+-- A function on the left side: the Filter decides it, whatever the scan's
+-- SQL narrowed.  toLower and toUpper match no row here but the string's;
+-- toString raises Cypher's type error on the list, as it does wherever it
+-- is evaluated.
 SELECT pdb_cypher('MATCH (n:W109P) WHERE toLower(n.p) STARTS WITH ''a'' RETURN collect(n.id) AS ids');
 SELECT pdb_cypher('MATCH (n:W109P) WHERE toUpper(n.p) STARTS WITH ''A'' RETURN collect(n.id) AS ids');
 SELECT pdb_cypher('MATCH (n:W109P) WHERE toString(n.p) STARTS WITH ''1'' RETURN collect(n.id) AS ids');
