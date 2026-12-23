@@ -1405,3 +1405,59 @@ def test_bench_image_records_the_sources_the_drift_check_compares():
     check = open(os.path.join(ROOT, "scripts", "check-bench-schema-drift.sh")).read()
     assert "plexaridb.sources.sha256" in check and "scripts/source-digest.sh" in check
     assert check.index('if [ -n "$SO_DIGEST" ]') < check.index('elif [ -n "$NEWEST_C" ]')
+
+
+def test_neo4j_loader_imports_while_the_container_is_stopped(tmp_path):
+    """The import runs in a temporary container, with the server's stopped.
+
+    Neo4j is its container's main process: stopping it from the inside ends
+    the container, a restart policy starts it again, and the import refuses a
+    database that is online.  The database name comes before the input files,
+    because neo4j-admin reads a name after them as one more file.  A stand-in
+    for docker records the calls, so no container is touched.
+    """
+    import shutil
+    import subprocess
+
+    (tmp_path / "bench").mkdir()
+    script = tmp_path / "bench" / "load_ldbc_neo4j.sh"
+    shutil.copy(os.path.join(ROOT, "bench", "load_ldbc_neo4j.sh"), script)
+    for part in ("dynamic", "static"):
+        (tmp_path / "data/ldbc/tiny/social_network-tiny-CsvBasic-LongDateFormatter"
+         / part).mkdir(parents=True)
+    log = tmp_path / "calls"
+    fake = tmp_path / "bin" / "docker"
+    fake.parent.mkdir()
+    fake.write_text(
+        "#!/bin/bash\n"
+        f"printf '%s\\n' \"$*\" >> '{log}'\n"
+        "case \"$1\" in\n"
+        "  ps) echo some-neo4j ;;\n"
+        "  inspect) echo neo4j:test-image ;;\n"
+        "  run) exit \"${IMPORT_RC:-0}\" ;;\n"
+        "esac\n")
+    fake.chmod(0o755)
+
+    def load(import_rc):
+        log.write_text("")
+        env = dict(os.environ, PATH=f"{fake.parent}:{os.environ['PATH']}",
+                   NEO4J_CONTAINER="some-neo4j", NEO4J_DATABASE="graphdb",
+                   IMPORT_RC=str(import_rc))
+        done = subprocess.run(["bash", str(script), "tiny"], env=env,
+                              capture_output=True, text=True, timeout=60)
+        return done.returncode, log.read_text().splitlines()
+
+    def first(calls, verb):
+        return next(i for i, call in enumerate(calls) if call.startswith(verb + " "))
+
+    rc, calls = load(0)
+    assert rc == 0
+    assert first(calls, "stop") < first(calls, "run") < first(calls, "start")
+    imported = calls[first(calls, "run")]
+    assert "--volumes-from some-neo4j neo4j:test-image " in imported
+    assert " database import full graphdb --" in imported
+    assert not any("neo4j stop" in call for call in calls)
+
+    rc, calls = load(1)
+    assert rc != 0
+    assert calls[-1] == "start some-neo4j"

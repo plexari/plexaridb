@@ -35,6 +35,10 @@ You need Git, Docker with Compose, and `psql`. The default settings suit a
 machine with about 8 GB of RAM. Without `psql` on your machine, run
 `./docker-dev.sh connect` in place of the last command.
 
+Run it only on a machine others cannot reach. Docker publishes both ports on
+every network interface, the Postgres superuser's password is `postgres`, and
+the Bolt server accepts any credentials.
+
 ```bash
 git clone https://github.com/plexari/plexaridb.git
 cd plexaridb
@@ -135,9 +139,7 @@ ORDER BY p.pagerank_score DESC;
 ### Use a Neo4j driver
 
 The same graph over Bolt, with Python 3 and the official Neo4j driver
-(`pip install neo4j`). The container accepts any Bolt credentials, and Docker
-publishes its ports on every network interface, so run it only on a machine
-others cannot reach.
+(`pip install neo4j`). This container accepts any Bolt credentials:
 
 ```python
 from neo4j import GraphDatabase
@@ -295,11 +297,9 @@ from LDBC SNB on SF100 (282.6M nodes, 1.76B edges), recorded **2026-12-19**:
   [known issues](https://docs.plexari.com/plexaridb/reference/known-issues/) lists can still use the graph
   store. Everything else goes through SQL and can be far slower, including, in
   topology mode, every read by a role that a source table's policy restricts.
-- To repeat it, load SF100 into both engines: PlexariDB with the message text
-  (`LOAD_CONTENT=1`; the [benchmarks page](https://docs.plexari.com/plexaridb/performance/benchmarks/) has the
-  command), and Neo4j with
-  [`bench/load_ldbc_neo4j.sh`](./bench/load_ldbc_neo4j.sh). Then run
-  `bench/run_ldbc.sh real_sf100 3 all`. The record is
+- To repeat it, follow
+  [the steps on the benchmarks page](https://docs.plexari.com/plexaridb/performance/benchmarks/#repeat-the-sf100-comparison),
+  which set both engines' memory as it was for the record. The record is
   [`bench/comparisons/ldbc_real_sf100_comparison.json`](./bench/comparisons/ldbc_real_sf100_comparison.json).
 
 The [benchmarks page](https://docs.plexari.com/plexaridb/performance/benchmarks/) has every query, the
