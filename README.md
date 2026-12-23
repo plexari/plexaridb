@@ -42,8 +42,8 @@ psql "postgresql://postgres:postgres@localhost:5434/plexaridb"
 ### Turn your tables into a graph
 
 Start with ordinary tables. Register `people` as nodes and each `follows`
-row as one relationship. The graph store keeps only the connections;
-`p.name` is read from `app.people` when the query runs.
+row as one relationship. PlexariDB keeps the connections and each
+row's key; `p.name` is read from `app.people` when the query runs.
 
 ```sql
 SET search_path = plexaridb, public;
@@ -106,7 +106,7 @@ ROLLBACK;
 -- the same query now returns {"name": "Grace"}
 ```
 
-New rows and changed connections are different. They reach the graph at the
+New rows and changed connections written in SQL are different. They reach the graph at the
 next `SELECT pdb_mapped_graph_refresh('default');`, or by an incremental or
 automatic refresh fed by change triggers
 ([freshness options](https://docs.plexari.com/plexaridb/concepts/mapped-graph/#freshness)).
@@ -163,7 +163,8 @@ in order against a fresh database and compares the results shown.
   2026-11-21 ([report](./tck/reports/plexaridb_2026-11-21.json); 481 of them
   match the error's category, not its subcode).
 - **A graph over the tables you have.** [Topology mode](https://docs.plexari.com/plexaridb/concepts/topology-mode/),
-  used above, stores the connections and reads every value from your tables.
+  used above, stores the connections and each row's key, and reads
+  every value from your tables.
   Cypher can `SET`, `CREATE` and `DELETE` your rows. You can also copy tables
   into the graph, which then answers as of its last refresh, or create a graph
   directly in Cypher.
@@ -176,7 +177,8 @@ in order against a fresh database and compares the results shown.
   [one MVCC snapshot](https://docs.plexari.com/plexaridb/concepts/snapshot-consistency/).
 - **Row security on the graph.** In topology mode, policies on a node's source
   table also decide which nodes a role sees; Cypher cannot write to a table that
-  has row security on. For graphs stored in PlexariDB, `pdb_enable_rls()` writes
+  has row security on. A copied table's own policies do not carry over to the
+  copy. For graphs stored in PlexariDB, `pdb_enable_rls()` writes
   policies that filter by the labels, relationship types and tenant set for the
   session. By default, a session with none set sees everything: the
   [multi-tenant guide](./docs/security/multi-tenant.md) shows how to lock that
@@ -193,7 +195,8 @@ connections together in its own store under the data directory, so a hop reads
 a node's neighbors directly instead of joining through an index. Writes go
 through Postgres's WAL. When the store cannot answer a query, the engine runs it
 as SQL instead, which is usually slower. Creating a named graph
-beside the default one sends every graph query in that database through SQL.
+beside the default one sends Cypher queries on every graph in that database
+through SQL.
 
 The Bolt server is a separate process, written in Rust, that connects to
 Postgres like any other client. More in
@@ -249,7 +252,8 @@ For a first look, use Docker as in [Try it](#try-it). On your own Postgres:
 Neo4j drivers also need the
 [Bolt server](https://docs.plexari.com/plexaridb/getting-started/installation/#the-bolt-server), which is built
 with `make bolt`. Kubernetes manifests and a Helm chart are in `deploy/`, and a
-PostgreSQL operator that runs a custom image can run PlexariDB too; neither the
+PostgreSQL operator that runs a custom image and lets you set
+`shared_preload_libraries` should be able to run PlexariDB too; neither the
 manifests nor any operator is tested.
 
 ## Benchmarks
@@ -272,13 +276,14 @@ from LDBC SNB on SF100 (282.6M nodes, 1.76B edges), recorded **2026-12-19**:
 - The host is an AMD EPYC 7302 (16 cores / 32 threads) with 251 GB of RAM and
   NVMe storage. One engine was measured at a time, Neo4j the day before.
 - Reads ran as a superuser, on a graph stored in PlexariDB rather than in
-  topology mode. With row security on, single hops, variable-length paths,
+  topology mode. For a role that row security restricts, single hops, variable-length paths,
   PageRank and the other reads
   [known issues](https://docs.plexari.com/plexaridb/reference/known-issues/) lists can still use the graph
   store. Everything else goes through SQL and can be far slower, including, in
   topology mode, every read by a role that a source table's policy restricts.
-- To repeat it, load SF100 and run `bench/run_ldbc.sh real_sf100 3 all`. The
-  record is
+- To repeat it, load SF100 into both engines with the message text
+  (`LOAD_CONTENT=1`; the [benchmarks page](https://docs.plexari.com/plexaridb/performance/benchmarks/) has the
+  commands), then run `bench/run_ldbc.sh real_sf100 3 all`. The record is
   [`bench/comparisons/ldbc_real_sf100_comparison.json`](./bench/comparisons/ldbc_real_sf100_comparison.json).
 
 The [benchmarks page](https://docs.plexari.com/plexaridb/performance/benchmarks/) has every query, the

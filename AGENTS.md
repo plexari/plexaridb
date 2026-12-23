@@ -35,7 +35,7 @@ apart from a stack of separate stores
 (see `docs/src/content/docs/concepts/snapshot-consistency.md`). It ships as
 **two extensions** over a versioned C ABI:
 
-- `plexaridb` (Apache 2.0) — the engine: Cypher, Bolt, ~100 graph algorithms
+- `plexaridb` (Apache 2.0) — the engine: Cypher, Bolt, 100+ graph algorithms
 - `plexaridb_enterprise` (commercially licensed) — tamper-evident audit chain, SIEM export, field encryption,
   graph-aware access control; a separate extension, not in this repository
 
