@@ -287,7 +287,7 @@ for my $db (sort keys %restore)
        'f', "$db: no restored constraint says its keys are whole");
     my ($rc, $out, $err) = $node->psql($db,
         q{SELECT plexaridb.pdb_cypher('CREATE (:DumpDoc {name: "a"})')});
-    isnt($rc, 0, "$db: a duplicate of a unique value is refused before the keys are built");
+    isnt($rc, 0, "$db: a duplicate of a unique value is refused before the keys are recorded whole");
     like($err, qr/dump_doc_name/, "$db: by the restored constraint");
     ($rc, $out, $err) = $node->psql($db,
         q{SELECT plexaridb.pdb_cypher('CREATE (:DumpPair {a: 1, b: 2})')});
@@ -317,7 +317,11 @@ $node->safe_psql('at_once', 'CREATE EXTENSION plexaridb');
 my $nodes = $node->background_psql('at_once');
 $nodes->query_safe('BEGIN');
 $nodes->query_safe(q{SELECT plexaridb.pdb_cypher('CREATE (:DumpDoc {name: "a"})')});
+# A REPEATABLE READ transaction whose snapshot is older than the nodes: the
+# keys are built from what is committed once the wait ends.
 my $row = $node->background_psql('at_once');
+$row->query_safe('BEGIN ISOLATION LEVEL REPEATABLE READ');
+$row->query_safe('SELECT count(*) FROM plexaridb.pdb_nodes');
 $row->query_until(qr/sent/, q{\echo sent
 INSERT INTO plexaridb.pdb_declared_constraints (constraint_name, entity, label, kind, properties)
 VALUES ('dump_doc_name', 'node', 'DumpDoc', 'UNIQUE', '{name}');
@@ -327,7 +331,7 @@ ok($node->poll_query_until('at_once', q{
      WHERE NOT granted AND relation = 'plexaridb.pdb_nodes'::regclass}),
    'a constraint row that arrives during a load of nodes waits for it');
 $nodes->query_safe('COMMIT');
-$row->query_safe('SELECT 1');
+$row->query_safe('COMMIT');
 $nodes->quit;
 $row->quit;
 {
@@ -335,6 +339,34 @@ $row->quit;
         q{SELECT plexaridb.pdb_cypher('CREATE (:DumpDoc {name: "a"})')});
     isnt($rc, 0, 'and then a duplicate of one of those nodes is refused');
     like($err, qr/dump_doc_name/, 'by that constraint');
+}
+
+# Nodes that already break one of the constraints a restore writes: that one
+# is named in a warning, and all of them are kept.
+$node->safe_psql('postgres', 'CREATE DATABASE broken');
+$node->safe_psql('broken', 'CREATE EXTENSION plexaridb');
+$node->safe_psql('broken', q{SELECT plexaridb.pdb_cypher('CREATE (:Doc {name: "a", code: 1}),
+                                                                 (:Doc {name: "a", code: 2})')});
+{
+    my ($rc, $out, $err) = $node->psql('broken', q{
+        INSERT INTO plexaridb.pdb_declared_constraints (constraint_name, entity, label, kind, properties)
+        VALUES ('doc_name', 'node', 'Doc', 'UNIQUE', '{name}'),
+               ('doc_code', 'node', 'Doc', 'UNIQUE', '{code}'),
+               ('doc_named', 'node', 'Doc', 'NOT_NULL', '{name}')});
+    is($rc, 0, 'constraints that arrive over a duplicate are kept');
+    like($err, qr/WARNING: .*"doc_name"/, 'and a warning names the one it breaks');
+    unlike($err, qr/doc_code/, 'and no other');
+    is($node->safe_psql('broken', 'SELECT count(*) FROM plexaridb.pdb_declared_constraints'), '3',
+       'all three are there');
+    ($rc, $out, $err) = $node->psql('broken',
+        q{SELECT plexaridb.pdb_cypher('CREATE (:Doc {name: "z", code: 2})')});
+    like($err, qr/doc_code/, 'the unbroken one refuses a duplicate');
+    ($rc, $out, $err) = $node->psql('broken',
+        q{SELECT plexaridb.pdb_cypher('CREATE (:Doc {name: "a", code: 3})')});
+    is($rc, 0, 'the broken one accepts a value of a node loaded before it, as the warning says');
+    ($rc, $out, $err) = $node->psql('broken', 'SELECT plexaridb.pdb_graph_constraints_validate()');
+    isnt($rc, 0, 'and validate reports the duplicate that was there');
+    like($err, qr/doc_name/, 'by its constraint');
 }
 
 # A table whose rows a dump cannot restore in a working order refuses the

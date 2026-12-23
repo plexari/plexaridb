@@ -16,7 +16,10 @@ Each entry names the test that proves it.
   none for nodes restored before its row.  `pg_restore -j` can load them in
   that order, and a duplicate was then accepted until
   `pdb_graph_constraints_validate()` was run.  The nodes now get their keys
-  as the constraint's row arrives.
+  as the constraint's row arrives.  Where two of them already share a value,
+  a warning names the constraint; it is kept, but a new node may repeat a
+  value of a node loaded before it until the duplicates are removed and
+  `pdb_graph_constraints_validate()` is run.
   - **Test:** `test/tap/t/075_dump_manifest_roundtrip.pl`.
 - **A statement keeps nothing that a statement nested in it gives back.**
   Three reads of freed memory, each of which could stop the server: a plan

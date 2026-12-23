@@ -2337,6 +2337,62 @@ gc_keys_missing(bool *want)
 }
 
 /*
+ * Builds one restored constraint's keys, in a subtransaction.  A duplicate
+ * among the nodes is a warning and leaves this constraint without keys: an
+ * error would roll back every constraint the statement writes, and a restore
+ * that continues past errors would end with none.  Any other error goes on
+ * as raised.
+ */
+static void
+gc_keys_build_arrived(const GcConstraint *c)
+{
+    MemoryContext oldcxt = CurrentMemoryContext;
+    ResourceOwner oldowner = CurrentResourceOwner;
+    char *name = pstrdup(c->name);
+    char *label = pstrdup(c->label);
+    bool dup = false;
+
+    BeginInternalSubTransaction(NULL);
+    MemoryContextSwitchTo(oldcxt);
+    PG_TRY();
+    {
+        (void)gc_build_keys(c, true);
+        ReleaseCurrentSubTransaction();
+        MemoryContextSwitchTo(oldcxt);
+        CurrentResourceOwner = oldowner;
+    }
+    PG_CATCH();
+    {
+        ErrorData *ed;
+
+        MemoryContextSwitchTo(oldcxt);
+        ed = CopyErrorData();
+        FlushErrorState();
+        RollbackAndReleaseCurrentSubTransaction();
+        MemoryContextSwitchTo(oldcxt);
+        CurrentResourceOwner = oldowner;
+        if (pdb_error_never_swallowed(ed->sqlerrcode))
+            ReThrowError(ed);
+        /* gc_keys_refuse names no index; a refusal by an index of the keys
+         * table other than the key's own does, and is not a duplicate. */
+        if (ed->sqlerrcode != ERRCODE_UNIQUE_VIOLATION || ed->constraint_name != NULL)
+            ReThrowError(ed);
+        FreeErrorData(ed);
+        dup = true;
+    }
+    PG_END_TRY();
+    if (dup)
+        ereport(WARNING,
+                (errmsg("nodes with label :%s already break constraint \"%s\"", label, name),
+                 errdetail("The constraint is kept, but a node that repeats a value of a "
+                           "node loaded before it is not refused."),
+                 errhint("Remove the duplicates, then run "
+                         "SELECT plexaridb.pdb_graph_constraints_validate().")));
+    pfree(name);
+    pfree(label);
+}
+
+/*
  * The keys of a constraint whose row did not come from CREATE CONSTRAINT: a
  * restore wrote it.  The node triggers write a node's keys only under the
  * constraints they see, so the nodes that were there before the row have no
@@ -2352,8 +2408,8 @@ gc_keys_missing(bool *want)
  * them in one.)  A constraint whose keys live in the store is passed over:
  * a write under it looks for its key among the nodes themselves.
  *
- * Two nodes that already share a key are refused, and the row with them, as
- * the nodes are when the constraint is there first.
+ * Where two nodes already share a key, the constraint is kept with no keys
+ * and a warning names it (gc_keys_build_arrived).
  */
 static void
 gc_keys_arrive(void)
@@ -2384,7 +2440,7 @@ gc_keys_arrive(void)
                                 true, 0, false);
         for (i = 0; i < gc_n; i++)
             if (want[i])
-                (void)gc_build_keys(&gc_list[i], true);
+                gc_keys_build_arrived(&gc_list[i]);
         AtEOXact_GUC(false, nest);
     }
     SPI_finish();
