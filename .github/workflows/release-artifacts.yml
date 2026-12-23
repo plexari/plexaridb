@@ -13,7 +13,7 @@
 # Pushing the tag is the whole release: the GitHub release takes its notes
 # from the tag's message, which scripts/release.sh tag wrote from the
 # changelog.  The release also carries install-remote.sh, as install.sh:
-# https://plexari.com/install.sh redirects to the latest release's copy.
+# https://plexari.com/plexaridb/install.sh redirects to the latest release's copy.
 
 name: Release artifacts
 

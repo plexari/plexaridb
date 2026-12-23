@@ -9,8 +9,8 @@
 # PlexariDB Install Script (pre-built binaries, no build tools needed)
 #
 # Usage:
-#   curl -fsSL https://plexari.com/install.sh | sudo bash
-#   curl -fsSL https://plexari.com/install.sh | sudo bash -s -- --pg-version 17
+#   curl -fsSL https://plexari.com/plexaridb/install.sh | sudo bash
+#   curl -fsSL https://plexari.com/plexaridb/install.sh | sudo bash -s -- --pg-version 17
 #
 # Options:
 #   --pg-version         PostgreSQL major version (auto-detected if omitted)

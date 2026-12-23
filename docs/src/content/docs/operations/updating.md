@@ -19,7 +19,7 @@ For a new major version of PostgreSQL itself, see
 2. **Install the new files.**
 
    ```bash
-   curl -fsSL https://plexari.com/install.sh | sudo bash -s -- --version <new version>
+   curl -fsSL https://plexari.com/plexaridb/install.sh | sudo bash -s -- --version <new version>
    ```
 
    This replaces the library and the extension's scripts on disk. The running server keeps the
@@ -29,7 +29,7 @@ For a new major version of PostgreSQL itself, see
 4. **Update the extension in every database.**
 
    ```bash
-   curl -fsSL https://plexari.com/install.sh | sudo bash -s -- --update
+   curl -fsSL https://plexari.com/plexaridb/install.sh | sudo bash -s -- --update
    ```
 
    For each database that has the extension, this runs `ALTER EXTENSION plexaridb UPDATE` and
