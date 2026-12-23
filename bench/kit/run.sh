@@ -48,10 +48,10 @@ fi
 
 # Version-aware output-plugin allowlist. `output_plugin_libraries` is FATAL
 # at startup on a server that lacks it, and the backport landed in
-# 14.24 / 15.19 / 16.15 / 17.11 / 18.6 -- but docker/Dockerfile pins the
-# base image by DIGEST for reproducibility, and that pin is PG 16.11. So the
-# compose default is fatal against the kit's OWN image: a bare `./run.sh up`
-# crash-loops on `FATAL: unrecognized configuration parameter`.
+# 14.24 / 15.19 / 16.15 / 17.11 / 18.6 -- and the kit's image is whatever
+# minor docker/Dockerfile pins by digest, or an image built before a pin
+# moved. Against an older minor the compose default is fatal: a bare
+# `./run.sh up` crash-loops on `FATAL: unrecognized configuration parameter`.
 #
 # A comment telling operators to set PDB_OUTPUT_PLUGINS by hand is not a
 # mechanism -- an unset variable silently falls back to the compose
@@ -79,9 +79,9 @@ if [ -z "${PDB_OUTPUT_PLUGINS:-}" ]; then
     # Default to the value that STARTS. Leaving the variable unset -- i.e.
     # falling back to the compose default, so as not to disable an
     # allowlist a server might support -- is the wrong direction for this
-    # kit: docker/Dockerfile pins the base image by digest at PG 16.11, so
-    # the unset path is the one that cannot boot. Assume unsupported
-    # unless the probe positively proves otherwise.
+    # kit: when the probe cannot tell (no image yet, an unreadable
+    # version), the unset path is the one that may not boot. Assume
+    # unsupported unless the probe positively proves otherwise.
     if [ -n "$backport_minor" ] && [ "$pg_minor" -ge "$backport_minor" ] 2>/dev/null
     then
         : # server has the GUC -- leave unset, compose applies the allowlist

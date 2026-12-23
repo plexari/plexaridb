@@ -1558,6 +1558,28 @@ SELECT pdb_fof_meet_hits() AS w221_cp99_edge_write_hits;
 SET plexaridb.count_store_paths = off;
 SELECT r FROM pdb_cypher((SELECT q FROM cp99_shapes WHERE nm = 'main')) r;
 SET plexaridb.count_store_paths = on;
+-- A friend of a friend whose id is a number past the 64-bit integers: the
+-- meet cannot order by it, so it declines (the counter stays still) and
+-- the rows, that friend's among them, are those of the query without the
+-- fast path.
+INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties) VALUES
+ (968010,'W110P',ARRAY['W110P'],'{"id": 123456789012345678901234, "fn": "F10", "ln": "L10"}');
+INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type) VALUES
+ (968213, 968002, 968010, 'W110K'), (968313, 968010, 968101, 'W110I');
+SELECT public.test_store_build() AS cp99_wide_built;
+SELECT pdb_gai_stats_reset();
+CREATE TEMP TABLE cp99_wide AS SELECT 'on' AS mode, r FROM pdb_cypher((SELECT q FROM cp99_shapes WHERE nm = 'main')) r;
+SELECT pdb_fof_meet_hits() AS cp99_wide_hits;
+SET plexaridb.count_store_paths = off;
+INSERT INTO cp99_wide SELECT 'off', r FROM pdb_cypher((SELECT q FROM cp99_shapes WHERE nm = 'main')) r;
+SET plexaridb.count_store_paths = on;
+SELECT (SELECT count(*) FROM cp99_wide WHERE mode = 'on') AS n_on,
+       (SELECT count(*) FROM cp99_wide WHERE mode = 'off') AS n_off,
+       (SELECT count(*) FROM (SELECT r FROM cp99_wide WHERE mode = 'on' EXCEPT ALL SELECT r FROM cp99_wide WHERE mode = 'off') d) AS only_on,
+       (SELECT count(*) FROM cp99_wide WHERE mode = 'on' AND r->>'firstName' = 'F10') AS wide_rows;
+DELETE FROM pdb_edges WHERE edge_id IN (968213, 968313);
+DELETE FROM pdb_nodes WHERE node_id = 968010;
+SELECT public.test_store_build() AS cp99_wide_removed;
 -- Cleanup (scoped; hot registration too)
 DROP TABLE cp99, cp99_shapes;
 DELETE FROM pdb_edges WHERE edge_type IN ('W110K','W110I','W110QK','W110QI');
