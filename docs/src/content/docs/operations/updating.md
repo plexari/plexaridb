@@ -19,7 +19,7 @@ For a new major version of PostgreSQL itself, see
 2. **Install the new files.**
 
    ```bash
-   curl -fsSL https://plexari.com/install.sh | sudo bash -s -- --version <new version>
+   curl -fsSL https://plexari.com/plexaridb/install.sh | sudo bash -s -- --version <new version>
    ```
 
    This replaces the library and the extension's scripts on disk. The running server keeps the
@@ -29,7 +29,7 @@ For a new major version of PostgreSQL itself, see
 4. **Update the extension in every database.**
 
    ```bash
-   curl -fsSL https://plexari.com/install.sh | sudo bash -s -- --update
+   curl -fsSL https://plexari.com/plexaridb/install.sh | sudo bash -s -- --update
    ```
 
    For each database that has the extension, this runs `ALTER EXTENSION plexaridb UPDATE` and
@@ -56,7 +56,8 @@ the catalog up to date. After the update `match` is true.
 
 ## What the installer checks
 
-- **The download.** The installer downloads the release's checksum file with the tarball and
+- **The download.** The installer downloads from the GitHub release you name with `--version`,
+  or from the latest one. It downloads the release's checksum file with the tarball and
   installs the tarball only when its SHA-256 is in that file. A mismatch, or a checksum file
   that does not name the tarball, stops the install before any file is unpacked. For a tarball
   you downloaded yourself, pass the checksum file too:
@@ -68,9 +69,10 @@ the catalog up to date. After the update `match` is true.
 - **Each database.** A database whose update fails is named with the version it is left at.
   The installer goes on to the other databases and exits non-zero at the end.
 
-`test/tap/t/077_installer_update.pl` checks the checksum cases and `--update` over databases
-with and without the extension, including one that cannot be updated. This tree holds one
-version of the extension, so that test does not run an update that changes a version.
+`test/tap/t/077_installer_update.pl` checks the checksum cases, which release the installer
+downloads from (with a stand-in for `curl`), and `--update` over databases with and without the
+extension, including one that cannot be updated. This tree holds one version of the extension,
+so that test does not run an update that changes a version.
 
 ## What a release carries
 
