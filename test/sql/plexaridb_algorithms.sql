@@ -1089,3 +1089,66 @@ SELECT count(*) AS overlap_rows FROM pdb_overlap_communities(2, 0.5);
 SELECT * FROM pdb_is_tree();
 DELETE FROM pdb_edges WHERE edge_type = 'ROW597';
 DELETE FROM pdb_nodes WHERE node_type = 'Row597';
+
+-- ============================================================================
+-- Arguments and graphs at the edges of what an algorithm sizes its arrays for
+-- ============================================================================
+-- Each call below gives an algorithm a value or a graph that one of its
+-- arrays was not sized for.  It answers, or refuses with an error; the server
+-- goes on serving.
+DELETE FROM pdb_edges;
+DELETE FROM pdb_nodes;
+-- No node at all: the quality of a core and periphery split is all zeros.
+SELECT metric, value FROM pdb_core_periphery_quality() ORDER BY metric;
+INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+SELECT 598000 + i, 'Arg598', ARRAY['Arg598'], '{}' FROM generate_series(1, 4) i;
+-- 1 -> 2 forty times over, each weighing nothing, 2 -> 3 once at the default
+-- weight, and node 4 on its own.
+INSERT INTO pdb_edges (from_node, to_node, edge_type, weight)
+SELECT 598001, 598002, 'ARG598', 0::real FROM generate_series(1, 40) g;
+INSERT INTO pdb_edges (from_node, to_node, edge_type) VALUES (598002, 598003, 'ARG598');
+-- A count of results is not negative.
+SELECT count(*) FROM pdb_link_prediction(-1);
+SELECT count(*) AS no_results_asked_for FROM pdb_link_prediction(0);
+-- One of the two nodes has no neighbour: no overlap, and a coefficient of 0
+-- (NetworkX has no Dice coefficient; 2 * |intersection| / (|N(u)| + |N(v)|)
+-- with an empty intersection is 0 by its definition).
+SELECT pdb_dice_coefficient(598001, 598004) AS dice_with_an_isolated_node,
+       pdb_dice_coefficient(598004, 598001) AS dice_from_an_isolated_node;
+-- Repeated relationships between two nodes are one step of a path: the
+-- longest path from node 1 reaches node 2 in one step and node 3 in two
+-- (NetworkX 3.6.1, dag_longest_path_length on the same MultiDiGraph: 2).
+SELECT string_agg((node_id - 598000) || ':' || longest_distance, ' ' ORDER BY node_id) AS longest_paths
+  FROM pdb_longest_path_dag(598001);
+SELECT string_agg((node_id - 598000) || ':'  || dag_level, ' ' ORDER BY node_id) AS dag_levels
+  FROM pdb_dag_levels();
+-- Leiden over relationships that weigh nothing: every node is in exactly one
+-- community.
+SELECT count(*) AS rows, count(DISTINCT node_id) AS nodes
+  FROM pdb_leiden_communities(ARRAY[598001, 598002, 598003, 598004]::bigint[]);
+-- The iteration count is at least one, and one iteration answers.
+SELECT count(*) FROM pdb_leiden_communities(ARRAY[598001, 598002]::bigint[], 1.0, 0.01, 0);
+SELECT count(*) FROM pdb_leiden_communities(ARRAY[598001, 598002]::bigint[], 1.0, 0.01, -5);
+SELECT count(*) FROM pdb_leiden_communities(ARRAY[598001, 598002]::bigint[], 1.0, 0.01, 2000000000);
+SELECT count(*) AS rows, count(DISTINCT node_id) AS nodes
+  FROM pdb_leiden_communities(ARRAY[598001, 598002, 598003, 598004]::bigint[], 1.0, 0.01, 1);
+DELETE FROM pdb_edges WHERE edge_type = 'ARG598';
+DELETE FROM pdb_nodes WHERE node_type = 'Arg598';
+-- A relationship that leaves the current graph.  Four nodes in a line belong
+-- to a named graph, and the last then leaves it; its relationship stays.
+-- The approximate centralities read the three nodes left as a line of three:
+-- the middle node lies on the one shortest path between the ends and is one
+-- step from each (NetworkX 3.6.1 on path_graph(3): betweenness_centrality
+-- with normalized=False 0, 1, 0; closeness_centrality 2/3, 1, 2/3).
+SELECT pdb_create_graph('arg598_line') IS NOT NULL AS graph_created;
+SET plexaridb.current_graph = 'arg598_line';
+SELECT pdb_cypher('CREATE (:Line598 {k: 1})-[:LINE598]->(:Line598 {k: 2})-[:LINE598]->(:Line598 {k: 3})-[:LINE598]->(:Line598 {k: 4})') IS NOT NULL AS line_created;
+DELETE FROM pdb_node_graphs
+ WHERE node_id = (SELECT node_id FROM pdb_nodes WHERE node_type = 'Line598' AND properties->>'k' = '4');
+SELECT string_agg((n.properties->>'k') || ':' || b.approx_betweenness, ' ' ORDER BY n.properties->>'k') AS betweenness
+  FROM pdb_approx_betweenness(10, 42) b JOIN pdb_nodes n USING (node_id);
+SELECT string_agg((n.properties->>'k') || ':' || round(c.approx_closeness::numeric, 6), ' ' ORDER BY n.properties->>'k') AS closeness
+  FROM pdb_approx_closeness(10, 42) c JOIN pdb_nodes n USING (node_id);
+RESET plexaridb.current_graph;
+DELETE FROM pdb_edges WHERE edge_type = 'LINE598';
+DELETE FROM pdb_nodes WHERE node_type = 'Line598';

@@ -296,7 +296,13 @@ func_label(Datum *args, bool *arg_nulls, int nargs)
     while ((tok = JsonbIteratorNext(&it, &v, false)) != WJB_DONE)
     {
         if (tok == WJB_ELEM)
+        {
+            /* A node's labels are strings; a map a caller built may hold
+             * anything under the same key, and has no label then. */
+            if (v.type != jbvString)
+                return cypher_make_jsonb_null();
             return cypher_make_jsonb_string(pnstrdup(v.val.string.val, v.val.string.len));
+        }
     }
 
     return cypher_make_jsonb_null();
@@ -2706,7 +2712,9 @@ func_substring(Datum *args, bool *arg_nulls, int nargs)
         len_cp = cypher_float8_to_int64(len_raw);
         if (len_cp < 0)
             elog(ERROR, "substring() negative values are not supported for length");
-        if (start_cp + len_cp > total_cp) len_cp = total_cp - start_cp;
+        /* start_cp is at most total_cp, so the right side cannot wrap; the
+         * sum start_cp + len_cp could. */
+        if (len_cp > total_cp - start_cp) len_cp = total_cp - start_cp;
     }
     else
     {
@@ -9547,6 +9555,23 @@ cypher_temporal_duration_div(Datum dur, Datum num)
         (double) ns_in / divisor);
 }
 
+/* The days of month m (1 to 12) of year y, for the calendar borrow of a
+ * date difference.  The month comes from a temporal map, which a caller
+ * can build by hand, so one outside 1 to 12 is refused here. */
+static int
+temporal_diff_month_days(int y, int m)
+{
+    static const int dim[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+
+    if (m < 1 || m > 12)
+        ereport(ERROR,
+                (errcode(ERRCODE_DATETIME_FIELD_OVERFLOW),
+                 errmsg("month %d is not a month of the year", m)));
+    if (m == 2 && ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0))
+        return 29;
+    return dim[m - 1];
+}
+
 /* datetime - datetime → duration (for duration.between)
  *
  * Cypher canonical duration is (months, days, seconds, nanosecondsOfSecond).
@@ -9622,6 +9647,10 @@ cypher_temporal_date_diff(Datum d1, Datum d2)
      * wall-time becomes the time portion of the resulting duration. */
     if (d1_has_date && d2_has_date)
     {
+        /* Either side may be a map built by hand: its month is checked
+         * before the borrows below use it. */
+        (void) temporal_diff_month_days(1970, temporal_get_int_field(d1, "month", 1));
+        (void) temporal_diff_month_days(1970, temporal_get_int_field(d2, "month", 1));
         y = temporal_get_int_field(d2, "year", 0) -
             temporal_get_int_field(d1, "year", 0);
         m = temporal_get_int_field(d2, "month", 0) -
@@ -9637,10 +9666,7 @@ cypher_temporal_date_diff(Datum d1, Datum d2)
         {
             int sm = temporal_get_int_field(d1, "month", 1);
             int sy = temporal_get_int_field(d1, "year", 1970);
-            static const int dim[] = {31,28,31,30,31,30,31,31,30,31,30,31};
-            int last_day = dim[sm - 1];
-            if (sm == 2 && ((sy % 4 == 0 && sy % 100 != 0) || sy % 400 == 0))
-                last_day = 29;
+            int last_day = temporal_diff_month_days(sy, sm);
             d += last_day;
             m--;
             if (m < 0) { m += 12; y--; }
@@ -9656,11 +9682,7 @@ cypher_temporal_date_diff(Datum d1, Datum d2)
             int prev_m = sm - 1;
             int prev_y = sy;
             if (prev_m < 1) { prev_m = 12; prev_y--; }
-            static const int dim[] = {31,28,31,30,31,30,31,31,30,31,30,31};
-            int last_day = dim[prev_m - 1];
-            if (prev_m == 2 &&
-                ((prev_y % 4 == 0 && prev_y % 100 != 0) || prev_y % 400 == 0))
-                last_day = 29;
+            int last_day = temporal_diff_month_days(prev_y, prev_m);
             d -= last_day;
             m++;
             if (m == 0 && y > 0)

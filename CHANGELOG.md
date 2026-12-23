@@ -10,6 +10,39 @@ Each entry names the test that proves it.
 
 ### Fixed
 
+- **Functions and plans answer or refuse values at the ends of their
+  types.**  Algorithm functions and Cypher expressions that were given a
+  label, a count, a length or a month outside what they were written for
+  could read or write memory that was not theirs.  They now compute on any
+  value or raise an error:
+  - modularity and the clustering comparisons (NMI, ARI) accept any integer
+    as a community or cluster label, negative ones included;
+  - **Breaking:** Leiden's `max_iterations` must be between 1 and 1000, and
+    `pdb_link_prediction`'s `top_k` must not be negative; both raised no
+    error before;
+  - `substring()` with a length near the 64-bit limit, an `ORDER BY` under a
+    `LIMIT` above 536,870,911, `label()` of a hand-built map,
+    `duration.between()` of maps whose month is not 1 to 12 (now an error,
+    month 0 included),
+    a `CALL` of a function that returns `name`, a pattern comprehension over
+    more paths than 64 bits count (now an error), a relationship type named
+    twice in a pattern (it is one type: the fast paths counted its
+    relationships twice), a `LIMIT` or `SKIP` above 2,147,483,647 (the
+    `LIMIT` was refused as negative), `pdb_cypher_lint`, and
+    `pdb_cypher_template_stats` after plans were evicted;
+  - an aggregate over a pattern whose last node has no name, or over a hop
+    of any type or of several types, answers as the plain path does;
+  - `pdb_longest_path_dag` and `pdb_dag_levels` take parallel relationships
+    as one, so `pdb_dag_levels` counts distinct predecessors and successors;
+    `pdb_approx_betweenness` and `pdb_approx_closeness` pass over a
+    relationship that leaves the named graph; the overlap and Dice
+    coefficients answer for a node with no neighbours; and
+    `pdb_core_periphery_quality` answers a fitness of 0, not -2, for a graph
+    of fewer than two nodes.
+  - **Test:** `test/sql/plexaridb_algorithms.sql`,
+    `test/sql/plexaridb_algo_accuracy.sql` (against NetworkX and
+    scikit-learn), `test/sql/plexaridb_cypher_hardening.sql`,
+    `test/sql/plexaridb_count_pushdown.sql`.
 - **A store file `pg_rewind --source-server` copied half from one build and
   half from the next is refused, not read with wrong rows.**  The store's
   base, the fold segments and the projection files name their build at both

@@ -1943,6 +1943,8 @@ pdb_jsonb_write_object(const JsonbDirectPair *pairs, int n, MemoryContext result
 {
     int         i;
     int         total;
+    uint64      head;
+    uint64      data = 0;
     Jsonb      *res;
     char       *base;
     JEntry     *entries;
@@ -1951,12 +1953,25 @@ pdb_jsonb_write_object(const JsonbDirectPair *pairs, int n, MemoryContext result
     uint32      totallen = 0;
 
     /* Size pass: header, 2n entries, the keys, then the values at their
-     * padded positions -- the container starts 4-aligned at VARHDRSZ. */
-    total = (int) sizeof(uint32) + n * (int) sizeof(JEntry) * 2;
+     * padded positions -- the container starts 4-aligned at VARHDRSZ.
+     * The sizes are the caller's values, so they are summed in 64 bits and
+     * held to the format's limit before anything is allocated or copied:
+     * the write pass below copies each value before it checks. */
+    head = sizeof(uint32) + (uint64) n * sizeof(JEntry) * 2;
     for (i = 0; i < n; i++)
-        total += pairs[i].klen;
+        data += (uint64) pairs[i].klen;
     for (i = 0; i < n; i++)
-        total += direct_value_len(&pairs[i].val, total);
+    {
+        if (data > JENTRY_OFFLENMASK || head + data > MaxAllocSize - VARHDRSZ)
+            break;
+        data += (uint64) direct_value_len(&pairs[i].val, (int) (head + data));
+    }
+    if (data > JENTRY_OFFLENMASK || head + data > MaxAllocSize - VARHDRSZ)
+        ereport(ERROR,
+                (errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+                 errmsg("total size of jsonb object elements exceeds the maximum of %d bytes",
+                        JENTRY_OFFLENMASK)));
+    total = (int) (head + data);
 
     res = (Jsonb *) MemoryContextAlloc(result_cxt ? result_cxt : CurrentMemoryContext,
                                        VARHDRSZ + total);
@@ -2010,15 +2025,25 @@ pdb_jsonb_write_string_array(const char *const *strs, const int *lens, int n,
                              JsonbValue *out)
 {
     int     i;
-    int     total = (int) sizeof(uint32) + n * (int) sizeof(JEntry);
+    int     total;
+    uint64  head = sizeof(uint32) + (uint64) n * sizeof(JEntry);
+    uint64  data = 0;
     char   *buf;
     char   *w;
     JEntry *entries;
     uint32  header = (uint32) n | JB_FARRAY;
     uint32  totallen = 0;
 
+    /* Summed in 64 bits and held to the format's limit before the copy
+     * (see pdb_jsonb_write_object). */
     for (i = 0; i < n; i++)
-        total += lens[i];
+        data += (uint64) lens[i];
+    if (data > JENTRY_OFFLENMASK || head + data > MaxAllocSize)
+        ereport(ERROR,
+                (errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+                 errmsg("total size of jsonb array elements exceeds the maximum of %d bytes",
+                        JENTRY_OFFLENMASK)));
+    total = (int) (head + data);
     buf = palloc(total);
     memcpy(buf, &header, sizeof(uint32));
     entries = (JEntry *) (buf + sizeof(uint32));
@@ -3396,6 +3421,21 @@ is_literal_scalar_ast(CypherAstNode *e)
  * Returns false when not eligible; the SQL assembly answers. */
 typedef struct PcFrontier { int64 node_id; int64 mult; } PcFrontier;
 
+/* The sum of two path counts.  The count of paths grows with the product of
+ * the hops' fan-outs, so a dense graph passes 64 bits in a few hops. */
+static int64
+pc_count_add(int64 a, int64 b)
+{
+    int64       sum;
+
+    if (pg_add_s64_overflow(a, b, &sum))
+        ereport(ERROR,
+                (errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+                 errmsg("pattern comprehension matches more paths than can be counted"),
+                 errhint("Add a WHERE filter or a label to the pattern.")));
+    return sum;
+}
+
 static bool
 pattern_comp_native_count(CypherAstPatternPath *path, bool flipped,
                           int64 start_id, bool end_bound, int64 end_id,
@@ -3580,7 +3620,7 @@ pattern_comp_native_count(CypherAstPatternPath *path, bool flipped,
                     g = hash_search(nxt, &nid, HASH_ENTER, &found);
                     if (!found)
                         g->mult = 0;
-                    g->mult += f->mult;
+                    g->mult = pc_count_add(g->mult, f->mult);
                 }
             }
         }
@@ -3593,7 +3633,7 @@ pattern_comp_native_count(CypherAstPatternPath *path, bool flipped,
         PcFrontier *f;
         hash_seq_init(&seq, cur);
         while ((f = (PcFrontier *) hash_seq_search(&seq)) != NULL)
-            total += f->mult;
+            total = pc_count_add(total, f->mult);
     }
     MemoryContextSwitchTo(old);
     MemoryContextDelete(cx);
@@ -9744,6 +9784,13 @@ cypher_eval_expr(CypherAstNode *expr, CypherExecRow *row,
                              (long long) start_id,
                              end_bound ? (long long) bound_end_id : -1LL,
                              (path->elements.count - 1) / 2, (long long) npaths);
+                    /* one list element a path: the list is held in memory */
+                    if (npaths < 0 || npaths > (int64) (MaxAllocSize / sizeof(Datum)))
+                        ereport(ERROR,
+                                (errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+                                 errmsg("pattern comprehension scan returned too many rows (%lld)",
+                                        (long long) npaths),
+                                 errhint("Add a WHERE filter or a label to the pattern.")));
                     elems = palloc((Size) (npaths > 0 ? npaths : 1) * sizeof(Datum));
                     for (ei = 0; ei < npaths; ei++)
                         elems[ei] = cypher_eval_expr(pc->map_expr, row, ctx);

@@ -3769,6 +3769,20 @@ parse_rel_pattern(CypherParser *p)
                 type_node = MAKE_AST(CypherAstLiteralString, CYP_AST_LITERAL_STRING,
                                      type_tok.line, type_tok.column);
                 type_node->value = ident_value(type_tok);
+                /* A type named twice is one type.  Kept once here, the list
+                 * is a set for every reader: one that walks a store band or
+                 * adds a count for each entry would take the repeated type
+                 * twice. */
+                {
+                    int  seen;
+
+                    for (seen = 0; seen < rp->types.count; seen++)
+                        if (strcmp(((CypherAstLiteralString *) rp->types.items[seen])->value,
+                                   type_node->value) == 0)
+                            break;
+                    if (seen < rp->types.count)
+                        continue;
+                }
                 cypher_ast_list_append(&rp->types, (CypherAstNode *) type_node);
             }
         }

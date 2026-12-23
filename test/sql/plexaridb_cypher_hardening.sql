@@ -719,6 +719,127 @@ REVOKE USAGE ON SCHEMA plexaridb FROM v356_loader;
 DROP ROLE v356_loader;
 
 -- ==============================================================================
+-- Values at the ends of their types
+-- ==============================================================================
+-- A statement may hold any integer, any map and any graph.  Each case below
+-- gives a function or a plan a value at the end of its range; it answers as
+-- the value's meaning says, or refuses with an error.
+
+-- substring: a length past the end of the string means "to the end", for a
+-- length of any size.  PostgreSQL's substr from the same (one-based) start is
+-- the reference.
+SELECT r->>'a' = substr('hello', 2) AS ascii_rest,
+       r->>'b' = substr('héllo wörld', 3) AS multibyte_rest,
+       r->>'c' = '' AS empty_from_the_end
+FROM pdb_cypher($q$RETURN substring('hello', 1, 9223372036854775807) AS a,
+                          substring('héllo wörld', 2, 9223372036854775806) AS b,
+                          substring('hello', 5, 9223372036854775807) AS c$q$) r;
+
+-- ORDER BY under a LIMIT far above the row count keeps every row, in order:
+-- a count whose fourfold does not fit an int (536870912 and up), and a count
+-- that does not fit an int itself.  The DISTINCT form takes another way
+-- through the planner and answers the same.
+SELECT l AS limit_rows, count(*) AS rows, string_agg(r->>'x', ' ') AS in_order
+FROM (VALUES (536870912), (1073741824), (2147483647), (4294967297), (9223372036854775807)) AS v(l),
+     LATERAL pdb_cypher(format('UNWIND [3, 1, 2, 5, 4] AS x RETURN x ORDER BY x DESC LIMIT %s', l)) r
+GROUP BY l ORDER BY l;
+SELECT l AS limit_rows, count(*) AS rows, string_agg(r->>'x', ' ') AS in_order
+FROM (VALUES (536870912), (4294967297), (9223372036854775807)) AS v(l),
+     LATERAL pdb_cypher(format('UNWIND [3, 1, 2, 3, 1, 2, 5, 4, 4, 5] AS x RETURN DISTINCT x ORDER BY x DESC LIMIT %s', l)) r
+GROUP BY l ORDER BY l;
+-- A SKIP past the end of an int skips every row, and one beside a LIMIT at
+-- the end of its type keeps the rest.
+SELECT count(*) AS rows_after_a_huge_skip
+FROM pdb_cypher('UNWIND [3, 1, 2, 5, 4] AS x RETURN x ORDER BY x SKIP 4294967297') r;
+SELECT string_agg(r->>'x', ' ') AS rows_after_skip_2
+FROM pdb_cypher('UNWIND [3, 1, 2, 5, 4] AS x RETURN x ORDER BY x SKIP 2 LIMIT 9223372036854775807') r;
+
+-- label() of a map that is no node: the first label when it is a string,
+-- null when it is anything else.
+SELECT pdb_cypher($q$RETURN label(apoc.convert.fromJson('{"_labels":[1]}')) AS number_first,
+                           label(apoc.convert.fromJson('{"_labels":["A", 2]}')) AS string_first,
+                           label({_labels: [true]}) AS boolean_first$q$) AS label_of_a_map;
+
+-- A date difference between maps built by hand: a month outside 1 to 12 is
+-- refused on either side; real dates answer as before (the openCypher TCK's
+-- Temporal10 holds the values for real dates).
+SELECT pdb_cypher($q$RETURN duration.between({year: 2020, month: -1000000000, day: 5}, {year: 2020, month: 1, day: 1}) AS d$q$);
+SELECT pdb_cypher($q$RETURN duration.between({year: 2020, month: 1, day: 5}, {year: 2020, month: 2147483647, day: 1}) AS d$q$);
+SELECT pdb_cypher($q$RETURN duration.between({year: 2020, month: 13, day: 1}, {year: 2020, month: 12, day: 20}) AS d$q$);
+SELECT pdb_cypher($q$RETURN duration.between(date('2020-01-31'), date('2020-03-01')) AS d$q$) AS real_dates;
+
+-- CALL of a function whose result is of type name: the value is the name.
+SELECT pdb_cypher($q$CALL current_database() YIELD d RETURN d$q$)->>'d' = current_database() AS name_result_is_the_name;
+SELECT pdb_cypher($q$CALL pg_get_userbyid(10) YIELD u RETURN u$q$)->>'u' = pg_get_userbyid(10)::text AS role_name_is_the_name;
+
+-- The lint's answer for a statement that parses and does not analyze holds
+-- the analyzer's message.  The message lives in memory the function frees
+-- before it returns; a build that overwrites freed memory (the assertion
+-- build) is the one that shows a message read after that.
+SELECT l->>'valid' AS valid, l->>'error_count' AS errors,
+       l->'errors'->0->>'message' AS message
+FROM pdb_cypher_lint('MATCH (n) RETURN m') l;
+
+-- The plan cache's statistics after plans were evicted: the function answers,
+-- with the plans still cached.
+SELECT pdb_cypher('RETURN 1 AS a') IS NOT NULL AS p1, pdb_cypher('RETURN 2 AS b, 3 AS c') IS NOT NULL AS p2,
+       pdb_cypher('RETURN toUpper(''a'') AS u') IS NOT NULL AS p3;
+SET plexaridb.cypher_plan_cache_max_mem_kb = 1;
+SELECT pdb_cypher('RETURN 5 AS e, 6 AS f') IS NOT NULL AS p4;
+SELECT count(*) >= 1 AS answers_after_eviction FROM pdb_cypher_template_stats();
+RESET plexaridb.cypher_plan_cache_max_mem_kb;
+
+-- The cases from here on read the graph store, built by the shared helper.
+SET client_min_messages = warning;
+\getenv abs_srcdir PG_ABS_SRCDIR
+\set test_store_build_file :abs_srcdir '/include/test_store_build.sql'
+\i :test_store_build_file
+RESET client_min_messages;
+
+-- Shapes an aggregate's store path met with a part missing: a last node
+-- with no name, a hop of any type, and a hop of several types.  Each answers as the plain path does
+-- (the same statement with the store paths off).
+SELECT pdb_cypher($q$CREATE (a:P598 {name: 'a'})-[:KNOWS598]->(b:P598 {name: 'b', x: 2})-[:LIKES598]->(c:P598 {name: 'c', x: 0}),
+                            (a)-[:KNOWS598]->(c), (c)-[:LIKES598]->(a), (b)-[:LIKES598]->(a)$q$) IS NOT NULL AS p598_created;
+SELECT public.test_store_build() AS p598_built;
+CREATE TEMP TABLE p598_q (id int, q text);
+INSERT INTO p598_q VALUES
+ (1, $q$MATCH (a:P598)-[:KNOWS598]->(b)-[:LIKES598]->() WITH DISTINCT a, b WITH a, CASE WHEN b.x > 1 THEN 1 ELSE 0 END AS v RETURN a.name AS a, sum(v) AS s$q$),
+ (2, $q$MATCH (h:P598 {name: 'a'}) MATCH (h)-->(a) MATCH (a)-->(b) RETURN a.name AS name, count(DISTINCT b) AS n ORDER BY name$q$),
+ (3, $q$MATCH (h:P598 {name: 'a'}) MATCH (h)-[:KNOWS598]->(a) MATCH (a)-->(b) RETURN a.name AS name, count(DISTINCT b) AS n ORDER BY name$q$),
+ (4, $q$MATCH (h:P598 {name: 'a'}) MATCH (h)-[:KNOWS598|LIKES598]->(a) MATCH (a)-[:KNOWS598|LIKES598]->(b) RETURN a.name AS name, count(DISTINCT b) AS n ORDER BY name$q$),
+ (5, $q$MATCH (h:P598 {name: 'b'}) MATCH (h)-[:LIKES598]->(a) MATCH (a)-[:KNOWS598|LIKES598]->(b) RETURN a.name AS name, count(DISTINCT b) AS n ORDER BY name$q$);
+CREATE TEMP TABLE p598_default AS
+SELECT q.id, string_agg(r::text, ' ' ORDER BY r::text) AS answer FROM p598_q q, LATERAL pdb_cypher(q.q) r GROUP BY q.id;
+SET plexaridb.count_store_paths = off;
+SET plexaridb.gai_hub_aggregate = off;
+SELECT d.id, d.answer, d.answer IS NOT DISTINCT FROM p.answer AS same_as_plain_path
+FROM p598_default d
+JOIN (SELECT q.id, string_agg(r::text, ' ' ORDER BY r::text) AS answer
+      FROM p598_q q, LATERAL pdb_cypher(q.q) r GROUP BY q.id) p USING (id)
+ORDER BY d.id;
+RESET plexaridb.count_store_paths;
+RESET plexaridb.gai_hub_aggregate;
+DROP TABLE p598_q, p598_default;
+
+-- A pattern comprehension over more paths than a 64-bit count holds is
+-- refused: eight hops of 256 parallel relationships each are 256^8 = 2^64
+-- paths, and two of them are 256^2 = 65536.
+INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
+SELECT 598100 + i, 'Hop598', ARRAY['Hop598'], jsonb_build_object('i', i) FROM generate_series(0, 8) i;
+INSERT INTO pdb_edges (from_node, to_node, edge_type)
+SELECT 598100 + h, 598101 + h, 'H598_' || (h + 1) FROM generate_series(0, 7) h, generate_series(1, 256);
+SELECT public.test_store_build() AS hop598_built;
+SELECT pdb_cypher($q$MATCH (a:Hop598 {i: 0}) RETURN size([(a)-[:H598_1]->()-[:H598_2]->() | 1]) AS two_hops$q$);
+-- A relationship type named twice in a pattern is one type: the count of
+-- paths and the rows of a variable-length match are those of the type named
+-- once.
+SELECT pdb_cypher($q$MATCH (a:Hop598 {i: 0}) RETURN size([(a)-[:H598_1|H598_1]->()-[:H598_2|:H598_2|H598_2]->() | 1]) AS two_hops_types_repeated$q$);
+SELECT pdb_cypher($q$MATCH (a:Hop598 {i: 6})-[:H598_7|H598_8*1..2]->(b) RETURN count(*) AS paths$q$) AS named_once,
+       pdb_cypher($q$MATCH (a:Hop598 {i: 6})-[:H598_7|H598_8|H598_7|H598_8*1..2]->(b) RETURN count(*) AS paths$q$) AS named_twice;
+SELECT pdb_cypher($q$MATCH (a:Hop598 {i: 0}) RETURN size([(a)-[:H598_1]->()-[:H598_2]->()-[:H598_3]->()-[:H598_4]->()-[:H598_5]->()-[:H598_6]->()-[:H598_7]->()-[:H598_8]->() | 1]) AS eight_hops$q$);
+
+-- ==============================================================================
 -- Cleanup
 -- ==============================================================================
 DELETE FROM pdb_edges;

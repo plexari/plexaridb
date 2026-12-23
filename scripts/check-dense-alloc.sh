@@ -26,6 +26,15 @@
 # Size and raise a limit error naming the algorithm and the node count.
 # A size that is only compared with a threshold, computed in a 64-bit type,
 # is listed in ESTIMATES with why.  The baseline is zero.
+#
+# A SECOND SHAPE OF THE SAME CLASS
+#
+# A table indexed by a value the caller chose -- a cluster label, a community
+# id -- and sized by the spread of those values, (max - min + 1) * sizeof(T),
+# is short or enormous whenever the values are far apart or negative: the
+# difference of two ints wraps too.  Such a size is refused as well.
+# pdb_dense_ranks() gives each value its rank among the distinct ones, and
+# the table is then sized and indexed by the count of distinct values.
 
 set -euo pipefail
 
@@ -140,6 +149,25 @@ for rel in files:
             line = text.count('\n', 0, start) + 1
             shown = re.sub(r'\s+', ' ', text[text.rfind('\n', 0, start) + 1:text.find('\n', end)]).strip()
             bad.append(f'{rel}:{line}: {shown[:110]}  (count {twice[0]} squared)')
+SPREAD = re.compile(r'\(\s*\w*max\w*\s*-\s*\w*min\w*\s*(?:\+\s*1\s*)?\)\s*\*\s*(?:\(\s*Size\s*\)\s*)?sizeof'
+                    r'|sizeof\s*\([^()]*\)\s*\*\s*\(\s*\w*max\w*\s*-\s*\w*min\w*')
+spread = []
+for rel in files:
+    if rel == HELPER:
+        continue
+    text = open(rel, encoding='utf-8', errors='replace').read()
+    m = mask(text)
+    for s in SPREAD.finditer(m):
+        line = text.count('\n', 0, s.start()) + 1
+        shown = re.sub(r'\s+', ' ', text[text.rfind('\n', 0, s.start()) + 1:text.find('\n', s.end())]).strip()
+        spread.append(f'{rel}:{line}: {shown[:110]}')
+if spread:
+    print('check-dense-alloc: FAIL -- a table sized by the spread of its index values:', file=sys.stderr)
+    for b in spread:
+        print('  ' + b, file=sys.stderr)
+    print('  Index by rank: pdb_dense_ranks(values, n, ranks) answers the count of distinct\n'
+          '  values, which sizes the table, and each value\'s rank, which indexes it.', file=sys.stderr)
+    sys.exit(1)
 if bad:
     print('check-dense-alloc: FAIL -- an n-by-n size computed outside pdb_dense.h:', file=sys.stderr)
     for b in bad:
@@ -148,5 +176,5 @@ if bad:
           '  pdb_dense_bytes(n, sizeof(T), "<algorithm>") for its size: an int n * n wraps at\n'
           '  65,536 nodes and the allocation comes back short.', file=sys.stderr)
     sys.exit(1)
-print('check-dense-alloc: OK (every n-by-n size goes through pdb_dense.h)')
+print('check-dense-alloc: OK (every n-by-n size goes through pdb_dense.h; no table sized by a spread of values)')
 PY

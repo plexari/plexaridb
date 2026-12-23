@@ -1131,6 +1131,10 @@ MUTATIONS = [
      'adj = pdb_dense_alloc(caller_ctx, n, sizeof(bool), true, "pdb_graph_health");',
      'adj = palloc0(g->n * sizeof(bool) * g->n);',
      "a member count on both sides of sizeof", "graph_metrics.c"),
+    ("scripts/check-dense-alloc.sh", "src/engine/algorithms/community/clustering_comparison.c",
+     '    int32 *rank_a = palloc_extended((Size) n * sizeof(int32), MCXT_ALLOC_HUGE);',
+     '    int32 *rank_a = palloc_extended((max_a - min_a + 1) * sizeof(int32), MCXT_ALLOC_HUGE);',
+     "a table sized by the spread of a caller's labels", "clustering_comparison.c"),
     # check-omp-cancel.sh: a superlinear parallel loop that never stops for a cancel
     ("scripts/check-omp-cancel.sh", "src/engine/storage/graph_projection.c",
      "    pdb_omp_cancel_end();         /* before any count is written back */\n",
@@ -5486,13 +5490,13 @@ MUTATIONS = [
     # check-limit-walk-stops-at-hop.sh: a LIMIT handed to the hops below
     # the first one, which then stop among dead ends
     ("scripts/check-limit-walk-stops-at-hop.sh", "src/query/cypher/cypher_planner.c",
-     "                                exp->limit_hint = (int) adjusted;\n                                walk = NULL;\n",
-     "                                exp->limit_hint = (int) adjusted;\n                                walk = walk->child;\n",
+     "                                exp->limit_hint = plan_limit_as_int(adjusted);\n                                walk = NULL;\n",
+     "                                exp->limit_hint = plan_limit_as_int(adjusted);\n                                walk = walk->child;\n",
      "the limit walk continuing through a chain of hops",
      "goes on below the hop"),
     ("scripts/check-limit-walk-stops-at-hop.sh", "src/query/cypher/cypher_planner.c",
-     "                                if (exp->triadic_pred == NULL)\n                                    exp->limit_hint = (int) adjusted;\n",
-     "                                exp->limit_hint = (int) adjusted;\n",
+     "                                if (exp->triadic_pred == NULL)\n                                    exp->limit_hint = plan_limit_as_int(adjusted);\n",
+     "                                exp->limit_hint = plan_limit_as_int(adjusted);\n",
      "a hop with a folded closing pattern taking the limit",
      "folded closing pattern takes the limit"),
     ("scripts/check-limit-walk-stops-at-hop.sh", "src/query/cypher/cypher_planner.c",

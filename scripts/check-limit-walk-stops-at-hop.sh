@@ -40,7 +40,7 @@ bad = []
 cases = {}
 for tag, typ in (("CYP_PLAN_EXPAND", "CypherPlanExpand"), ("CYP_PLAN_VAR_EXPAND", "CypherPlanVarExpand")):
     found = [m for m in re.finditer(r"case %s:\s*\{(.*?)\bbreak;\s*\}" % tag, src, re.S)
-             if re.search(r"->limit_hint = \(int\) adjusted;", m.group(1))]
+             if re.search(r"->limit_hint = plan_limit_as_int\(adjusted\);", m.group(1))]
     if len(found) != 1:
         bad.append(f"{path}: expected one {tag} case that takes the limit in the walk below a Limit, "
                    f"found {len(found)}")
@@ -50,7 +50,7 @@ for tag, typ in (("CYP_PLAN_EXPAND", "CypherPlanExpand"), ("CYP_PLAN_VAR_EXPAND"
         bad.append(f"{path}: the {tag} case of the limit walk goes on below the hop; "
                    "the hop's input must be whole")
     if tag == "CYP_PLAN_EXPAND" and \
-       "if (exp->triadic_pred == NULL) exp->limit_hint = (int) adjusted;" not in body:
+       "if (exp->triadic_pred == NULL) exp->limit_hint = plan_limit_as_int(adjusted);" not in body:
         bad.append(f"{path}: a hop with a folded closing pattern takes the limit; "
                    "the pattern is tested on the hop's rows afterwards")
 flat = re.sub(r"\s+", " ", src)

@@ -4770,6 +4770,9 @@ pdb_cypher_template_stats(PG_FUNCTION_ARGS)
             Datum values[7];
             bool  nulls[7] = {false, false, false, false, false, false, false};
 
+            /* A slot whose plan was evicted keeps its place and has no text. */
+            if (entry->query_text == NULL)
+                continue;
             values[0] = CStringGetTextDatum(entry->query_text);
 
             if (entry->fp_text != NULL)
@@ -5885,11 +5888,14 @@ pdb_cypher_lint(PG_FUNCTION_ARGS)
 
     {
         JsonbValue *result = pushJsonbValue(&jstate, WJB_END_OBJECT, NULL);
+        /* Serialized before lint_ctx goes: the diagnostics point at messages
+         * and parse state allocated in it. */
+        Jsonb      *out = JsonbValueToJsonb(result);
 
         MemoryContextDelete(lint_ctx);
         pfree(query);
 
-        PG_RETURN_JSONB_P(JsonbValueToJsonb(result));
+        PG_RETURN_JSONB_P(out);
     }
 }
 

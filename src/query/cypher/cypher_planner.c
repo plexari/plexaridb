@@ -25,6 +25,8 @@
  */
 
 #include "postgres.h"
+
+#include "common/int.h"
 #include "fmgr.h"
 #include "funcapi.h"
 #include "miscadmin.h"
@@ -17161,6 +17163,15 @@ sort_keys_projected(CypherPlanSort *srt, CypherPlanProject *proj)
     return true;
 }
 
+/* A LIMIT's row count as the int a plan node's hint holds, or 0, which
+ * every hint reads as "no limit known", when the count does not fit: a
+ * count cut to its low 32 bits would be another, smaller limit. */
+static int
+plan_limit_as_int(int64 rows)
+{
+    return (rows > 0 && rows <= PG_INT32_MAX) ? (int) rows : 0;
+}
+
 static void
 cypher_optimize_plan(CypherPlanNode *node)
 {
@@ -17273,7 +17284,7 @@ cypher_optimize_plan(CypherPlanNode *node)
                                 {
                                     CypherPlanFilter *flt =
                                         (CypherPlanFilter *) walk;
-                                    flt->limit_hint = (int) adjusted;
+                                    flt->limit_hint = plan_limit_as_int(adjusted);
                                 }
                                 walk = NULL;
                                 break;
@@ -17287,9 +17298,9 @@ cypher_optimize_plan(CypherPlanNode *node)
                                  * orders by other keys, and its first K rows
                                  * are not the ones this Limit keeps. */
                                 CypherPlanSort *srt = (CypherPlanSort *) walk;
-                                srt->top_k = (int) adjusted;
+                                srt->top_k = plan_limit_as_int(adjusted);
                                 if (srt->bound_k == 0)
-                                    srt->bound_k = (int) adjusted;
+                                    srt->bound_k = plan_limit_as_int(adjusted);
                                 walk = NULL;
                                 break;
                             }
@@ -17302,7 +17313,9 @@ cypher_optimize_plan(CypherPlanNode *node)
                                 {
                                     int64 skip_val = ((CypherAstLiteralInt *)
                                                       sk->count_expr->ast_expr)->value;
-                                    adjusted = limit_val + skip_val;
+                                    /* a sum past 64 bits is no hint */
+                                    if (pg_add_s64_overflow(limit_val, skip_val, &adjusted))
+                                        adjusted = 0;
                                 }
                                 else
                                 {
@@ -17320,7 +17333,7 @@ cypher_optimize_plan(CypherPlanNode *node)
                                 CypherPlanVarExpand *vexp =
                                     (CypherPlanVarExpand *) walk;
 
-                                vexp->limit_hint = (int) adjusted;
+                                vexp->limit_hint = plan_limit_as_int(adjusted);
                                 walk = NULL;  /* done */
                                 break;
                             }
@@ -17346,7 +17359,7 @@ cypher_optimize_plan(CypherPlanNode *node)
                                  * has produced them, as a Filter would:
                                  * the hop takes no limit. */
                                 if (exp->triadic_pred == NULL)
-                                    exp->limit_hint = (int) adjusted;
+                                    exp->limit_hint = plan_limit_as_int(adjusted);
                                 walk = NULL;
                                 break;
                             }
@@ -17356,7 +17369,7 @@ cypher_optimize_plan(CypherPlanNode *node)
                                  * Cartesian product for early termination
                                  * (no Sort is between: the walk ends at a
                                  * Sort, whose order is not the product's). */
-                                walk->limit_hint = (int) adjusted;
+                                walk->limit_hint = plan_limit_as_int(adjusted);
                                 walk = NULL;  /* done */
                                 break;
                             }
@@ -17426,7 +17439,8 @@ cypher_optimize_plan(CypherPlanNode *node)
                             {
                                 int64 skip_val = ((CypherAstLiteralInt *)
                                                   sk->count_expr->ast_expr)->value;
-                                adjusted = limit_val + skip_val;
+                                if (pg_add_s64_overflow(limit_val, skip_val, &adjusted))
+                                    adjusted = 0;
                             }
                             else
                             {
@@ -17442,15 +17456,15 @@ cypher_optimize_plan(CypherPlanNode *node)
                             /* Only set if not already set by limit pushdown
                              * block above (which sets it for <= 10000) */
                             if (srt->top_k == 0 && !past_distinct)
-                                srt->top_k = (int) adjusted;
+                                srt->top_k = plan_limit_as_int(adjusted);
                             if (srt->bound_k == 0)
-                                srt->bound_k = (int) adjusted;
+                                srt->bound_k = plan_limit_as_int(adjusted);
                             if (distinct_n == 1 && distinct->child != NULL &&
                                 distinct->child->tag == CYP_PLAN_PROJECT &&
                                 distinct->child->child == walk &&
                                 sort_keys_projected(srt,
                                                     (CypherPlanProject *) distinct->child))
-                                srt->distinct_cut_k = (int) adjusted;
+                                srt->distinct_cut_k = plan_limit_as_int(adjusted);
                             walk = NULL;  /* done */
                             break;
                         }

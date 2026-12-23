@@ -52,6 +52,7 @@
 #include "miscadmin.h"
 
 #include "plexaridb.h"   /* get_current_graph_id(): the graph to read */
+#include "pdb_dense.h"    /* pdb_dense_ranks: tallies indexed by a caller's community ids */
 #include "graphview.h"   /* GraphView: neighbour reads from the graph store */
 
 PG_FUNCTION_INFO_V1(pdb_modularity);
@@ -81,34 +82,32 @@ compute_modularity(int32 node_count, MEdge *edges, int32 edge_count,
      * For each pair in same community: -k_i*k_j/(2m)^2
      * But simpler to compute per community: */
 
-    /* Per-community aggregation */
+    /* Per-community aggregation.  The community ids are the caller's, so
+     * the two tallies are indexed by each id's rank among the distinct ids
+     * (pdb_dense_ranks), never by the id itself. */
     {
-        /* Find max community ID */
-        int32 max_comm = 0;
+        int32 *rank = (int32 *) palloc_extended((Size) node_count * sizeof(int32), MCXT_ALLOC_HUGE);
+        int32 num_comm = pdb_dense_ranks(communities, node_count, rank);
         int32 *comm_degree_sum;   /* sum of degrees in each community */
         int32 *comm_internal;     /* internal edges (both endpoints in community) */
-        for (i = 0; i < node_count; i++) {
-            if (communities[i] > max_comm)
-                max_comm = communities[i];
-        }
 
-        comm_degree_sum = (int32 *) palloc_extended((max_comm + 1) * sizeof(int32), MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);
-        comm_internal = (int32 *) palloc_extended((max_comm + 1) * sizeof(int32), MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);
+        comm_degree_sum = (int32 *) palloc_extended(Max(num_comm, 1) * sizeof(int32), MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);
+        comm_internal = (int32 *) palloc_extended(Max(num_comm, 1) * sizeof(int32), MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);
 
         for (i = 0; i < node_count; i++)
-            comm_degree_sum[communities[i]] += degrees[i];
+            comm_degree_sum[rank[i]] += degrees[i];
 
         for (i = 0; i < edge_count; i++) {
             int32 u = edges[i].from_idx;
             int32 v = edges[i].to_idx;
-            if (u >= 0 && v >= 0 && communities[u] == communities[v])
-                comm_internal[communities[u]]++;
+            if (u >= 0 && v >= 0 && rank[u] == rank[v])
+                comm_internal[rank[u]]++;
         }
 
         /* Q = sum_c [ e_c/m - (a_c/2m)^2 ]
          * where e_c = internal edges in community c
          *       a_c = sum of degrees in community c */
-        for (i = 0; i <= max_comm; i++) {
+        for (i = 0; i < num_comm; i++) {
             float8 e_c = (float8) comm_internal[i] / edge_count;
             float8 a_c = (float8) comm_degree_sum[i] / m2;
             Q += e_c - a_c * a_c;
@@ -116,6 +115,7 @@ compute_modularity(int32 node_count, MEdge *edges, int32 edge_count,
 
         pfree(comm_degree_sum);
         pfree(comm_internal);
+        pfree(rank);
     }
 
     return Q;

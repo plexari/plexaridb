@@ -16944,6 +16944,16 @@ tf_simple_neighbors(TfState *st, int64 node)
             for (ti = 0; ti < st->ntypes; ti++)
             {
                 int32 lo = 0, hi = 0;
+                int   tj;
+
+                /* A type the pattern names twice has one band: read twice,
+                 * its entries would outnumber the run the buffer is sized
+                 * for. */
+                for (tj = 0; tj < ti; tj++)
+                    if (st->types[tj] == st->types[ti])
+                        break;
+                if (tj < ti)
+                    continue;
 
                 if (!graph_store_typed_run_range(nb_base, n, st->types[ti],
                                                  dir_arg, &lo, &hi))
@@ -17000,6 +17010,15 @@ tf_simple_neighbors(TfState *st, int64 node)
             {
                 st->exact = false;
                 continue;
+            }
+            /* The bands are disjoint parts of a run of n entries, so m stays
+             * below n and this branch is not taken; it keeps the write
+             * inside the buffer without relying on that. */
+            if (m >= st->cap)
+            {
+                st->cap = Max(st->cap * 2, 16);
+                st->buf = st->buf ? repalloc(st->buf, (Size) st->cap * sizeof(int64))
+                                  : palloc((Size) st->cap * sizeof(int64));
             }
             st->buf[m++] = GS_RUN_ID(nb, nb_base, k);
     }

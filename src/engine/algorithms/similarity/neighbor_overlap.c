@@ -225,7 +225,8 @@ pdb_overlap_coefficient(PG_FUNCTION_ARGS)
     }
 
     int intersection = sorted_intersection_count(nu, nu_count, nv, nv_count);
-    pfree(nu); pfree(nv);
+    if (nu) pfree(nu);
+    if (nv) pfree(nv);
 
     PG_RETURN_FLOAT8((float8)intersection / min_deg);
 }
@@ -293,7 +294,8 @@ pdb_dice_coefficient(PG_FUNCTION_ARGS)
     }
 
     int intersection = sorted_intersection_count(nu, nu_count, nv, nv_count);
-    pfree(nu); pfree(nv);
+    if (nu) pfree(nu);
+    if (nv) pfree(nv);
 
     PG_RETURN_FLOAT8((2.0 * intersection) / (nu_count + nv_count));
 }
@@ -426,7 +428,8 @@ pdb_neighborhood_similarity(PG_FUNCTION_ARGS)
             state->hub_promoted[i] = (min_deg > 0) ? (float8)intersection / min_deg : 0.0;
             state->hub_depressed[i] = (max_deg > 0) ? (float8)intersection / max_deg : 0.0;
 
-            pfree(nu); pfree(nv);
+            if (nu) pfree(nu);
+            if (nv) pfree(nv);
             if (i % 100 == 0) CHECK_FOR_INTERRUPTS();
         }
 
