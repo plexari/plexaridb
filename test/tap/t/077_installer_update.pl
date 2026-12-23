@@ -18,7 +18,10 @@ use Test::More;
 # ============================================================================
 # The installer's two safeguards for an update: it installs a tarball only
 # when the release's checksum file vouches for it, and --update brings the
-# extension in every database to the version of the installed files.
+# extension in every database to the version of the installed files.  And
+# where it downloads from: the GitHub release it was asked for, or the
+# latest one, under the names the release build gives the files, which the
+# release workflow's publish step puts there.
 #
 # The checksum cases run the installer with --check, which verifies and
 # changes nothing, so they need no write access to PostgreSQL's
@@ -74,6 +77,183 @@ $res = IPC::Run::run(['bash', $installer, '--package', $pkg, '--checksums', $wro
                      '>', \$out, '2>', \$err);
 ok(!$res, 'an install of a tarball with another checksum stops');
 unlike($out, qr/Installing core extension/, 'before it installs a file');
+
+# ---------------------------------------------------------------------------
+# The download: which files the installer asks GitHub for.  A stand-in for
+# curl, first in PATH, answers from a directory that holds the files of a
+# release and records each address.  The served tarball is not an archive, so
+# the install stops when it is unpacked, before any file is copied.
+# ---------------------------------------------------------------------------
+my $root = dirname($installer);
+my $arch = `uname -m` =~ /aarch64/ ? 'arm64' : 'amd64';
+
+# The names come from build-release.sh, so that a rename there fails here.
+my $build = slurp_file("$root/build-release.sh");
+my ($tarball_name) = $build =~ /^\s*TARBALL="([^"]+)"/m;
+my ($sums_name) = $build =~ /> "(SHA256SUMS-[^"]+)"/;
+ok($tarball_name && $sums_name, 'build-release.sh names a tarball and a checksum file');
+
+sub release_name
+{
+    my ($name, $pg) = @_;
+    my %value = (VERSION => '9.9.9', PG_VER => $pg, OS => 'linux', ARCH_LABEL => $arch);
+    $name =~ s/\$\{(\w+)\}/$value{$1}/g;
+    return $name;
+}
+
+my $served = "$dir/served";
+my $bin = "$dir/bin";
+mkdir $_ or die $! for ($served, $bin);
+my $tar17 = release_name($tarball_name, 17);
+my $sums = release_name($sums_name, 17);
+append_to_file("$served/$tar17", "not a real tarball\n");
+my $sum17 = Digest::SHA->new(256)->addfile("$served/$tar17")->hexdigest;
+append_to_file("$served/$sums",
+    ('0' x 64) . '  ' . release_name($tarball_name, 16) . "\n$sum17  $tar17\n");
+append_to_file("$bin/curl", <<'CURL');
+#!/bin/bash
+# Called as: curl -fsSL URL -o FILE
+echo "$2" >> "$FAKE_CURL_LOG"
+cp "$FAKE_CURL_DIR/${2##*/}" "$4" 2>/dev/null || exit 22
+CURL
+chmod 0755, "$bin/curl" or die $!;
+
+# Runs the installer over the stand-in; returns whether it succeeded, what it
+# printed and the addresses it asked for.
+sub run_download
+{
+    my @args = @_;
+    my $log = "$dir/urls";
+    unlink $log;
+    local $ENV{PATH} = "$bin:$ENV{PATH}";
+    local $ENV{FAKE_CURL_LOG} = $log;
+    local $ENV{FAKE_CURL_DIR} = $served;
+    my ($o, $e);
+    my $ok = IPC::Run::run(['bash', $installer, @args], '>', \$o, '2>', \$e);
+    return ($ok, $o, -e $log ? slurp_file($log) : '');
+}
+
+my $releases = 'https://github.com/plexari/plexaridb/releases';
+my ($ok, $urls);
+
+($ok, $out, $urls) = run_download('--pg-version', '17');
+is($urls, "$releases/latest/download/$sums\n$releases/download/v9.9.9/$tar17\n",
+   'with no version, the latest release says which version it is, and its tarball is downloaded');
+like($out, qr/Verified \Q$tar17\E/, 'and verified');
+ok(!$ok, 'and a tarball that is no archive stops the install');
+unlike($out, qr/Installing core extension/, 'before it installs a file');
+
+for my $asked ('9.9.9', 'v9.9.9')
+{
+    ($ok, $out, $urls) = run_download('--pg-version', '17', '--version', $asked);
+    is($urls, "$releases/download/v9.9.9/$sums\n$releases/download/v9.9.9/$tar17\n",
+       "--version $asked downloads from that release");
+}
+
+($ok, $out, $urls) = run_download('--pg-version', '14');
+ok(!$ok, 'a PostgreSQL version the latest release has no build for is refused');
+like($out, qr/no build for PostgreSQL 14/, 'and the installer says so');
+unlike($urls, qr/\.tar\.gz/, 'without downloading a tarball');
+
+for my $bad (['--pg-version', '1.'], ['--version', '../9.9.9'])
+{
+    ($ok, $out, $urls) = run_download(@$bad);
+    ok(!$ok && $out =~ /Error: $bad->[0] takes/ && $urls eq '', "$bad->[0] $bad->[1] is refused before any download");
+}
+
+# As users run it: the script arrives on standard input.  And with wget,
+# on a PATH that has every tool the installer uses but no curl.
+{
+    my $log = "$dir/urls";
+    my $tools = "$dir/tools";
+    mkdir $tools or die $!;
+    for my $tool (qw(bash uname tr grep sed awk id basename mktemp rm cut cp mkdir tar gzip sha256sum pg_config))
+    {
+        chomp(my $path = `sh -c 'command -v $tool'`);
+        symlink($path, "$tools/$tool") or die "$tool: $!";
+    }
+    append_to_file("$tools/wget", <<'WGET');
+#!/bin/bash
+# Called as: wget -q URL -O FILE
+echo "$2" >> "$FAKE_CURL_LOG"
+cp "$FAKE_CURL_DIR/${2##*/}" "$4" 2>/dev/null || exit 8
+WGET
+    chmod 0755, "$tools/wget" or die $!;
+    unlink $log;
+    local $ENV{PATH} = $tools;
+    local $ENV{FAKE_CURL_LOG} = $log;
+    local $ENV{FAKE_CURL_DIR} = $served;
+    my ($o, $e);
+    IPC::Run::run(['bash', '-s', '--', '--pg-version', '17'], '<', $installer, '>', \$o, '2>', \$e);
+    is(slurp_file($log), "$releases/latest/download/$sums\n$releases/download/v9.9.9/$tar17\n",
+       'piped to bash, with wget, it downloads the same files');
+    like($o, qr/Verified \Q$tar17\E/, 'and verifies the tarball');
+}
+
+# A version with a hyphen is read whole from the checksum file.
+(my $tar_rc = $tar17) =~ s/9\.9\.9/9.9.10-rc.1/;
+rename("$served/$tar17", "$served/$tar_rc") or die $!;
+unlink "$served/$sums" or die $!;
+append_to_file("$served/$sums", "$sum17  $tar_rc\n");
+($ok, $out, $urls) = run_download('--pg-version', '17');
+like($urls, qr{\Q/download/v9.9.10-rc.1/$tar_rc\E\n}, 'a version with a hyphen is read whole');
+
+unlink "$served/$sums" or die $!;
+($ok, $out, $urls) = run_download('--pg-version', '17', '--version', '8.8.8');
+ok(!$ok, 'a release that is not there is refused');
+like($out, qr{could not download \Q$releases/download/v8.8.8/$sums\E}, 'and the installer names the address');
+
+# ---------------------------------------------------------------------------
+# The release workflow's publish step, run as the workflow has it, with a
+# stand-in for gh that hands over two builds' files and records the release
+# it is asked to create.
+# ---------------------------------------------------------------------------
+my $workflow = slurp_file("$root/.github/workflows/release-artifacts.yml");
+like($workflow, qr{publish:\n\s+name: publish\n\s+needs: build\n}, 'a release is published once every build is done');
+my ($publish) = $workflow =~ /- name: Publish the release\n\s+run: \|\n((?:(?: {10}.*)?\n)+)/;
+ok($publish, 'the release workflow has a publish step');
+$publish =~ s/^ {10}//mg;
+
+my $gh_bin = "$dir/gh_bin";
+mkdir $gh_bin or die $!;
+append_to_file("$gh_bin/gh", <<'GH');
+#!/bin/bash
+if [ "$1 $2" = "run download" ]; then
+    # Called as: gh run download ID --dir DIR; one directory for each build.
+    for arch in amd64 arm64; do
+        mkdir -p "$5/build-$arch"
+        touch "$5/build-$arch/plexaridb-$arch.tar.gz" "$5/build-$arch/SHA256SUMS-linux-$arch"
+    done
+else
+    printf '%s\n' "$@" > "$RUNNER_TEMP/release_args"
+fi
+GH
+chmod 0755, "$gh_bin/gh" or die $!;
+
+# Runs the publish step for a tag; returns the arguments gh was given.
+sub publish_args
+{
+    my ($tag) = @_;
+    my $temp = tempdir(CLEANUP => 1);
+    local $ENV{PATH} = "$gh_bin:$ENV{PATH}";
+    local $ENV{RUNNER_TEMP} = $temp;
+    local $ENV{GITHUB_RUN_ID} = '1';
+    local $ENV{GITHUB_REF_NAME} = $tag;
+    my ($o, $e);
+    IPC::Run::run(['bash', '-e', '-c', "cd '$root'\n$publish"], '>', \$o, '2>', \$e)
+        or diag("the publish step failed: $e");
+    return map { s/^\Q$temp\E\/release\///r } split /\n/, slurp_file("$temp/release_args");
+}
+
+my @args = publish_args('v9.9.9');
+is("@args[0..2]", 'release create v9.9.9', 'the publish step creates the release of the tag');
+my @files = grep { /^(?:plexaridb-|SHA256SUMS-|install\.sh$)/ } @args;
+is(join(' ', sort @files),
+   'SHA256SUMS-linux-amd64 SHA256SUMS-linux-arm64 install.sh plexaridb-amd64.tar.gz plexaridb-arm64.tar.gz',
+   'with every build\'s files and the installer as install.sh');
+ok(!grep({ $_ eq '--prerelease' } @args), 'a version without a hyphen is an ordinary release');
+ok(scalar(grep { $_ eq '--prerelease' } publish_args('v9.9.10-rc.1')),
+   'a version with a hyphen is a pre-release, which is never the latest');
 
 # ---------------------------------------------------------------------------
 # --update: every database that has the extension, and only those.

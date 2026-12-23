@@ -7,7 +7,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Build pre-compiled release tarballs for each PG version.
-# Run this in CI or on a build machine, then upload tarballs to your site.
+# The release workflow runs it on a version tag and publishes the tarballs in
+# the GitHub release, where install-remote.sh downloads them from.
 #
 # Each tarball contains everything a binary install needs:
 #   plexaridb.so / .control / --<version>.sql         core extension (Apache 2.0);
@@ -140,4 +141,4 @@ echo ""
 echo "==> Release artifacts:"
 ls -lh dist/
 echo ""
-echo "Upload these to your site under /releases/${VERSION}/"
+echo "install-remote.sh downloads these from the GitHub release v${VERSION}"

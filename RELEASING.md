@@ -85,7 +85,11 @@ scripts/release.sh plan                  # the next version, and why
 The tag stays local.  Publishing it is a separate decision, made by the
 maintainer, and one command: pushing the tag starts
 `.github/workflows/release-artifacts.yml`, which builds the tarballs and
-creates the GitHub release with the tag's message as its notes.
+creates the GitHub release with the tag's message as its notes.  The release
+carries `install-remote.sh` as `install.sh`, and `https://plexari.com/plexaridb/install.sh`
+redirects to the latest release's copy, so an installer change reaches users
+with the next release.  A version with a hyphen (`0.2.0-rc.1`) is published as a
+pre-release, which the installer takes only when `--version` names it.
 
 ```bash
 git push origin v<version>
