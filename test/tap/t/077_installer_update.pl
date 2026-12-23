@@ -20,7 +20,8 @@ use Test::More;
 # when the release's checksum file vouches for it, and --update brings the
 # extension in every database to the version of the installed files.  And
 # where it downloads from: the GitHub release it was asked for, or the
-# latest one, under the names the release build gives the files.
+# latest one, under the names the release build gives the files, which the
+# release workflow's publish step puts there.
 #
 # The checksum cases run the installer with --check, which verifies and
 # changes nothing, so they need no write access to PostgreSQL's
@@ -202,11 +203,57 @@ unlink "$served/$sums" or die $!;
 ok(!$ok, 'a release that is not there is refused');
 like($out, qr{could not download \Q$releases/download/v8.8.8/$sums\E}, 'and the installer names the address');
 
-# The address users are given redirects to the latest release's install.sh.
+# ---------------------------------------------------------------------------
+# The release workflow's publish step, run as the workflow has it, with a
+# stand-in for gh that hands over two builds' files and records the release
+# it is asked to create.
+# ---------------------------------------------------------------------------
 my $workflow = slurp_file("$root/.github/workflows/release-artifacts.yml");
-like($workflow, qr{cp install-remote\.sh "\$RUNNER_TEMP/release/install\.sh"}, 'the release job adds the installer as install.sh');
-like($workflow, qr{gh release create (?:.*\\\n)*.*"\$RUNNER_TEMP"/release/\*}, 'and publishes it with the tarballs');
-like($workflow, qr{publish:\n\s+name: publish\n\s+needs: build\n}, 'once every build is done');
+like($workflow, qr{publish:\n\s+name: publish\n\s+needs: build\n}, 'a release is published once every build is done');
+my ($publish) = $workflow =~ /- name: Publish the release\n\s+run: \|\n((?:(?: {10}.*)?\n)+)/;
+ok($publish, 'the release workflow has a publish step');
+$publish =~ s/^ {10}//mg;
+
+my $gh_bin = "$dir/gh_bin";
+mkdir $gh_bin or die $!;
+append_to_file("$gh_bin/gh", <<'GH');
+#!/bin/bash
+if [ "$1 $2" = "run download" ]; then
+    # Called as: gh run download ID --dir DIR; one directory for each build.
+    for arch in amd64 arm64; do
+        mkdir -p "$5/build-$arch"
+        touch "$5/build-$arch/plexaridb-$arch.tar.gz" "$5/build-$arch/SHA256SUMS-linux-$arch"
+    done
+else
+    printf '%s\n' "$@" > "$RUNNER_TEMP/release_args"
+fi
+GH
+chmod 0755, "$gh_bin/gh" or die $!;
+
+# Runs the publish step for a tag; returns the arguments gh was given.
+sub publish_args
+{
+    my ($tag) = @_;
+    my $temp = tempdir(CLEANUP => 1);
+    local $ENV{PATH} = "$gh_bin:$ENV{PATH}";
+    local $ENV{RUNNER_TEMP} = $temp;
+    local $ENV{GITHUB_RUN_ID} = '1';
+    local $ENV{GITHUB_REF_NAME} = $tag;
+    my ($o, $e);
+    IPC::Run::run(['bash', '-e', '-c', "cd '$root'\n$publish"], '>', \$o, '2>', \$e)
+        or diag("the publish step failed: $e");
+    return map { s/^\Q$temp\E\/release\///r } split /\n/, slurp_file("$temp/release_args");
+}
+
+my @args = publish_args('v9.9.9');
+is("@args[0..2]", 'release create v9.9.9', 'the publish step creates the release of the tag');
+my @files = grep { /^(?:plexaridb-|SHA256SUMS-|install\.sh$)/ } @args;
+is(join(' ', sort @files),
+   'SHA256SUMS-linux-amd64 SHA256SUMS-linux-arm64 install.sh plexaridb-amd64.tar.gz plexaridb-arm64.tar.gz',
+   'with every build\'s files and the installer as install.sh');
+ok(!grep({ $_ eq '--prerelease' } @args), 'a version without a hyphen is an ordinary release');
+ok(scalar(grep { $_ eq '--prerelease' } publish_args('v9.9.10-rc.1')),
+   'a version with a hyphen is a pre-release, which is never the latest');
 
 # ---------------------------------------------------------------------------
 # --update: every database that has the extension, and only those.
