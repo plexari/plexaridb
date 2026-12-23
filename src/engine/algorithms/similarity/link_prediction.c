@@ -145,9 +145,8 @@ pdb_link_prediction(PG_FUNCTION_ARGS)
 
         /* top_k becomes the number of rows copied to the result. */
         if (top_k < 0)
-            ereport(ERROR,
-                    (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-                     errmsg("link_prediction: top_k must not be negative")));
+            ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                            errmsg("link_prediction: top_k must not be negative")));
 
         if (SPI_connect() != SPI_OK_CONNECT)
             elog(ERROR, "SPI_connect failed");

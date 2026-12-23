@@ -42,7 +42,7 @@
 #include <math.h>
 #include <string.h>
 
-#include "pdb_dense.h"   /* pdb_dense_ranks, pdb_rect_alloc: tables indexed by a caller's labels */
+#include "pdb_dense.h" /* pdb_dense_ranks, pdb_rect_alloc: tables indexed by a caller's labels */
 
 PG_FUNCTION_INFO_V1(pdb_nmi);
 PG_FUNCTION_INFO_V1(pdb_adjusted_rand_index);
@@ -62,15 +62,17 @@ build_contingency(int32 *labels_a, int32 *labels_b, int n,
 {
     int i, j;
     int na, nb;
-    int32 *rank_a = palloc_extended((Size) n * sizeof(int32), MCXT_ALLOC_HUGE);
-    int32 *rank_b = palloc_extended((Size) n * sizeof(int32), MCXT_ALLOC_HUGE);
+    int32 *rank_a = palloc_extended((Size)n * sizeof(int32), MCXT_ALLOC_HUGE);
+    int32 *rank_b = palloc_extended((Size)n * sizeof(int32), MCXT_ALLOC_HUGE);
 
     na = pdb_dense_ranks(labels_a, n, rank_a);
     nb = pdb_dense_ranks(labels_b, n, rank_b);
 
     *contingency = pdb_rect_alloc(ctx, na, nb, sizeof(int64), true, "clustering comparison");
-    *row_sums = MemoryContextAllocExtended(ctx, (Size) na * sizeof(int64), MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);
-    *col_sums = MemoryContextAllocExtended(ctx, (Size) nb * sizeof(int64), MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);
+    *row_sums = MemoryContextAllocExtended(ctx, (Size)na * sizeof(int64),
+                                           MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);
+    *col_sums = MemoryContextAllocExtended(ctx, (Size)nb * sizeof(int64),
+                                           MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);
 
     for (i = 0; i < n; i++)
         (*contingency)[rank_a[i] * nb + rank_b[i]]++;

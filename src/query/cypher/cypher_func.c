@@ -2714,7 +2714,8 @@ func_substring(Datum *args, bool *arg_nulls, int nargs)
             elog(ERROR, "substring() negative values are not supported for length");
         /* start_cp is at most total_cp, so the right side cannot wrap; the
          * sum start_cp + len_cp could. */
-        if (len_cp > total_cp - start_cp) len_cp = total_cp - start_cp;
+        if (len_cp > total_cp - start_cp)
+            len_cp = total_cp - start_cp;
     }
     else
     {
@@ -9564,9 +9565,8 @@ temporal_diff_month_days(int y, int m)
     static const int dim[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
 
     if (m < 1 || m > 12)
-        ereport(ERROR,
-                (errcode(ERRCODE_DATETIME_FIELD_OVERFLOW),
-                 errmsg("month %d is not a month of the year", m)));
+        ereport(ERROR, (errcode(ERRCODE_DATETIME_FIELD_OVERFLOW),
+                        errmsg("month %d is not a month of the year", m)));
     if (m == 2 && ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0))
         return 29;
     return dim[m - 1];
@@ -9649,8 +9649,8 @@ cypher_temporal_date_diff(Datum d1, Datum d2)
     {
         /* Either side may be a map built by hand: its month is checked
          * before the borrows below use it. */
-        (void) temporal_diff_month_days(1970, temporal_get_int_field(d1, "month", 1));
-        (void) temporal_diff_month_days(1970, temporal_get_int_field(d2, "month", 1));
+        (void)temporal_diff_month_days(1970, temporal_get_int_field(d1, "month", 1));
+        (void)temporal_diff_month_days(1970, temporal_get_int_field(d2, "month", 1));
         y = temporal_get_int_field(d2, "year", 0) -
             temporal_get_int_field(d1, "year", 0);
         m = temporal_get_int_field(d2, "month", 0) -

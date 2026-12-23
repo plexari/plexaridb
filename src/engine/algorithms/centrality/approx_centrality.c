@@ -156,7 +156,8 @@ build_csr_graph(MemoryContext ctx)
         /* Counted on the same condition the fill pass places it on: a row
          * with one endpoint outside the graph is placed nowhere, and a slot
          * counted for it would stay unwritten. */
-        if (fi >= 0 && ti >= 0) {
+        if (fi >= 0 && ti >= 0)
+        {
             g->offsets[fi]++;
             g->offsets[ti]++;
         }

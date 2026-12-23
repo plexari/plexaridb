@@ -52,7 +52,7 @@
 #include "miscadmin.h"
 
 #include "plexaridb.h"   /* get_current_graph_id(): the graph to read */
-#include "pdb_dense.h"    /* pdb_dense_ranks: tallies indexed by a caller's community ids */
+#include "pdb_dense.h"   /* pdb_dense_ranks: tallies indexed by a caller's community ids */
 #include "graphview.h"   /* GraphView: neighbour reads from the graph store */
 
 PG_FUNCTION_INFO_V1(pdb_modularity);
@@ -86,13 +86,15 @@ compute_modularity(int32 node_count, MEdge *edges, int32 edge_count,
      * the two tallies are indexed by each id's rank among the distinct ids
      * (pdb_dense_ranks), never by the id itself. */
     {
-        int32 *rank = (int32 *) palloc_extended((Size) node_count * sizeof(int32), MCXT_ALLOC_HUGE);
+        int32 *rank = (int32 *)palloc_extended((Size)node_count * sizeof(int32), MCXT_ALLOC_HUGE);
         int32 num_comm = pdb_dense_ranks(communities, node_count, rank);
         int32 *comm_degree_sum;   /* sum of degrees in each community */
         int32 *comm_internal;     /* internal edges (both endpoints in community) */
 
-        comm_degree_sum = (int32 *) palloc_extended(Max(num_comm, 1) * sizeof(int32), MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);
-        comm_internal = (int32 *) palloc_extended(Max(num_comm, 1) * sizeof(int32), MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);
+        comm_degree_sum = (int32 *)palloc_extended(Max(num_comm, 1) * sizeof(int32),
+                                                   MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);
+        comm_internal = (int32 *)palloc_extended(Max(num_comm, 1) * sizeof(int32),
+                                                 MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);
 
         for (i = 0; i < node_count; i++)
             comm_degree_sum[rank[i]] += degrees[i];
@@ -107,7 +109,8 @@ compute_modularity(int32 node_count, MEdge *edges, int32 edge_count,
         /* Q = sum_c [ e_c/m - (a_c/2m)^2 ]
          * where e_c = internal edges in community c
          *       a_c = sum of degrees in community c */
-        for (i = 0; i < num_comm; i++) {
+        for (i = 0; i < num_comm; i++)
+        {
             float8 e_c = (float8) comm_internal[i] / edge_count;
             float8 a_c = (float8) comm_degree_sum[i] / m2;
             Q += e_c - a_c * a_c;

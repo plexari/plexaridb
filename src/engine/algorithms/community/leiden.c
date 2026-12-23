@@ -876,7 +876,8 @@ leiden_local_move_phase(NativeGraph *graph, LeidenPartition *partition,
     if (scratch_capacity < 16) scratch_capacity = 16;
     float4 *weight_scratch = palloc_extended(scratch_capacity * sizeof(float4), MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);
     int32 *touched_comms = palloc_extended(scratch_capacity * sizeof(int32), MCXT_ALLOC_HUGE);
-    bool *touched_mark = palloc_extended(scratch_capacity * sizeof(bool), MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);
+    bool *touched_mark =
+        palloc_extended(scratch_capacity * sizeof(bool), MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);
     int32 touched_count = 0;
 
     /* next_queue allocated once and reused across passes.  Sized to
@@ -926,7 +927,8 @@ leiden_local_move_phase(NativeGraph *graph, LeidenPartition *partition,
         for (int t = 0; t < num_workers; t++) {
             weight_scratch_pool[t] = palloc_extended(scratch_capacity * sizeof(float4), MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);
             touched_comms_pool[t] = palloc_extended(scratch_capacity * sizeof(int32), MCXT_ALLOC_HUGE);
-            touched_mark_pool[t] = palloc_extended(scratch_capacity * sizeof(bool), MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);
+            touched_mark_pool[t] =
+                palloc_extended(scratch_capacity * sizeof(bool), MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);
             next_queue_pool[t] = palloc_extended(graph->node_count * sizeof(int32), MCXT_ALLOC_HUGE);
         }
     }
@@ -992,7 +994,8 @@ leiden_local_move_phase(NativeGraph *graph, LeidenPartition *partition,
                     int32 neighbor_comm = partition->node_to_community[neighbor_idx];
                     if (neighbor_comm < 0 || neighbor_comm >= scratch_capacity) continue;
                     float4 edge_weight = edges[j].weight;
-                    if (!tm[neighbor_comm]) {
+                    if (!tm[neighbor_comm])
+                    {
                         tm[neighbor_comm] = true;
                         tc[tcn++] = neighbor_comm;
                     }
@@ -1031,7 +1034,8 @@ leiden_local_move_phase(NativeGraph *graph, LeidenPartition *partition,
                 }
 
                 /* Reset scratch (touched only). */
-                for (int32 t = 0; t < tcn; t++) {
+                for (int32 t = 0; t < tcn; t++)
+                {
                     ws[tc[t]] = 0.0f;
                     tm[tc[t]] = false;
                 }
@@ -1233,7 +1237,8 @@ leiden_local_move_phase(NativeGraph *graph, LeidenPartition *partition,
                 int32 neighbor_comm = partition->node_to_community[neighbor_idx];
                 if (neighbor_comm < 0 || neighbor_comm >= scratch_capacity) continue;
                 float4 edge_weight = graph->nodes[node_idx].edges[j].weight;
-                if (!touched_mark[neighbor_comm]) {
+                if (!touched_mark[neighbor_comm])
+                {
                     touched_mark[neighbor_comm] = true;
                     touched_comms[touched_count++] = neighbor_comm;
                 }
@@ -1298,7 +1303,8 @@ leiden_local_move_phase(NativeGraph *graph, LeidenPartition *partition,
             /* Reset only the touched entries (O(touched_count), not O(N)) */
             {
                 int32 t;
-                for (t = 0; t < touched_count; t++) {
+                for (t = 0; t < touched_count; t++)
+                {
                     weight_scratch[touched_comms[t]] = 0.0f;
                     touched_mark[touched_comms[t]] = false;
                 }
@@ -2153,8 +2159,7 @@ leiden_check_iterations(int32 max_iterations)
     if (max_iterations < 1 || max_iterations > LEIDEN_MAX_ITERATIONS)
         ereport(ERROR,
                 (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-                 errmsg("leiden: max_iterations must be between 1 and %d",
-                        LEIDEN_MAX_ITERATIONS)));
+                 errmsg("leiden: max_iterations must be between 1 and %d", LEIDEN_MAX_ITERATIONS)));
 }
 
 /*
@@ -2212,10 +2217,15 @@ leiden_algorithm(NativeGraph *graph, float4 initial_gamma, float4 theta,
     /* Main iteration loop */
     NativeGraph *current_graph = graph;
     NativeGraph *aggregated_graph = NULL;
-    LeidenPartition **partition_hierarchy = palloc_extended(((Size) max_iterations + 2) * sizeof(LeidenPartition*), MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);
+    LeidenPartition **partition_hierarchy = palloc_extended(
+        ((Size)max_iterations + 2) * sizeof(LeidenPartition *), MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);
     int32 hierarchy_level = 0;
-    int32 **node_mappings = palloc_extended(((Size) max_iterations + 2) * sizeof(int32*), MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);  /* Track node->community mappings */
-    float4 *modularities = palloc_extended(((Size) max_iterations + 2) * sizeof(float4), MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);  /* Track modularity at each iteration */
+    int32 **node_mappings =
+        palloc_extended(((Size)max_iterations + 2) * sizeof(int32 *),
+                        MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO); /* Track node->community mappings */
+    float4 *modularities =
+        palloc_extended(((Size)max_iterations + 2) * sizeof(float4),
+                        MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO); /* Track modularity at each iteration */
 
     for (iteration = 0; iteration < max_iterations; iteration++) {
         elog(LOG, "PlexariDB Leiden: Iteration %d starting with %d nodes, %d communities",

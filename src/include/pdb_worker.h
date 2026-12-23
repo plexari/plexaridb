@@ -32,8 +32,7 @@
 static inline void
 pdb_worker_pin_search_path(void)
 {
-    SetConfigOption("search_path", "plexaridb, pg_catalog, pg_temp",
-                    PGC_USERSET, PGC_S_SESSION);
+    SetConfigOption("search_path", "plexaridb, pg_catalog, pg_temp", PGC_USERSET, PGC_S_SESSION);
 }
 
-#endif                          /* PDB_WORKER_H */
+#endif /* PDB_WORKER_H */

@@ -1659,7 +1659,7 @@ trigger_forward(TriggerData *trig, const char *fn, const char *rows_fn)
 {
     Oid         rows_oid;
     FmgrInfo    flinfo;
-    Datum       result = (Datum) 0;
+    Datum result = (Datum)0;
     const char *outer = forwarded_rows_fn;
     LOCAL_FCINFO(rows_fcinfo, 0);
 
@@ -1689,7 +1689,7 @@ trigger_forward(TriggerData *trig, const char *fn, const char *rows_fn)
 void
 pdb_trigger_call_rows(TriggerData *trig, const char *fn, const char *rows_fn)
 {
-    (void) trigger_forward(trig, fn, rows_fn);
+    (void)trigger_forward(trig, fn, rows_fn);
 }
 
 /*
@@ -1704,12 +1704,13 @@ PG_FUNCTION_INFO_V1(_pdb_trigger_forwarded);
 Datum
 _pdb_trigger_forwarded(PG_FUNCTION_ARGS)
 {
-    char       *fn = text_to_cstring(PG_GETARG_TEXT_PP(0));
+    char *fn = text_to_cstring(PG_GETARG_TEXT_PP(0));
 
     if (forwarded_rows_fn == NULL || strcmp(forwarded_rows_fn, fn) != 0)
-        ereport(ERROR,
-                (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
-                 errmsg("%s runs only from the trigger the plexaridb extension attaches it to", fn)));
+        ereport(
+            ERROR,
+            (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+             errmsg("%s runs only from the trigger the plexaridb extension attaches it to", fn)));
     forwarded_rows_fn = NULL;
     PG_RETURN_VOID();
 }
@@ -1730,17 +1731,20 @@ typedef struct DefinerTrigger
     const char *upd_old;
     const char *upd_new;
     const char *del_old;
-    bool        row_delete;
+    bool row_delete;
 } DefinerTrigger;
 
 static const DefinerTrigger definer_triggers[] = {
     {"_pdb_node_graphs_maintain", "pdb_nodes", "new_nodes", NULL, NULL, NULL, false},
     {"_pdb_edge_cascade_delete", "pdb_edges_topology", NULL, NULL, NULL, "old_edges", false},
     {"_pdb_label_counts_maintain_del", "pdb_nodes", NULL, NULL, NULL, "old_rows", false},
-    {"_pdb_edge_type_counts_maintain_del", "pdb_edges_topology", NULL, NULL, NULL, "old_rows", false},
-    {"_pdb_edge_type_counts_maintain_upd", "pdb_edges_topology", NULL, "old_rows", "new_rows", NULL, false},
+    {"_pdb_edge_type_counts_maintain_del", "pdb_edges_topology", NULL, NULL, NULL, "old_rows",
+     false},
+    {"_pdb_edge_type_counts_maintain_upd", "pdb_edges_topology", NULL, "old_rows", "new_rows", NULL,
+     false},
     {"_pdb_triple_counts_maintain_del", "pdb_edges_topology", NULL, NULL, NULL, "old_rows", false},
-    {"_pdb_triple_counts_maintain_upd", "pdb_edges_topology", NULL, "old_rows", "new_rows", NULL, false},
+    {"_pdb_triple_counts_maintain_upd", "pdb_edges_topology", NULL, "old_rows", "new_rows", NULL,
+     false},
     {"_pdb_store_node_epoch_bump_del", "pdb_nodes", NULL, NULL, NULL, "old_rows", false},
     {"_pdb_vchange_stmt_insert", NULL, "new_rows", NULL, NULL, NULL, false},
     {"_pdb_vchange_stmt_update", NULL, NULL, "old_rows", "new_rows", NULL, false},
@@ -1769,15 +1773,14 @@ PG_FUNCTION_INFO_V1(pdb_definer_trigger);
 Datum
 pdb_definer_trigger(PG_FUNCTION_ARGS)
 {
-    TriggerData *trig = (TriggerData *) fcinfo->context;
+    TriggerData *trig = (TriggerData *)fcinfo->context;
     const DefinerTrigger *def = NULL;
-    char       *fn;
-    bool        ok;
+    char *fn;
+    bool ok;
 
     if (!CALLED_AS_TRIGGER(fcinfo))
-        ereport(ERROR,
-                (errcode(ERRCODE_E_R_I_E_TRIGGER_PROTOCOL_VIOLATED),
-                 errmsg("this function runs only as a trigger")));
+        ereport(ERROR, (errcode(ERRCODE_E_R_I_E_TRIGGER_PROTOCOL_VIOLATED),
+                        errmsg("this function runs only as a trigger")));
     fn = get_func_name(fcinfo->flinfo->fn_oid);
     if (fn != NULL && get_func_namespace(fcinfo->flinfo->fn_oid) == pdb_extension_namespace())
         for (int i = 0; i < lengthof(definer_triggers); i++)
@@ -1786,11 +1789,10 @@ pdb_definer_trigger(PG_FUNCTION_ARGS)
     if (def == NULL)
         elog(ERROR, "pdb_definer_trigger serves no function named %s", fn ? fn : "?");
 
-    ok = def->table == NULL ||
-        RelationGetRelid(trig->tg_relation) == pdb_relid(def->table);
+    ok = def->table == NULL || RelationGetRelid(trig->tg_relation) == pdb_relid(def->table);
     if (ok && TRIGGER_FIRED_FOR_ROW(trig->tg_event))
         ok = def->row_delete && TRIGGER_FIRED_BEFORE(trig->tg_event) &&
-            TRIGGER_FIRED_BY_DELETE(trig->tg_event);
+             TRIGGER_FIRED_BY_DELETE(trig->tg_event);
     else if (ok)
     {
         const char *want_old = NULL;
@@ -1805,10 +1807,9 @@ pdb_definer_trigger(PG_FUNCTION_ARGS)
         }
         else if (TRIGGER_FIRED_BY_DELETE(trig->tg_event))
             want_old = def->del_old;
-        ok = TRIGGER_FIRED_AFTER(trig->tg_event) &&
-            (want_old != NULL || want_new != NULL) &&
-            transition_named(trig->tg_trigger->tgoldtable, want_old) &&
-            transition_named(trig->tg_trigger->tgnewtable, want_new);
+        ok = TRIGGER_FIRED_AFTER(trig->tg_event) && (want_old != NULL || want_new != NULL) &&
+             transition_named(trig->tg_trigger->tgoldtable, want_old) &&
+             transition_named(trig->tg_trigger->tgnewtable, want_new);
     }
     if (!ok)
         ereport(ERROR,

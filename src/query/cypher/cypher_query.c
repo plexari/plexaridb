@@ -5898,7 +5898,7 @@ pdb_cypher_lint(PG_FUNCTION_ARGS)
         JsonbValue *result = pushJsonbValue(&jstate, WJB_END_OBJECT, NULL);
         /* Serialized before lint_ctx goes: the diagnostics point at messages
          * and parse state allocated in it. */
-        Jsonb      *out = JsonbValueToJsonb(result);
+        Jsonb *out = JsonbValueToJsonb(result);
 
         MemoryContextDelete(lint_ctx);
         pfree(query);

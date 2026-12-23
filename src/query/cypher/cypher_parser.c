@@ -3774,10 +3774,10 @@ parse_rel_pattern(CypherParser *p)
                  * adds a count for each entry would take the repeated type
                  * twice. */
                 {
-                    int  seen;
+                    int seen;
 
                     for (seen = 0; seen < rp->types.count; seen++)
-                        if (strcmp(((CypherAstLiteralString *) rp->types.items[seen])->value,
+                        if (strcmp(((CypherAstLiteralString *)rp->types.items[seen])->value,
                                    type_node->value) == 0)
                             break;
                     if (seen < rp->types.count)

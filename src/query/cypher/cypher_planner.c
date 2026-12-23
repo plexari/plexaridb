@@ -17169,7 +17169,7 @@ sort_keys_projected(CypherPlanSort *srt, CypherPlanProject *proj)
 static int
 plan_limit_as_int(int64 rows)
 {
-    return (rows > 0 && rows <= PG_INT32_MAX) ? (int) rows : 0;
+    return (rows > 0 && rows <= PG_INT32_MAX) ? (int)rows : 0;
 }
 
 static void

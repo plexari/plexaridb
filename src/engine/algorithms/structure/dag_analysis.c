@@ -155,7 +155,8 @@ pdb_longest_path_dag(PG_FUNCTION_ARGS)
             /* A row of out_list has room for each other node once, so a
              * second relationship between the same two nodes adds nothing. */
             if (fi >= 0 && ti >= 0 && fi != ti &&
-                !dag_row_has(&out_list[fi * n], out_count[fi], ti)) {
+                !dag_row_has(&out_list[fi * n], out_count[fi], ti))
+            {
                 out_list[fi * n + out_count[fi]++] = ti;
                 in_degree[ti]++;
             }
@@ -354,7 +355,8 @@ pdb_dag_levels(PG_FUNCTION_ARGS)
             /* Each row has room for each other node once (see
              * pdb_longest_path_dag). */
             if (fi >= 0 && ti >= 0 && fi != ti &&
-                !dag_row_has(&out_list[fi * n], out_count[fi], ti)) {
+                !dag_row_has(&out_list[fi * n], out_count[fi], ti))
+            {
                 out_list[fi * n + out_count[fi]++] = ti;
                 in_list[ti * n + in_count[ti]++] = fi;
             }

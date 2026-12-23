@@ -4048,11 +4048,11 @@ topk_partial_sort(int *order, int row_count, int top_k, SortKeys *sk)
 static int
 row_count_as_int(double v)
 {
-    if (v >= (double) PG_INT32_MAX)
+    if (v >= (double)PG_INT32_MAX)
         return PG_INT32_MAX;
-    if (!(v > (double) PG_INT32_MIN))
+    if (!(v > (double)PG_INT32_MIN))
         return PG_INT32_MIN;
-    return (int) v;
+    return (int)v;
 }
 
 /*
@@ -4070,7 +4070,7 @@ sort_distinct_cut(int *order, int n, int k, const SortKeys *sk)
 {
     int         kept, keys, i, s;
 
-    if (k <= (n - 1) / 4)       /* k * 4 < n, without the product */
+    if (k <= (n - 1) / 4) /* k * 4 < n, without the product */
     {
         /* The first k rows; every other row sorts after them. */
         topk_partial_sort(order, n, k, (SortKeys *) sk);
@@ -4238,7 +4238,8 @@ exec_sort_rows(CypherPlanSort *sort, CypherExecContext *ctx)
         if (plexaridb_sort_distinct_cut &&
             sort->distinct_cut_k > 0 && sort->distinct_cut_k < n)
             n = sort_distinct_cut(order, n, sort->distinct_cut_k, &sk);
-        else if (sort->top_k > 0 && sort->top_k <= (n - 1) / 4)     /* top_k * 4 < n, without the product */
+        else if (sort->top_k > 0 &&
+                 sort->top_k <= (n - 1) / 4) /* top_k * 4 < n, without the product */
         {
             topk_partial_sort(order, n, sort->top_k, &sk);
             n = sort->top_k;
@@ -4368,8 +4369,8 @@ exec_skip(CypherPlanSkip *skip, CypherExecContext *ctx)
                     (errcode(ERRCODE_SYNTAX_ERROR),
                      errmsg("SyntaxError: SKIP must be an integer, got float"),
                      PDB_ERRDETAIL("PDB.SyntaxError.InvalidArgumentType")));
-        skip_count = row_count_as_int(cypher_eval_expr_float(skip->count_expr->ast_expr,
-                                                             &dummy, ctx));
+        skip_count =
+            row_count_as_int(cypher_eval_expr_float(skip->count_expr->ast_expr, &dummy, ctx));
     }
     else
     {
@@ -5777,8 +5778,8 @@ exec_limit(CypherPlanLimit *lim, CypherExecContext *ctx)
                     (errcode(ERRCODE_SYNTAX_ERROR),
                      errmsg("SyntaxError: LIMIT must be an integer, got float"),
                      PDB_ERRDETAIL("PDB.SyntaxError.InvalidArgumentType")));
-        limit_count = row_count_as_int(cypher_eval_expr_float(lim->count_expr->ast_expr,
-                                                              &dummy, ctx));
+        limit_count =
+            row_count_as_int(cypher_eval_expr_float(lim->count_expr->ast_expr, &dummy, ctx));
 
         /* Negative LIMIT is a SyntaxError per Cypher spec.  TCK
          * rejects `LIMIT -1` etc. */

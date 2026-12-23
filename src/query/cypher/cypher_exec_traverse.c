@@ -208,7 +208,7 @@ typedef struct MultihopPlanCacheEntry
     SPIPlanPtr   plan;                /* SPI_keepplan'd plan */
     uint64       last_used_serial;
     uint64       hit_count;
-    int          in_use;              /* executions of the plan under way */
+    int in_use; /* executions of the plan under way */
 } MultihopPlanCacheEntry;
 
 static HTAB   *multihop_plan_cache = NULL;
@@ -361,7 +361,7 @@ multihop_plan_cache_get(const char *sql, int nargs)
 static int
 multihop_plan_cache_execute(MultihopPlanCacheEntry *entry, Datum *args)
 {
-    int         ret = 0;
+    int ret = 0;
 
     entry->in_use++;
     PG_TRY();
@@ -9236,7 +9236,7 @@ typedef struct ExpandPlanCacheEntry
     uint64             last_used_serial;/* LRU bookkeeping */
     uint64             hit_count;
     uint64             miss_count;
-    int                in_use;          /* executions of the plan under way */
+    int in_use; /* executions of the plan under way */
 } ExpandPlanCacheEntry;
 
 /* Global cache state.  Backend-local, like spi_plan_pointget and
@@ -9515,10 +9515,9 @@ expand_plan_cache_evict_lru(void)
  * for as long as the executor runs it, and given back when it raises.
  */
 static int
-expand_plan_cache_execute(ExpandPlanCacheEntry *entry, Datum *vals,
-                          const char *nulls, long limit)
+expand_plan_cache_execute(ExpandPlanCacheEntry *entry, Datum *vals, const char *nulls, long limit)
 {
-    int         ret = 0;
+    int ret = 0;
 
     entry->in_use++;
     PG_TRY();
@@ -9540,7 +9539,7 @@ expand_plan_cache_clear_internal(void)
 {
     HASH_SEQ_STATUS       seq;
     ExpandPlanCacheEntry *entry;
-    bool                  held = false;
+    bool held = false;
 
     if (expand_plan_cache == NULL)
         return;
@@ -9701,7 +9700,7 @@ expand_plan_cache_lookup_or_build(const ExpandPlanShapeKey *key,
         entry->last_used_serial = 0;
         entry->hit_count        = 0;
         entry->miss_count       = 0;
-        entry->in_use           = 0;
+        entry->in_use = 0;
     }
 
     /* Build the parameterized SQL and prepare it.  Closure shapes
@@ -12319,8 +12318,7 @@ exec_expand_inner(CypherPlanExpand *exp, CypherExecContext *ctx,
                 }
 
                 if (cache_entry->key.is_multi_source)
-                    ret = expand_plan_cache_execute(cache_entry, vals, nulls,
-                                                    spi_limit);
+                    ret = expand_plan_cache_execute(cache_entry, vals, nulls, spi_limit);
                 else
                 {
                     /* One node's relationships cannot repay just-in-time
@@ -12336,8 +12334,7 @@ exec_expand_inner(CypherPlanExpand *exp, CypherExecContext *ctx,
                     (void) set_config_option("jit", "off", PGC_USERSET,
                                              PGC_S_SESSION, GUC_ACTION_SAVE,
                                              true, 0, false);
-                    ret = expand_plan_cache_execute(cache_entry, vals, nulls,
-                                                    spi_limit);
+                    ret = expand_plan_cache_execute(cache_entry, vals, nulls, spi_limit);
                     AtEOXact_GUC(true, jit_nest);
                 }
 
@@ -17032,7 +17029,7 @@ tf_simple_neighbors(TfState *st, int64 node)
             for (ti = 0; ti < st->ntypes; ti++)
             {
                 int32 lo = 0, hi = 0;
-                int   tj;
+                int tj;
 
                 /* A type the pattern names twice has one band: read twice,
                  * its entries would outnumber the run the buffer is sized
@@ -17105,8 +17102,8 @@ tf_simple_neighbors(TfState *st, int64 node)
             if (m >= st->cap)
             {
                 st->cap = Max(st->cap * 2, 16);
-                st->buf = st->buf ? repalloc(st->buf, (Size) st->cap * sizeof(int64))
-                                  : palloc((Size) st->cap * sizeof(int64));
+                st->buf = st->buf ? repalloc(st->buf, (Size)st->cap * sizeof(int64))
+                                  : palloc((Size)st->cap * sizeof(int64));
             }
             st->buf[m++] = GS_RUN_ID(nb, nb_base, k);
     }

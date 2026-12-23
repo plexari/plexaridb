@@ -2372,7 +2372,7 @@ ext_follow_set(ExtFollow *f, ExtMapping *m, Datum pk, MemoryContext outer)
 static int64
 ext_follow(const ExtFollow *f)
 {
-    int64   id;
+    int64 id;
 
     if (SPI_connect() != SPI_OK_CONNECT)
         elog(ERROR, "SPI_connect failed syncing a topology graph");
