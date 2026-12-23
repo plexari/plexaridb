@@ -5501,23 +5501,21 @@ try_push_id_predicate_inner(CypherAstNode *expr,
 /* ============================================================================
  * Function-wrapped predicate pushdown
  *
- * Detects patterns like func(var.prop) OP const and pushes them into
- * ScanNodes/Expand SQL.  Without this, function-wrapped predicates stay
- * in the Filter node and are evaluated in C after full table scan.
+ * Detects patterns like func(var.prop) OP 'string' and copies them into
+ * the SQL of a ScanNodes or Expand, to narrow the rows it returns.  The
+ * Filter still evaluates the predicate (is_scalar_pred_pushed): the SQL
+ * refuses a row without the property, or whose property is a string the
+ * SQL form answers false for, and passes every other row on.
  *
- * Supported Cypher functions (and their SQL equivalents):
+ * Cypher functions with a SQL form, each applied to a string only:
  *   toUpper(n.prop) → upper(properties->>'prop')
  *   toLower(n.prop) → lower(properties->>'prop')
- *   trim(n.prop)    → trim(properties->>'prop')
- *   ltrim(n.prop)   → ltrim(properties->>'prop')
- *   rtrim(n.prop)   → rtrim(properties->>'prop')
  *   reverse(n.prop) → reverse(properties->>'prop')
  *   toString(n.prop)→ (properties->>'prop')::text
  *   left(n.prop, N) → left(properties->>'prop', N)
  *   right(n.prop, N)→ right(properties->>'prop', N)
  *   replace(n.prop, from, to) → replace(properties->>'prop', from, to)
  *   substring(n.prop, start[, len]) → substring(properties->>'prop' FROM start+1 [FOR len])
- *   coalesce(n.prop, default) → coalesce(properties->>'prop', default)
  *
  * Inspired by nebula#5300: wrapping vertex fetches in optimizer-friendly plans.
  * ============================================================================ */
@@ -5607,9 +5605,10 @@ func_extra_args_are_literals(CypherAstFuncCall *fc)
 /*
  * Whether `func(var.prop, ...) OP right` is a shape the scan's SQL can
  * narrow rows by.  The predicate stays in the Filter whatever this answers
- * (is_scalar_pred_pushed): the SQL writer (append_pushed_where_leaf) only
- * refuses rows whose property is a string the SQL form answers false for,
- * and passes every other row on for the Filter to decide.  This admits the
+ * (is_scalar_pred_pushed): the SQL writer (append_pushed_where_leaf)
+ * refuses a row without the property, or whose property is a string the
+ * SQL form answers false for, and passes every other row on for the
+ * Filter to decide.  This admits the
  * shapes the writer has a form for: a comparison operator it renders, a
  * string literal on the right, since every pushable function yields a
  * string, and extra arguments in counts that SQL and Cypher read alike.
@@ -8038,9 +8037,10 @@ is_scalar_pred_pushed(CypherAstNode *expr, CypherPlanNode *plan)
 
     /* Function-wrapped predicate, func(var.prop) OP literal: kept in the
      * residual Filter, pushed or not.  The SQL a pushed one becomes
-     * (try_push_func_predicate, pushable_func_shape) refuses only rows
-     * whose property is a string that its SQL form answers false for; a
-     * value of any other type, and any difference between a SQL function
+     * (try_push_func_predicate, pushable_func_shape) refuses a row
+     * without the property, or whose property is a string that its SQL
+     * form answers false for; a value of any other type, and any
+     * difference between a SQL function
      * and Cypher's, is the Filter's to decide. */
     return false;
 }

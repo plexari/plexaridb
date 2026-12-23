@@ -12,7 +12,7 @@ ARG PG_MIN_MINOR=16
 
 FROM postgres:16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084 AS base
 ARG PG_MIN_MINOR
-RUN postgres --version | awk -v min="$PG_MIN_MINOR" '{ split($3, v, "."); if (v[1] != 16 || v[2] + 0 < min + 0) { print "PostgreSQL " $3 " is older than 16." min > "/dev/stderr"; exit 1 } }'
+RUN postgres --version | awk -v min="$PG_MIN_MINOR" '{ split($3, v, "."); if (v[1] != 16 || v[2] + 0 < min + 0) { print "PostgreSQL " $3 " is not 16." min " or a later 16 minor" > "/dev/stderr"; exit 1 } }'
 
 # Install build dependencies including OpenMP for both GCC and Clang
 RUN apt-get update && apt-get install -y \
@@ -219,7 +219,7 @@ RUN if [ -d enterprise ]; then make enterprise && make enterprise-install; fi
 # Runtime stage
 FROM postgres:16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084 AS runtime
 ARG PG_MIN_MINOR
-RUN postgres --version | awk -v min="$PG_MIN_MINOR" '{ split($3, v, "."); if (v[1] != 16 || v[2] + 0 < min + 0) { print "PostgreSQL " $3 " is older than 16." min > "/dev/stderr"; exit 1 } }'
+RUN postgres --version | awk -v min="$PG_MIN_MINOR" '{ split($3, v, "."); if (v[1] != 16 || v[2] + 0 < min + 0) { print "PostgreSQL " $3 " is not 16." min " or a later 16 minor" > "/dev/stderr"; exit 1 } }'
 
 # The production image the deploy manifests run as plexaridb:latest:
 #   docker build -f docker/Dockerfile --target runtime -t plexaridb:latest .
@@ -254,7 +254,7 @@ EXPOSE 5432 7687 8080
 # Alpine-based production build (minimal image size)
 FROM postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93 AS alpine-builder
 ARG PG_MIN_MINOR
-RUN postgres --version | awk -v min="$PG_MIN_MINOR" '{ split($3, v, "."); if (v[1] != 16 || v[2] + 0 < min + 0) { print "PostgreSQL " $3 " is older than 16." min > "/dev/stderr"; exit 1 } }'
+RUN postgres --version | awk -v min="$PG_MIN_MINOR" '{ split($3, v, "."); if (v[1] != 16 || v[2] + 0 < min + 0) { print "PostgreSQL " $3 " is not 16." min " or a later 16 minor" > "/dev/stderr"; exit 1 } }'
 
 # python3: the build generates the extension's install script with it.
 RUN apk add --no-cache \
@@ -287,7 +287,7 @@ RUN curl -fsSL --proto '=https' --tlsv1.2 -o /tmp/pgvector.tgz \
 # Alpine minimal runtime: the smallest image, with runtime dependencies only.
 FROM postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93 AS alpine-runtime
 ARG PG_MIN_MINOR
-RUN postgres --version | awk -v min="$PG_MIN_MINOR" '{ split($3, v, "."); if (v[1] != 16 || v[2] + 0 < min + 0) { print "PostgreSQL " $3 " is older than 16." min > "/dev/stderr"; exit 1 } }'
+RUN postgres --version | awk -v min="$PG_MIN_MINOR" '{ split($3, v, "."); if (v[1] != 16 || v[2] + 0 < min + 0) { print "PostgreSQL " $3 " is not 16." min " or a later 16 minor" > "/dev/stderr"; exit 1 } }'
 
 # Install only runtime dependencies and apply security patches
 RUN apk upgrade --no-cache && \
@@ -326,7 +326,7 @@ EXPOSE 5432 7687 8080
 # postgres -c flags so hot vs constrained runs differ only in environment.
 FROM postgres:16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084 AS bench-runtime
 ARG PG_MIN_MINOR
-RUN postgres --version | awk -v min="$PG_MIN_MINOR" '{ split($3, v, "."); if (v[1] != 16 || v[2] + 0 < min + 0) { print "PostgreSQL " $3 " is older than 16." min > "/dev/stderr"; exit 1 } }'
+RUN postgres --version | awk -v min="$PG_MIN_MINOR" '{ split($3, v, "."); if (v[1] != 16 || v[2] + 0 < min + 0) { print "PostgreSQL " $3 " is not 16." min " or a later 16 minor" > "/dev/stderr"; exit 1 } }'
 
 # libgomp1: the engine .so is built with OpenMP; without the runtime lib
 # every backend FATALs at preload on a clean postgres base image.

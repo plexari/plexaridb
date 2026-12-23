@@ -418,9 +418,9 @@ SELECT public.test_store_build() IS NOT NULL AS w104_cleanup_rebuild;
 -- matches Neo4j: in WHERE the string predicates exclude every non-string,
 -- and IN keeps typed equality (the number 5 equals 5.0; '5' does not; a
 -- null element adds nothing; a nested-list element matches a list value).
--- Two differences from Neo4j: `123 =~ ...` outside WHERE is a type error
--- in Neo4j and null here (in WHERE both drop the row), and toString of a
--- container is an error in Neo4j and returns its text here.
+-- One difference from Neo4j: `123 =~ ...` outside WHERE is a type error
+-- in Neo4j and null here (in WHERE both drop the row).  toString of a
+-- container is a type error in both.
 --   The values of p: 5.0 | 5 | '5' | 123 | true | [1,2] | 'abc' | absent.
 -- ============================================================================
 DELETE FROM pdb_nodes WHERE node_type = 'W109P';

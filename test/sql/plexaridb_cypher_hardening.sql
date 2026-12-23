@@ -465,9 +465,14 @@ SELECT pdb_cypher(pdb_safe_cypher('RETURN $1 AS a, $12 AS l',
     'one', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', 'twelve')) AS twelfth;
 SELECT pdb_safe_cypher('RETURN $1 AS a, $3 AS c, $0 AS z', 'x', NULL) AS unfilled_left;
 SELECT pdb_safe_cypher('RETURN $1 AS a, $99999999999999999999 AS big', 'x') AS huge_left;
+-- The values are one list numbered from 1: an array of two dimensions, or
+-- one whose first index is not 1, is refused, since $n would not name its
+-- nth value.
+SELECT pdb_safe_cypher('RETURN $1 AS a', VARIADIC ARRAY[['x', 'y']]) AS two_dimensions;
+SELECT pdb_safe_cypher('RETURN $1 AS a', VARIADIC '[0:1]={x,y}'::text[]) AS starts_at_zero;
 
 -- A numeric function over a property is evaluated by the Filter, on the
--- rows the scan returns, and answers as Cypher does: a value that is no
+-- rows the scan returns, and answers as Cypher does: a string that is no
 -- number makes the predicate null, it does not raise with the value in the
 -- message.  Inside a CALL subquery the literal reaches the planner as
 -- written, which is where such a predicate used to be cast in SQL.  Under

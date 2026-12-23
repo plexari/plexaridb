@@ -10,8 +10,8 @@ Each entry names the test that proves it.
 
 ### Fixed
 
-- **A numeric function over a property no longer raises on a value that is
-  no number.**  `toInteger`, `toFloat`, `abs`, `ceil`, `floor`, `round` and
+- **A numeric function over a property no longer raises on a string that
+  is no number.**  `toInteger`, `toFloat`, `abs`, `ceil`, `floor`, `round` and
   `sign` in a `WHERE` could be run as a SQL cast inside the scan (in a
   `CALL` subquery, or a statement with many literals).  The cast raised
   where Cypher answers null, with the value in the message, and nothing
@@ -28,8 +28,8 @@ Each entry names the test that proves it.
   `size` of a list was the length of its text.  The scan's SQL now only
   narrows the rows, for `toUpper`, `toLower`, `reverse`, `toString`,
   `left`, `right`, `substring` and `replace` over a string property
-  compared with a string, and passes on every row whose property is not a
-  string; the Filter evaluates every function predicate.  One visible
+  compared with a string, and passes on every row whose property is
+  present and not a string; the Filter evaluates every function predicate.  One visible
   change: `toString` of a list in a `WHERE` now raises its type error in
   every statement, where a pushed predicate used to skip the row.
   - **Test:** `test/sql/plexaridb_cypher_hardening.sql`, each shape in a
