@@ -31,6 +31,10 @@ can be the graph, and graph queries read the same snapshot as your SQL.
 
 ## Try it
 
+You need Git, Docker with Compose, and `psql`. The default settings suit a
+machine with about 8 GB of RAM. Without `psql` on your machine, run
+`./docker-dev.sh connect` in place of the last command.
+
 ```bash
 git clone https://github.com/plexari/plexaridb.git
 cd plexaridb
@@ -130,7 +134,7 @@ ORDER BY p.pagerank_score DESC;
 
 ### Use a Neo4j driver
 
-The same graph over Bolt, with the official Neo4j Python driver
+The same graph over Bolt, with Python 3 and the official Neo4j driver
 (`pip install neo4j`). The container accepts any Bolt credentials, and Docker
 publishes its ports on every network interface, so run it only on a machine
 others cannot reach.
@@ -227,11 +231,19 @@ workaround where one exists.
 
 ## Install
 
-For a first look, use Docker as in [Try it](#try-it). On your own Postgres:
+For a first look, use Docker as in [Try it](#try-it). On your own Postgres, you
+need PostgreSQL 15–18 with its server headers, and a C toolchain. Hybrid search
+also needs pgvector, and the Bolt server needs Rust. On Debian or Ubuntu, with
+your server's version in place of 16 (add [PostgreSQL's apt repository](https://wiki.postgresql.org/wiki/Apt)
+if your release does not carry that version):
 
-1. Build and install against PostgreSQL 15–18 (the
-   [installation guide](https://docs.plexari.com/plexaridb/getting-started/installation/) lists the
-   prerequisites):
+```bash
+sudo apt install postgresql-server-dev-16 postgresql-16-pgvector build-essential
+```
+
+The [installation guide](https://docs.plexari.com/plexaridb/getting-started/installation/) has the full list.
+
+1. Build and install, from a clone of this repository:
 
    ```bash
    make && sudo make install
