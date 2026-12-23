@@ -195,6 +195,25 @@ async fn connect(pc: &tokio_postgres::Config) -> Result<tokio_postgres::Client, 
     Ok(client)
 }
 
+/// One Bolt connection in the count of active connections, which new
+/// connections are admitted against.  Dropping it takes the connection out
+/// of the count, so a task that panics or is cancelled leaves it too.
+struct ActiveConnection(Arc<metrics::Metrics>);
+
+impl ActiveConnection {
+    fn count(m: Arc<metrics::Metrics>) -> Self {
+        m.bolt_active.fetch_add(1, Ordering::Relaxed);
+        m.bolt_total.fetch_add(1, Ordering::Relaxed);
+        ActiveConnection(m)
+    }
+}
+
+impl Drop for ActiveConnection {
+    fn drop(&mut self) {
+        self.0.bolt_active.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 async fn serve(cfg: Config, threads: usize) -> i32 {
     let pc = match pg_config(&cfg) {
         Ok((p, tls)) => {
@@ -434,7 +453,7 @@ async fn serve(cfg: Config, threads: usize) -> i32 {
         auth,
         pool: pool.clone(),
         metrics: metrics.clone(),
-        limits,
+        limits: Arc::new(limits),
         sql: statements,
         packed,
         next_id: AtomicU64::new(1),
@@ -530,30 +549,26 @@ async fn serve(cfg: Config, threads: usize) -> i32 {
                     warn!("Max connections reached, rejecting a connection from {}", peer.ip());
                     continue;
                 }
-                if !shared.limits.connect(peer.ip()) {
+                // The slot and the count of active connections are given back
+                // when the task's values are dropped, however the task ends.
+                let Some(slot) = shared.limits.slot(peer.ip()) else {
                     warn!("Per-IP connection limit reached for {}, rejecting", limits::client_key(peer.ip()));
                     metrics.errors.fetch_add(1, Ordering::Relaxed);
                     continue;
-                }
+                };
                 let _ = sock.set_nodelay(true);
                 let shared = shared.clone();
                 let acceptor = acceptor.clone();
                 tokio::spawn(async move {
-                    let m = shared.metrics.clone();
-                    m.bolt_active.fetch_add(1, Ordering::Relaxed);
-                    m.bolt_total.fetch_add(1, Ordering::Relaxed);
+                    let _active = ActiveConnection::count(shared.metrics.clone());
                     let p = Peer::Tcp(peer.ip());
                     match acceptor {
-                        None => session::serve(sock, p, shared.clone()).await,
+                        None => session::serve(sock, p, Some(slot), shared.clone()).await,
                         Some(acc) => match tokio::time::timeout(hs_timeout, acc.accept(sock)).await {
-                            Ok(Ok(tls)) => session::serve(tls, p, shared.clone()).await,
-                            _ => {
-                                debug!("TLS handshake failed or timed out for {}", peer.ip());
-                                shared.limits.disconnect(peer.ip(), false);
-                            }
+                            Ok(Ok(tls)) => session::serve(tls, p, Some(slot), shared.clone()).await,
+                            _ => debug!("TLS handshake failed or timed out for {}", peer.ip()),
                         },
                     }
-                    m.bolt_active.fetch_sub(1, Ordering::Relaxed);
                 });
             }
             a = accept_unix(&unix) => {
@@ -564,11 +579,8 @@ async fn serve(cfg: Config, threads: usize) -> i32 {
                 }
                 let shared = shared.clone();
                 tokio::spawn(async move {
-                    let m = shared.metrics.clone();
-                    m.bolt_active.fetch_add(1, Ordering::Relaxed);
-                    m.bolt_total.fetch_add(1, Ordering::Relaxed);
-                    session::serve(sock, Peer::Unix, shared.clone()).await;
-                    m.bolt_active.fetch_sub(1, Ordering::Relaxed);
+                    let _active = ActiveConnection::count(shared.metrics.clone());
+                    session::serve(sock, Peer::Unix, None, shared.clone()).await;
                 });
             }
         }

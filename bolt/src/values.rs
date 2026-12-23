@@ -16,6 +16,7 @@
 //! anything else stays a plain value.  On Bolt 5 the graph structures carry
 //! their element ids, the id as text.
 
+use std::collections::HashMap;
 use crate::json::{self, Json};
 use crate::packstream::{self, Value};
 
@@ -88,6 +89,11 @@ pub fn civil_from_days(z: i64) -> (i64, i64, i64) {
 pub fn zone_offset_seconds(z: &str) -> Option<i64> {
     if z == "Z" {
         return Some(0);
+    }
+    // The slices below cut at byte positions, which fall inside a character
+    // of more than one byte; no offset has one.
+    if !z.is_ascii() {
+        return None;
     }
     let (sign, rest) = match z.as_bytes().first()? {
         b'+' => (1, &z[1..]),
@@ -540,18 +546,19 @@ impl Encoder {
         }
         let mut nodes: Vec<(i64, Value)> = Vec::new();
         let mut rels: Vec<(i64, Value)> = Vec::new();
+        // Where each id sits in its list: a path of many distinct nodes is
+        // then one lookup an item, not a pass over the list.
+        let mut node_at: HashMap<i64, usize> = HashMap::new();
+        let mut rel_at: HashMap<i64, usize> = HashMap::new();
         let mut indices = Vec::new();
         let mut prev_id = None;
         for (i, item) in items.iter().enumerate() {
             if i % 2 == 0 {
                 let (id, v) = self.node(item)?;
-                let at = match nodes.iter().position(|(n, _)| *n == id) {
-                    Some(at) => at,
-                    None => {
-                        nodes.push((id, v));
-                        nodes.len() - 1
-                    }
-                };
+                let at = *node_at.entry(id).or_insert_with(|| {
+                    nodes.push((id, v));
+                    nodes.len() - 1
+                });
                 if i > 0 {
                     indices.push(Value::Int(at as i64));
                 }
@@ -560,17 +567,14 @@ impl Encoder {
                 let id = item.get("_id")?.as_i64()?;
                 let ty = item.get("_type")?.as_str().unwrap_or("").to_string();
                 let start = item.get("_start").and_then(Json::as_i64);
-                let at = match rels.iter().position(|(r, _)| *r == id) {
-                    Some(at) => at,
-                    None => {
-                        let mut f = vec![Value::Int(id), Value::String(ty), self.props(item)];
-                        if self.v5 {
-                            f.push(Value::String(id.to_string()));
-                        }
-                        rels.push((id, Value::Struct(tag::UNBOUND_RELATIONSHIP, f)));
-                        rels.len() - 1
+                let at = *rel_at.entry(id).or_insert_with(|| {
+                    let mut f = vec![Value::Int(id), Value::String(ty), self.props(item)];
+                    if self.v5 {
+                        f.push(Value::String(id.to_string()));
                     }
-                };
+                    rels.push((id, Value::Struct(tag::UNBOUND_RELATIONSHIP, f)));
+                    rels.len() - 1
+                });
                 let one = at as i64 + 1;
                 indices.push(Value::Int(if start == prev_id { one } else { -one }));
             }
@@ -1032,6 +1036,11 @@ mod tests {
         assert_eq!(zone_offset_seconds("+18:00"), Some(64_800));
         assert_eq!(zone_offset_seconds("+18:01"), None);
         assert_eq!(zone_offset_seconds("Europe/Paris"), None);
+        // Text of an offset's length in bytes with a character of several
+        // bytes at each place a slice cuts.
+        for z in ["+1é1", "+é1", "+é", "+1é:00", "+01:é0:00", "+01é00", "é", "+", "-", ""] {
+            assert_eq!(zone_offset_seconds(z), None, "{z}");
+        }
         assert_eq!(zone_offset_seconds("+1:00"), None);
         assert_eq!(offset_text(-19_800), "-05:30");
         assert_eq!(offset_text(5415), "+01:30:15");

@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 const MAX_ADDRESSES: usize = 4096;
@@ -107,8 +107,10 @@ impl Limits {
     }
 
     /// Counts a new connection from `ip`, or returns false, counting
-    /// nothing, when the address is at a connection cap.
-    pub fn connect(&self, ip: IpAddr) -> bool {
+    /// nothing, when the address is at a connection cap.  Private, as are
+    /// the two functions below: the server counts a connection only through
+    /// a ConnSlot, whose drop is what gives the count back.
+    fn connect(&self, ip: IpAddr) -> bool {
         self.with(ip, Instant::now(), |e| {
             if (self.max_conns_per_ip > 0 && e.conns >= self.max_conns_per_ip)
                 || e.unauthenticated >= UNAUTHENTICATED_PER_ADDRESS
@@ -121,19 +123,30 @@ impl Limits {
         })
     }
 
-    pub fn authenticated(&self, ip: IpAddr) {
+    fn authenticated(&self, ip: IpAddr) {
         self.with(ip, Instant::now(), |e| e.unauthenticated = e.unauthenticated.saturating_sub(1));
+    }
+
+    /// Counts a connection that logged off: it is unauthenticated again.
+    fn logged_off(&self, ip: IpAddr) {
+        self.with(ip, Instant::now(), |e| e.unauthenticated += 1);
     }
 
     /// Counts a closed connection; `authenticated` says whether it had
     /// logged in, and so which count it leaves.
-    pub fn disconnect(&self, ip: IpAddr, authenticated: bool) {
+    fn disconnect(&self, ip: IpAddr, authenticated: bool) {
         self.with(ip, Instant::now(), |e| {
             e.conns = e.conns.saturating_sub(1);
             if !authenticated {
                 e.unauthenticated = e.unauthenticated.saturating_sub(1);
             }
         });
+    }
+
+    /// Counts a new connection from `ip` and returns its slot, or None,
+    /// counting nothing, when the address is at a connection cap.
+    pub fn slot(self: &Arc<Self>, ip: IpAddr) -> Option<ConnSlot> {
+        self.connect(ip).then(|| ConnSlot { limits: self.clone(), ip, authenticated: false })
     }
 
     /// Counts a RUN message from `ip`, or returns false when the address
@@ -163,6 +176,43 @@ impl Limits {
 
     pub fn login_failed(&self, ip: IpAddr) {
         self.with(ip, Instant::now(), |e| e.failures = (e.failures - 1.0).max(0.0));
+    }
+}
+
+/// One connection's place in its address's counts.  Dropping it releases
+/// the place, so every way a connection can end releases it: a handshake
+/// that fails, an orderly close, a cancelled task or a panic.
+pub struct ConnSlot {
+    limits: Arc<Limits>,
+    ip: IpAddr,
+    authenticated: bool,
+}
+
+impl ConnSlot {
+    /// Records that the connection logged in, which moves it out of the
+    /// address's count of unauthenticated connections.
+    pub fn authenticated(&mut self) {
+        if !self.authenticated {
+            self.limits.authenticated(self.ip);
+            self.authenticated = true;
+        }
+    }
+}
+
+impl ConnSlot {
+    /// Records that the connection logged off or began a new login, which
+    /// puts it back in the address's count of unauthenticated connections.
+    pub fn logged_off(&mut self) {
+        if self.authenticated {
+            self.limits.logged_off(self.ip);
+            self.authenticated = false;
+        }
+    }
+}
+
+impl Drop for ConnSlot {
+    fn drop(&mut self) {
+        self.limits.disconnect(self.ip, self.authenticated);
     }
 }
 
@@ -210,5 +260,43 @@ mod tests {
             l.login_failed(ip);
         }
         assert!(!l.login_allowed(ip));
+    }
+
+    #[test]
+    fn a_dropped_slot_releases_its_place() {
+        let l = Arc::new(Limits::new(0, 0, 100));
+        let ip: IpAddr = "10.0.0.1".parse().unwrap();
+        // More connections than the address may hold unauthenticated at
+        // once, each ending before it logs in.
+        for _ in 0..3 * UNAUTHENTICATED_PER_ADDRESS {
+            assert!(l.slot(ip).is_some());
+        }
+        // Held, they reach the cap; a login frees a place, and so does a drop.
+        let mut held: Vec<ConnSlot> = (0..UNAUTHENTICATED_PER_ADDRESS).map(|_| l.slot(ip).unwrap()).collect();
+        assert!(l.slot(ip).is_none());
+        held[0].authenticated();
+        held[0].authenticated();
+        let extra = l.slot(ip).unwrap();
+        assert!(l.slot(ip).is_none());
+        // Logged off, a connection counts as unauthenticated again, once.
+        drop(extra);
+        held[0].logged_off();
+        held[0].logged_off();
+        assert!(l.slot(ip).is_none());
+        held[0].authenticated();
+        let extra = l.slot(ip).unwrap();
+        assert!(l.slot(ip).is_none());
+        drop(extra);
+        held.pop();
+        assert!(l.slot(ip).is_some());
+        drop(held);
+        // A panic unwinds through the slot like any other end.
+        let l2 = l.clone();
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _slots: Vec<ConnSlot> = (0..UNAUTHENTICATED_PER_ADDRESS).map(|_| l2.slot(ip).unwrap()).collect();
+            panic!("a session failed");
+        }));
+        assert!(r.is_err());
+        assert!(l.slot(ip).is_some());
     }
 }

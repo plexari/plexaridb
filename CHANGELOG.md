@@ -43,6 +43,17 @@ Each entry names the test that proves it.
     `test/sql/plexaridb_algo_accuracy.sql` (against NetworkX and
     scikit-learn), `test/sql/plexaridb_cypher_hardening.sql`,
     `test/sql/plexaridb_count_pushdown.sql`.
+- **The Bolt server gives a connection's place back however the connection
+  ends.**  A connection that closed before it finished the handshake kept
+  its place in its address's count of unauthenticated connections, so an
+  address could come to be refused until the server restarted; a returned
+  map shaped like a time with a malformed offset could end the connection's
+  task without giving its place back either.  Both counts are now released
+  when the connection's task ends, in any way.
+  - **Test:** `drivers/python/tests/test_driver.py`
+    (`test_a_connection_that_never_handshakes_gives_its_place_back`,
+    `test_a_map_with_a_malformed_offset_comes_back_as_a_map`), and the
+    server's unit tests (`make bolt-test`).
 - **A store file `pg_rewind --source-server` copied half from one build and
   half from the next is refused, not read with wrong rows.**  The store's
   base, the fold segments and the projection files name their build at both
