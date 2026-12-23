@@ -297,12 +297,9 @@ from LDBC SNB on SF100 (282.6M nodes, 1.76B edges), recorded **2026-12-19**:
   [known issues](https://docs.plexari.com/plexaridb/reference/known-issues/) lists can still use the graph
   store. Everything else goes through SQL and can be far slower, including, in
   topology mode, every read by a role that a source table's policy restricts.
-- To repeat it, load PlexariDB first, with the message text (`LOAD_CONTENT=1`;
-  the [benchmarks page](https://docs.plexari.com/plexaridb/performance/benchmarks/) has the command). Then
-  start the [bench kit](./bench/kit/README.md)'s Neo4j 5.26 with
-  `./run.sh up --neo4j` in `bench/kit`, and load it from the top directory with
-  `NEO4J_CONTAINER=plexaridb-bench-neo4j ./bench/load_ldbc_neo4j.sh sf100`.
-  Last, run `./bench/run_ldbc.sh real_sf100 3 all`. The record is
+- To repeat it, follow
+  [the steps on the benchmarks page](https://docs.plexari.com/plexaridb/performance/benchmarks/#repeat-the-sf100-comparison),
+  which set both engines' memory as it was for the record. The record is
   [`bench/comparisons/ldbc_real_sf100_comparison.json`](./bench/comparisons/ldbc_real_sf100_comparison.json).
 
 The [benchmarks page](https://docs.plexari.com/plexaridb/performance/benchmarks/) has every query, the

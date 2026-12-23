@@ -220,17 +220,43 @@ Notes on this run:
   0.89x of Neo4j's database and transaction logs; the record's `footprint`
   gives the bytes.
 
-To repeat it, load the dataset into both engines with the bench kit (its
-README covers the real-data scales). Load PlexariDB with the message text,
-which the loader leaves out by default. On its default path the load ends
-by writing the store a second time, in its final form; if it warns that this second build
-failed, run `SELECT pdb_graph_store_build()` before measuring the store's
-size:
+### Repeat the SF100 comparison
+
+:::caution
+Run this only on a machine others cannot reach. The bench kit publishes every
+port on every network interface: a Bolt server that asks for no credentials and
+works as the Postgres superuser, and Postgres and Neo4j with the passwords in
+`bench/kit/docker-compose.yml`.
+:::
+
+Download the SF100 archive as `data/ldbc/sf100.tar.zst` (the bench kit's
+README shows the command for SF30), then run these from the repository's top
+directory, in one shell:
 
 ```bash
-(cd bench/kit && LOAD_CONTENT=1 ./run.sh load-fast sf100 6 && ./run.sh up)
+# The memory settings of the record. Without them the kit starts both
+# engines with 4 GB caches.
+export PDB_SHARED_BUFFERS=64GB PDB_EFFECTIVE_CACHE=160GB PDB_MAINT_MEM=8GB PDB_SHM_SIZE=48gb
+export NEO4J_HEAP=16G NEO4J_PAGECACHE=64G
+
+# Load PlexariDB, then start both engines with their normal settings.
+(cd bench/kit && ./run.sh build && LOAD_CONTENT=1 ./run.sh load-fast sf100 6 && ./run.sh up --neo4j)
+# Load the same files into the kit's Neo4j.
+NEO4J_CONTAINER=plexaridb-bench-neo4j ./bench/load_ldbc_neo4j.sh sf100
+# Three runs of each engine.
 ./bench/run_ldbc.sh real_sf100 3 all
 ```
+
+- The sizes are for the record's host, which has 251 GB of memory and had a
+  160 GB swap file. On a smaller machine, lower them for both engines; the
+  ratios may then differ from the record's.
+- `LOAD_CONTENT=1` loads the message text, which PlexariDB's loader leaves out
+  by default and Neo4j's always loads.
+- On its default path PlexariDB's load ends by writing the store a second time,
+  in its final form. If it warns that this second build failed, run
+  `SELECT pdb_graph_store_build()` before measuring the store's size.
+- The kit uses the latest Neo4j 5.26 release. The record used 5.26.30; set
+  `NEO4J_IMAGE=5.26.30-community` to match it.
 
 ## Real LDBC SF100 under row security — 2026-12-04
 
