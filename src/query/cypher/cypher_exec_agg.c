@@ -10306,7 +10306,11 @@ try_fof_meet_pushdown(CypherPlanAggregate *agg, CypherExecContext *ctx)
     /* sentinel resolution: ONE SQL evaluating the exact NEQ (present,
      * not json null, not numerically equal -- the evaluator's truth)
      * and returning the id for ordering.  A KEPT member whose id
-     * leaves int64 declines late (nothing emitted). */
+     * leaves int64 declines late (nothing emitted).  The store keeps
+     * no integer column for a property holding a number that is not an
+     * exact int64, so today the members asked about here have no id or
+     * one that is not a number; the test of the text before the cast
+     * is what keeps the cast from raising if that ever changes. */
     if (nsent > 0)
     {
         StringInfoData sql;
