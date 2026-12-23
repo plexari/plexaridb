@@ -10325,12 +10325,12 @@ try_fof_meet_pushdown(CypherPlanAggregate *agg, CypherExecContext *ctx)
                            HASH_ELEM | HASH_BLOBS | HASH_CONTEXT);
         initStringInfo(&sql);
         appendStringInfo(&sql,
-            "SELECT n.node_id, CASE WHEN jsonb_typeof(n.properties->%s)"
-            " = 'number' AND n.properties->>%s ~ '^-?[0-9]+$' THEN"
-            " (n.properties->>%s)::bigint END FROM pdb_nodes n "
-            "WHERE n.node_id IN (",
-            quote_literal_cstr(idprop), quote_literal_cstr(idprop),
-            quote_literal_cstr(idprop));
+                         "SELECT n.node_id, CASE WHEN jsonb_typeof(n.properties->%s)"
+                         " = 'number' AND n.properties->>%s ~ '^-?[0-9]{1,18}$' THEN"
+                         " (n.properties->>%s)::bigint END FROM pdb_nodes n "
+                         "WHERE n.node_id IN (",
+                         quote_literal_cstr(idprop), quote_literal_cstr(idprop),
+                         quote_literal_cstr(idprop));
         hash_seq_init(&seq, cand);
         while ((ce = (W110Cand *) hash_seq_search(&seq)) != NULL)
         {

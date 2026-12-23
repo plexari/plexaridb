@@ -2815,34 +2815,8 @@ append_pushed_where_leaf(StringInfo sql, const char *alias,
                 appendStringInfo(&func_buf, "reverse(%s.properties->>%s)",
                                  alias, quote_literal_cstr(fprop));
             else if (pg_strcasecmp(fc->func_name, "toString") == 0)
-                appendStringInfo(&func_buf, "(%s.properties->>%s)::text",
-                                 alias, quote_literal_cstr(fprop));
-            else if (pg_strcasecmp(fc->func_name, "toInteger") == 0)
-                appendStringInfo(&func_buf, "(%s.properties->>%s)::numeric",
-                                 alias, quote_literal_cstr(fprop));
-            else if (pg_strcasecmp(fc->func_name, "toFloat") == 0)
-                appendStringInfo(&func_buf, "(%s.properties->>%s)::float8",
-                                 alias, quote_literal_cstr(fprop));
-            else if (pg_strcasecmp(fc->func_name, "size") == 0 ||
-                     pg_strcasecmp(fc->func_name, "length") == 0)
-                appendStringInfo(&func_buf, "length(%s.properties->>%s)",
-                                 alias, quote_literal_cstr(fprop));
-            else if (pg_strcasecmp(fc->func_name, "abs") == 0)
-                appendStringInfo(&func_buf, "abs((%s.properties->>%s)::numeric)",
-                                 alias, quote_literal_cstr(fprop));
-            else if (pg_strcasecmp(fc->func_name, "ceil") == 0 ||
-                     pg_strcasecmp(fc->func_name, "ceiling") == 0)
-                appendStringInfo(&func_buf, "ceil((%s.properties->>%s)::numeric)",
-                                 alias, quote_literal_cstr(fprop));
-            else if (pg_strcasecmp(fc->func_name, "floor") == 0)
-                appendStringInfo(&func_buf, "floor((%s.properties->>%s)::numeric)",
-                                 alias, quote_literal_cstr(fprop));
-            else if (pg_strcasecmp(fc->func_name, "round") == 0)
-                appendStringInfo(&func_buf, "round((%s.properties->>%s)::numeric)",
-                                 alias, quote_literal_cstr(fprop));
-            else if (pg_strcasecmp(fc->func_name, "sign") == 0)
-                appendStringInfo(&func_buf, "sign((%s.properties->>%s)::numeric)",
-                                 alias, quote_literal_cstr(fprop));
+                appendStringInfo(&func_buf, "(%s.properties->>%s)::text", alias,
+                                 quote_literal_cstr(fprop));
             /* Two-arg: left(n.prop, N), right(n.prop, N) */
             else if (pg_strcasecmp(fc->func_name, "left") == 0 &&
                      fc->args.count == 2 &&
@@ -2908,25 +2882,40 @@ append_pushed_where_leaf(StringInfo sql, const char *alias,
                     quote_literal_cstr(def->value));
             }
 
-            /* Which of these functions REQUIRE a string input (Cypher:
-             * a non-string operand makes the predicate null), which
-             * produce a string from anything (toString), and which pass
-             * a default through (coalesce): the guard keeps 123 from
-             * matching '1%' through the ->> stringification. */
+            /* The function is applied only to a value of the type Cypher
+             * applies it to, and the type is tested first: a CASE fixes
+             * the order, where two terms of an AND may run in either.  A
+             * value of another type gives null, as the function does in
+             * Cypher, so the comparison is not true; without the test
+             * the number 123 would match '1%' through its text.  toString
+             * takes a string, a number or a boolean; coalesce passes a
+             * missing property's default through.  Strings compare by
+             * code point, whatever the database's collation. */
             if (func_buf.len > 0)
             {
+                char *qp = quote_literal_cstr(fprop);
+                char *expr = pstrdup(func_buf.data);
+
+                resetStringInfo(&func_buf);
                 if (pg_strcasecmp(fc->func_name, "toString") == 0)
-                    func_guard = NULL;
+                    appendStringInfo(&func_buf,
+                                     "(CASE WHEN jsonb_typeof(%s.properties->%s) IN"
+                                     " ('string', 'number', 'boolean') THEN %s END)"
+                                     " COLLATE \"C\"",
+                                     alias, qp, expr);
                 else if (pg_strcasecmp(fc->func_name, "coalesce") == 0)
-                    func_guard = psprintf(
-                        "(%s.properties->%s IS NULL OR "
-                        "jsonb_typeof(%s.properties->%s) = 'string')",
-                        alias, quote_literal_cstr(fprop),
-                        alias, quote_literal_cstr(fprop));
+                    appendStringInfo(&func_buf,
+                                     "(CASE WHEN %s.properties->%s IS NULL OR"
+                                     " jsonb_typeof(%s.properties->%s) IN ('string', 'null')"
+                                     " THEN %s END) COLLATE \"C\"",
+                                     alias, qp, alias, qp, expr);
                 else
-                    func_guard = psprintf(
-                        "jsonb_typeof(%s.properties->%s) = 'string'",
-                        alias, quote_literal_cstr(fprop));
+                    appendStringInfo(&func_buf,
+                                     "(CASE WHEN jsonb_typeof(%s.properties->%s) = 'string'"
+                                     " THEN %s END) COLLATE \"C\"",
+                                     alias, qp, expr);
+                pfree(expr);
+                func_guard = NULL;
             }
 
             /* If a SQL function expression was generated, emit the comparison */

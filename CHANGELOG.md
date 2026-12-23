@@ -10,6 +10,45 @@ Each entry names the test that proves it.
 
 ### Fixed
 
+- **A numeric function over a property no longer raises on a value that is
+  no number.**  `toInteger`, `toFloat`, `abs`, `ceil`, `floor`, `round` and
+  `sign` in a `WHERE` could be run as a SQL cast inside the scan (in a
+  `CALL` subquery, or a statement with many literals).  The cast raised
+  where Cypher answers null, with the value in the message, and nothing
+  made PostgreSQL test it after the terms that hide rows from a tenant.
+  The Filter now evaluates these functions, on the rows the scan returns.
+  - **Test:** `test/sql/plexaridb_cypher_hardening.sql`; rule:
+    `scripts/check-pushed-casts.sh`.
+- **A function predicate the scan's SQL could not render is no longer
+  dropped.**  In the same shapes (a `CALL` subquery, many literals) a
+  predicate such as `coalesce(n.v, 0) > 100` or `substring(n.v, 1.5) = 'x'`
+  left the Filter and was written as nothing, so every row passed.  A
+  string function also matched a number or a list through its text
+  (`toUpper(n.v) = '123'` for the number 123), and `size` of a list was
+  the length of its text.  A function predicate is now pushed only in the
+  shapes SQL renders exactly, tests the value's type first, and compares
+  strings by code point; `size` and `length` stay with the Filter.
+  - **Test:** `test/sql/plexaridb_cypher_hardening.sql`, each shape against
+    the Filter's own answer; rule: `scripts/check-pushed-casts.sh`.
+- **`ORDER BY` an aggregate under a `LIMIT` above 2,147,483,647 returns
+  every group.**  The limit was cast to an int for the aggregate's hint, so
+  `LIMIT 4294967297` kept one group.
+  - **Test:** `test/sql/plexaridb_cypher_hardening.sql`.
+- **The mapped-graph guards read the catalogs under their own search
+  path.**  They fire in the writer's session; a writer's path that put a
+  schema of its own ahead of `pg_catalog` could supply the `=` the anchor
+  check compares with.
+  - **Test:** `test/sql/plexaridb_topology_writes.sql`.
+- **`pdb_safe_cypher` fills only the template's own placeholders.**  It
+  replaced placeholders in a loop over its own output, so a value holding
+  `$2` was filled in again, outside its quotes, and `$1` matched the start
+  of `$12`.  It now makes one pass over the template.
+  - **Test:** `test/sql/plexaridb_cypher_hardening.sql`.
+- **The images are built on PostgreSQL 16.16.**  The base-image digests in
+  `docker/Dockerfile` named 16.11.  Each stage now refuses to build on a
+  minor older than the file's `PG_MIN_MINOR`.
+  - **Rule:** `scripts/check-image-pins.sh`; `scripts/ci/runtime-image-check.sh`
+    builds and starts both production images.
 - **A statement keeps nothing that a statement nested in it gives back.**
   Three reads of freed memory, each of which could stop the server: a plan
   the cache did not keep (the plan cache switched off, or its entry gone)

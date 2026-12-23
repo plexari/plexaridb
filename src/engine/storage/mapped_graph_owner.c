@@ -885,16 +885,18 @@ guard_anchor(Oid anchor, Oid source)
 
         vals[0] = ObjectIdGetDatum(anchor);
         vals[1] = ObjectIdGetDatum(source);
-        ok =
-            SPI_execute_with_args(
-                "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_rewrite r"
-                " JOIN pg_catalog.pg_depend d ON d.classid = "
-                "'pg_catalog.pg_rewrite'::pg_catalog.regclass"
-                " AND d.objid = r.oid AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass"
-                " WHERE r.ev_class = $1 AND d.refobjid = $2)",
-                2, types, vals, NULL, true, 1) == SPI_OK_SELECT &&
-            SPI_processed == 1 &&
-            DatumGetBool(SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull));
+        ok = SPI_execute_with_args(
+                 "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_rewrite r"
+                 " JOIN pg_catalog.pg_depend d ON d.classid OPERATOR(pg_catalog.=) "
+                 "'pg_catalog.pg_rewrite'::pg_catalog.regclass"
+                 " AND d.objid OPERATOR(pg_catalog.=) r.oid"
+                 " AND d.refclassid OPERATOR(pg_catalog.=) "
+                 "'pg_catalog.pg_class'::pg_catalog.regclass"
+                 " WHERE r.ev_class OPERATOR(pg_catalog.=) $1"
+                 " AND d.refobjid OPERATOR(pg_catalog.=) $2)",
+                 2, types, vals, NULL, true, 1) == SPI_OK_SELECT &&
+             SPI_processed == 1 &&
+             DatumGetBool(SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull));
     }
     else
         ok = false;

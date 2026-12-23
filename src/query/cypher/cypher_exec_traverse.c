@@ -259,8 +259,10 @@ multihop_plan_cache_evict_lru(void)
         /* A plan being executed stays: the statement it runs may itself
          * run Cypher, whose own miss arrives here while the executor still
          * reads that plan.  With every entry in use nothing is evicted, and
-         * the table holds an entry more than its limit for each statement
-         * nested that deep, until they end. */
+         * the table then holds an entry more than its limit for each
+         * statement nested that deep.  Nothing takes the extra entries out
+         * afterwards: a later miss evicts one and adds one, so the table
+         * stays that much over its limit for the rest of the session. */
         if (e->in_use == 0 && e->last_used_serial < oldest)
         {
             oldest = e->last_used_serial;

@@ -968,6 +968,36 @@ MUTATIONS = [
      "a reader ruled out (not yet reviewed) listed",
      "pdb_pagerank_stream is in scope_rls_readers but ruled out"),
 
+    # check-pushed-casts.sh: a pushed function predicate cannot raise on a property's value
+    ("scripts/check-pushed-casts.sh", "src/query/cypher/cypher_planner.c",
+     "        pg_strcasecmp(func_name, \"toString\") == 0)\n        return true;",
+     "        pg_strcasecmp(func_name, \"toString\") == 0 ||\n"
+     "        pg_strcasecmp(func_name, \"toInteger\") == 0)\n        return true;",
+     "a numeric function pushed into the scan",
+     "is_pushable_func names toInteger"),
+    ("scripts/check-pushed-casts.sh", "src/query/cypher/cypher_exec_helpers.c",
+     "                appendStringInfo(&func_buf, \"(%s.properties->>%s)::text\",",
+     "                appendStringInfo(&func_buf, \"(%s.properties->>%s)::numeric\",",
+     "a pushed function casting a property to a number",
+     "a pushed function casts a property to numeric"),
+    ("scripts/check-pushed-casts.sh", "src/query/cypher/cypher_planner.c",
+     "        if (!pushable_func_shape(bop))\n            return false;\n",
+     "        if (!is_pushable_func(((CypherAstFuncCall *)bop->left)->func_name))\n"
+     "            return false;\n",
+     "a predicate counted as pushed by its function's name alone",
+     "is_pushable_func is asked outside pushable_func_shape"),
+    # check-image-pins.sh: a PostgreSQL stage is pinned by digest and checks its minor
+    ("scripts/check-image-pins.sh", "docker/Dockerfile",
+     " AS runtime\nARG PG_MIN_MINOR\nRUN postgres --version",
+     " AS runtime\nRUN postgres --version",
+     "a stage that does not check the server's minor",
+     "the stage does not check the server's minor release"),
+    ("scripts/check-image-pins.sh", "docker/Dockerfile",
+     "FROM postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93 AS alpine-runtime",
+     "FROM postgres:16-alpine AS alpine-runtime",
+     "a PostgreSQL base image named by tag alone",
+     "a PostgreSQL base image is not pinned by digest"),
+
     # check-subquery-lifetimes.sh: nothing a statement keeps points into what a nested one frees
     ("scripts/check-subquery-lifetimes.sh", "src/query/cypher/cypher_query.c",
      "        vars = cypher_plan_take_vars();\n        MemoryContextSwitchTo(oldcontext);\n",

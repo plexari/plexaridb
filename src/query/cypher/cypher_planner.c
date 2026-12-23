@@ -5513,15 +5513,8 @@ try_push_id_predicate_inner(CypherAstNode *expr,
  *   rtrim(n.prop)   → rtrim(properties->>'prop')
  *   reverse(n.prop) → reverse(properties->>'prop')
  *   toString(n.prop)→ (properties->>'prop')::text
- *   toInteger(n.prop)→ (properties->>'prop')::numeric
- *   toFloat(n.prop) → (properties->>'prop')::float8
- *   size(n.prop)    → length(properties->>'prop')
  *   left(n.prop, N) → left(properties->>'prop', N)
  *   right(n.prop, N)→ right(properties->>'prop', N)
- *   abs(n.prop)     → abs((properties->>'prop')::numeric)
- *   ceil(n.prop)    → ceil((properties->>'prop')::numeric)
- *   floor(n.prop)   → floor((properties->>'prop')::numeric)
- *   round(n.prop)   → round((properties->>'prop')::numeric)
  *   replace(n.prop, from, to) → replace(properties->>'prop', from, to)
  *   substring(n.prop, start[, len]) → substring(properties->>'prop' FROM start+1 [FOR len])
  *   coalesce(n.prop, default) → coalesce(properties->>'prop', default)
@@ -5537,27 +5530,20 @@ static bool
 is_pushable_func(const char *func_name)
 {
     /* Single-arg text functions */
-    if (pg_strcasecmp(func_name, "toUpper") == 0 ||
-        pg_strcasecmp(func_name, "toLower") == 0 ||
-        pg_strcasecmp(func_name, "trim") == 0 ||
-        pg_strcasecmp(func_name, "ltrim") == 0 ||
-        pg_strcasecmp(func_name, "rtrim") == 0 ||
-        pg_strcasecmp(func_name, "reverse") == 0 ||
-        pg_strcasecmp(func_name, "toString") == 0 ||
-        pg_strcasecmp(func_name, "size") == 0 ||
-        pg_strcasecmp(func_name, "length") == 0)
+    if (pg_strcasecmp(func_name, "toUpper") == 0 || pg_strcasecmp(func_name, "toLower") == 0 ||
+        pg_strcasecmp(func_name, "trim") == 0 || pg_strcasecmp(func_name, "ltrim") == 0 ||
+        pg_strcasecmp(func_name, "rtrim") == 0 || pg_strcasecmp(func_name, "reverse") == 0 ||
+        pg_strcasecmp(func_name, "toString") == 0)
         return true;
 
-    /* Single-arg numeric functions */
-    if (pg_strcasecmp(func_name, "toInteger") == 0 ||
-        pg_strcasecmp(func_name, "toFloat") == 0 ||
-        pg_strcasecmp(func_name, "abs") == 0 ||
-        pg_strcasecmp(func_name, "ceil") == 0 ||
-        pg_strcasecmp(func_name, "ceiling") == 0 ||
-        pg_strcasecmp(func_name, "floor") == 0 ||
-        pg_strcasecmp(func_name, "round") == 0 ||
-        pg_strcasecmp(func_name, "sign") == 0)
-        return true;
+    /* The numeric functions (toInteger, toFloat, abs, ceil, floor, round,
+     * sign) are not here.  Their SQL form casts the property's text, and a
+     * cast raises on text that is no number, with the text in the message:
+     * where Cypher answers null, and for any row the scan reads, which
+     * PostgreSQL may test before the terms that hide rows from the
+     * session.  size and length are not here either: over a list they
+     * count elements, which no SQL over the property's text does.  The
+     * Filter evaluates all of these, on the rows the scan returns. */
 
     /* Two-arg functions */
     if (pg_strcasecmp(func_name, "left") == 0 ||
@@ -5617,6 +5603,54 @@ func_extra_args_are_literals(CypherAstFuncCall *fc)
 }
 
 /*
+ * Whether `func(var.prop, ...) OP right` is a shape the scan's SQL renders
+ * exactly.  A predicate that passes here leaves the Filter, so this must
+ * admit nothing the SQL writer (append_pushed_where_leaf) would render
+ * differently or not at all: a predicate pushed and not rendered is a
+ * predicate dropped.  Every pushable function yields a string, so the
+ * right-hand side is a string literal; the extra arguments are the ones
+ * the writer has a form for, and counts that SQL and Cypher read alike.
+ */
+static bool
+pushable_func_shape(CypherAstBinaryOp *bop)
+{
+    CypherAstFuncCall *fc = (CypherAstFuncCall *)bop->left;
+    const char *name = fc->func_name;
+    int n = fc->args.count;
+    int i;
+
+    if (!is_pushable_func(name))
+        return false;
+    if (!bop->right || bop->right->tag != CYP_AST_LITERAL_STRING)
+        return false;
+    for (i = 1; i < n; i++)
+        if (fc->args.items[i] == NULL)
+            return false;
+
+    if (pg_strcasecmp(name, "left") == 0 || pg_strcasecmp(name, "right") == 0)
+        return n == 2 && fc->args.items[1]->tag == CYP_AST_LITERAL_INT &&
+               ((CypherAstLiteralInt *)fc->args.items[1])->value >= 0 &&
+               ((CypherAstLiteralInt *)fc->args.items[1])->value <= PG_INT32_MAX;
+    if (pg_strcasecmp(name, "substring") == 0)
+    {
+        if (n != 2 && n != 3)
+            return false;
+        for (i = 1; i < n; i++)
+            if (fc->args.items[i]->tag != CYP_AST_LITERAL_INT ||
+                ((CypherAstLiteralInt *)fc->args.items[i])->value < 0 ||
+                ((CypherAstLiteralInt *)fc->args.items[i])->value >= PG_INT32_MAX)
+                return false;
+        return true;
+    }
+    if (pg_strcasecmp(name, "replace") == 0)
+        return n == 3 && fc->args.items[1]->tag == CYP_AST_LITERAL_STRING &&
+               fc->args.items[2]->tag == CYP_AST_LITERAL_STRING;
+    if (pg_strcasecmp(name, "coalesce") == 0)
+        return n == 2 && fc->args.items[1]->tag == CYP_AST_LITERAL_STRING;
+    return n == 1;
+}
+
+/*
  * Try to push a function-wrapped predicate into a matching plan node.
  *
  * Handles: func(var.prop) OP const
@@ -5651,8 +5685,9 @@ try_push_func_predicate(CypherAstNode *expr, CypherPlanNode *plan)
 
     fc = (CypherAstFuncCall *) bop->left;
 
-    /* Function must be pushable */
-    if (!is_pushable_func(fc->func_name))
+    /* The function, its arguments and the right-hand side must be a
+     * shape the scan's SQL renders exactly. */
+    if (!pushable_func_shape(bop))
         return false;
 
     /* First arg must be var.prop */
@@ -8008,8 +8043,7 @@ is_scalar_pred_pushed(CypherAstNode *expr, CypherPlanNode *plan)
     if (bop->left && bop->left->tag == CYP_AST_FUNC_CALL &&
         bop->op != CYP_OP_AND && bop->op != CYP_OP_OR)
     {
-        CypherAstFuncCall *fc_chk = (CypherAstFuncCall *) bop->left;
-        if (!is_pushable_func(fc_chk->func_name))
+        if (!pushable_func_shape(bop))
             return false;
 
         var_name = extract_pred_var_name(expr);
@@ -10536,7 +10570,9 @@ plan_return(CypherPlanner *p, CypherAstReturn *r, CypherPlanNode *input)
             {
                 CypherPlanAggregate *agg2 =
                     (CypherPlanAggregate *) walk->child;
-                if (lint->value > 0)
+                /* A limit past the hint's int range is no hint: cast, it
+                 * would wrap to a small one and cut the groups short. */
+                if (lint->value > 0 && lint->value <= PG_INT32_MAX)
                     agg2->limit_hint = (int) lint->value;
             }
         }

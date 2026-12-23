@@ -90,8 +90,8 @@ services:
       # parameter is FATAL at startup, not ignored. The backport landed in
       # 14.24 / 15.19 / 16.15 / 17.11 / 18.6.
       #
-      # It is a VARIABLE rather than a literal because this kit's own image
-      # is PG 16.11, four minors before the backport: a hardcoded flag
+      # It is a VARIABLE rather than a literal because this kit's image may
+      # be older than the backport: there a hardcoded flag
       # crash-loops the container on `FATAL: unrecognized configuration
       # parameter`. A comment asking for the line to come out on an older
       # minor is not a mechanism; the variable is.
