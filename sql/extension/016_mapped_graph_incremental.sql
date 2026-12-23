@@ -93,10 +93,13 @@ LANGUAGE C;
 -- schema and table are the names the source was registered under, which the
 -- log keys the change by: a renamed table keeps logging for its mapping.
 --
--- They write the log as its owner (SECURITY DEFINER), so a role that may
--- write a registered table need not reach the extension's schema; and each
--- asks that the table it fires on is the mapping's source, so a role that
--- puts one on a table of its own, naming another graph, logs nothing.
+-- Each is two functions.  The one a trigger names is written in C and
+-- checks the trigger's event and transition tables; it hands the call to
+-- the function of its name with _rows added, which writes the log as its
+-- owner (SECURITY DEFINER), so a role that may write a registered table
+-- need not reach the extension's schema.  The _rows function asks that the
+-- table it fires on is the mapping's source, so a role that puts the
+-- trigger on a table of its own, naming another graph, logs nothing.
 --
 -- AFTER STATEMENT triggers with REFERENCING NEW/OLD TABLE produce
 -- a single bulk INSERT into pdb_mapped_change_log per source statement,
@@ -220,19 +223,24 @@ BEGIN
 END $$;
 REVOKE EXECUTE ON FUNCTION _pdb_vchange_key_expr(OID, TEXT, TEXT[]) FROM PUBLIC;
 
-CREATE OR REPLACE FUNCTION _pdb_vchange_stmt_insert()
+CREATE OR REPLACE FUNCTION _pdb_vchange_stmt_insert_rows()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = plexaridb, pg_catalog, pg_temp
 AS $$
 DECLARE
-    v_graph_id INTEGER := TG_ARGV[0]::INTEGER;
-    v_schema   TEXT    := TG_ARGV[1];
-    v_table    TEXT    := TG_ARGV[3];
-    v_id_cols  TEXT[]  := _pdb_vchange_key_columns(v_graph_id, v_schema, v_table,
-                                                   string_to_array(TG_ARGV[2], ','));
+    v_graph_id INTEGER;
+    v_schema   TEXT;
+    v_table    TEXT;
+    v_id_cols  TEXT[];
 BEGIN
+    PERFORM _pdb_trigger_forwarded('_pdb_vchange_stmt_insert_rows');
+    v_graph_id := TG_ARGV[0]::INTEGER;
+    v_schema := TG_ARGV[1];
+    v_table := TG_ARGV[3];
+    v_id_cols := _pdb_vchange_key_columns(v_graph_id, v_schema, v_table,
+        string_to_array(TG_ARGV[2], ','));
     IF NOT _pdb_vchange_source(v_graph_id, v_schema, v_table, TG_RELID) THEN
         RETURN NULL;
     END IF;
@@ -248,20 +256,32 @@ BEGIN
     END IF;
     RETURN NULL;
 END $$;
+REVOKE EXECUTE ON FUNCTION _pdb_vchange_stmt_insert_rows() FROM PUBLIC;
 
-CREATE OR REPLACE FUNCTION _pdb_vchange_stmt_delete()
+-- The trigger's function: it checks where the trigger is attached and what
+-- transition tables it names, then hands the call to _pdb_vchange_stmt_insert_rows.
+CREATE OR REPLACE FUNCTION _pdb_vchange_stmt_insert() RETURNS trigger
+AS 'MODULE_PATHNAME', 'pdb_definer_trigger' LANGUAGE C;
+REVOKE EXECUTE ON FUNCTION _pdb_vchange_stmt_insert() FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION _pdb_vchange_stmt_delete_rows()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = plexaridb, pg_catalog, pg_temp
 AS $$
 DECLARE
-    v_graph_id INTEGER := TG_ARGV[0]::INTEGER;
-    v_schema   TEXT    := TG_ARGV[1];
-    v_table    TEXT    := TG_ARGV[3];
-    v_id_cols  TEXT[]  := _pdb_vchange_key_columns(v_graph_id, v_schema, v_table,
-                                                   string_to_array(TG_ARGV[2], ','));
+    v_graph_id INTEGER;
+    v_schema   TEXT;
+    v_table    TEXT;
+    v_id_cols  TEXT[];
 BEGIN
+    PERFORM _pdb_trigger_forwarded('_pdb_vchange_stmt_delete_rows');
+    v_graph_id := TG_ARGV[0]::INTEGER;
+    v_schema := TG_ARGV[1];
+    v_table := TG_ARGV[3];
+    v_id_cols := _pdb_vchange_key_columns(v_graph_id, v_schema, v_table,
+        string_to_array(TG_ARGV[2], ','));
     IF NOT _pdb_vchange_source(v_graph_id, v_schema, v_table, TG_RELID) THEN
         RETURN NULL;
     END IF;
@@ -277,6 +297,13 @@ BEGIN
     END IF;
     RETURN NULL;
 END $$;
+REVOKE EXECUTE ON FUNCTION _pdb_vchange_stmt_delete_rows() FROM PUBLIC;
+
+-- The trigger's function: it checks where the trigger is attached and what
+-- transition tables it names, then hands the call to _pdb_vchange_stmt_delete_rows.
+CREATE OR REPLACE FUNCTION _pdb_vchange_stmt_delete() RETURNS trigger
+AS 'MODULE_PATHNAME', 'pdb_definer_trigger' LANGUAGE C;
+REVOKE EXECUTE ON FUNCTION _pdb_vchange_stmt_delete() FROM PUBLIC;
 
 -- enable_nestloop = off: the NOT EXISTS reads new_rows for every row of
 -- old_rows, in a plan the session keeps from the first statement that fired
@@ -285,7 +312,7 @@ END $$;
 -- nested loops off it is a hash anti-join (scripts/check-transition-table-ctes.sh).
 -- The old key is logged as a delete when the update changed it; the new key
 -- always as an update.
-CREATE OR REPLACE FUNCTION _pdb_vchange_stmt_update()
+CREATE OR REPLACE FUNCTION _pdb_vchange_stmt_update_rows()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -293,14 +320,21 @@ SET search_path = plexaridb, pg_catalog, pg_temp
 SET enable_nestloop = off
 AS $$
 DECLARE
-    v_graph_id INTEGER := TG_ARGV[0]::INTEGER;
-    v_schema   TEXT    := TG_ARGV[1];
-    v_table    TEXT    := TG_ARGV[3];
-    v_id_cols  TEXT[]  := _pdb_vchange_key_columns(v_graph_id, v_schema, v_table,
-                                                   string_to_array(TG_ARGV[2], ','));
-    v_old      TEXT    := _pdb_vchange_key_expr(TG_RELID, 'o', v_id_cols);
-    v_new      TEXT    := _pdb_vchange_key_expr(TG_RELID, 'n', v_id_cols);
+    v_graph_id INTEGER;
+    v_schema   TEXT;
+    v_table    TEXT;
+    v_id_cols  TEXT[];
+    v_old      TEXT;
+    v_new      TEXT;
 BEGIN
+    PERFORM _pdb_trigger_forwarded('_pdb_vchange_stmt_update_rows');
+    v_graph_id := TG_ARGV[0]::INTEGER;
+    v_schema := TG_ARGV[1];
+    v_table := TG_ARGV[3];
+    v_id_cols := _pdb_vchange_key_columns(v_graph_id, v_schema, v_table,
+        string_to_array(TG_ARGV[2], ','));
+    v_old := _pdb_vchange_key_expr(TG_RELID, 'o', v_id_cols);
+    v_new := _pdb_vchange_key_expr(TG_RELID, 'n', v_id_cols);
     IF NOT _pdb_vchange_source(v_graph_id, v_schema, v_table, TG_RELID) THEN
         RETURN NULL;
     END IF;
@@ -321,6 +355,13 @@ BEGIN
     END IF;
     RETURN NULL;
 END $$;
+REVOKE EXECUTE ON FUNCTION _pdb_vchange_stmt_update_rows() FROM PUBLIC;
+
+-- The trigger's function: it checks where the trigger is attached and what
+-- transition tables it names, then hands the call to _pdb_vchange_stmt_update_rows.
+CREATE OR REPLACE FUNCTION _pdb_vchange_stmt_update() RETURNS trigger
+AS 'MODULE_PATHNAME', 'pdb_definer_trigger' LANGUAGE C;
+REVOKE EXECUTE ON FUNCTION _pdb_vchange_stmt_update() FROM PUBLIC;
 
 -- ----------------------------------------------------------------------------
 -- pdb_mapped_graph_install_triggers(graph_name)
@@ -519,9 +560,22 @@ DECLARE
     i       INT;
 BEGIN
     FOR i IN 1 .. array_length(p_columns, 1) LOOP
-        SELECT format_type(a.atttypid, a.atttypmod) INTO v_type
-        FROM pg_attribute a
-        WHERE a.attrelid = v_rel AND a.attname = p_columns[i] AND NOT a.attisdropped;
+        -- The key is cast to the column's type with every domain taken off:
+        -- a cast to a domain evaluates the domain's constraints, which the
+        -- source's rows passed when they were written and the keys need not
+        -- pass again.  The column compares with its base type as it is.
+        WITH RECURSIVE base(typ, typmod) AS (
+            SELECT a.atttypid, a.atttypmod
+              FROM pg_attribute a
+             WHERE a.attrelid = v_rel AND a.attname = p_columns[i] AND NOT a.attisdropped
+            UNION ALL
+            SELECT t.typbasetype, t.typtypmod
+              FROM base b JOIN pg_type t ON t.oid = b.typ
+             WHERE t.typtype = 'd'
+        )
+        SELECT format_type(b.typ, b.typmod) INTO v_type
+          FROM base b JOIN pg_type t ON t.oid = b.typ
+         WHERE t.typtype <> 'd';
         IF v_type IS NULL THEN
             RAISE EXCEPTION 'column % not found on %', p_columns[i], v_rel;
         END IF;
@@ -979,6 +1033,9 @@ BEGIN
     IF NOT FOUND THEN
         RAISE EXCEPTION 'No node mapping for %.% in graph %', p_schema, p_table, p_graph_id;
     END IF;
+    -- Runs only inside the owner switch, for this graph: the access method
+    -- starts it there after a write it has checked.
+    PERFORM _pdb_mapped_owner_guard(v_graph);
 
     -- The change log's form of the key: one column whole, several joined.
     v_key := CASE WHEN cardinality(p_pk) = 1 THEN p_pk[1] ELSE array_to_string(p_pk, chr(31)) END;

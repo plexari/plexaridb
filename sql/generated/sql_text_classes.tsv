@@ -100,6 +100,7 @@ _pdb_split_qualified(text)	not-run	-
 _pdb_store_declare_node_index(text, text, text, text, text)	not-run	-
 _pdb_topology_label_free(text)	not-run	-
 _pdb_topology_source(text)	not-run	-
+_pdb_trigger_forwarded(text)	not-run	-
 _pdb_triple_counts_apply(text[], text[], text[], bigint[])	not-run	-
 _pdb_vchange_key_columns(integer, text, text, text[])	not-run	-
 _pdb_vchange_key_expr(oid, text, text[])	not-run	-

@@ -266,11 +266,14 @@ sql = {}
 for path in ("sql/extension/012_mapped_graph.sql", "sql/extension/016_mapped_graph_incremental.sql",
              "sql/extension/030_graph_dump.sql"):
     src = open(path, encoding="utf-8").read()
+    # A function written in C has no body here; left in, its definition
+    # would be read as far as the next function's body.
+    src = re.sub(r"CREATE OR REPLACE FUNCTION[^;$]*?AS\s+'MODULE_PATHNAME'[^;]*;", "", src)
     for m in re.finditer(r"CREATE OR REPLACE FUNCTION (\w+)\(.*?\$\$(.*?)\$\$", src, re.S):
         sql[m.group(1)] = m.group(2)
 if "_pdb_mapped_require_verified(" not in sql.get("_pdb_mapped_build_if_behind", ""):
     bad.append("_pdb_mapped_build_if_behind does not refuse an unverified graph")
-for trig in ("_pdb_vchange_stmt_insert", "_pdb_vchange_stmt_update", "_pdb_vchange_stmt_delete"):
+for trig in ("_pdb_vchange_stmt_insert_rows", "_pdb_vchange_stmt_update_rows", "_pdb_vchange_stmt_delete_rows"):
     if not re.search(r"IF _pdb_mapped_verified\(v_graph_id\) THEN\s+PERFORM _pdb_mapped_note_pending\(\);",
                      sql.get(trig, "")):
         bad.append(f"{trig} wakes a worker for an unverified graph")

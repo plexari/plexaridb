@@ -83,11 +83,12 @@ ALTER TABLE pdb_cdc_offsets ADD COLUMN IF NOT EXISTS pending_seq BIGINT;
 -- Node CDC trigger: once a statement on INSERT/UPDATE/DELETE of pdb_nodes,
 -- one log row for each row the statement wrote, in the statement's order
 -- (its transition table's).
-CREATE OR REPLACE FUNCTION pdb_cdc_node_trigger() RETURNS trigger
+CREATE OR REPLACE FUNCTION pdb_cdc_node_trigger_rows() RETURNS trigger
 SECURITY DEFINER
 SET search_path = plexaridb, pg_catalog, pg_temp
 AS $$
 BEGIN
+    PERFORM _pdb_trigger_forwarded('pdb_cdc_node_trigger_rows');
     IF TG_OP = 'INSERT' THEN
         INSERT INTO pdb_cdc_log (topic, op, entity_id, entity_type, properties, graph_id, txid)
         SELECT 'nodes', 'created', n.node_id, n.node_type,
@@ -110,7 +111,14 @@ BEGIN
     RETURN NULL;
 END;
 $$ LANGUAGE plpgsql;
-REVOKE EXECUTE ON FUNCTION pdb_cdc_node_trigger() FROM PUBLIC;  -- a definer trigger: no role attaches it at will
+REVOKE EXECUTE ON FUNCTION pdb_cdc_node_trigger_rows() FROM PUBLIC;
+
+-- The trigger's function: it checks where the trigger is attached and what
+-- transition tables it names, then hands the call to pdb_cdc_node_trigger_rows.
+-- The library is named in full, so this file also loads when applied by hand.
+CREATE OR REPLACE FUNCTION pdb_cdc_node_trigger() RETURNS trigger
+AS '$libdir/plexaridb', 'pdb_definer_trigger' LANGUAGE C;
+REVOKE EXECUTE ON FUNCTION pdb_cdc_node_trigger() FROM PUBLIC;
 
 -- Edge CDC trigger.  The edge row is split: the trigger lives on the
 -- topology table and reads the properties and the weight from the payload
@@ -118,11 +126,12 @@ REVOKE EXECUTE ON FUNCTION pdb_cdc_node_trigger() FROM PUBLIC;  -- a definer tri
 -- the type is a scalar lookup and the payload a lateral one, so nothing
 -- reorders the rows.  A delete is logged a row at a time, BEFORE the row
 -- goes, so its payload is still readable.
-CREATE OR REPLACE FUNCTION pdb_cdc_edge_trigger() RETURNS trigger
+CREATE OR REPLACE FUNCTION pdb_cdc_edge_trigger_rows() RETURNS trigger
 SECURITY DEFINER
 SET search_path = plexaridb, pg_catalog, pg_temp
 AS $$
 BEGIN
+    PERFORM _pdb_trigger_forwarded('pdb_cdc_edge_trigger_rows');
     IF TG_LEVEL = 'STATEMENT' THEN
         INSERT INTO pdb_cdc_log (topic, op, entity_id, entity_type, source_id, target_id, properties, weight, graph_id, txid)
         SELECT 'edges', 'created', n.edge_id,
@@ -148,7 +157,14 @@ BEGIN
     RETURN OLD;
 END;
 $$ LANGUAGE plpgsql;
-REVOKE EXECUTE ON FUNCTION pdb_cdc_edge_trigger() FROM PUBLIC;  -- a definer trigger: no role attaches it at will
+REVOKE EXECUTE ON FUNCTION pdb_cdc_edge_trigger_rows() FROM PUBLIC;
+
+-- The trigger's function: it checks where the trigger is attached and what
+-- transition tables it names, then hands the call to pdb_cdc_edge_trigger_rows.
+-- The library is named in full, so this file also loads when applied by hand.
+CREATE OR REPLACE FUNCTION pdb_cdc_edge_trigger() RETURNS trigger
+AS '$libdir/plexaridb', 'pdb_definer_trigger' LANGUAGE C;
+REVOKE EXECUTE ON FUNCTION pdb_cdc_edge_trigger() FROM PUBLIC;
 
 -- Install CDC triggers (idempotent).  One statement trigger an event: a
 -- transition table belongs to one event.

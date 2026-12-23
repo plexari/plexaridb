@@ -992,7 +992,7 @@ SELECT p.proname, 'enable_nestloop=off' = ANY (p.proconfig) AS nestloop_off
 FROM pg_catalog.pg_proc p
 WHERE p.pronamespace = 'plexaridb'::regnamespace
   AND p.proname IN ('_pdb_node_fulltext_rows_upd',
-                    'pdb_graph_store_edge_delta_upd', '_pdb_vchange_stmt_update')
+                    'pdb_graph_store_edge_delta_upd', '_pdb_vchange_stmt_update_rows')
 ORDER BY p.proname;
 SELECT l.lanname AS w231_node_epoch_upd_language
 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_language l ON l.oid = p.prolang

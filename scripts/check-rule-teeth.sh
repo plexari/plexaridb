@@ -969,6 +969,9 @@ MUTATIONS = [
      "pdb_pagerank_stream is in scope_rls_readers but ruled out"),
 
     # check-definer-functions.sh: every definer reviewed, pinned, run by whom its class says
+    (DF, "sql/extension/001_schema.sql", "    PERFORM _pdb_trigger_forwarded('_pdb_edge_scope_rows');\n", "",
+     "a definer trigger function that reads a transition table with no check of its caller",
+     "SECURITY DEFINER trigger function _pdb_edge_scope_rows reads a transition table"),
     (DF, "enterprise/sql/350_break_glass.sql", "CREATE OR REPLACE FUNCTION pdb_break_glass_report(",
      "CREATE OR REPLACE FUNCTION pdb_teeth_definer() RETURNS int LANGUAGE sql SECURITY DEFINER\n"
      "SET search_path = plexaridb, pg_catalog, pg_temp AS $$ SELECT 1 $$;\n\n"
@@ -2211,7 +2214,7 @@ MUTATIONS = [
      "    PERFORM pg_notify('pdb_node_changes', (SELECT jsonb_agg(n) FROM new_rows n)::text);\n"
      "    RETURN NULL;",
      "a graph-write trigger notifying its rows",
-     "pdb_cdc_node_trigger sends 1"),
+     "pdb_cdc_node_trigger_rows sends 1"),
     ("scripts/check-notify-payload.sh", "sql/modules/optional/cdc.sql",
      "        PERFORM pg_notify('pdb_cdc_edges', '');",
      "        PERFORM pg_notify('pdb_cdc_edges', '');\n"
@@ -2650,17 +2653,17 @@ MUTATIONS = [
      "                   _pdb_vchange_key_expr(TG_RELID, 'n', v_id_cols))\n        USING v_graph_id, v_schema, v_table;\n",
      "                   _pdb_vchange_key_expr(TG_RELID, 'n', v_id_cols))\n        USING v_graph_id, v_schema, TG_TABLE_NAME;\n",
      "a change logged under the table's current name",
-     "_pdb_vchange_stmt_insert logs the table's current name"),
+     "_pdb_vchange_stmt_insert_rows logs the table's current name"),
     ("scripts/check-mapped-source-oid.sh", "sql/extension/016_mapped_graph_incremental.sql",
      "    IF NOT _pdb_vchange_source(v_graph_id, v_schema, v_table, TG_RELID) THEN\n        RETURN NULL;\n    END IF;\n    EXECUTE format('WITH ok",
      "    PERFORM _pdb_vchange_source(v_graph_id, v_schema, v_table, TG_RELID);\n    EXECUTE format('WITH ok",
      "a change-log trigger that logs whatever the source check answers",
-     "_pdb_vchange_stmt_update logs without heeding _pdb_vchange_source's answer"),
+     "_pdb_vchange_stmt_update_rows logs without heeding _pdb_vchange_source's answer"),
     ("scripts/check-definer-json.sh", "sql/extension/016_mapped_graph_incremental.sql",
      "        RETURN NULL;\n    END IF;\n    EXECUTE format('INSERT",
      "        RETURN NULL;\n    END IF;\n    PERFORM to_jsonb(TG_ARGV);\n    EXECUTE format('INSERT",
      "a definer trigger that converts a value to json",
-     "_pdb_vchange_stmt_insert runs as its owner and calls to_jsonb("),
+     "_pdb_vchange_stmt_insert_rows runs as its owner and calls to_jsonb("),
     ("scripts/check-definer-json.sh", "sql/extension/016_mapped_graph_incremental.sql",
      "            WHEN v_type < 16384 THEN",
      "            WHEN true THEN",
@@ -2810,7 +2813,7 @@ MUTATIONS = [
      "_pdb_vchange_key_expr(TG_RELID, 'o', v_id_cols))\n",
      "'(to_jsonb(o) ->> 1)')\n",
      "a delete trigger that builds its key itself",
-     "_pdb_vchange_stmt_delete does not build its key through _pdb_vchange_key_expr"),
+     "_pdb_vchange_stmt_delete_rows does not build its key through _pdb_vchange_key_expr"),
     ("scripts/check-mapped-source-oid.sh", "src/engine/wal/pdb_wal_apply_worker.c",
      "        \"      ON m.source_oid   = c.relid\"\n",
      "        \"      ON m.source_table = c.tbl\"\n",

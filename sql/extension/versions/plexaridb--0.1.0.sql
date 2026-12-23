@@ -641,7 +641,20 @@ CREATE TRIGGER pdb_nodes_staging_tenant_refuse
 --
 -- The INNER JOIN to pdb_graphs drops a row whose graph_id is not a
 -- registered graph: it gets no junction row, and no error.
-CREATE OR REPLACE FUNCTION _pdb_node_graphs_maintain()
+-- A trigger function that reads a statement's rows with its owner's rights
+-- is never the function a trigger names.  The trigger names a C function,
+-- which checks that the trigger is on the table the rows function maintains
+-- and names the transition tables it reads, and only then hands it the call;
+-- the rows function asks here, first thing, whether that is how it was
+-- reached.  Attached to another table, it would take that table's rows for
+-- the extension's.  PUBLIC may run the question itself: it changes nothing
+-- for a caller that was not handed a call, and a rows function owned by a
+-- role other than the extension's owner must be able to ask it.
+CREATE OR REPLACE FUNCTION _pdb_trigger_forwarded(p_function TEXT)
+RETURNS VOID
+AS 'MODULE_PATHNAME', '_pdb_trigger_forwarded' LANGUAGE C STRICT;
+
+CREATE OR REPLACE FUNCTION _pdb_node_graphs_maintain_rows()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -649,6 +662,7 @@ SET search_path = plexaridb, pg_catalog, pg_temp
 SET jit = off
 AS $$
 BEGIN
+    PERFORM _pdb_trigger_forwarded('_pdb_node_graphs_maintain_rows');
     INSERT INTO pdb_node_graphs (node_id, graph_id)
     SELECT n.node_id, n.graph_id
     FROM new_nodes n
@@ -657,6 +671,13 @@ BEGIN
     ON CONFLICT (node_id, graph_id) DO NOTHING;
     RETURN NULL;
 END $$;
+REVOKE EXECUTE ON FUNCTION _pdb_node_graphs_maintain_rows() FROM PUBLIC;
+
+-- The trigger's function: it checks where the trigger is attached and what
+-- transition tables it names, then hands the call to _pdb_node_graphs_maintain_rows.
+CREATE OR REPLACE FUNCTION _pdb_node_graphs_maintain() RETURNS trigger
+AS 'MODULE_PATHNAME', 'pdb_definer_trigger' LANGUAGE C;
+REVOKE EXECUTE ON FUNCTION _pdb_node_graphs_maintain() FROM PUBLIC;
 
 DROP TRIGGER IF EXISTS pdb_node_graphs_maintain ON pdb_nodes;
 CREATE TRIGGER pdb_node_graphs_maintain
@@ -695,6 +716,7 @@ AS $$
 DECLARE
     v_registered BIGINT;
 BEGIN
+    PERFORM _pdb_trigger_forwarded('_pdb_edge_scope_rows');
     -- UNCONDITIONAL: plexaridb.bulk_edge_insert does not skip this
     -- trigger, and this function must never return early on it.
     --
@@ -809,12 +831,13 @@ CREATE TRIGGER pdb_edge_scope_maintain
 -- The cascade a foreign key would do, had the topology a key to
 -- reference: a deleted edge takes its scope and external-id rows with it,
 -- once per statement.
-CREATE OR REPLACE FUNCTION _pdb_edge_cascade_delete()
+CREATE OR REPLACE FUNCTION _pdb_edge_cascade_delete_rows()
 RETURNS TRIGGER
 SECURITY DEFINER
 SET search_path = plexaridb, pg_catalog, pg_temp
 LANGUAGE plpgsql AS $$
 BEGIN
+    PERFORM _pdb_trigger_forwarded('_pdb_edge_cascade_delete_rows');
     -- The payload goes with the edge inside the store; the scope and
     -- external-id rows are heap rows of their own.
     DELETE FROM pdb_edge_scope s USING old_edges o WHERE s.edge_id = o.edge_id;
@@ -825,6 +848,13 @@ BEGIN
     END IF;
     RETURN NULL;
 END $$;
+REVOKE EXECUTE ON FUNCTION _pdb_edge_cascade_delete_rows() FROM PUBLIC;
+
+-- The trigger's function: it checks where the trigger is attached and what
+-- transition tables it names, then hands the call to _pdb_edge_cascade_delete_rows.
+CREATE OR REPLACE FUNCTION _pdb_edge_cascade_delete() RETURNS trigger
+AS 'MODULE_PATHNAME', 'pdb_definer_trigger' LANGUAGE C;
+REVOKE EXECUTE ON FUNCTION _pdb_edge_cascade_delete() FROM PUBLIC;
 DROP TRIGGER IF EXISTS pdb_edge_cascade_delete ON pdb_edges_topology;
 CREATE TRIGGER pdb_edge_cascade_delete
     AFTER DELETE ON pdb_edges_topology
@@ -1109,7 +1139,7 @@ SET search_path = plexaridb, pg_catalog, pg_temp
 AS 'MODULE_PATHNAME', 'pdb_label_counts_maintain_ins'
 LANGUAGE C;
 
-CREATE OR REPLACE FUNCTION _pdb_label_counts_maintain_del()
+CREATE OR REPLACE FUNCTION _pdb_label_counts_maintain_del_rows()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -1120,6 +1150,7 @@ DECLARE
     lbls   TEXT[];
     deltas BIGINT[];
 BEGIN
+    PERFORM _pdb_trigger_forwarded('_pdb_label_counts_maintain_del_rows');
     IF current_setting('plexaridb.skip_count_store', true) = 'on' THEN
         RETURN NULL;
     END IF;
@@ -1139,6 +1170,13 @@ BEGIN
     PERFORM _pdb_label_counts_stage(lbls, deltas);
     RETURN NULL;
 END $$;
+REVOKE EXECUTE ON FUNCTION _pdb_label_counts_maintain_del_rows() FROM PUBLIC;
+
+-- The trigger's function: it checks where the trigger is attached and what
+-- transition tables it names, then hands the call to _pdb_label_counts_maintain_del_rows.
+CREATE OR REPLACE FUNCTION _pdb_label_counts_maintain_del() RETURNS trigger
+AS 'MODULE_PATHNAME', 'pdb_definer_trigger' LANGUAGE C;
+REVOKE EXECUTE ON FUNCTION _pdb_label_counts_maintain_del() FROM PUBLIC;
 
 -- UPDATE: the old labels count down and the new ones up, each row's array
 -- taken as the insert trigger takes it, and a label whose sum is zero is
@@ -1364,6 +1402,7 @@ SET search_path = plexaridb, pg_catalog, pg_temp
 SET jit = off
 AS $$
 BEGIN
+    PERFORM _pdb_trigger_forwarded('_pdb_node_fulltext_rows_ins');
     IF current_setting('plexaridb.skip_count_store', true) = 'on'
        OR NOT EXISTS (SELECT 1 FROM pdb_node_fulltext_indexes) THEN
         RETURN NULL;
@@ -1397,6 +1436,7 @@ SET jit = off
 SET enable_nestloop = off
 AS $$
 BEGIN
+    PERFORM _pdb_trigger_forwarded('_pdb_node_fulltext_rows_upd');
     IF current_setting('plexaridb.skip_count_store', true) = 'on'
        OR NOT EXISTS (SELECT 1 FROM pdb_node_fulltext_indexes) THEN
         RETURN NULL;
@@ -2159,6 +2199,7 @@ DECLARE
     v_ids SMALLINT[];
     v_n   BIGINT[];
 BEGIN
+    PERFORM _pdb_trigger_forwarded('_pdb_edge_type_counts_rows_ins');
     IF current_setting('plexaridb.skip_count_store', true) = 'on' THEN
         RETURN NULL;
     END IF;
@@ -2185,7 +2226,7 @@ SET search_path = plexaridb, pg_catalog, pg_temp
 AS 'MODULE_PATHNAME', 'pdb_edge_type_counts_maintain_ins' LANGUAGE C;
 REVOKE EXECUTE ON FUNCTION _pdb_edge_type_counts_maintain_ins() FROM PUBLIC;
 
-CREATE OR REPLACE FUNCTION _pdb_edge_type_counts_maintain_del()
+CREATE OR REPLACE FUNCTION _pdb_edge_type_counts_maintain_del_rows()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -2196,6 +2237,7 @@ DECLARE
     v_ids SMALLINT[];
     v_n   BIGINT[];
 BEGIN
+    PERFORM _pdb_trigger_forwarded('_pdb_edge_type_counts_maintain_del_rows');
     IF current_setting('plexaridb.skip_count_store', true) = 'on' THEN
         RETURN NULL;
     END IF;
@@ -2210,8 +2252,15 @@ EXCEPTION
         RAISE WARNING 'pdb_edge_type_counts_maintain_del: %', SQLERRM;
         RETURN NULL;
 END $$;
+REVOKE EXECUTE ON FUNCTION _pdb_edge_type_counts_maintain_del_rows() FROM PUBLIC;
 
-CREATE OR REPLACE FUNCTION _pdb_edge_type_counts_maintain_upd()
+-- The trigger's function: it checks where the trigger is attached and what
+-- transition tables it names, then hands the call to _pdb_edge_type_counts_maintain_del_rows.
+CREATE OR REPLACE FUNCTION _pdb_edge_type_counts_maintain_del() RETURNS trigger
+AS 'MODULE_PATHNAME', 'pdb_definer_trigger' LANGUAGE C;
+REVOKE EXECUTE ON FUNCTION _pdb_edge_type_counts_maintain_del() FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION _pdb_edge_type_counts_maintain_upd_rows()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -2222,6 +2271,7 @@ DECLARE
     v_ids SMALLINT[];
     v_n   BIGINT[];
 BEGIN
+    PERFORM _pdb_trigger_forwarded('_pdb_edge_type_counts_maintain_upd_rows');
     IF current_setting('plexaridb.skip_count_store', true) = 'on' THEN
         RETURN NULL;
     END IF;
@@ -2237,6 +2287,13 @@ EXCEPTION
         RAISE WARNING 'pdb_edge_type_counts_maintain_upd: %', SQLERRM;
         RETURN NULL;
 END $$;
+REVOKE EXECUTE ON FUNCTION _pdb_edge_type_counts_maintain_upd_rows() FROM PUBLIC;
+
+-- The trigger's function: it checks where the trigger is attached and what
+-- transition tables it names, then hands the call to _pdb_edge_type_counts_maintain_upd_rows.
+CREATE OR REPLACE FUNCTION _pdb_edge_type_counts_maintain_upd() RETURNS trigger
+AS 'MODULE_PATHNAME', 'pdb_definer_trigger' LANGUAGE C;
+REVOKE EXECUTE ON FUNCTION _pdb_edge_type_counts_maintain_upd() FROM PUBLIC;
 
 DROP TRIGGER IF EXISTS pdb_edge_type_counts_ins ON pdb_edges_topology;
 DROP TRIGGER IF EXISTS pdb_edge_type_counts_del ON pdb_edges_topology;
@@ -2366,6 +2423,7 @@ DECLARE
     v_dst TEXT[];
     v_n   BIGINT[];
 BEGIN
+    PERFORM _pdb_trigger_forwarded('_pdb_triple_counts_rows_ins');
     IF current_setting('plexaridb.skip_count_store', true) = 'on' THEN
         RETURN NULL;
     END IF;
@@ -2408,7 +2466,7 @@ SET search_path = plexaridb, pg_catalog, pg_temp
 AS 'MODULE_PATHNAME', 'pdb_triple_counts_maintain_ins' LANGUAGE C;
 REVOKE EXECUTE ON FUNCTION _pdb_triple_counts_maintain_ins() FROM PUBLIC;
 
-CREATE OR REPLACE FUNCTION _pdb_triple_counts_maintain_del()
+CREATE OR REPLACE FUNCTION _pdb_triple_counts_maintain_del_rows()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -2422,6 +2480,7 @@ DECLARE
     v_dst TEXT[];
     v_n   BIGINT[];
 BEGIN
+    PERFORM _pdb_trigger_forwarded('_pdb_triple_counts_maintain_del_rows');
     IF current_setting('plexaridb.skip_count_store', true) = 'on' THEN
         RETURN NULL;
     END IF;
@@ -2452,8 +2511,15 @@ EXCEPTION
         RAISE WARNING 'pdb_triple_counts_maintain_del: %', SQLERRM;
         RETURN NULL;
 END $$;
+REVOKE EXECUTE ON FUNCTION _pdb_triple_counts_maintain_del_rows() FROM PUBLIC;
 
-CREATE OR REPLACE FUNCTION _pdb_triple_counts_maintain_upd()
+-- The trigger's function: it checks where the trigger is attached and what
+-- transition tables it names, then hands the call to _pdb_triple_counts_maintain_del_rows.
+CREATE OR REPLACE FUNCTION _pdb_triple_counts_maintain_del() RETURNS trigger
+AS 'MODULE_PATHNAME', 'pdb_definer_trigger' LANGUAGE C;
+REVOKE EXECUTE ON FUNCTION _pdb_triple_counts_maintain_del() FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION _pdb_triple_counts_maintain_upd_rows()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -2467,6 +2533,7 @@ DECLARE
     v_dst TEXT[];
     v_n   BIGINT[];
 BEGIN
+    PERFORM _pdb_trigger_forwarded('_pdb_triple_counts_maintain_upd_rows');
     IF current_setting('plexaridb.skip_count_store', true) = 'on' THEN
         RETURN NULL;
     END IF;
@@ -2519,6 +2586,13 @@ EXCEPTION
         RAISE WARNING 'pdb_triple_counts_maintain_upd: %', SQLERRM;
         RETURN NULL;
 END $$;
+REVOKE EXECUTE ON FUNCTION _pdb_triple_counts_maintain_upd_rows() FROM PUBLIC;
+
+-- The trigger's function: it checks where the trigger is attached and what
+-- transition tables it names, then hands the call to _pdb_triple_counts_maintain_upd_rows.
+CREATE OR REPLACE FUNCTION _pdb_triple_counts_maintain_upd() RETURNS trigger
+AS 'MODULE_PATHNAME', 'pdb_definer_trigger' LANGUAGE C;
+REVOKE EXECUTE ON FUNCTION _pdb_triple_counts_maintain_upd() FROM PUBLIC;
 
 DROP TRIGGER IF EXISTS pdb_triple_counts_ins ON pdb_edges_topology;
 DROP TRIGGER IF EXISTS pdb_triple_counts_del ON pdb_edges_topology;
@@ -6273,17 +6347,25 @@ SET search_path = plexaridb, pg_catalog, pg_temp
 AS 'MODULE_PATHNAME', 'pdb_store_node_epoch_bump_ins'
 LANGUAGE C;
 
-CREATE OR REPLACE FUNCTION _pdb_store_node_epoch_bump_del()
+CREATE OR REPLACE FUNCTION _pdb_store_node_epoch_bump_del_rows()
 RETURNS trigger
 SECURITY DEFINER
 SET search_path = plexaridb, pg_catalog, pg_temp
 LANGUAGE plpgsql AS $$
 BEGIN
+    PERFORM _pdb_trigger_forwarded('_pdb_store_node_epoch_bump_del_rows');
     IF EXISTS (SELECT 1 FROM old_rows) THEN
         PERFORM _pdb_store_node_epoch_touch();
     END IF;
     RETURN NULL;
 END $$;
+REVOKE EXECUTE ON FUNCTION _pdb_store_node_epoch_bump_del_rows() FROM PUBLIC;
+
+-- The trigger's function: it checks where the trigger is attached and what
+-- transition tables it names, then hands the call to _pdb_store_node_epoch_bump_del_rows.
+CREATE OR REPLACE FUNCTION _pdb_store_node_epoch_bump_del() RETURNS trigger
+AS 'MODULE_PATHNAME', 'pdb_definer_trigger' LANGUAGE C;
+REVOKE EXECUTE ON FUNCTION _pdb_store_node_epoch_bump_del() FROM PUBLIC;
 
 -- UPDATE: an old row whose id no new row holds, or whose new row has a
 -- distinct type or label array, changed the node set.  In C
@@ -6372,6 +6454,7 @@ DECLARE
     v_ids  BIGINT[];
     v_ks   TEXT[];
 BEGIN
+    PERFORM _pdb_trigger_forwarded('_pdb_store_eprop_epoch_rows');
     SELECT array_agg(DISTINCT prop_key) INTO v_keys
       FROM pdb_store_hot_edge_properties;
     IF v_keys IS NULL THEN
@@ -8107,7 +8190,7 @@ Parameters:
   node_ids: Array of node IDs to analyze
   gamma: Resolution parameter (default: 1.0, higher = more communities)
   theta: Quality threshold for refinement (default: 0.01)
-  max_iterations: Maximum optimization iterations (default: 10)
+  max_iterations: Maximum optimization iterations, 1 to 1000 (default: 10)
 
 Returns: Table with node_id, community_id, and final modularity score
 
@@ -8195,7 +8278,7 @@ Algorithm:
 Parameters:
   node_ids: Array of node IDs to analyze
   resolution: Resolution parameter (default: 1.0, higher = more/smaller communities)
-  max_iterations: Maximum optimization iterations (default: 10)
+  max_iterations: Maximum optimization iterations, 1 to 1000 (default: 10)
 
 Returns: Table with node_id, community_id, and final modularity score
 
@@ -11682,7 +11765,7 @@ Resource Allocation, and Preferential Attachment.
 Returns the top-k highest-scoring non-existing edges.
 
 Parameters:
-  top_k - number of predictions to return (default 10)
+  top_k - number of predictions to return, 0 or more (default 10)
 
 Examples:
   SELECT * FROM pdb_link_prediction(5);
@@ -32638,6 +32721,37 @@ BEGIN
 END $$;
 REVOKE EXECUTE ON FUNCTION _pdb_mapped_storage_guard() FROM PUBLIC;
 
+-- The mappings are granted to every role that registers a mapped graph, and
+-- a refresh reads them as the graph's owner.  A role writes only the mappings
+-- of graphs it has the owner's rights on, with the graph's own name, a source
+-- it may read and that source's own anchor, and only the table's owner
+-- truncates them.  The trigger's name puts it
+-- before the storage guard, so a refused row is judged by nothing else.
+CREATE OR REPLACE FUNCTION _pdb_mapped_mappings_guard()
+RETURNS TRIGGER
+AS 'MODULE_PATHNAME', '_pdb_mapped_mappings_guard' LANGUAGE C;
+REVOKE EXECUTE ON FUNCTION _pdb_mapped_mappings_guard() FROM PUBLIC;
+DROP TRIGGER IF EXISTS aa_pdb_mapped_mappings_guard ON pdb_mapped_graph_mappings;
+CREATE TRIGGER aa_pdb_mapped_mappings_guard
+    BEFORE INSERT OR UPDATE OR DELETE ON pdb_mapped_graph_mappings
+    FOR EACH ROW EXECUTE FUNCTION _pdb_mapped_mappings_guard();
+DROP TRIGGER IF EXISTS aa_pdb_mapped_mappings_truncate_guard ON pdb_mapped_graph_mappings;
+CREATE TRIGGER aa_pdb_mapped_mappings_truncate_guard
+    BEFORE TRUNCATE ON pdb_mapped_graph_mappings
+    FOR EACH STATEMENT EXECUTE FUNCTION _pdb_mapped_mappings_guard();
+
+-- A graph that has an owner is renamed, renumbered or deleted only with
+-- that owner's rights: its owner row goes with its row of pdb_graphs, and
+-- its mappings find it by name.
+CREATE OR REPLACE FUNCTION _pdb_mapped_graph_row_guard()
+RETURNS TRIGGER
+AS 'MODULE_PATHNAME', '_pdb_mapped_graph_row_guard' LANGUAGE C;
+REVOKE EXECUTE ON FUNCTION _pdb_mapped_graph_row_guard() FROM PUBLIC;
+DROP TRIGGER IF EXISTS ab_pdb_mapped_graph_row_guard ON pdb_graphs;
+CREATE TRIGGER ab_pdb_mapped_graph_row_guard
+    BEFORE UPDATE OR DELETE ON pdb_graphs
+    FOR EACH ROW EXECUTE FUNCTION _pdb_mapped_graph_row_guard();
+
 DROP TRIGGER IF EXISTS pdb_mapped_storage_guard ON pdb_mapped_graph_mappings;
 CREATE TRIGGER pdb_mapped_storage_guard
     BEFORE INSERT OR UPDATE ON pdb_mapped_graph_mappings
@@ -34308,10 +34422,13 @@ LANGUAGE C;
 -- schema and table are the names the source was registered under, which the
 -- log keys the change by: a renamed table keeps logging for its mapping.
 --
--- They write the log as its owner (SECURITY DEFINER), so a role that may
--- write a registered table need not reach the extension's schema; and each
--- asks that the table it fires on is the mapping's source, so a role that
--- puts one on a table of its own, naming another graph, logs nothing.
+-- Each is two functions.  The one a trigger names is written in C and
+-- checks the trigger's event and transition tables; it hands the call to
+-- the function of its name with _rows added, which writes the log as its
+-- owner (SECURITY DEFINER), so a role that may write a registered table
+-- need not reach the extension's schema.  The _rows function asks that the
+-- table it fires on is the mapping's source, so a role that puts the
+-- trigger on a table of its own, naming another graph, logs nothing.
 --
 -- AFTER STATEMENT triggers with REFERENCING NEW/OLD TABLE produce
 -- a single bulk INSERT into pdb_mapped_change_log per source statement,
@@ -34435,19 +34552,24 @@ BEGIN
 END $$;
 REVOKE EXECUTE ON FUNCTION _pdb_vchange_key_expr(OID, TEXT, TEXT[]) FROM PUBLIC;
 
-CREATE OR REPLACE FUNCTION _pdb_vchange_stmt_insert()
+CREATE OR REPLACE FUNCTION _pdb_vchange_stmt_insert_rows()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = plexaridb, pg_catalog, pg_temp
 AS $$
 DECLARE
-    v_graph_id INTEGER := TG_ARGV[0]::INTEGER;
-    v_schema   TEXT    := TG_ARGV[1];
-    v_table    TEXT    := TG_ARGV[3];
-    v_id_cols  TEXT[]  := _pdb_vchange_key_columns(v_graph_id, v_schema, v_table,
-                                                   string_to_array(TG_ARGV[2], ','));
+    v_graph_id INTEGER;
+    v_schema   TEXT;
+    v_table    TEXT;
+    v_id_cols  TEXT[];
 BEGIN
+    PERFORM _pdb_trigger_forwarded('_pdb_vchange_stmt_insert_rows');
+    v_graph_id := TG_ARGV[0]::INTEGER;
+    v_schema := TG_ARGV[1];
+    v_table := TG_ARGV[3];
+    v_id_cols := _pdb_vchange_key_columns(v_graph_id, v_schema, v_table,
+        string_to_array(TG_ARGV[2], ','));
     IF NOT _pdb_vchange_source(v_graph_id, v_schema, v_table, TG_RELID) THEN
         RETURN NULL;
     END IF;
@@ -34463,20 +34585,32 @@ BEGIN
     END IF;
     RETURN NULL;
 END $$;
+REVOKE EXECUTE ON FUNCTION _pdb_vchange_stmt_insert_rows() FROM PUBLIC;
 
-CREATE OR REPLACE FUNCTION _pdb_vchange_stmt_delete()
+-- The trigger's function: it checks where the trigger is attached and what
+-- transition tables it names, then hands the call to _pdb_vchange_stmt_insert_rows.
+CREATE OR REPLACE FUNCTION _pdb_vchange_stmt_insert() RETURNS trigger
+AS 'MODULE_PATHNAME', 'pdb_definer_trigger' LANGUAGE C;
+REVOKE EXECUTE ON FUNCTION _pdb_vchange_stmt_insert() FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION _pdb_vchange_stmt_delete_rows()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = plexaridb, pg_catalog, pg_temp
 AS $$
 DECLARE
-    v_graph_id INTEGER := TG_ARGV[0]::INTEGER;
-    v_schema   TEXT    := TG_ARGV[1];
-    v_table    TEXT    := TG_ARGV[3];
-    v_id_cols  TEXT[]  := _pdb_vchange_key_columns(v_graph_id, v_schema, v_table,
-                                                   string_to_array(TG_ARGV[2], ','));
+    v_graph_id INTEGER;
+    v_schema   TEXT;
+    v_table    TEXT;
+    v_id_cols  TEXT[];
 BEGIN
+    PERFORM _pdb_trigger_forwarded('_pdb_vchange_stmt_delete_rows');
+    v_graph_id := TG_ARGV[0]::INTEGER;
+    v_schema := TG_ARGV[1];
+    v_table := TG_ARGV[3];
+    v_id_cols := _pdb_vchange_key_columns(v_graph_id, v_schema, v_table,
+        string_to_array(TG_ARGV[2], ','));
     IF NOT _pdb_vchange_source(v_graph_id, v_schema, v_table, TG_RELID) THEN
         RETURN NULL;
     END IF;
@@ -34492,6 +34626,13 @@ BEGIN
     END IF;
     RETURN NULL;
 END $$;
+REVOKE EXECUTE ON FUNCTION _pdb_vchange_stmt_delete_rows() FROM PUBLIC;
+
+-- The trigger's function: it checks where the trigger is attached and what
+-- transition tables it names, then hands the call to _pdb_vchange_stmt_delete_rows.
+CREATE OR REPLACE FUNCTION _pdb_vchange_stmt_delete() RETURNS trigger
+AS 'MODULE_PATHNAME', 'pdb_definer_trigger' LANGUAGE C;
+REVOKE EXECUTE ON FUNCTION _pdb_vchange_stmt_delete() FROM PUBLIC;
 
 -- enable_nestloop = off: the NOT EXISTS reads new_rows for every row of
 -- old_rows, in a plan the session keeps from the first statement that fired
@@ -34500,7 +34641,7 @@ END $$;
 -- nested loops off it is a hash anti-join (scripts/check-transition-table-ctes.sh).
 -- The old key is logged as a delete when the update changed it; the new key
 -- always as an update.
-CREATE OR REPLACE FUNCTION _pdb_vchange_stmt_update()
+CREATE OR REPLACE FUNCTION _pdb_vchange_stmt_update_rows()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -34508,14 +34649,21 @@ SET search_path = plexaridb, pg_catalog, pg_temp
 SET enable_nestloop = off
 AS $$
 DECLARE
-    v_graph_id INTEGER := TG_ARGV[0]::INTEGER;
-    v_schema   TEXT    := TG_ARGV[1];
-    v_table    TEXT    := TG_ARGV[3];
-    v_id_cols  TEXT[]  := _pdb_vchange_key_columns(v_graph_id, v_schema, v_table,
-                                                   string_to_array(TG_ARGV[2], ','));
-    v_old      TEXT    := _pdb_vchange_key_expr(TG_RELID, 'o', v_id_cols);
-    v_new      TEXT    := _pdb_vchange_key_expr(TG_RELID, 'n', v_id_cols);
+    v_graph_id INTEGER;
+    v_schema   TEXT;
+    v_table    TEXT;
+    v_id_cols  TEXT[];
+    v_old      TEXT;
+    v_new      TEXT;
 BEGIN
+    PERFORM _pdb_trigger_forwarded('_pdb_vchange_stmt_update_rows');
+    v_graph_id := TG_ARGV[0]::INTEGER;
+    v_schema := TG_ARGV[1];
+    v_table := TG_ARGV[3];
+    v_id_cols := _pdb_vchange_key_columns(v_graph_id, v_schema, v_table,
+        string_to_array(TG_ARGV[2], ','));
+    v_old := _pdb_vchange_key_expr(TG_RELID, 'o', v_id_cols);
+    v_new := _pdb_vchange_key_expr(TG_RELID, 'n', v_id_cols);
     IF NOT _pdb_vchange_source(v_graph_id, v_schema, v_table, TG_RELID) THEN
         RETURN NULL;
     END IF;
@@ -34536,6 +34684,13 @@ BEGIN
     END IF;
     RETURN NULL;
 END $$;
+REVOKE EXECUTE ON FUNCTION _pdb_vchange_stmt_update_rows() FROM PUBLIC;
+
+-- The trigger's function: it checks where the trigger is attached and what
+-- transition tables it names, then hands the call to _pdb_vchange_stmt_update_rows.
+CREATE OR REPLACE FUNCTION _pdb_vchange_stmt_update() RETURNS trigger
+AS 'MODULE_PATHNAME', 'pdb_definer_trigger' LANGUAGE C;
+REVOKE EXECUTE ON FUNCTION _pdb_vchange_stmt_update() FROM PUBLIC;
 
 -- ----------------------------------------------------------------------------
 -- pdb_mapped_graph_install_triggers(graph_name)
@@ -34734,9 +34889,22 @@ DECLARE
     i       INT;
 BEGIN
     FOR i IN 1 .. array_length(p_columns, 1) LOOP
-        SELECT format_type(a.atttypid, a.atttypmod) INTO v_type
-        FROM pg_attribute a
-        WHERE a.attrelid = v_rel AND a.attname = p_columns[i] AND NOT a.attisdropped;
+        -- The key is cast to the column's type with every domain taken off:
+        -- a cast to a domain evaluates the domain's constraints, which the
+        -- source's rows passed when they were written and the keys need not
+        -- pass again.  The column compares with its base type as it is.
+        WITH RECURSIVE base(typ, typmod) AS (
+            SELECT a.atttypid, a.atttypmod
+              FROM pg_attribute a
+             WHERE a.attrelid = v_rel AND a.attname = p_columns[i] AND NOT a.attisdropped
+            UNION ALL
+            SELECT t.typbasetype, t.typtypmod
+              FROM base b JOIN pg_type t ON t.oid = b.typ
+             WHERE t.typtype = 'd'
+        )
+        SELECT format_type(b.typ, b.typmod) INTO v_type
+          FROM base b JOIN pg_type t ON t.oid = b.typ
+         WHERE t.typtype <> 'd';
         IF v_type IS NULL THEN
             RAISE EXCEPTION 'column % not found on %', p_columns[i], v_rel;
         END IF;
@@ -35194,6 +35362,9 @@ BEGIN
     IF NOT FOUND THEN
         RAISE EXCEPTION 'No node mapping for %.% in graph %', p_schema, p_table, p_graph_id;
     END IF;
+    -- Runs only inside the owner switch, for this graph: the access method
+    -- starts it there after a write it has checked.
+    PERFORM _pdb_mapped_owner_guard(v_graph);
 
     -- The change log's form of the key: one column whole, several joined.
     v_key := CASE WHEN cardinality(p_pk) = 1 THEN p_pk[1] ELSE array_to_string(p_pk, chr(31)) END;
@@ -43238,6 +43409,7 @@ DECLARE
     v_reserved_type TEXT;
     v_name          TEXT;
 BEGIN
+    PERFORM _pdb_trigger_forwarded('_pdb_mapped_edge_payload_rows');
     IF NOT EXISTS (SELECT 1 FROM pdb_mapped_graph_mappings
                     WHERE mapping_type = 'edge') THEN
         RETURN NULL;

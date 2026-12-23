@@ -75,7 +75,7 @@ NAME_FORMS = [
     (r"\bquote_ident\(", "quotes a name into a relation"),
     (r"\bTG_TABLE_NAME\b", "logs the table's current name"),
 ]
-TRIGGERS = ("_pdb_vchange_stmt_insert", "_pdb_vchange_stmt_delete", "_pdb_vchange_stmt_update")
+TRIGGERS = ("_pdb_vchange_stmt_insert_rows", "_pdb_vchange_stmt_delete_rows", "_pdb_vchange_stmt_update_rows")
 
 errors = []
 seen = set()

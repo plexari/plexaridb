@@ -113,7 +113,7 @@ compute_lp_score(int32 a, int32 b, bool *adj_matrix, int32 *degrees,
  * likelihood score. Returns the top-k most likely missing links.
  *
  * Parameters:
- *   top_k: INTEGER - number of predictions to return (default 10)
+ *   top_k: INTEGER - number of predictions to return, 0 or more (default 10)
  *
  * Returns:
  *   SET OF (node_a BIGINT, node_b BIGINT, score DOUBLE PRECISION)

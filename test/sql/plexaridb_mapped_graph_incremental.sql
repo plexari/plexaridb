@@ -164,7 +164,7 @@ ORDER BY 1;
 
 SELECT 'Test 7b: the trigger function runs with nested loops off' AS test;
 SELECT 'enable_nestloop=off' = ANY (proconfig) AS nestloop_off
-FROM pg_proc WHERE proname = '_pdb_vchange_stmt_update'
+FROM pg_proc WHERE proname = '_pdb_vchange_stmt_update_rows'
   AND pronamespace = 'plexaridb'::regnamespace;
 
 -- =============================================================================

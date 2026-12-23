@@ -1639,17 +1639,28 @@ pdb_registry_changed(PG_FUNCTION_ARGS)
 }
 
 /*
- * Hand a statement's rows to the trigger function rows_fn of the
- * extension's schema, which reads this trigger's transition tables as its
- * own.  By the catalog's key: a lookup by name would ask the writing role
- * for a privilege on the schema, which a trigger's firing never asked of
- * it.
+ * The function a trigger is handing its rows to at this moment, or NULL.
+ * A function that reads a trigger's transition tables with its owner's
+ * rights asks for its own name here before anything else
+ * (_pdb_trigger_forwarded), so it runs only when one of this extension's
+ * C trigger functions, having checked where it is attached, called it.
  */
-void
-pdb_trigger_call_rows(TriggerData *trig, const char *fn, const char *rows_fn)
+static const char *forwarded_rows_fn = NULL;
+
+/*
+ * Hand a trigger's call to the trigger function rows_fn of the
+ * extension's schema, which reads this trigger's transition tables as its
+ * own, and answer what it returned.  By the catalog's key: a lookup by name
+ * would ask the writing role for a privilege on the schema, which a
+ * trigger's firing never asked of it.
+ */
+static Datum
+trigger_forward(TriggerData *trig, const char *fn, const char *rows_fn)
 {
     Oid         rows_oid;
     FmgrInfo    flinfo;
+    Datum       result = (Datum) 0;
+    const char *outer = forwarded_rows_fn;
     LOCAL_FCINFO(rows_fcinfo, 0);
 
     rows_oid = GetSysCacheOid3(PROCNAMEARGSNSP, Anum_pg_proc_oid,
@@ -1660,7 +1671,152 @@ pdb_trigger_call_rows(TriggerData *trig, const char *fn, const char *rows_fn)
         elog(ERROR, "%s: %s is not installed", fn, rows_fn);
     fmgr_info(rows_oid, &flinfo);
     InitFunctionCallInfoData(*rows_fcinfo, &flinfo, 0, InvalidOid, (Node *) trig, NULL);
-    (void) FunctionCallInvoke(rows_fcinfo);
+    forwarded_rows_fn = rows_fn;
+    PG_TRY();
+    {
+        result = FunctionCallInvoke(rows_fcinfo);
+        if (rows_fcinfo->isnull)
+            result = PointerGetDatum(NULL);
+    }
+    PG_FINALLY();
+    {
+        forwarded_rows_fn = outer;
+    }
+    PG_END_TRY();
+    return result;
+}
+
+void
+pdb_trigger_call_rows(TriggerData *trig, const char *fn, const char *rows_fn)
+{
+    (void) trigger_forward(trig, fn, rows_fn);
+}
+
+/*
+ * _pdb_trigger_forwarded(fn text) -- the first statement of every trigger
+ * function that reads a transition table with its owner's rights.  Passes
+ * once when a C trigger function of this extension is handing its call to
+ * fn, and refuses otherwise: such a function attached to a table directly
+ * would take, as the rows of one of the extension's tables, whatever rows
+ * that table's owner wrote into it.
+ */
+PG_FUNCTION_INFO_V1(_pdb_trigger_forwarded);
+Datum
+_pdb_trigger_forwarded(PG_FUNCTION_ARGS)
+{
+    char       *fn = text_to_cstring(PG_GETARG_TEXT_PP(0));
+
+    if (forwarded_rows_fn == NULL || strcmp(forwarded_rows_fn, fn) != 0)
+        ereport(ERROR,
+                (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                 errmsg("%s runs only from the trigger the plexaridb extension attaches it to", fn)));
+    forwarded_rows_fn = NULL;
+    PG_RETURN_VOID();
+}
+
+/*
+ * Where each trigger function served by pdb_definer_trigger may be
+ * attached: the extension's table (NULL for a source table of a mapped
+ * graph, which is any table), and for each event the names its trigger
+ * must give the old and the new transition table (NULL for none; an event
+ * with neither is not served).  row_delete also serves a row trigger
+ * before a delete.
+ */
+typedef struct DefinerTrigger
+{
+    const char *fn;
+    const char *table;
+    const char *ins_new;
+    const char *upd_old;
+    const char *upd_new;
+    const char *del_old;
+    bool        row_delete;
+} DefinerTrigger;
+
+static const DefinerTrigger definer_triggers[] = {
+    {"_pdb_node_graphs_maintain", "pdb_nodes", "new_nodes", NULL, NULL, NULL, false},
+    {"_pdb_edge_cascade_delete", "pdb_edges_topology", NULL, NULL, NULL, "old_edges", false},
+    {"_pdb_label_counts_maintain_del", "pdb_nodes", NULL, NULL, NULL, "old_rows", false},
+    {"_pdb_edge_type_counts_maintain_del", "pdb_edges_topology", NULL, NULL, NULL, "old_rows", false},
+    {"_pdb_edge_type_counts_maintain_upd", "pdb_edges_topology", NULL, "old_rows", "new_rows", NULL, false},
+    {"_pdb_triple_counts_maintain_del", "pdb_edges_topology", NULL, NULL, NULL, "old_rows", false},
+    {"_pdb_triple_counts_maintain_upd", "pdb_edges_topology", NULL, "old_rows", "new_rows", NULL, false},
+    {"_pdb_store_node_epoch_bump_del", "pdb_nodes", NULL, NULL, NULL, "old_rows", false},
+    {"_pdb_vchange_stmt_insert", NULL, "new_rows", NULL, NULL, NULL, false},
+    {"_pdb_vchange_stmt_update", NULL, NULL, "old_rows", "new_rows", NULL, false},
+    {"_pdb_vchange_stmt_delete", NULL, NULL, NULL, NULL, "old_rows", false},
+    {"pdb_cdc_node_trigger", "pdb_nodes", "new_rows", NULL, "new_rows", "old_rows", false},
+    {"pdb_cdc_edge_trigger", "pdb_edges_topology", "new_rows", NULL, NULL, NULL, true},
+};
+
+/* Whether a trigger's transition table name is the expected one; both may
+ * be none. */
+static bool
+transition_named(const char *have, const char *want)
+{
+    return (have == NULL || want == NULL) ? have == want : strcmp(have, want) == 0;
+}
+
+/*
+ * pdb_definer_trigger -- the trigger function in front of each function of
+ * definer_triggers.  The work is in a function of the same name with _rows
+ * added, which runs with its owner's rights over this trigger's transition
+ * tables.  This front checks, before that function sees a row, that the
+ * trigger is on the table the function maintains and names the transition
+ * tables the function reads, at the event and level it is written for.
+ */
+PG_FUNCTION_INFO_V1(pdb_definer_trigger);
+Datum
+pdb_definer_trigger(PG_FUNCTION_ARGS)
+{
+    TriggerData *trig = (TriggerData *) fcinfo->context;
+    const DefinerTrigger *def = NULL;
+    char       *fn;
+    bool        ok;
+
+    if (!CALLED_AS_TRIGGER(fcinfo))
+        ereport(ERROR,
+                (errcode(ERRCODE_E_R_I_E_TRIGGER_PROTOCOL_VIOLATED),
+                 errmsg("this function runs only as a trigger")));
+    fn = get_func_name(fcinfo->flinfo->fn_oid);
+    if (fn != NULL && get_func_namespace(fcinfo->flinfo->fn_oid) == pdb_extension_namespace())
+        for (int i = 0; i < lengthof(definer_triggers); i++)
+            if (strcmp(fn, definer_triggers[i].fn) == 0)
+                def = &definer_triggers[i];
+    if (def == NULL)
+        elog(ERROR, "pdb_definer_trigger serves no function named %s", fn ? fn : "?");
+
+    ok = def->table == NULL ||
+        RelationGetRelid(trig->tg_relation) == pdb_relid(def->table);
+    if (ok && TRIGGER_FIRED_FOR_ROW(trig->tg_event))
+        ok = def->row_delete && TRIGGER_FIRED_BEFORE(trig->tg_event) &&
+            TRIGGER_FIRED_BY_DELETE(trig->tg_event);
+    else if (ok)
+    {
+        const char *want_old = NULL;
+        const char *want_new = NULL;
+
+        if (TRIGGER_FIRED_BY_INSERT(trig->tg_event))
+            want_new = def->ins_new;
+        else if (TRIGGER_FIRED_BY_UPDATE(trig->tg_event))
+        {
+            want_old = def->upd_old;
+            want_new = def->upd_new;
+        }
+        else if (TRIGGER_FIRED_BY_DELETE(trig->tg_event))
+            want_old = def->del_old;
+        ok = TRIGGER_FIRED_AFTER(trig->tg_event) &&
+            (want_old != NULL || want_new != NULL) &&
+            transition_named(trig->tg_trigger->tgoldtable, want_old) &&
+            transition_named(trig->tg_trigger->tgnewtable, want_new);
+    }
+    if (!ok)
+        ereport(ERROR,
+                (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                 errmsg("%s runs only from the trigger the plexaridb extension attaches it to", fn),
+                 errdetail("Trigger \"%s\" on \"%s\" is not that trigger.",
+                           trig->tg_trigger->tgname, RelationGetRelationName(trig->tg_relation))));
+    return trigger_forward(trig, fn, psprintf("%s_rows", fn));
 }
 
 /*

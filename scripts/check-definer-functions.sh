@@ -51,7 +51,22 @@
 #     entry's body calls pdb_check_grant_admin(); a granted entry is named
 #     in a GRANT EXECUTE; a public entry is revoked nowhere, and the test
 #     calls it; no entry but a public one is granted to PUBLIC;
-#  3. the regress test's list is REVIEWED.
+#  3. the regress test's list is REVIEWED;
+#  4. a SECURITY DEFINER trigger function whose body names a transition
+#     table (any name a REFERENCING clause of these sources gives one)
+#     begins with PERFORM _pdb_trigger_forwarded('<its own name>'), and
+#     declares no variable with a value, which PL/pgSQL would compute
+#     before that first statement; and the C trigger functions name it
+#     (a row of definer_triggers in label_counts.c, or a
+#     pdb_trigger_call_rows call).  Such a function takes the trigger's
+#     rows for rows of the extension's table.
+#     Attached by a role to a table of its own it would read that role's
+#     rows as the extension's, and withholding EXECUTE does not close that:
+#     the grants a registering role is given include every function.  So no
+#     trigger names it.  The trigger names a C function that checks the
+#     table and the transition tables' names and then calls it
+#     (pdb_definer_trigger, pdb_trigger_call_rows), and the function refuses
+#     any other caller.
 # Pass a repository root to check another tree (check-rule-teeth.sh does,
 # on a mutated copy); pass
 # --regenerate to rewrite the regress test's list.
@@ -93,9 +108,9 @@ REVIEWED = {
                                        "topology source's renamed columns in its mappings and "
                                        "makes its anchor again, which the role altering the "
                                        "table need not reach"),
-    "_pdb_vchange_stmt_insert()": ("trigger", VCHANGE_WHY),
-    "_pdb_vchange_stmt_delete()": ("trigger", VCHANGE_WHY),
-    "_pdb_vchange_stmt_update()": ("trigger", VCHANGE_WHY),
+    "_pdb_vchange_stmt_insert_rows()": ("trigger", VCHANGE_WHY),
+    "_pdb_vchange_stmt_delete_rows()": ("trigger", VCHANGE_WHY),
+    "_pdb_vchange_stmt_update_rows()": ("trigger", VCHANGE_WHY),
     "_pdb_derived_truncate_reset()": ("trigger", TRIGGER_WHY),
     "_pdb_hooks_attach()": ("withheld", "attaches the hook triggers to the graph tables, "
                             "and detaches them, as the tables' owner"),
@@ -103,13 +118,13 @@ REVIEWED = {
                              "hook registry"),
     "_pdb_edge_after_hook()": ("trigger", TRIGGER_WHY),
     "_pdb_edge_before_hook()": ("trigger", TRIGGER_WHY),
-    "_pdb_edge_cascade_delete()": ("trigger", TRIGGER_WHY),
+    "_pdb_edge_cascade_delete_rows()": ("trigger", TRIGGER_WHY),
     "_pdb_edge_scope_due()": ("trigger", TRIGGER_WHY),
     "_pdb_edge_scope_rows()": ("trigger", TRIGGER_WHY),
-    "_pdb_edge_type_counts_maintain_del()": ("trigger", TRIGGER_WHY),
+    "_pdb_edge_type_counts_maintain_del_rows()": ("trigger", TRIGGER_WHY),
     "_pdb_edge_type_counts_maintain_ins()": ("trigger", TRIGGER_WHY),
     "_pdb_edge_type_counts_rows_ins()": ("trigger", TRIGGER_WHY),
-    "_pdb_edge_type_counts_maintain_upd()": ("trigger", TRIGGER_WHY),
+    "_pdb_edge_type_counts_maintain_upd_rows()": ("trigger", TRIGGER_WHY),
     "_pdb_graph_constraints_build_keys(integer,text)": ("withheld", ADMIN_WHY),
     "_pdb_graph_constraints_create_keys(integer,text)": ("withheld", ADMIN_WHY),
     "_pdb_graph_constraints_changed()": ("trigger", TRIGGER_WHY),
@@ -118,27 +133,27 @@ REVIEWED = {
     "_pdb_graph_constraints_keys_unkept()": ("trigger", TRIGGER_WHY),
     "_pdb_graph_constraints_payload()": ("trigger", TRIGGER_WHY),
     "_pdb_graph_constraints_topology()": ("trigger", TRIGGER_WHY),
-    "_pdb_label_counts_maintain_del()": ("trigger", TRIGGER_WHY),
+    "_pdb_label_counts_maintain_del_rows()": ("trigger", TRIGGER_WHY),
     "_pdb_label_counts_maintain_ins()": ("trigger", TRIGGER_WHY),
     "_pdb_label_counts_maintain_upd()": ("trigger", TRIGGER_WHY),
     "_pdb_node_after_hook()": ("trigger", TRIGGER_WHY),
     "_pdb_node_before_hook()": ("trigger", TRIGGER_WHY),
     "_pdb_node_fulltext_rows_ins()": ("trigger", TRIGGER_WHY),
     "_pdb_node_fulltext_rows_upd()": ("trigger", TRIGGER_WHY),
-    "_pdb_node_graphs_maintain()": ("trigger", TRIGGER_WHY),
+    "_pdb_node_graphs_maintain_rows()": ("trigger", TRIGGER_WHY),
     "_pdb_store_eprop_epoch_rows()": ("trigger", TRIGGER_WHY),
     "_pdb_store_node_epoch_bump()": ("trigger", TRIGGER_WHY),
-    "_pdb_store_node_epoch_bump_del()": ("trigger", TRIGGER_WHY),
+    "_pdb_store_node_epoch_bump_del_rows()": ("trigger", TRIGGER_WHY),
     "_pdb_store_node_epoch_bump_ins()": ("trigger", TRIGGER_WHY),
     "_pdb_store_node_epoch_bump_upd()": ("trigger", TRIGGER_WHY),
     "_pdb_store_prop_epoch_bump()": ("trigger", TRIGGER_WHY),
-    "_pdb_triple_counts_maintain_del()": ("trigger", TRIGGER_WHY),
+    "_pdb_triple_counts_maintain_del_rows()": ("trigger", TRIGGER_WHY),
     "_pdb_triple_counts_maintain_ins()": ("trigger", TRIGGER_WHY),
     "_pdb_triple_counts_rows_ins()": ("trigger", TRIGGER_WHY),
-    "_pdb_triple_counts_maintain_upd()": ("trigger", TRIGGER_WHY),
+    "_pdb_triple_counts_maintain_upd_rows()": ("trigger", TRIGGER_WHY),
     "pdb_audit_trigger_func()": ("trigger", TRIGGER_WHY),
-    "pdb_cdc_edge_trigger()": ("trigger", TRIGGER_WHY),
-    "pdb_cdc_node_trigger()": ("trigger", TRIGGER_WHY),
+    "pdb_cdc_edge_trigger_rows()": ("trigger", TRIGGER_WHY),
+    "pdb_cdc_node_trigger_rows()": ("trigger", TRIGGER_WHY),
     "pdb_view_track_edges_changes()": ("trigger", TRIGGER_WHY),
     "pdb_view_track_nodes_changes()": ("trigger", TRIGGER_WHY),
     "pdb_count_store_compact()": ("withheld", "folds the count deltas into the base as their owner"),
@@ -209,6 +224,17 @@ for g in re.findall(r"GRANT\s+(?:ALL|EXECUTE)[^;]*?FUNCTION\s+([^;]*?)\s+TO\s+[^
 granted_by_name = set(n.lower() for n in re.findall(
     r"GRANT\s+EXECUTE\s+ON\s+FUNCTION\s+(?:%I\.|\w+\.)?(\w+)\s*\(", allsql, re.I))
 
+# The names the triggers of these sources give their transition tables.
+transition = set(n.lower() for n in re.findall(
+    r"\b(?:OLD|NEW)\s+TABLE\s+(?:AS\s+)?(\w+)", allsql, re.I))
+# The rows functions the C trigger functions hand a call to.
+_c = "".join(read(p) for p in tracked("src/engine") if p.endswith(".c"))
+_table = re.search(r"definer_triggers\[\]\s*=\s*\{(.*?)\n\};", _c, re.S)
+forwarded = {m + "_rows" for m in re.findall(r'\{"(\w+)"', _table.group(1) if _table else "")}
+forwarded |= set(re.findall(r'"(\w+)"\s*\)\s*;', " ".join(
+    re.findall(r"pdb_trigger_call_rows\([^;]*;", _c))))
+forwarded |= set(re.findall(r'rows_fn = "(\w+)"', _c))
+
 seen = set()
 for f, t in sql.items():
     creates = list(re.finditer(r"CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:\w+\.)?(\w+)\s*\(", t, re.I))
@@ -251,6 +277,24 @@ for f, t in sql.items():
                            "withheld")
             if cls != "public" and n in public_granted:
                 bad.append(f"{f}:{line}: {k} is listed {cls} and a GRANT gives it to PUBLIC")
+        # 4. a definer trigger function that reads a transition table is
+        # reached only through a C trigger function that checked its trigger
+        if (re.search(r"RETURNS\s+trigger", head, re.I) and transition
+                and re.search(r"\b(?:%s)\b" % "|".join(sorted(transition)), d[body_at:])):
+            first = re.search(r"\bBEGIN\s+(.*?);", d[body_at:], re.S)
+            want = f"PERFORM _pdb_trigger_forwarded('{m.group(1)}')"
+            declared = d[body_at:first.start()] if first else ""
+            if m.group(1) not in forwarded:
+                bad.append(f"{f}:{line}: no C trigger function hands a call to {n}: list the "
+                           "trigger function in definer_triggers (label_counts.c)")
+            if not first or " ".join(first.group(1).split()) != want \
+                    or re.search(r"(?<![:<>!])=|:=", declared) \
+                    or re.search(r"\bDEFAULT\b", declared, re.I):
+                bad.append(f"{f}:{line}: SECURITY DEFINER trigger function {n} reads a transition "
+                           f"table, so its first statement must be {want}, with no variable "
+                           "given a value in its declaration, which would be computed before "
+                           "that statement; and a C trigger function that checks the trigger's table and transition tables calls "
+                           "it (pdb_definer_trigger)")
 for n in names:
     if n not in seen:
         bad.append(f"REVIEWED lists {n}, which no SQL source defines as SECURITY DEFINER: remove it")

@@ -196,7 +196,7 @@ EXEMPT = {
     "sql/modules/extensions/import.sql:pdb_copy_edges_from": ("W", _WRITE),
     "sql/modules/extensions/import.sql:pdb_import_status": ("S", _STORAGE),
     "sql/modules/optional/cdc.sql:pdb_cdc_channels": ("N", _NAME_ONLY),
-    "sql/modules/optional/cdc.sql:pdb_cdc_edge_trigger": ("A", _ROW_HELPER),
+    "sql/modules/optional/cdc.sql:pdb_cdc_edge_trigger_rows": ("A", _ROW_HELPER),
     "sql/modules/utilities/audit.sql:pdb_enable_audit": ("N", _NAME_ONLY),
     "sql/modules/utilities/core.sql:pdb_algorithm_capacity_report": ("S", _STORAGE),
     "sql/modules/utilities/core.sql:pdb_drop_fuzzy_index": ("N", _NAME_ONLY),

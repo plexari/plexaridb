@@ -2806,17 +2806,25 @@ SET search_path = plexaridb, pg_catalog, pg_temp
 AS 'MODULE_PATHNAME', 'pdb_store_node_epoch_bump_ins'
 LANGUAGE C;
 
-CREATE OR REPLACE FUNCTION _pdb_store_node_epoch_bump_del()
+CREATE OR REPLACE FUNCTION _pdb_store_node_epoch_bump_del_rows()
 RETURNS trigger
 SECURITY DEFINER
 SET search_path = plexaridb, pg_catalog, pg_temp
 LANGUAGE plpgsql AS $$
 BEGIN
+    PERFORM _pdb_trigger_forwarded('_pdb_store_node_epoch_bump_del_rows');
     IF EXISTS (SELECT 1 FROM old_rows) THEN
         PERFORM _pdb_store_node_epoch_touch();
     END IF;
     RETURN NULL;
 END $$;
+REVOKE EXECUTE ON FUNCTION _pdb_store_node_epoch_bump_del_rows() FROM PUBLIC;
+
+-- The trigger's function: it checks where the trigger is attached and what
+-- transition tables it names, then hands the call to _pdb_store_node_epoch_bump_del_rows.
+CREATE OR REPLACE FUNCTION _pdb_store_node_epoch_bump_del() RETURNS trigger
+AS 'MODULE_PATHNAME', 'pdb_definer_trigger' LANGUAGE C;
+REVOKE EXECUTE ON FUNCTION _pdb_store_node_epoch_bump_del() FROM PUBLIC;
 
 -- UPDATE: an old row whose id no new row holds, or whose new row has a
 -- distinct type or label array, changed the node set.  In C
@@ -2905,6 +2913,7 @@ DECLARE
     v_ids  BIGINT[];
     v_ks   TEXT[];
 BEGIN
+    PERFORM _pdb_trigger_forwarded('_pdb_store_eprop_epoch_rows');
     SELECT array_agg(DISTINCT prop_key) INTO v_keys
       FROM pdb_store_hot_edge_properties;
     IF v_keys IS NULL THEN

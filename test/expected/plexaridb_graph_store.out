@@ -1758,12 +1758,12 @@ SELECT p.proname, 'enable_nestloop=off' = ANY (p.proconfig) AS nestloop_off
 FROM pg_catalog.pg_proc p
 WHERE p.pronamespace = 'plexaridb'::regnamespace
   AND p.proname IN ('_pdb_node_fulltext_rows_upd',
-                    'pdb_graph_store_edge_delta_upd', '_pdb_vchange_stmt_update')
+                    'pdb_graph_store_edge_delta_upd', '_pdb_vchange_stmt_update_rows')
 ORDER BY p.proname;
             proname             | nestloop_off 
 --------------------------------+--------------
  _pdb_node_fulltext_rows_upd    | t
- _pdb_vchange_stmt_update       | t
+ _pdb_vchange_stmt_update_rows  | t
  pdb_graph_store_edge_delta_upd | t
 (3 rows)
 

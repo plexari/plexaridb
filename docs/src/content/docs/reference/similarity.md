@@ -784,7 +784,7 @@ pdb_link_prediction(top_k INTEGER DEFAULT 10) RETURNS TABLE(node_a BIGINT, node_
 
 | Name | Type | Default | Description |
 |------|------|---------|-------------|
-| top_k | `INTEGER` | `10` | number of predictions to return (default 10) |
+| top_k | `INTEGER` | `10` | number of predictions to return, 0 or more (default 10) |
 
 **Returns:** `TABLE`
 

@@ -139,6 +139,16 @@ who did not choose to read it.
   - `SELECT` on the source.
 
   Leave `pdb_mapped_graph_owner` ungranted: only a superuser changes a graph's owner.
+  Grant no more than these on the tables: not `TRIGGER`, and not `TRUNCATE`.
+- The grant on the tables does not let one registering role write another's graph.
+  A role changes the registrations of a graph only with the rights of that graph's
+  owner, and it renames or deletes such a graph in `pdb_graphs` only with them too.
+  A registration it writes must carry the graph's own name, a source the role may
+  read, and that source's own anchor. A graph that has registrations and no owner
+  takes a new one only from a superuser's `pdb_mapped_graph_set_owner`.
+- A Cypher `CREATE` or `DELETE` on a topology graph writes the source as the role
+  that runs it, then brings the graph in step as the graph's owner, as a refresh
+  does. If the owner can no longer read the source, the statement is refused.
 
 Three reads do not switch to the owner:
 

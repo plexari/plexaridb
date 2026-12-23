@@ -462,6 +462,7 @@ DECLARE
     v_reserved_type TEXT;
     v_name          TEXT;
 BEGIN
+    PERFORM _pdb_trigger_forwarded('_pdb_mapped_edge_payload_rows');
     IF NOT EXISTS (SELECT 1 FROM pdb_mapped_graph_mappings
                     WHERE mapping_type = 'edge') THEN
         RETURN NULL;

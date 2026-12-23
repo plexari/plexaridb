@@ -10,6 +10,23 @@ Each entry names the test that proves it.
 
 ### Fixed
 
+- **A mapped graph's registrations, and the work done for it, belong to its
+  owner.**  The registration tables are granted to every role that registers
+  a graph, and three things did not hold a role to its own graphs.  A role
+  could write the registrations of a graph another role owns; they are now
+  written only with the owner's rights, under the graph's own name, with a
+  source the writer may read and that source's own anchor, and a graph with
+  an owner is renamed or deleted in `pdb_graphs` only with those rights.  A
+  Cypher `CREATE` or `DELETE` on a topology graph synced the graph as the
+  extension's owner; it now syncs as the graph's owner, like a refresh, and a
+  key of a domain type is compared in the domain's base type.  And the
+  trigger functions that read a statement's rows with their owner's rights
+  could be attached to another table; each now runs only from the trigger
+  the extension attaches it to.
+  - **Test:** `test/sql/plexaridb_mapped_graph.sql`,
+    `test/sql/plexaridb_topology_writes.sql`,
+    `test/sql/plexaridb_definer_functions.sql`; rule:
+    `scripts/check-definer-functions.sh`.
 - **Background workers, the installer and the audit trigger resolve names
   only in the extension's schema and the system catalogs.**  The store
   janitor, the store flusher and the WAL apply worker run as the bootstrap
