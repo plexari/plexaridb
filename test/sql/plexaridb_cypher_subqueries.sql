@@ -1132,3 +1132,36 @@ SELECT r.way, r.f, r.r, f.want FROM p408_run r JOIN p408_form f USING (f) WHERE 
 DROP FUNCTION p408_pass(text);
 DROP TABLE p408_form, p408_run;
 SELECT count(*) FROM pdb_cypher('MATCH (n) WHERE n:P408 OR n:T408 DETACH DELETE n') r;
+
+-- ==============================================================================
+-- A subquery body is planned and run again for each outer row, in memory
+-- that is given back after the row.  Nothing the statement keeps may point
+-- into it.  Each statement below computes a plain answer; the memory checks
+-- of an assertion-enabled server are what a mistake here trips.
+-- ==============================================================================
+SELECT count(*) AS made FROM pdb_cypher('UNWIND range(1, 6) AS i CREATE (a:SqLifeA {k: i})-[:SQLIFE_R]->(b:SqLifeB {k: i * 10})-[:SQLIFE_S]->(c:SqLifeC {k: i * 100})');
+
+-- With the plan cache off the statement's plan is not kept, and its
+-- variables are its own all the same: the body's planning, row after row,
+-- does not disturb them.
+SET plexaridb.cypher_plan_cache_size = 0;
+SELECT * FROM pdb_cypher('MATCH (n:SqLifeA) WHERE exists { MATCH (n)-[:SQLIFE_R]->(m:SqLifeB) WITH m WHERE m.k > 10 RETURN true } WITH n, n.k AS nk ORDER BY nk RETURN nk, n.k AS again');
+SELECT * FROM pdb_cypher('MATCH (n:SqLifeA) WITH n, count { MATCH (n)-[:SQLIFE_R]->(m:SqLifeB) WITH m, m.k AS q RETURN q } AS c ORDER BY n.k RETURN n.k AS k, c');
+SELECT * FROM pdb_cypher('MATCH (n:SqLifeA) WITH n ORDER BY n.k RETURN n.k AS k, collect { MATCH (n)-[:SQLIFE_R]->(m:SqLifeB) WITH m, m.k AS q, 1 AS a, 2 AS b, 3 AS c2 RETURN q } AS qs, n.k + 1 AS k1');
+SELECT * FROM pdb_cypher_profile('MATCH (n:SqLifeA) WHERE exists { MATCH (n)-[:SQLIFE_R]->(m:SqLifeB) WITH m WHERE m.k > 10 RETURN true } RETURN count(n) AS n') AS profiled LIMIT 0;
+RESET plexaridb.cypher_plan_cache_size;
+
+-- An operand that is the same for every row is worked out once for a
+-- Filter's scan.  A body under that Filter works its own out afresh for each
+-- outer row: the earlier row's went with that row's memory.
+SELECT * FROM pdb_cypher('MATCH (n:SqLifeA) WITH n, n.k AS k WHERE toString(k) <> ''x'' WITH n ORDER BY n.k RETURN n.k AS k, collect { UNWIND [n.k, n.k + 1] AS x RETURN toString(x) + ($p + $q) } AS qs', '{"p": "-a-string-long-enough-to-be-kept-out-of-line-", "q": "and-its-second-half"}');
+SELECT * FROM pdb_cypher('MATCH (n:SqLifeA) WITH n, n.k AS k WHERE toString(k) <> ''x'' WITH n ORDER BY n.k RETURN n.k AS k, count { UNWIND [n.k, n.k + 1] AS x WITH toString(x) + ($p + $q) AS s WHERE size(s) > 0 RETURN s } AS c, exists { UNWIND [n.k] AS x WITH toString(x) + ($p + $q) AS s RETURN s } AS e', '{"p": "-a-string-long-enough-to-be-kept-out-of-line-", "q": "and-its-second-half"}');
+
+-- A multi-hop statement whose inlined SQL runs Cypher of its own, with room
+-- for one kept plan: the inner statement's plan does not push out the outer
+-- one's while the outer one runs.  Both ways of asking agree.
+SET plexaridb.expand_plan_cache_size = 1;
+SELECT * FROM pdb_cypher($Q$MATCH (a:SqLifeA)-[:SQLIFE_R]->(b:SqLifeB)-[:SQLIFE_S]->(c:SqLifeC) WHERE id(c) IN pdb_sql("SELECT (r->>'i')::bigint FROM plexaridb.pdb_cypher('MATCH (x:SqLifeA)-[:SQLIFE_R]->(y:SqLifeB)-[:SQLIFE_S]->(z:SqLifeC) WHERE z.k > 200 RETURN id(z) AS i') r") RETURN count(*) AS n$Q$);
+SELECT * FROM pdb_cypher('MATCH (a:SqLifeA)-[:SQLIFE_R]->(b:SqLifeB)-[:SQLIFE_S]->(c:SqLifeC) WHERE c.k > 200 RETURN count(*) AS n');
+RESET plexaridb.expand_plan_cache_size;
+SELECT count(*) AS removed FROM pdb_cypher('MATCH (n) WHERE n:SqLifeA OR n:SqLifeB OR n:SqLifeC DETACH DELETE n RETURN 1');

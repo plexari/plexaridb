@@ -10,6 +10,19 @@ Each entry names the test that proves it.
 
 ### Fixed
 
+- **A statement keeps nothing that a statement nested in it gives back.**
+  Three reads of freed memory, each of which could stop the server: a plan
+  the cache did not keep (the plan cache switched off, or its entry gone)
+  ran on the planner's one variable table, which a subquery body's planning
+  starts over for each row; a row-invariant operand in a `COLLECT`,
+  `EXISTS` or `COUNT` subquery body was remembered from one outer row to
+  the next after the row's memory was freed; and a multi-hop statement
+  whose inlined `pdb_sql` text ran Cypher could have its kept plan pushed
+  out of the cache by the inner statement while it was still running.
+  - **Test:** `test/sql/plexaridb_cypher_subqueries.sql`, which fails on
+    an assertion-enabled server without the fix
+    (`bash scripts/ci/build-matrix.sh 16-cassert`); rule:
+    `scripts/check-subquery-lifetimes.sh`.
 - **A mapped graph's registrations, and the work done for it, belong to its
   owner.**  The registration tables are granted to every role that registers
   a graph, and three things did not hold a role to its own graphs.  A role

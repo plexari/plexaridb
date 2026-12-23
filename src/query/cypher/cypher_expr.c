@@ -6927,6 +6927,7 @@ subq_collect_eval(CypherAstNode *inner_query, char **scope_names,
     CypherPlanNode *inner_plan;
     CypherVarTable *inner_vars;
     CypherVarTable *saved_vars;
+    uint64      saved_gen;
     CypherResultSet *inner_rs;
     CypherResultSet *feed_rs = palloc(sizeof(CypherResultSet));
     CypherResultSet *saved_feed;
@@ -6982,7 +6983,15 @@ subq_collect_eval(CypherAstNode *inner_query, char **scope_names,
     /* Planned while its statement runs, so outside the plan the
      * statement's operations check walked. */
     cypher_check_allowed_operations(inner_plan);
+    /* No row-invariant memo carried into the body: an enclosing Filter's
+     * scan generation would keep, on the body's shared syntax tree, a value
+     * evaluated into plan_ctx, which is deleted before the next outer row
+     * evaluates the body again under the same generation.  An error
+     * caught further out leaves it 0, which memoises nothing. */
+    saved_gen = ctx->filter_scan_gen;
+    ctx->filter_scan_gen = 0;
     inner_rs = cypher_exec_plan(inner_plan, ctx);
+    ctx->filter_scan_gen = saved_gen;
 
     ctx->foreach_feed_rs = saved_feed;
     ctx->vars = saved_vars;
@@ -7067,6 +7076,7 @@ subq_evaluate(CypherAstExistsSubquery *sub, CypherExecContext *ctx,
         CypherPlanNode *inner_plan;
         CypherVarTable *inner_vars;
         CypherVarTable *saved_vars;
+        uint64      saved_gen;
         CypherResultSet *inner_rs;
         CypherResultSet *feed_rs = palloc(sizeof(CypherResultSet));
         CypherResultSet *saved_feed;
@@ -7113,7 +7123,12 @@ subq_evaluate(CypherAstExistsSubquery *sub, CypherExecContext *ctx,
         /* Planned while its statement runs, so outside the plan the
          * statement's operations check walked. */
         cypher_check_allowed_operations(inner_plan);
+        /* No row-invariant memo carried into the body, as in the COLLECT
+         * subquery: plan_ctx, where the body evaluates, is deleted below. */
+        saved_gen = ctx->filter_scan_gen;
+        ctx->filter_scan_gen = 0;
         inner_rs = cypher_exec_plan(inner_plan, ctx);
+        ctx->filter_scan_gen = saved_gen;
 
         ctx->vars = saved_vars;
         ctx->foreach_feed_rs = saved_feed;

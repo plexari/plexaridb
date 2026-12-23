@@ -129,7 +129,7 @@ extern bool cypher_analyze(CypherAstNode *ast, CypherVarTable *out_vars,
 /* From cypher_planner.c */
 extern CypherPlanNode *cypher_plan_query(CypherAstNode *ast, MemoryContext ctx,
                                           char **error_msg);
-extern CypherVarTable *cypher_plan_get_vars(void);
+extern CypherVarTable *cypher_plan_take_vars(void);
 
 /* GUC variables from plexaridb.c */
 extern int plexaridb_cypher_plan_cache_size;
@@ -4007,7 +4007,13 @@ pdb_cypher_guts(PG_FUNCTION_ARGS)
                          PDB_ERRDETAIL(PDB_ERR_PARSE_SYNTAX)));
             }
 
-            vars = cypher_plan_get_vars();
+            /* A copy in the plan's context, not the planner's own table: a
+             * subquery body is planned again for each outer row, which
+             * starts that table over, and a plan the cache did not keep
+             * runs on these variables to the end of the statement.  The
+             * copy shares its names with that table; they are in the
+             * plan's context too. */
+            vars = cypher_plan_take_vars();
             has_proj = plan_has_projection(plan);
 
             MemoryContextSwitchTo(oldcontext);
@@ -4970,7 +4976,9 @@ pdb_cypher_profile_guts(PG_FUNCTION_ARGS)
                      errmsg("Cypher plan error: %s", plan_error)));
         }
 
-        vars = cypher_plan_get_vars();
+        /* A copy, as in pdb_cypher: the planner's own table is started
+         * over by each planning of a subquery body. */
+        vars = cypher_plan_take_vars();
         MemoryContextSwitchTo(oldcontext);
 
         cypher_cache_store(query, query_len, query_hash, scope_fp, scope_key,

@@ -208,6 +208,7 @@ typedef struct MultihopPlanCacheEntry
     SPIPlanPtr   plan;                /* SPI_keepplan'd plan */
     uint64       last_used_serial;
     uint64       hit_count;
+    int          in_use;              /* executions of the plan under way */
 } MultihopPlanCacheEntry;
 
 static HTAB   *multihop_plan_cache = NULL;
@@ -255,7 +256,12 @@ multihop_plan_cache_evict_lru(void)
     hash_seq_init(&seq, multihop_plan_cache);
     while ((e = hash_seq_search(&seq)) != NULL)
     {
-        if (e->last_used_serial < oldest)
+        /* A plan being executed stays: the statement it runs may itself
+         * run Cypher, whose own miss arrives here while the executor still
+         * reads that plan.  With every entry in use nothing is evicted, and
+         * the table holds an entry more than its limit for each statement
+         * nested that deep, until they end. */
+        if (e->in_use == 0 && e->last_used_serial < oldest)
         {
             oldest = e->last_used_serial;
             victim = e;
@@ -310,8 +316,21 @@ multihop_plan_cache_get(const char *sql, int nargs)
         hash_search(multihop_plan_cache, &sql_hash, HASH_ENTER, &found);
     if (entry == NULL)
         return NULL;
-    if (found)
+    if (!found)
     {
+        /* Set before the prepare, which may raise and leave the entry. */
+        entry->plan = NULL;
+        entry->sql = NULL;
+        entry->last_used_serial = 0;
+        entry->hit_count = 0;
+        entry->in_use = 0;
+    }
+    else
+    {
+        /* Another text's entry whose plan is being executed is left as it
+         * is, and this text runs one-shot. */
+        if (entry->in_use > 0)
+            return NULL;
         /* another text's entry, or one whose prepare failed: replaced */
         if (entry->plan != NULL)
             SPI_freeplan(entry->plan);
@@ -330,7 +349,31 @@ multihop_plan_cache_get(const char *sql, int nargs)
     entry->sql = MemoryContextStrdup(TopMemoryContext, sql);
     entry->last_used_serial = ++multihop_plan_cache_serial;
     entry->hit_count = 0;
+    entry->in_use = 0;
     return entry;
+}
+
+/*
+ * Execute an entry's kept plan, read-only, with the entry held in the cache
+ * for as long as the executor runs it.  The count is given back when the
+ * execution raises too: the cache outlives the statement.
+ */
+static int
+multihop_plan_cache_execute(MultihopPlanCacheEntry *entry, Datum *args)
+{
+    int         ret = 0;
+
+    entry->in_use++;
+    PG_TRY();
+    {
+        ret = SPI_execute_plan(entry->plan, args, NULL, true, 0);
+    }
+    PG_FINALLY();
+    {
+        entry->in_use--;
+    }
+    PG_END_TRY();
+    return ret;
 }
 
 /* ============================================================================
@@ -8089,7 +8132,7 @@ collect_chain:
                 Datum args[2] = { PointerGetDatum(src_arr),
                                   PointerGetDatum(dst_arr) };
                 if (entry != NULL && entry->plan != NULL)
-                    ret = SPI_execute_plan(entry->plan, args, NULL, true, 0);
+                    ret = multihop_plan_cache_execute(entry, args);
                 else
                 {
                     /* Cache failed — fall back to one-shot args. */
@@ -8148,7 +8191,7 @@ collect_chain:
                     args[1] = PointerGetDatum(anchor_arr);
                     pfree(ad);
                 }
-                ret = SPI_execute_plan(entry->plan, args, NULL, true, 0);
+                ret = multihop_plan_cache_execute(entry, args);
 
                 pfree(id_datums);
                 pfree(id_arr);
@@ -9193,6 +9236,7 @@ typedef struct ExpandPlanCacheEntry
     uint64             last_used_serial;/* LRU bookkeeping */
     uint64             hit_count;
     uint64             miss_count;
+    int                in_use;          /* executions of the plan under way */
 } ExpandPlanCacheEntry;
 
 /* Global cache state.  Backend-local, like spi_plan_pointget and
@@ -9447,7 +9491,10 @@ expand_plan_cache_evict_lru(void)
     hash_seq_init(&seq, expand_plan_cache);
     while ((entry = hash_seq_search(&seq)) != NULL)
     {
-        if (entry->last_used_serial < oldest_serial)
+        /* A plan being executed stays: what it runs (a policy's function,
+         * say) may itself run Cypher, whose own miss arrives here while
+         * the executor still reads that plan. */
+        if (entry->in_use == 0 && entry->last_used_serial < oldest_serial)
         {
             oldest_serial = entry->last_used_serial;
             victim = entry;
@@ -9463,6 +9510,29 @@ expand_plan_cache_evict_lru(void)
     }
 }
 
+/*
+ * Execute an entry's kept plan, read-only, with the entry held in the cache
+ * for as long as the executor runs it, and given back when it raises.
+ */
+static int
+expand_plan_cache_execute(ExpandPlanCacheEntry *entry, Datum *vals,
+                          const char *nulls, long limit)
+{
+    int         ret = 0;
+
+    entry->in_use++;
+    PG_TRY();
+    {
+        ret = SPI_execute_plan(entry->plan, vals, nulls, true, limit);
+    }
+    PG_FINALLY();
+    {
+        entry->in_use--;
+    }
+    PG_END_TRY();
+    return ret;
+}
+
 /* Clear the entire cache.  Called by pdb_expand_cache_clear() and on
  * extension reload paths. */
 static void
@@ -9470,17 +9540,28 @@ expand_plan_cache_clear_internal(void)
 {
     HASH_SEQ_STATUS       seq;
     ExpandPlanCacheEntry *entry;
+    bool                  held = false;
 
     if (expand_plan_cache == NULL)
         return;
 
+    /* An entry whose plan is being executed is kept, and the table with
+     * it: the clear was called from inside that execution. */
     hash_seq_init(&seq, expand_plan_cache);
     while ((entry = hash_seq_search(&seq)) != NULL)
-        expand_plan_cache_release_entry(entry);
+    {
+        if (entry->in_use > 0)
+            held = true;
+        else
+            expand_plan_cache_release_entry(entry);
+    }
 
     /* Drop the table itself; init recreates it lazily next time. */
-    hash_destroy(expand_plan_cache);
-    expand_plan_cache = NULL;
+    if (!held)
+    {
+        hash_destroy(expand_plan_cache);
+        expand_plan_cache = NULL;
+    }
 
     expand_plan_cache_hits      = 0;
     expand_plan_cache_misses    = 0;
@@ -9585,7 +9666,13 @@ expand_plan_cache_lookup_or_build(const ExpandPlanShapeKey *key,
             return entry;
         }
         /* The same shape over other names: this statement's plan replaces
-         * the entry's. */
+         * the entry's, unless that plan is being executed; then this
+         * statement runs uncached. */
+        if (entry->in_use > 0)
+        {
+            pfree(names_key);
+            return NULL;
+        }
         expand_plan_cache_release_entry(entry);
     }
 
@@ -9614,6 +9701,7 @@ expand_plan_cache_lookup_or_build(const ExpandPlanShapeKey *key,
         entry->last_used_serial = 0;
         entry->hit_count        = 0;
         entry->miss_count       = 0;
+        entry->in_use           = 0;
     }
 
     /* Build the parameterized SQL and prepare it.  Closure shapes
@@ -12231,8 +12319,8 @@ exec_expand_inner(CypherPlanExpand *exp, CypherExecContext *ctx,
                 }
 
                 if (cache_entry->key.is_multi_source)
-                    ret = SPI_execute_plan(cache_entry->plan, vals, nulls,
-                                           true, spi_limit);
+                    ret = expand_plan_cache_execute(cache_entry, vals, nulls,
+                                                    spi_limit);
                 else
                 {
                     /* One node's relationships cannot repay just-in-time
@@ -12248,8 +12336,8 @@ exec_expand_inner(CypherPlanExpand *exp, CypherExecContext *ctx,
                     (void) set_config_option("jit", "off", PGC_USERSET,
                                              PGC_S_SESSION, GUC_ACTION_SAVE,
                                              true, 0, false);
-                    ret = SPI_execute_plan(cache_entry->plan, vals, nulls,
-                                           true, spi_limit);
+                    ret = expand_plan_cache_execute(cache_entry, vals, nulls,
+                                                    spi_limit);
                     AtEOXact_GUC(true, jit_nest);
                 }
 
