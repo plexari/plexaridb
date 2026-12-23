@@ -56,13 +56,19 @@ SELECT pdb_check_operation_allowed('read');    -- true
 >
 > Grants (the minimum needed for normal node/edge mutations to work):
 > - schema USAGE on plexaridb
-> - SELECT/INSERT/UPDATE/DELETE on pdb_nodes, pdb_edges and
-> pdb_node_embeddings (its own policy follows the node)
+> - SELECT/INSERT/UPDATE/DELETE on pdb_nodes, pdb_edges,
+> pdb_edges_topology, pdb_edge_payload and pdb_node_embeddings (its own
+> policy follows the node)
+> - SELECT on pdb_edges_undirected and pdb_declared_constraints, and on the
+> columns type_id and edge_type of pdb_edge_type_counts (not its counts)
+> - SELECT/DELETE on pdb_node_graphs and pdb_edge_scope, whose policies
+> follow the node or the relationship
 > - SELECT on pdb_node_fulltext and pdb_node_fulltext_indexes (full-text
 > search; the documents' policy follows the node)
 > - SELECT on pdb_error_codes (system-wide reference data), when the
 > runtime modules have created it
-> - USAGE/SELECT on all sequences
+> - USAGE/SELECT on pdb_node_id_seq and pdb_edge_id_seq, and USAGE on
+> pdb_virtual_id_seq when the runtime modules have created it
 > - EXECUTE on _pdb_edge_type_register (a writer registers edge types)
 >
 > Functions: no grant.  A tenant executes exactly what PUBLIC may.  The
@@ -75,14 +81,15 @@ SELECT pdb_check_operation_allowed('read');    -- true
 > REVOKE EXECUTE ON FUNCTION pdb_pagerank(double precision, integer, integer) FROM PUBLIC;
 > GRANT EXECUTE ON FUNCTION pdb_pagerank(double precision, integer, integer) TO tenant_b;
 >
-> The function also revokes, from the role, an EXECUTE an earlier version
-> of it granted directly on a function PUBLIC is now denied.
+> The function also revokes, from the role, every direct EXECUTE on a
+> function of the schema that PUBLIC may not execute, your own grants
+> included (_pdb_edge_type_register excepted): after running it again,
+> repeat grants such as the one above.
 >
-> What this function does NOT grant: every other pdb_* table.  Trigger
-> functions that maintain pdb_node_graphs, pdb_edge_scope,
-> pdb_label_counts, pdb_edge_type_counts, pdb_cdc_log, pdb_audit_log,
+> What this function does NOT grant: every other pdb_* table.  The trigger
+> functions that maintain pdb_label_counts, pdb_cdc_log, pdb_audit_log
 > etc. are SECURITY DEFINER and run as the table owner, so the tenant
-> role needs zero grants on those tables.  The full ~125 aux tables
+> role needs no grant on those tables.  The other tables
 > (pdb_pagerank_state, pdb_leiden_state, pdb_change_log, pdb_graphs,
 > pdb_label_counts, etc.)
 > are inaccessible to the tenant.

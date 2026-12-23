@@ -232,19 +232,6 @@ membership granted `WITH INHERIT FALSE`, unless it `SET ROLE`s to the
 granted role.  `your_middleware_role` is not the extension's owner or a
 superuser: tenants' statements run with its privileges.
 
-**Upgrading from a `pdb_tenant_setter` setup.**  Membership in
-`pdb_tenant_setter` no longer lets a role set a scope setting; the role
-is an ordinary role.  Grant it the privilege, and its members keep
-working:
-
-```sql
-GRANT SET ON PARAMETER plexaridb.tenant_id, plexaridb.current_user_id,
-    plexaridb.allowed_labels, plexaridb.allowed_edge_types,
-    plexaridb.allowed_operations, plexaridb.acl_traversal_mode,
-    plexaridb.acl_node_predicate, plexaridb.acl_edge_predicate
-    TO pdb_tenant_setter;
-```
-
 #### The request
 
 Set the scope with `SET LOCAL`, in the request's transaction, before any
@@ -261,7 +248,7 @@ COMMIT;
 
 - **`SET LOCAL` only.**  The scope ends with the transaction, so nothing
   outlives the request.  `RESET ALL` and `DISCARD ALL` (PgBouncer's
-  `server_reset_query`) no longer clear a scope setting: a scope set at
+  `server_reset_query`) do not clear a scope setting: a scope set at
   session level stays on the connection until the middleware clears each
   setting itself.
 - **Never inside a subtransaction the tenant can roll back.**  A scope
@@ -420,14 +407,18 @@ SELECT pdb_grant_tenant_access('tenant_acme');
 - `SELECT/DELETE` on the membership junctions `pdb_node_graphs` and
   `pdb_edge_scope` (their policies follow each row's node or edge)
 - `SELECT` on `pdb_error_codes`, when the runtime modules have created it
-- `USAGE/SELECT` on all sequences
+- `USAGE/SELECT` on the node and relationship id sequences
+  (`pdb_node_id_seq`, `pdb_edge_id_seq`), and `USAGE` on
+  `pdb_virtual_id_seq` when the runtime modules have created it
 - `EXECUTE` on `_pdb_edge_type_register` (a writer registers edge types;
   each new type is charged to the tenant, or else the role, and
   `plexaridb.edge_type_quota` caps one registrant's types)
 
 It grants no other function: a tenant executes exactly what PUBLIC may.
 So a function revoked from PUBLIC -- by the extension or by you, before
-or after the tenant was granted -- binds every tenant at once.
+or after the tenant was granted -- binds every tenant at once.  Running
+`pdb_grant_tenant_access` again takes away any other function you granted
+the role directly and PUBLIC may not execute: grant it again afterwards.
 
 It does **not** grant access to `pdb_pagerank_state`, `pdb_leiden_state`,
 `pdb_change_log`, `pdb_explain_log`,
@@ -614,7 +605,7 @@ policy restricts a role on a graph table (`pdb_nodes`,
   type.  The value is never kept past the statement.  A count of a label
   whose nodes each carry exactly that one label, as their type, is the
   store's tally of the label when the role holds it, and none when it
-  does not (`plexaridb_rls_store_grants`, the label counts); a label that
+  does not (the label counts of `plexaridb_rls_store_grants`, a suite in the enterprise repository); a label that
   shares a node with another label is counted by the SQL form.  One difference
   remains: the sub-selects are computed before any row is read, so one
   that fails (it returns more than one row, or the role cannot read a
@@ -647,9 +638,7 @@ policy restricts a role on a graph table (`pdb_nodes`,
   reads; a call written in SQL can pass only NULL, and reads nothing.
   Only SELECT levels are rewritten: a data-modifying statement, one in a
   CTE included, reads the row as written, so row security's WITH CHECK
-  sees the new value.  Before, `pdb_node_key(<id>, 'k')` read another
-  tenant's property, and an UPDATE inside a CTE passed a WITH CHECK over a
-  property by reading its old value from the store.  Pinned by
+  sees the new value.  Pinned by
   `plexaridb_node_props`.
 - **The store's write and maintenance functions are the owner's, for
   every role, policy or not** (`pdb_node_props_write`,
@@ -711,17 +700,16 @@ policy restricts a role on a graph table (`pdb_nodes`,
   included, by `CREATE TABLE ... USING pdb_graph_am`, a TEMP table, a
   partition, `CREATE TABLE AS`, a materialized view,
   `default_table_access_method` or `ALTER TABLE ... SET ACCESS METHOD
-  pdb_graph_am` -- is refused when it is created.  Before, any login role
-  could create one in its own TEMP schema, on every PostgreSQL version,
-  and read and write the whole graph through it, around the tables'
-  grants, row security and triggers; a heap of the node table's columns
-  read the store's node properties too.  A table of the extension's
+  pdb_graph_am` -- is refused when it is created: such a table would
+  read and write the whole graph around the tables' grants, row security
+  and triggers.  A table of the extension's
   name in another schema (through `search_path`) is not one of its
   tables.  The extension installs only into a schema of its installing
   role's or a superuser's.
 
-Owners, superusers and roles with `BYPASSRLS` keep the store paths, and
-so does every role while no policy is enabled on those tables.  A
+Superusers and roles with `BYPASSRLS` keep the store paths.  So does the
+tables' owner, unless row security is forced on it, as `pdb_enable_rls` does.
+While no policy is enabled on those tables, every role keeps them.  A
 restricted role's Cypher reads run the SQL forms, apart from the four
 reads above, so they are slower than the owner's on the same query.  The regress suite `plexaridb_tenant_isolation`
 pins each of these against the SQL answer under the same policies.
@@ -1192,15 +1180,12 @@ through the engine's own parsers (`pdb_scope_names`,
 it does in Cypher. Pinned by `plexaridb_tenant_isolation` (the parity
 matrix, and a generic prepared plan that follows `SET LOCAL`).
 
-**Upgrading row security.** The policies are created by
-`pdb_enable_rls`, so a database whose policies predate this release (the
-scope parsers, or a relationship read by its own `tenant_id`) keeps the
-old ones until an operator re-runs `pdb_enable_rls` with the same
-arguments.  The relationships' policies may not read their properties
+**Running `pdb_enable_rls` again.**  A re-run replaces its policies with
+what its arguments say, so pass the same arguments as before: the defaults
+are less strict than the setup above.  The relationships' policies may not read their properties
 (those follow the relationship, so the two would recurse): `pdb_enable_rls`
-refuses to run while such a policy is installed, and names it.  User
-isolation installed by an earlier release has one; run
-`pdb_enable_user_isolation()` again first.  `pdb_enable_rls` re-creates
+refuses to run while such a policy is installed, and names it.
+`pdb_enable_rls` re-creates
 only its own policies: user isolation's, under names of their own, stay as
 they are, and row security stays on (see "Writes under a user").  The
 write rule is restrictive per command, so it holds when user isolation is

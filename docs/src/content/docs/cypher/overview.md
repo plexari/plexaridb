@@ -207,9 +207,9 @@ Where PlexariDB differs today, on purpose or as a known gap:
 
 - **Result encoding.** Over SQL, everything is JSONB. Temporal values come back as component maps (`{"day": 10, "year": 2026, "month": 6}`), not ISO-8601 strings. Use `toString()` when you need string form.
 - **Quantified path patterns** are accepted only in the one-relationship form above.
-- **Administration commands** beyond the `SHOW` list above are not accepted.
+- **Administration commands** other than those in the table above and `TERMINATE TRANSACTIONS` are not accepted.
 
-[Known issues](/reference/known-issues/) lists the rest, each with a reproduction.
+[Known issues](/reference/known-issues/) lists others, with a workaround where one exists.
 
 If migrating from Neo4j, start with the [migration guide](/getting-started/neo4j-migration/).
 

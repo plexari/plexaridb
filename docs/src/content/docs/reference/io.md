@@ -86,14 +86,6 @@ tables and refresh, or drop the registration first.
 
 Loading into an ordinary (non-mapped) graph is unaffected — both modes
 work there as documented.
-
-The *limitation* is long-standing rather than a recent regression: on a
-graph holding synced rows, replace-mode was already refused — by the
-pre-existing graph-wide edge rule where the sync owns edges, and by the
-node guard where it owns only nodes. What changed is only the diagnosis:
-the call used to abort deep inside the load with an error naming whichever
-row it reached first (`cannot modify ORDERS_CUSTOMER_ID_FKEY edges`, or
-`cannot delete node 1: it is synced from …`) instead of naming the cause.
 :::
 
 ---

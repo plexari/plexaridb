@@ -1,17 +1,19 @@
 ---
 title: "Known Issues"
-description: "Wrong results, refusals and gaps known in this release, each with a minimal reproduction and a workaround where one exists."
+description: "Slower paths, wrong or changed results, refusals and limits known in this release, with a workaround where one exists."
 sidebar:
   order: 0
 draft: false
 ---
 
 PlexariDB is a preview. Each issue below reproduces against the current
-code, and the statement shown is the smallest one that shows it. Fixes land in the [changelog](https://github.com/plexari/plexaridb/blob/main/CHANGELOG.md);
+code; where a statement is shown, it is the smallest one that shows it. Fixes land in the [changelog](https://github.com/plexari/plexaridb/blob/main/CHANGELOG.md);
 a report that one of these is fixed, or wrong, is welcome as an issue.
 
-Security problems are not listed here. They are fixed before a release, and
-the [security policy](https://github.com/plexari/plexaridb/blob/main/SECURITY.md)
+The entries under [Trust and shared resources](#trust-and-shared-resources)
+say where one role, tenant or client can affect others. Report any other
+security problem privately: the
+[security policy](https://github.com/plexari/plexaridb/blob/main/SECURITY.md)
 says how to report one.
 
 ## Slower paths
@@ -32,8 +34,7 @@ where it can run the role's policies on what it uses. These are:
 - a count or `DISTINCT` over any of these;
 - a count of a whole label, `MATCH (n:Person) RETURN count(n)`, where the node policies
   are the label and tenant rules `pdb_enable_rls` writes, a membership test on the
-  tenant, or the enterprise grant policies for a label whose nodes carry it alone
-  (`plexaridb_rls_store_grants`);
+  tenant, or the enterprise grant policies for a label whose nodes carry it alone;
 - a count of every relationship of one type between two labels,
   `MATCH (a:Person)-[:KNOWS]->(b:Person) RETURN count(*)`, where the store proves both
   labels from the type, the node policies are ones a label count is answered under, and
@@ -80,14 +81,15 @@ Under a policy with a real condition, PostgreSQL also keeps the label test behin
 policy, as `@>` is not marked leakproof. A label count then reads the whole table, not the
 label index.
 
-A superuser, a table owner and a role with `BYPASSRLS` keep the store. **Workaround:** give
-`BYPASSRLS` to a role that need not be confined, such as a reporting role.
+A superuser and a role with `BYPASSRLS` keep the store. So does the tables' owner, unless row
+security is forced on it, as `pdb_enable_rls` does. **Workaround:** give `BYPASSRLS` to a role that need not be confined, such as a reporting role.
 
 ### Topology mode reads each value from your table
 
 Topology mode (`pdb_mapped_graph_create_topology()`) keeps values in the source table, so a
-query that reads a value also reads that table. A filter on any column but the key reads every
-row of the label unless it is an equality on a column the source indexes; a range, a pattern
+query that reads a value also reads that table. A filter reads every row of the label unless
+it is an equality on the key or on a column the source indexes, under the conditions in
+[Lookups by key](/concepts/topology-mode/#lookups-by-key); a range, a pattern
 or an unindexed column reads them all. A query that reads no value
 does not pay this. Its map from nodes to source keys, which a copying registration keeps too,
 can be larger than the source tables. The [topology mode limits](/concepts/topology-mode/#limits)
@@ -96,7 +98,8 @@ matters more than avoiding a second copy.
 
 ## Errors and refusals
 
-These fail with an error rather than give a wrong answer.
+Most of these fail with an error. An entry says so where an answer can be wrong, or a
+value arrives changed, without one.
 
 ### A database copied by `CREATE DATABASE ... TEMPLATE` has no graph
 
@@ -130,15 +133,6 @@ first relationship of a new type:
 **Workaround:** retry on 40001, as any `REPEATABLE READ` or `SERIALIZABLE`
 transaction must.
 
-### A unique key spans its graph, whoever may read the nodes
-
-Under row security, several tenants' nodes can share a graph, and a uniqueness
-constraint spans the graph as it does a Neo4j database. So a tenant writing a key
-another tenant holds gets the refusal, and learns that the key exists, though not
-which node has it: the error carries no id and no value. Blocking on another
-tenant's open transaction shows the same thing. **Workaround:** put the tenant in the
-key, `REQUIRE (n.tenant, n.email) IS UNIQUE`, or give each tenant its own graph.
-
 ### Algorithms that build a matrix of nodes by nodes
 
 An algorithm that holds a nodes-by-nodes matrix stops at PostgreSQL's 1 GB allocation limit,
@@ -154,13 +148,14 @@ one with `40P01`. Drivers retry it as a transient error.
 
 ### What a Bolt parameter cannot carry
 
-The database has no stored form for these, so a statement sending one fails with
+The server does not accept these as parameters: a statement sending one fails with
 `Neo.ClientError.Statement.TypeError`, and nothing is written:
 
 - bytes;
 - `NaN` and the infinities (parameters reach the engine as JSON, which has no such
   number). **Workaround:** compute it in the query: `0.0 / 0.0`, `1.0 / 0`, `-1.0 / 0`;
-- a datetime in a named time zone. **Workaround:** send it with its offset.
+- a datetime in a named time zone. **Workaround:** send it with its offset, or send
+  the text and convert it in the query, `datetime($text)`.
 
 A datetime in a named zone returned by a query reaches the driver as a map of its
 fields, since the server does not resolve zone names, and `-0.0` arrives as `0.0`.
@@ -180,14 +175,30 @@ fields, so a map of exactly those fields reaches a driver as that type: `RETURN
 {year: 2026, month: 11, day: 1}`, or `properties(n)` on a node with exactly those
 properties, arrives as a `Date`. A node's own properties always arrive as a map.
 
+### `point()` ignores `crs`
+
+`point({x: 13.4, y: 52.5, crs: 'wgs-84'})` makes a Cartesian point, without an error, so
+`point.distance` from it is a distance in the plane and not in meters. The same map with
+`srid: 4326` keeps that number, and is measured in the plane too. **Workaround:** give
+`longitude` and `latitude` (and `height`) for a WGS-84 point.
+
+### Label counters when two sessions change one node
+
+At `READ COMMITTED`, `labels_added` and `labels_removed` are counted from the labels the
+statement saw when it started. When two transactions set the same label on one node at
+the same time, the second waits, changes nothing and still reports `labels_added: 1`; one
+that waits for the opposite change can report 0. The node's labels are right.
+
 ### Cypher forms not yet accepted
 
 - Neo4j administration commands beyond `SHOW DATABASES / INDEXES /
-  CONSTRAINTS / PROCEDURES / FUNCTIONS / TRANSACTIONS / SETTINGS`:
+  CONSTRAINTS / PROCEDURES / FUNCTIONS / TRANSACTIONS / SETTINGS`,
+  `CREATE DATABASE`, `DROP DATABASE` and `TERMINATE TRANSACTIONS`:
   `SHOW USERS`, `SHOW ROLES`, `SHOW PRIVILEGES`, `SHOW RANGE INDEXES`, and
   similar. Users, roles and privileges are
   PostgreSQL's; manage them in SQL. Every `SHOW` above takes
-  `YIELD ... WHERE ... RETURN ...` with Neo4j's columns.
+  `YIELD ... WHERE ... RETURN ...` with Neo4j's columns. Without `YIELD` some answer in a
+  form of PlexariDB's own.
 - `TERMINATE TRANSACTIONS ... YIELD ...`: `TERMINATE TRANSACTIONS` answers
   Neo4j's columns but takes no `YIELD`, `WHERE` or `RETURN` after it.
 
@@ -196,7 +207,7 @@ properties, arrives as a `Date`. A node's own properties always arrive as a map.
 A session confined by row security or a role switch (a tenant login, `SET
 ROLE`) may `CALL`:
 - the built-in catalog procedures (`db.labels()`, `db.relationshipTypes()`
-  and the other `db.*` the engine answers itself);
+  and the other `db.*` and `dbms.*` the engine answers itself);
 - the nested-Cypher entry points (`apoc.cypher.run` and its siblings,
   `pdb.cypher`, `pdb.graph_table`, `apoc.case`), which run
   their Cypher under the same confinement;
@@ -224,63 +235,6 @@ session", among them:
 
 **Workaround:** call the SQL function, which row security confines the
 same way.
-
-### A writer can hold up other writers' `MERGE`
-
-A `MERGE` takes a lock per pattern key, in one of 256 stripes per graph,
-until its transaction ends. Under `plexaridb.tenant_id` each tenant has
-stripes of its own, so one tenant does not hold up another's `MERGE`
-(`merge_tenant_stripes`). Three cases still share stripes:
-- a session with no `plexaridb.tenant_id` (an administrator, or a tenant
-  confined by row security alone) matches every tenant's nodes, so its
-  `MERGE` waits for any tenant's `MERGE` of the stripe, and holds up every
-  tenant's;
-- while such a `MERGE` waits for a stripe, tenants' later `MERGE`s of that
-  stripe wait behind it;
-- sessions confined only by row security, with no `plexaridb.tenant_id`,
-  share one set of stripes.
-
-A role that may write nodes (INSERT and UPDATE on `pdb_nodes`) can take
-many keys' locks -- through `pdb_merge_lock_node()` or ordinary `MERGE`s --
-and keep its transaction open. A role that cannot write is refused the
-lock. A tenant's bulk `MERGE` holds up to two locks per stripe, so size
-`max_locks_per_transaction` for it.
-
-**Mitigation:** set `plexaridb.tenant_id` for tenant sessions, and
-`idle_in_transaction_session_timeout` and `lock_timeout` on tenant and
-administrative roles (`ALTER ROLE ... SET ...`), so a held transaction ends
-and a waiting `MERGE` gives up.
-
-### Relationship types are one shared registry
-
-Relationship-type ids come from one registry shared by every tenant and
-graph, with room for 32,767 types, and an id is never released. Each new
-type is charged to its registrant -- the tenant under
-`plexaridb.tenant_id`, otherwise the role -- and `plexaridb.edge_type_quota`
-(1,024 by default, superuser-only) caps what one registrant may register,
-so one tenant cannot fill the registry (`plexaridb_edge_type_registry`,
-`edge_type_quota`). A type already registered, by anyone, costs nothing.
-What remains:
-- registrants together can still fill it: 32 at the default quota;
-- a registrant at its quota stays there, since types are never released,
-  until an administrator raises the quota for its role;
-- a pool that sets `plexaridb.tenant_id` for some sessions and not others
-  gives one actor two quotas;
-- a transaction that registers a type and stays open holds up the other
-  registrations of its own tenant or role, and any session registering one
-  of the same new names (no one else: `edge_type_registry_lock`);
-- every tenant reads every type's name, though not its count: the names
-  belong to the database, like table names.  Keep confidential
-  information out of relationship types, or give such tenants separate
-  databases (the multi-tenant guide's "What every tenant sees";
-  `plexaridb_tenant_isolation`).
-
-**Mitigation:** set `idle_in_transaction_session_timeout` and
-`lock_timeout` on tenant roles;
-raise or lower the quota per role with `ALTER ROLE ... SET
-plexaridb.edge_type_quota`; watch each registrant's count with
-`SELECT registered_tenant, registered_role, count(*) FROM plexaridb.pdb_edge_types GROUP BY 1, 2`
-(as the owner).
 
 ### A parallel plan while another session's store build publishes
 
@@ -324,3 +278,113 @@ to its workers, which must read them as the leader does; past
 `plexaridb.parallel_ship_max_kb` (256 MB by default, superuser-only) it is
 refused with `program_limit_exceeded` (54000). **Workaround:** `SET max_parallel_workers_per_gather = 0` for that
 transaction, or commit the writes before the parallel read.
+
+## Trust and shared resources
+
+These say what a role, a tenant or a client can learn about others, hold up
+or use up.
+
+### A unique key spans its graph, whoever may read the nodes
+
+Under row security, several tenants' nodes can share a graph, and a uniqueness
+constraint spans the graph as it does a Neo4j database. So a tenant writing a key
+another tenant holds gets the refusal, and learns that the key exists, though not
+which node has it: the error carries no id and no value. Blocking on another
+tenant's open transaction shows the same thing. **Workaround:** put the tenant in the
+key, `REQUIRE (n.tenant, n.email) IS UNIQUE`, or give each tenant its own graph.
+
+### A writer can hold up other writers' `MERGE`
+
+A `MERGE` takes a lock per pattern key, in one of 256 stripes per graph,
+until its transaction ends. Under `plexaridb.tenant_id` each tenant has
+stripes of its own, so one tenant does not hold up another's `MERGE`
+(`merge_tenant_stripes`). Three cases still share stripes:
+- a session with no `plexaridb.tenant_id` (an administrator, or a tenant
+  confined by row security alone) matches every tenant's nodes, so its
+  `MERGE` waits for any tenant's `MERGE` of the stripe, and holds up every
+  tenant's;
+- while such a `MERGE` waits for a stripe, tenants' later `MERGE`s of that
+  stripe wait behind it;
+- sessions confined only by row security, with no `plexaridb.tenant_id`,
+  share one set of stripes.
+
+A role that may write nodes (INSERT and UPDATE on `pdb_nodes`) can take
+many keys' locks -- through `pdb_merge_lock_node()` or ordinary `MERGE`s --
+and keep its transaction open. A role that cannot write is refused the
+lock. A tenant's bulk `MERGE` holds up to two locks per stripe, so size
+`max_locks_per_transaction` for it.
+
+**Mitigation:** set `plexaridb.tenant_id` for tenant sessions, and
+`idle_in_transaction_session_timeout` and `lock_timeout` on tenant and
+administrative roles that log in to PostgreSQL directly (`ALTER ROLE ... SET
+...`), so a held transaction ends and a waiting `MERGE` gives up. Not on a
+role the Bolt server switches to: it refuses the logon of a role that stores
+any setting but the scope settings ([Bolt](/protocols/bolt/)); set
+`lock_timeout` on the server's own login role instead. The Bolt server ends a
+transaction left idle for 60 seconds itself.
+
+### Relationship types are one shared registry
+
+Relationship-type ids come from one registry shared by every tenant and
+graph, with room for 32,767 types, and an id is never released. Each new
+type is charged to its registrant -- the tenant under
+`plexaridb.tenant_id`, otherwise the role -- and `plexaridb.edge_type_quota`
+(1,024 by default, superuser-only) caps what one registrant may register
+(a superuser, and the owner of `pdb_edge_types`, only while
+`plexaridb.tenant_id` is set), so one tenant cannot fill the registry (`plexaridb_edge_type_registry`,
+`edge_type_quota`). A type already registered, by anyone, costs nothing.
+What remains:
+- registrants together can still fill it: 32 at the default quota;
+- a registrant at its quota stays there, since types are never released,
+  until an administrator raises the quota for its role (for a role that Bolt
+  switches to, on the login role or the database instead);
+- a pool that sets `plexaridb.tenant_id` for some sessions and not others
+  gives one actor two quotas;
+- a transaction that registers a type and stays open holds up the other
+  registrations of its own tenant or role, and any session registering one
+  of the same new names (no one else: `edge_type_registry_lock`);
+- every tenant reads every type's name, though not its count: the names
+  belong to the database, like table names.  Keep confidential
+  information out of relationship types, or give such tenants separate
+  databases (the multi-tenant guide's "What every tenant sees";
+  `plexaridb_tenant_isolation`).
+
+**Mitigation:** set `idle_in_transaction_session_timeout` and
+`lock_timeout` on tenant roles;
+raise or lower the quota per role with `ALTER ROLE ... SET
+plexaridb.edge_type_quota`; watch each registrant's count with
+`SELECT registered_tenant, registered_role, count(*) FROM plexaridb.pdb_edge_types GROUP BY 1, 2`
+(as the owner). Store none of these settings on a role the Bolt server
+switches to, whose logon it would refuse: set `lock_timeout` and the quota on
+the server's own login role or on the database. The Bolt server sets the
+idle-in-transaction timeout to 60 seconds itself.
+
+### A large Bolt result is held in memory whole
+
+The Bolt server reads all of a statement's rows into memory before it
+compares their size with `--max-result-bytes` (256 MB by default). A result
+over the limit is refused, but only after the server has held it. Results a
+client leaves open are kept too, up to nine on a connection, until
+the client has sent nothing for `--cursor-ttl` (120 seconds by default; 0 keeps them), and nothing adds
+them up across connections. One client that may run Cypher can therefore use the memory
+every connection shares.
+
+**Mitigation:** run the Bolt server in a container or service of its own, with
+a memory limit and a restart policy; the Compose file runs it inside
+PostgreSQL's container, where a limit covers both. A restart drops every Bolt
+connection. Put a `LIMIT` on queries that can return many rows.
+
+### Registering roles share the mapped graphs' bookkeeping
+
+A mapped graph's registrations are written only with its owner's rights. Its
+node map (`pdb_mapped_node_map`), its refresh state
+(`pdb_mapped_refresh_state`) and its nodes are not held to the owner: a role
+with the grants to register a graph can write those of another role's graph,
+and make its next refresh wrong ([Mapped graphs](/concepts/mapped-graph/)).
+Some of the extension's trigger functions written in C, those that maintain
+the label counts among them, do not check which table they are attached to, so
+a role that may execute them may be able to make those counts wrong.
+
+**Mitigation:** give the registration grants only to roles you trust with
+every mapped graph in the database, and never grant `TRIGGER` on the
+extension's tables.

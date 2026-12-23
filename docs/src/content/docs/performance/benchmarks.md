@@ -209,10 +209,6 @@ Notes on this run:
 - **Where Neo4j is faster.** At the median, nowhere. At the 95th percentile,
   Neo4j is faster on IC7 over SQL and on IS3 over Bolt, both in their
   heaviest sets. IS3 over Bolt is within 2% of Neo4j at the median.
-- **Against the 2026-10-04 record.** IC14 over Bolt is slower, 2,834 ms
-  where it was 1,135 ms: a pattern with two or more relationships inside an
-  expression now keeps them distinct, as `MATCH` does. The record's
-  `notes.regressions` lists the movements on the SQL path.
 - **On disk**, PlexariDB's graph store file is %%bench.real_sf100.store_gb%%
   GB and Neo4j's database directory %%bench.real_sf100.neo4j_gb%% GB, both
   measured with `du -sb`: %%bench.real_sf100.footprint_ratio%% of Neo4j's.

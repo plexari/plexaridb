@@ -104,6 +104,72 @@ pdb_cypher
 (1 row)
 
 
+starting permutation: s1_begin s1_sql_add_node s1_read_count s1_add_node s1_sql_count s1_read_count s2_read_count s1_commit s2_read_count
+pdb_create_node
+---------------
+               
+(1 row)
+
+step s1_begin: BEGIN;
+step s1_sql_add_node: 
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels) VALUES (9004, 'MvccIso', ARRAY['MvccIso']);
+
+step s1_read_count: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (n:MvccIso) RETURN count(n) AS total'
+    );
+
+pdb_cypher  
+------------
+{"total": 4}
+(1 row)
+
+step s1_add_node: 
+    SELECT * FROM pdb_cypher('CREATE (n:MvccIso) SET n.name = "added_by_s1"');
+
+pdb_cypher                                                                                                                                                                            
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+{"labels_added": 1, "nodes_created": 1, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 1, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+(1 row)
+
+step s1_sql_count: SELECT count(*) FROM pdb_nodes WHERE node_type = 'MvccIso';
+count
+-----
+    5
+(1 row)
+
+step s1_read_count: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (n:MvccIso) RETURN count(n) AS total'
+    );
+
+pdb_cypher  
+------------
+{"total": 5}
+(1 row)
+
+step s2_read_count: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (n:MvccIso) RETURN count(n) AS total'
+    );
+
+pdb_cypher  
+------------
+{"total": 3}
+(1 row)
+
+step s1_commit: COMMIT;
+step s2_read_count: 
+    SELECT * FROM pdb_cypher(
+        'MATCH (n:MvccIso) RETURN count(n) AS total'
+    );
+
+pdb_cypher  
+------------
+{"total": 5}
+(1 row)
+
+
 starting permutation: s2_rr s2_read_count s1_add_node s1_add_edge s2_read_count s2_read_edges s2_commit s2_read_count s2_read_edges
 pdb_create_node
 ---------------

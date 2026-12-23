@@ -18,7 +18,7 @@ The gaps a Neo4j codebase is most likely to hit:
 - **Some APOC procedures**: PlexariDB implements a subset. [APOC procedures](/tutorials/apoc-procedures/) lists what is there.
 - **Property indexes** — `CREATE INDEX` on a node property works; `POINT`, composite and relationship indexes are refused. Like a Neo4j index, it is not ready at once. It takes effect at the next graph store build, which the janitor runs shortly after the statement commits. Until then `SHOW INDEXES` reports `POPULATING` and a lookup scans the label.
 - **Constraints** — node uniqueness constraints work and raise `ConstraintError` as Neo4j does; relationship uniqueness constraints are refused.
-- **Values with no stored form** — bytes, `NaN`, infinities and a datetime in a named time zone are refused as Bolt parameters, with a client error. Send a datetime with its offset. See [known issues](/reference/known-issues/#what-a-bolt-parameter-cannot-carry).
+- **Values a parameter cannot carry** — bytes, `NaN`, infinities and a datetime in a named time zone are refused as Bolt parameters, with a client error. Send a datetime with its offset. See [known issues](/reference/known-issues/#what-a-bolt-parameter-cannot-carry).
 
 An unsupported construct usually fails with an error when the query runs (a missing `gds.*` procedure reports `ProcedureNotFound`), so run your test suite against PlexariDB before cutover, not after.
 

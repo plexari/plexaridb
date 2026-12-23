@@ -101,19 +101,6 @@ Files whose database no longer exists are not removed by anything: the janitor's
 logs each such OID once, and `pdb_graph_store_health()` lists them in `orphan_store_dbs` (to
 roles with `pg_monitor`). Remove them by hand once you know the database is gone for good.
 
-Files written before stores had an identity carry none, and a database reads them only when
-its `legacy_ok` says they are its own. That is stated, never inferred: the install script
-states `false`, so a new database refuses them, and an operator applying the install script
-again over an installation that already holds such a graph states `true` in the same
-transaction, before any session uses the store:
-
-```sql
-BEGIN;
--- the install script's statements
-SELECT plexaridb.pdb_store_identity_stamp(legacy_ok => true);
-COMMIT;
-```
-
 A transaction that uses the store holds the identity row's table until it ends, so a
 `DROP EXTENSION` in another session waits for it.
 
