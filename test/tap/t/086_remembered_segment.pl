@@ -93,6 +93,7 @@ sub caught_up
 my $edges_sql = q{
     SELECT coalesce(string_agg(from_node || '>' || to_node, ' ' ORDER BY from_node, to_node), '')
       FROM pdb_edges_topology WHERE from_node BETWEEN 986000 AND 986999};
+my $nodes_sql = 'SELECT count(*) FROM pdb_nodes WHERE node_id BETWEEN 986000 AND 986999';
 
 # ---------------------------------------------------------------------------
 # 1. A roll that replay makes across missing numbers, and a promotion.
@@ -185,11 +186,14 @@ is(grew($standby, sub {
            VALUES (986006, 986007, 'TAP_REMEMBER')});
    }), $left[-1], 'the idle session writes to the newest segment');
 $idle->quit;
+is($standby->safe_psql('postgres', $edges_sql) . ' ' . $standby->safe_psql('postgres', $nodes_sql),
+   '986006>986007 9', 'its relationship and nodes are read');
 $standby->restart;
-is($standby->safe_psql('postgres', $edges_sql), '986006>986007',
-   'and its relationship is read after a restart');
+is($standby->safe_psql('postgres', $edges_sql) . ' ' . $standby->safe_psql('postgres', $nodes_sql),
+   '986006>986007 9', 'and read after a restart');
 $standby->safe_psql('postgres', 'SELECT pdb_graph_store_build()');
-is($standby->safe_psql('postgres', $edges_sql), '986006>986007', 'and kept by a build');
+is($standby->safe_psql('postgres', $edges_sql) . ' ' . $standby->safe_psql('postgres', $nodes_sql),
+   '986006>986007 9', 'and kept by a build');
 
 $standby->stop;
 done_testing();
