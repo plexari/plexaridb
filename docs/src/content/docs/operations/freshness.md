@@ -5,7 +5,7 @@ sidebar:
   order: 4
 ---
 
-An [Mapped Graph](/concepts/mapped-graph/) copies rows from your tables into the
+A [Mapped Graph](/concepts/mapped-graph/) copies rows from your tables into the
 graph when you register them, so a later change to a table reaches the graph only when
 the graph catches up. There are three ways to catch up, chosen per graph:
 
