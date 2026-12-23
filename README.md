@@ -1,32 +1,45 @@
-# PlexariDB
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/src/assets/plexaridb-lockup-dark.svg">
+    <img alt="PlexariDB" src="./docs/src/assets/plexaridb-lockup-light.svg" height="56">
+  </picture>
+</h1>
 
-**Graph database for the Postgres you already run.**
+**A full graph database, inside Postgres.**
 
-Neo4j's Cypher and drivers over your existing tables, under the same snapshot
-as your SQL.
+PlexariDB is a PostgreSQL extension that adds Cypher, Neo4j drivers over Bolt,
+and 100+ graph algorithms, on a store built for traversal. Your existing tables
+can be the graph, and graph queries read the same snapshot as your SQL.
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](./LICENSE)
 [![PostgreSQL 15–18](https://img.shields.io/badge/PostgreSQL-15–18-336791.svg)](#install)
 
-> **Preview.** PostgreSQL 15–18 on Linux (amd64 / arm64). PlexariDB is a C extension
-> loaded through `shared_preload_libraries`, like TimescaleDB and Citus. **Managed Postgres
-> services (Amazon RDS, Aurora, Google Cloud SQL, Azure, DigitalOcean, and others) only
-> run extensions on their own approved lists, so they cannot run it today.** It runs on
-> self-managed Postgres. Kubernetes manifests and a Helm chart are in `deploy/`, and a
-> PostgreSQL operator that runs a custom image (CloudNativePG, for one) can run it too;
-> neither the manifests nor any operator is tested.
-> Gaps and workarounds:
-> [Known issues](./docs/src/content/docs/reference/known-issues.md).
+[Documentation](https://docs.plexari.com/plexaridb/) ·
+[Quickstart](https://docs.plexari.com/plexaridb/getting-started/quickstart/) ·
+[Moving from Neo4j](https://docs.plexari.com/plexaridb/getting-started/neo4j-migration/) ·
+[Benchmarks](#benchmarks) ·
+[Known issues](https://docs.plexari.com/plexaridb/reference/known-issues/) ·
+[Blog](https://plexari.com/blog/)
+
+> [!IMPORTANT]
+> **PlexariDB is in preview, and it needs a Postgres you manage yourself**, on
+> Linux (amd64 with AVX2, or arm64). Amazon RDS, Aurora, Google Cloud SQL, Azure,
+> DigitalOcean and other managed services run only the extensions on their own
+> lists, so they cannot run it today.
 
 ## Try it
 
 ```bash
+git clone https://github.com/plexari/plexaridb.git
+cd plexaridb
 docker compose up -d --build
 # Builds the image (a few minutes the first time), starts Postgres and the
 # Bolt server, and creates the plexaridb database with the extension.
 # Postgres on localhost:5434, Bolt on localhost:7687.
 psql "postgresql://postgres:postgres@localhost:5434/plexaridb"
 ```
+
+### Turn your tables into a graph
 
 Start with ordinary tables. Register `people` as nodes and each `follows`
 row as one relationship. The graph store keeps only the connections;
@@ -54,9 +67,11 @@ SELECT * FROM pdb_mapped_graph_create_topology(
 SELECT pdb_mapped_graph_add_join_table(
   'default', 'app.follows', ARRAY['follower_id'], 'app.people',
   ARRAY['followed_id'], 'app.people', 'FOLLOWS');
--- build the in-memory adjacency once the registration has committed
+-- build the graph store once the registration has committed
 SELECT pdb_graph_store_build();
 ```
+
+### Join Cypher to SQL
 
 `pdb_cypher` returns one `jsonb` row per result, so its output joins like
 any other set. Here Cypher finds everyone Ada reaches in two hops, and SQL
@@ -74,9 +89,11 @@ GROUP BY 1 ORDER BY 1;
 -- Jean  | 55
 ```
 
-Cypher reads under the same snapshot as your SQL, so it sees an
-uncommitted write in its own transaction, and a rollback takes it back.
-Changed values need no refresh:
+### Same transaction, same snapshot
+
+Cypher reads your tables' values under the same snapshot as your SQL, so it
+sees an uncommitted change to a value in its own transaction, and a rollback
+takes it back. No refresh is needed:
 
 ```sql
 BEGIN;
@@ -89,13 +106,32 @@ ROLLBACK;
 -- the same query now returns {"name": "Grace"}
 ```
 
-New rows in `app.people` or `app.follows` are different: they reach the
-graph after `SELECT pdb_mapped_graph_refresh('default');` or through
-change triggers ([freshness options](./docs/src/content/docs/concepts/mapped-graph.md#freshness)).
+New rows and changed connections are different. They reach the graph at the
+next `SELECT pdb_mapped_graph_refresh('default');`, or by an incremental or
+automatic refresh fed by change triggers
+([freshness options](https://docs.plexari.com/plexaridb/concepts/mapped-graph/#freshness)).
+
+### Rank it with a graph algorithm
+
+Algorithms are SQL functions, so their results join like tables. PageRank over
+who follows whom:
+
+```sql
+SELECT n.properties->>'name' AS name, round(p.pagerank_score::numeric, 2) AS score
+FROM pdb_pagerank() p
+JOIN pdb_nodes n USING (node_id)
+ORDER BY p.pagerank_score DESC;
+-- Jean  | 0.39
+-- Grace | 0.28
+-- Ada   | 0.15
+```
+
+### Use a Neo4j driver
 
 The same graph over Bolt, with the official Neo4j Python driver
-(`pip install neo4j`). The container runs Bolt with no authentication,
-so any credentials are accepted; keep it local.
+(`pip install neo4j`). The container accepts any Bolt credentials, and Docker
+publishes its ports on every network interface, so run it only on a machine
+others cannot reach.
 
 ```python
 from neo4j import GraphDatabase
@@ -113,76 +149,113 @@ driver.close()
 
 On a graph built this way, Cypher `SET`, `CREATE` and `DELETE` write the
 rows in your tables; `MERGE` and relationship writes are refused, so write
-those to the tables instead. More in the
-[Bolt protocol notes](./docs/src/content/docs/protocols/bolt.md).
+those to the tables instead.
 
-The examples above run on every gate: `test/readme/check_readme.py` executes
-each block in order against a fresh database and compares the commented results.
+The SQL and Python examples are tested: `test/readme/check_readme.py` runs them
+in order against a fresh database and compares the results shown.
 
 ## What you get
 
-- Cypher and Bolt inside Postgres, under the same MVCC snapshot as your
-  SQL, vectors, and full-text search.
-- Topology mode: graph over existing tables without copying row values.
-  Cypher `SET`, `CREATE` and `DELETE` write your rows, and your tables'
-  row security applies to the graph. Full limits:
-  [mapped graph / topology](./docs/src/content/docs/concepts/mapped-graph.md#topology-mode-limits).
-- Hybrid search with `pdb_hybrid_search` (graph + vector + text).
-  Call SQL from Cypher with `pdb_sql(...)`.
-- openCypher TCK: 3897 / 3897 scenarios, measured 2026-11-21
-  ([report](./tck/reports/plexaridb_2026-11-21.json); 481 of them match the error's
-  category, not its subcode). See [`tck/`](./tck/).
+- **Cypher and Neo4j drivers.** Call Cypher from SQL with `pdb_cypher()`, or
+  connect a Neo4j driver to the [Bolt server](https://docs.plexari.com/plexaridb/protocols/bolt/). The official
+  Python driver is tested; the others speak the same protocol but are not
+  tested yet. The engine passes 3897 / 3897 openCypher TCK scenarios, measured
+  2026-11-21 ([report](./tck/reports/plexaridb_2026-11-21.json); 481 of them
+  match the error's category, not its subcode).
+- **A graph over the tables you have.** [Topology mode](https://docs.plexari.com/plexaridb/concepts/topology-mode/),
+  used above, stores the connections and reads every value from your tables.
+  Cypher can `SET`, `CREATE` and `DELETE` your rows. You can also copy tables
+  into the graph, which then answers as of its last refresh, or create a graph
+  directly in Cypher.
+- **100+ graph algorithms.** PageRank, shortest paths, Leiden, betweenness,
+  similarity, max-flow and more, as
+  [SQL functions](https://docs.plexari.com/plexaridb/tutorials/network-analysis/).
+- **Graph, vector and text in one query.**
+  [`pdb_hybrid_search`](https://docs.plexari.com/plexaridb/hybrid/hybrid-search/) ranks by all three, and
+  `id(n) IN pdb_sql(...)` filters a Cypher match by a SQL query, each under
+  [one MVCC snapshot](https://docs.plexari.com/plexaridb/concepts/snapshot-consistency/).
+- **Row security on the graph.** In topology mode, policies on a node's source
+  table also decide which nodes a role sees; Cypher cannot write to a table that
+  has row security on. For graphs stored in PlexariDB, `pdb_enable_rls()` writes
+  policies that filter by the labels, relationship types and tenant set for the
+  session. By default, a session with none set sees everything: the
+  [multi-tenant guide](./docs/security/multi-tenant.md) shows how to lock that
+  down.
+- **Postgres operations.** [Physical backups, point-in-time recovery and
+  streaming replication](https://docs.plexari.com/plexaridb/operations/backups/) cover the graph too.
+  `pg_dump` does not yet carry everything; the same page lists what it leaves
+  out.
+
+## How it works
+
+PlexariDB runs inside the Postgres server process. It keeps each node's
+connections together in its own store under the data directory, so a hop reads
+a node's neighbors directly instead of joining through an index. Writes go
+through Postgres's WAL. When the store cannot answer a query, the engine runs it
+as SQL instead, which is usually slower. Creating a named graph
+beside the default one sends every graph query in that database through SQL.
+
+The Bolt server is a separate process, written in Rust, that connects to
+Postgres like any other client. More in
+[Architecture](https://docs.plexari.com/plexaridb/concepts/architecture/).
+
+## Is it a fit?
+
+**Good fit:** your data is already in Postgres and the questions are about how
+it connects: recommendations, fraud rings, access paths, GraphRAG. Or you run
+Neo4j beside Postgres and want one database to operate.
+
+**Not yet:**
+
+- **You are on managed Postgres.** See the note at the top.
+- **You need Cypher to write relationships into your own tables.** Topology mode
+  refuses `MERGE` and relationship writes; write those rows in SQL. A graph
+  created in Cypher takes both.
+- **You call Neo4j's `gds.*` procedures or depend on all of APOC.** Algorithms
+  are SQL functions here, and APOC is a subset. Check the
+  [migration guide](https://docs.plexari.com/plexaridb/getting-started/neo4j-migration/) first.
+- **You need one graph spread over several servers.** PlexariDB runs on a single
+  Postgres primary.
+
+[Known issues](https://docs.plexari.com/plexaridb/reference/known-issues/) lists the slower paths, refusals and gaps, with a
+workaround where one exists.
 
 ## Install
 
-### Docker (recommended for a first look)
+For a first look, use Docker as in [Try it](#try-it). On your own Postgres:
 
-```bash
-docker compose up -d --build
-```
-
-The compose file preloads `plexaridb`, runs the Bolt server, and creates the
-`plexaridb` database with the extension on a fresh volume.
-`./docker-dev.sh start` does the same and adds the development commands
-(`./docker-dev.sh help`).
-
-### Self-hosted Postgres
-
-1. Build and install for PostgreSQL **15–18**
-   ([installation guide](./docs/src/content/docs/getting-started/installation.md)):
+1. Build and install against PostgreSQL 15–18 (the
+   [installation guide](https://docs.plexari.com/plexaridb/getting-started/installation/) lists the
+   prerequisites):
 
    ```bash
    make && sudo make install
    ```
 
-2. Add to `postgresql.conf` and restart:
+2. Add the library to `shared_preload_libraries` in `postgresql.conf` (append it
+   if others are listed) and restart Postgres:
 
    ```
    shared_preload_libraries = 'plexaridb'
    ```
 
-3. In each database:
+3. In each database where you want a graph:
 
    ```sql
    CREATE EXTENSION plexaridb;
+   SET search_path = plexaridb, public;
    ```
 
-   That is the whole install: the statement creates every function and
-   table of a default install. The optional modules (change capture) are
-   loaded on request, from the repository checkout:
-
-   ```bash
-   PDB_OPTIONAL_MODULES=cdc scripts/load_runtime_modules.sh local <database>
-   ```
+Neo4j drivers also need the
+[Bolt server](https://docs.plexari.com/plexaridb/getting-started/installation/#the-bolt-server), which is built
+with `make bolt`. Kubernetes manifests and a Helm chart are in `deploy/`, and a
+PostgreSQL operator that runs a custom image can run PlexariDB too; neither the
+manifests nor any operator is tested.
 
 ## Benchmarks
 
-Self-run LDBC SNB–**derived** workload on SF100 (282.6M nodes, 1.76B edges),
-recorded **2026-12-19**, against Neo4j **5.26 Community** on the same host
-(Neo4j's runs were taken the day before):
-
-> **Host:** AMD EPYC 7302 (16 cores / 32 threads), 251 GB RAM, NVMe storage.
-> Both engines on that machine, one driven at a time.
+Against Neo4j **5.26 Community** on the same machine, with a workload derived
+from LDBC SNB on SF100 (282.6M nodes, 1.76B edges), recorded **2026-12-19**:
 
 | Path | Geomean vs Neo4j | Detail |
 | --- | --- | --- |
@@ -190,63 +263,48 @@ recorded **2026-12-19**, against Neo4j **5.26 Community** on the same host
 | Bolt | 3.30× | Faster on 23 / 23 queries Neo4j answered by median, 22 / 23 at p95 |
 | On-disk store | 121.4 GB vs 146.9 GB | PlexariDB's store file against Neo4j's whole database directory |
 
-The record runs 24 queries; Neo4j passed the run's 300 s per-call cap on
-IC14, so the ratios cover the other 23.
-
-- Artifact: [`bench/comparisons/ldbc_real_sf100_comparison.json`](./bench/comparisons/ldbc_real_sf100_comparison.json)
-- Reproduce: `bench/run_ldbc.sh real_sf100 3 all` against a loaded SF100
 - **These are not official LDBC Benchmark Results**
-  ([fair-use policy](https://ldbcouncil.org/benchmarks/fair-use-policies/)). Unaudited; name the differences if you publish.
-- Numbers are **superuser** reads. Under row security, hops and walks
-  still answer from the graph store, over Bolt too, where a tenant's session
-  also takes its role's setting defaults when it logs on. PageRank does
-  too, and so do label counts under the label and tenant policies
-  `pdb_enable_rls` writes and, for a label whose nodes carry no other, under
-  the enterprise grant policies. The other graph algorithms, reads on a standby
-  and statements that write fall back to SQL and run far slower
-  ([known issues](./docs/src/content/docs/reference/known-issues.md)). The SF100 record under row security times
-  hops, label counts and PageRank as a role against the same reads as a
-  superuser:
-  [`bench/comparisons/rls_sf100_2026-12-04.json`](./bench/comparisons/rls_sf100_2026-12-04.json).
-  Two records on a generated 30-million-node graph time a tenant split
-  and the enterprise role-grant policies; under both, every hop, walk and
-  label count stays within 2x of a superuser's in a session that has run
-  the read before:
-  [`rls_scale_tenant_warm_2026-12-05.json`](./bench/comparisons/rls_scale_tenant_warm_2026-12-05.json),
-  [`rls_scale_grant_warm_2026-12-05.json`](./bench/comparisons/rls_scale_grant_warm_2026-12-05.json).
-  All three are tabled on the benchmarks page.
-- Per-query tables, the losses and the conditions:
-  [benchmarks page](./docs/src/content/docs/performance/benchmarks.md).
+  ([fair-use policy](https://ldbcouncil.org/benchmarks/fair-use-policies/)).
+  We ran them ourselves, and they are unaudited.
+- The record runs 24 queries: 21 LDBC Interactive reads and three graph
+  algorithms. Neo4j passed the 300 s per-call cap on IC14, so the ratios cover
+  the other 23.
+- The host is an AMD EPYC 7302 (16 cores / 32 threads) with 251 GB of RAM and
+  NVMe storage. One engine was measured at a time, Neo4j the day before.
+- Reads ran as a superuser, on a graph stored in PlexariDB rather than in
+  topology mode. With row security on, single hops, variable-length paths,
+  PageRank and the other reads
+  [known issues](https://docs.plexari.com/plexaridb/reference/known-issues/) lists can still use the graph
+  store. Everything else goes through SQL and can be far slower, including, in
+  topology mode, every read by a role that a source table's policy restricts.
+- To repeat it, load SF100 and run `bench/run_ldbc.sh real_sf100 3 all`. The
+  record is
+  [`bench/comparisons/ldbc_real_sf100_comparison.json`](./bench/comparisons/ldbc_real_sf100_comparison.json).
 
-## Extension and license
+The [benchmarks page](https://docs.plexari.com/plexaridb/performance/benchmarks/) has every query, the
+conditions, and the same kinds of reads timed under row security.
 
-| Extension | License | Role |
-| --- | --- | --- |
-| `plexaridb` | Apache 2.0 | Core engine, Cypher, algorithms, Bolt |
+## Get involved
 
-The core engine is Apache 2.0, and this repository is the core. Enterprise
-features (audit, SIEM export, field encryption, graph-aware access control)
-are a separate, commercially licensed extension, available on request.
+Expect sharp edges, and please
+[open an issue](https://github.com/plexari/plexaridb/issues) with a reproducer
+when you hit one. [CONTRIBUTING.md](./CONTRIBUTING.md) covers building, testing
+and what to discuss before a pull request. Report vulnerabilities privately, as
+[SECURITY.md](./SECURITY.md) describes.
 
-## Status
-
-Preview software. Expect sharp edges; file them with a reproducer.
-
-Backups, HA, and PITR stay with Postgres (pgBackRest, CloudNativePG,
-Crunchy PGO, and the rest). PlexariDB does not replace them.
-
-Building, testing and contributing: [`CONTRIBUTING.md`](./CONTRIBUTING.md).
-
-## Early users
-
-PlexariDB is in preview, and the next work goes where real workloads
-point. If you run Neo4j next to Postgres, or GraphRAG on data that lives
-in Postgres, tell us what you are running and what it would take to move
-it: [partners@plexari.com](mailto:partners@plexari.com).
+If you run Neo4j next to Postgres, or GraphRAG on data that lives in Postgres,
+tell us what you are running and what it would take to move it:
+[partners@plexari.com](mailto:partners@plexari.com).
 
 ## License
 
-- Community: [Apache License 2.0](./LICENSE)
-- Enterprise: commercial license, available on request
+This repository is the whole core engine, under the
+[Apache License 2.0](./LICENSE). A separate enterprise extension adds a
+tamper-evident audit chain, SIEM export, field encryption and graph-aware
+role-based access control. It has a commercial license and is available on
+request.
 
 Copyright (c) 2026 Matthew Alford
+
+PostgreSQL and Neo4j are trademarks of their owners. PlexariDB is an independent
+project, not affiliated with or endorsed by either.

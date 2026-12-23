@@ -5,7 +5,7 @@ sidebar:
   order: 5
 ---
 
-An [Mapped Graph](/concepts/mapped-graph/) registration by copy puts your rows'
+A [Mapped Graph](/concepts/mapped-graph/) registration by copy puts your rows'
 values into the graph store. **Topology mode** does not: the store keeps each node's id, label
 and graph, the connections between nodes and a map to each row's key, and `n.name`
 reads your table. A graph registered this way is a *topology graph*.
