@@ -7,7 +7,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # check-pushed-casts.sh -- a function predicate pushed into a scan's SQL
-# cannot raise on a property's value, and never decides a row alone.
+# cannot raise on a property's value, and never passes a row alone.
 #
 # THE CLASS
 #
@@ -41,6 +41,12 @@
 #  3. Only pushable_func_shape() asks is_pushable_func(), and
 #     is_scalar_pred_pushed(), which says which predicates leave the
 #     Filter, asks neither: the Filter keeps every function predicate.
+#     This covers a row the SQL passes and Cypher rejects.  It does not
+#     cover the other direction: a row the SQL refuses never reaches the
+#     Filter, so a function whose SQL form answers false for a string
+#     where Cypher answers true must stay out of is_pushable_func().  No
+#     rule here can see that; the three-way table in
+#     test/sql/plexaridb_cypher_hardening.sql is what compares the two.
 #  4. Elsewhere in src/query/cypher, SQL text that casts a property's
 #     text to bigint tests it first, in the three lines before, against a
 #     pattern of at most 18 digits: a longer number is past the type and

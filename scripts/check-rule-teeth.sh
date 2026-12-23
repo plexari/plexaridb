@@ -981,8 +981,8 @@ MUTATIONS = [
      "a pushed function casting a property to a number",
      "a pushed function casts a property to numeric"),
     ("scripts/check-pushed-casts.sh", "src/query/cypher/cypher_planner.c",
-     "     * and Cypher's, is the Filter's to decide. */\n    return false;",
-     "     * and Cypher's, is the Filter's to decide. */\n"
+     "     * not be pushed (see is_pushable_func). */\n    return false;",
+     "     * not be pushed (see is_pushable_func). */\n"
      "    return bop->left && bop->left->tag == CYP_AST_FUNC_CALL && pushable_func_shape(bop);",
      "a function predicate counted as pushed, so that it leaves the Filter",
      "is_scalar_pred_pushed counts a function predicate as pushed"),

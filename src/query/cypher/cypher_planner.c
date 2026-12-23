@@ -5532,9 +5532,11 @@ is_pushable_func(const char *func_name)
         pg_strcasecmp(func_name, "reverse") == 0 || pg_strcasecmp(func_name, "toString") == 0)
         return true;
 
-    /* trim, ltrim and rtrim are not here: Cypher strips every kind of
-     * white space, SQL's one-argument forms only the space character, so
-     * their SQL would refuse rows the Filter keeps.  coalesce is not here
+    /* trim, ltrim and rtrim are not here: the evaluator strips tabs and
+     * newlines too (each byte C's isspace accepts), SQL's one-argument
+     * forms only the space character, so their SQL would refuse rows the
+     * Filter keeps.  That is the test for a name in this list: for every
+     * string, the SQL form answers true wherever the evaluator does.  coalesce is not here
      * either: it hands back a value of any type unchanged, and SQL over
      * the property's text cannot say what that value compares as. */
 
@@ -7731,9 +7733,13 @@ strip_varexpand_edge_preds(CypherAstNode *where, CypherPlanNode *plan)
  * and allowing PostgreSQL to rely solely on SQL-level (index-aware) filtering.
  *
  * A predicate is considered "pushed" if:
- *  1. It matches the push criteria (var.prop OP literal, func(var.prop) OP literal,
- *     IS NULL/NOT NULL, bare var.prop, NOT var.prop, same-var OR)
+ *  1. It matches the push criteria (var.prop OP literal, IS NULL/NOT NULL,
+ *     bare var.prop, NOT var.prop, same-var OR)
  *  2. A matching target (ScanNodes/Expand/VarExpand) exists in the plan
+ *
+ * A function predicate, func(var.prop) OP literal, is copied into the SQL
+ * as well but is never stripped: its SQL form only narrows the rows, and
+ * the Filter still evaluates it on each row the scan returns.
  *
  * This mirrors how strip_varexpand_edge_preds() and strip_label_preds() work,
  * but covers all scalar predicate types that push_where_to_expands() handles.
@@ -8039,9 +8045,12 @@ is_scalar_pred_pushed(CypherAstNode *expr, CypherPlanNode *plan)
      * residual Filter, pushed or not.  The SQL a pushed one becomes
      * (try_push_func_predicate, pushable_func_shape) refuses a row
      * without the property, or whose property is a string that its SQL
-     * form answers false for; a value of any other type, and any
-     * difference between a SQL function
-     * and Cypher's, is the Filter's to decide. */
+     * form answers false for, and the Filter never sees a row the SQL
+     * refused.  So the Filter covers one direction only: a row the SQL
+     * passes and Cypher rejects, which includes every value that is not
+     * a string.  A SQL form that answers false for a string where Cypher
+     * answers true loses the row, and a function with such a form must
+     * not be pushed (see is_pushable_func). */
     return false;
 }
 

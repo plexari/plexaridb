@@ -3139,10 +3139,14 @@ SELECT r FROM pdb_cypher((SELECT q FROM cp99_shapes WHERE nm = 'main')) r;
 (2 rows)
 
 SET plexaridb.count_store_paths = on;
--- A friend of a friend whose id is a number past the 64-bit integers: the
--- meet cannot order by it, so it declines (the counter stays still) and
--- the rows, that friend's among them, are those of the query without the
--- fast path.
+-- A friend of a friend whose id is a number past the 64-bit integers.  The
+-- store refuses to keep an integer column for a property that holds such a
+-- number, and the meet needs that column, so it declines before it reads
+-- anything (the counter stays still); the rows, that friend's among them,
+-- are those of the query without the fast path.  The meet's own query for
+-- ids the column does not hold is therefore not reached here: its test of
+-- the id's text before the cast to bigint is held by
+-- scripts/check-pushed-casts.sh, not by this case.
 INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties) VALUES
  (968010,'W110P',ARRAY['W110P'],'{"id": 123456789012345678901234, "fn": "F10", "ln": "L10"}');
 INSERT INTO pdb_edges (edge_id, from_node, to_node, edge_type) VALUES
