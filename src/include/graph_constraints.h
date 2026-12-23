@@ -30,6 +30,11 @@ extern void pdb_graph_constraints_check_node_id(int64 node_id, Jsonb *props);
 extern void pdb_graph_constraints_check_edge_id(int64 edge_id, Jsonb *props);
 extern void pdb_graph_constraints_check_existing(bool is_edge, const char *label);
 
+/* Set by CREATE CONSTRAINT while it writes the catalog row, so that the
+ * catalog's trigger leaves the keys to it.  A row written any other way comes
+ * from a restore, and the trigger gives the nodes already there their keys. */
+extern bool pdb_graph_constraint_creating;
+
 /* Return whether any node uniqueness constraint exists.  A writer that
  * bypasses the triggers must not run while one does, because the triggers
  * maintain its keys. */

@@ -10,6 +10,14 @@ Each entry names the test that proves it.
 
 ### Fixed
 
+- **A restored uniqueness constraint refuses a duplicate whichever of the
+  graph and the constraint was loaded first.**  A constraint that keeps its
+  keys in `pdb_node_unique_keys` (every one on more than one property) had
+  none for nodes restored before its row.  `pg_restore -j` can load them in
+  that order, and a duplicate was then accepted until
+  `pdb_graph_constraints_validate()` was run.  The nodes now get their keys
+  as the constraint's row arrives.
+  - **Test:** `test/tap/t/075_dump_manifest_roundtrip.pl`.
 - **A statement keeps nothing that a statement nested in it gives back.**
   Three reads of freed memory, each of which could stop the server: a plan
   the cache did not keep (the plan cache switched off, or its entry gone)

@@ -2282,9 +2282,118 @@ pdb_graph_constraints_payload(PG_FUNCTION_ARGS)
     return PointerGetDatum(NULL);
 }
 
+static int64 gc_build_keys(const GcConstraint *c, bool arriving);
+
+/* Set while CREATE CONSTRAINT writes its row: it builds the keys itself. */
+bool pdb_graph_constraint_creating = false;
+
+/*
+ * The keyed constraints this transaction wrote whose keys belong in the table
+ * and that have none there, marked in want[] by their place in gc_list.
+ * Returns whether there is one.  The caller is connected to SPI.
+ */
+static bool
+gc_keys_missing(bool *want)
+{
+    StringInfoData sql;
+    bool any = false;
+    int i;
+
+    memset(want, 0, sizeof(bool) * gc_n);
+    initStringInfo(&sql);
+    for (i = 0; i < gc_n; i++)
+    {
+        const GcConstraint *c = &gc_list[i];
+        bool isnull;
+
+        CHECK_FOR_INTERRUPTS();
+        if (c->is_edge || !GC_KEYED(c) || c->in_store)
+            continue;
+        resetStringInfo(&sql);
+        appendStringInfo(&sql,
+                         "SELECT c.xmin FROM %s.pdb_declared_constraints c "
+                         "WHERE c.graph_id = %d AND c.constraint_name = %s",
+                         gc_schema(), c->graph_id, quote_literal_cstr(c->name));
+        if (SPI_execute(sql.data, false, 0) != SPI_OK_SELECT)
+            elog(ERROR, "graph constraints: reading the catalog failed");
+        /* A subtransaction's rows count, which comparing the xmin with the
+         * transaction's own id in SQL would miss. */
+        if (SPI_processed != 1 ||
+            !TransactionIdIsCurrentTransactionId(DatumGetTransactionId(
+                SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull))))
+            continue;
+        resetStringInfo(&sql);
+        appendStringInfo(&sql,
+                         "SELECT 1 FROM %s.pdb_node_unique_keys "
+                         "WHERE graph_id = %d AND constraint_name = %s",
+                         gc_schema(), c->graph_id, quote_literal_cstr(c->name));
+        if (SPI_execute(sql.data, false, 1) != SPI_OK_SELECT)
+            elog(ERROR, "graph constraints: reading the keys failed");
+        want[i] = SPI_processed == 0;
+        any = any || want[i];
+    }
+    pfree(sql.data);
+    return any;
+}
+
+/*
+ * The keys of a constraint whose row did not come from CREATE CONSTRAINT: a
+ * restore wrote it.  The node triggers write a node's keys only under the
+ * constraints they see, so the nodes that were there before the row have no
+ * key, and a duplicate of one would pass.  A parallel restore loads the graph
+ * and the constraints in either order, or at the same time.
+ *
+ * The lock settles that order.  A writer of nodes that came first has
+ * committed once the lock is granted, and its nodes are read here; one that
+ * comes after waits for this transaction, and its triggers see the
+ * constraint.  (Two transactions that each wrote nodes before their
+ * constraint's row would wait for each other, and one would be refused as a
+ * deadlock; a restore loads each table in a transaction of its own, or all of
+ * them in one.)  A constraint whose keys live in the store is passed over:
+ * a write under it looks for its key among the nodes themselves.
+ *
+ * Two nodes that already share a key are refused, and the row with them, as
+ * the nodes are when the constraint is there first.
+ */
+static void
+gc_keys_arrive(void)
+{
+    bool *want;
+    int nest;
+    int i;
+
+    CommandCounterIncrement(); /* the row just written */
+    gc_ensure_loaded();
+    if (!gc_any_keyed)
+        return;
+    if (SPI_connect() != SPI_OK_CONNECT)
+        elog(ERROR, "graph constraints: SPI_connect failed");
+    want = palloc_extended(sizeof(bool) * gc_n, MCXT_ALLOC_HUGE);
+    if (gc_keys_missing(want))
+    {
+        LockRelationOid(pdb_relid("pdb_nodes"), ShareRowExclusiveLock);
+        /* The wait may have dropped the cache, and the list with it. */
+        gc_ensure_loaded();
+        want = palloc_extended(sizeof(bool) * Max(gc_n, 1), MCXT_ALLOC_HUGE);
+        (void)gc_keys_missing(want);
+
+        /* A policy that would hide a node from the keys raises instead, as
+         * it does in _pdb_graph_constraints_build_keys. */
+        nest = NewGUCNestLevel();
+        (void)set_config_option("row_security", "off", PGC_USERSET, PGC_S_SESSION, GUC_ACTION_SAVE,
+                                true, 0, false);
+        for (i = 0; i < gc_n; i++)
+            if (want[i])
+                (void)gc_build_keys(&gc_list[i], true);
+        AtEOXact_GUC(false, nest);
+    }
+    SPI_finish();
+}
+
 /*
  * _pdb_graph_constraints_changed -- AFTER any write on the catalog, FOR
- * EACH STATEMENT: every backend drops its cached constraints.
+ * EACH STATEMENT: every backend drops its cached constraints, and a
+ * constraint a restore wrote gets the keys of the nodes already there.
  */
 PG_FUNCTION_INFO_V1(pdb_graph_constraints_changed);
 Datum
@@ -2296,6 +2405,9 @@ pdb_graph_constraints_changed(PG_FUNCTION_ARGS)
         elog(ERROR, "pdb_graph_constraints_changed: not called as a trigger");
     CacheInvalidateRelcacheByRelid(RelationGetRelid(trig->tg_relation));
     gc_valid = false;
+
+    if (TRIGGER_FIRED_BY_INSERT(trig->tg_event) && !pdb_graph_constraint_creating)
+        gc_keys_arrive();
 
     /* A constraint gone takes its keys: there is no foreign key to, since one would
      * lock the catalog row for every key written. */
@@ -3234,9 +3346,15 @@ gc_keyed_named(int graph_id, const char *name)
  * the constraint removed and the nodes checked for a duplicate, the keys
  * being their values.  Raises on the first duplicate; returns how many
  * keys there are.
+ *
+ * arriving: for a row a restore wrote (gc_keys_arrive).  The nodes are read
+ * under the latest snapshot, since a REPEATABLE READ transaction's own may be
+ * older than the lock.  The keys are not recorded whole, as they are not when
+ * the constraint is restored before the nodes, so that the state after a
+ * restore does not depend on its order.
  */
 static int64
-gc_build_keys(const GcConstraint *c)
+gc_build_keys(const GcConstraint *c, bool arriving)
 {
     StringInfoData sql;
     SPIPlanPtr  plan;
@@ -3272,7 +3390,11 @@ gc_build_keys(const GcConstraint *c)
     plan = SPI_prepare(sql.data, 0, NULL);
     if (plan == NULL)
         elog(ERROR, "graph constraints: preparing the node read failed");
-    portal = SPI_cursor_open(NULL, plan, NULL, NULL, false);
+    if (arriving)
+        PushActiveSnapshot(GetLatestSnapshot());
+    portal = SPI_cursor_open(NULL, plan, NULL, NULL, arriving);
+    if (arriving)
+        PopActiveSnapshot(); /* the portal holds it */
 
     batch_cxt = AllocSetContextCreate(CurrentMemoryContext, "pdb node keys",
                                       ALLOCSET_DEFAULT_SIZES);
@@ -3351,7 +3473,7 @@ gc_build_keys(const GcConstraint *c)
         if (SPI_execute_with_args(sql.data, 2, types, args, NULL, false, 0) != SPI_OK_UPDATE)
             elog(ERROR, "graph constraints: recording the keys failed");
     }
-    else
+    else if (!arriving)
         gc_keys_record_whole(c);
     pfree(sql.data);
     SPI_finish();
@@ -3376,7 +3498,7 @@ pdb_graph_constraints_build_keys(PG_FUNCTION_ARGS)
      * them, and so does a trigger change: the keys built here and the
      * triggers' state recorded with them hold together until the lock goes. */
     LockRelationOid(pdb_relid("pdb_nodes"), ShareRowExclusiveLock);
-    PG_RETURN_INT64(gc_build_keys(gc_keyed_named(graph_id, name)));
+    PG_RETURN_INT64(gc_build_keys(gc_keyed_named(graph_id, name), false));
 }
 
 /* Can the constraint's keys live in the store: one property, and a store
@@ -3413,7 +3535,7 @@ gc_keys_home_set(int graph_id, const char *name, bool in_store)
     SPI_finish();
     CommandCounterIncrement();
     gc_valid = false;               /* the cache reads the row again */
-    return gc_build_keys(gc_keyed_named(graph_id, name));
+    return gc_build_keys(gc_keyed_named(graph_id, name), false);
 }
 
 /*
