@@ -1733,7 +1733,7 @@ Algorithm:
 Parameters:
   node_ids: Array of node IDs to analyze
   resolution: Resolution parameter (default: 1.0, higher = more/smaller communities)
-  max_iterations: Maximum optimization iterations, 1 to 1000 (default: 10)
+  max_iterations: Maximum optimization iterations (default: 10)
 
 Returns: Table with node_id, community_id, and final modularity score
 

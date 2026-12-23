@@ -631,8 +631,9 @@ CREATE TRIGGER pdb_nodes_staging_tenant_refuse
 -- registered graph: it gets no junction row, and no error.
 -- A trigger function that reads a statement's rows with its owner's rights
 -- is never the function a trigger names.  The trigger names a C function,
--- which checks that the trigger is on the table the rows function maintains
--- and names the transition tables it reads, and only then hands it the call;
+-- which checks the trigger and only then hands it the call (the shared
+-- front checks that the trigger is on the table the rows function
+-- maintains and names the transition tables it reads);
 -- the rows function asks here, first thing, whether that is how it was
 -- reached.  Attached to another table, it would take that table's rows for
 -- the extension's.  PUBLIC may run the question itself: it changes nothing

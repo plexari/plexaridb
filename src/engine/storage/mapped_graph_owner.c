@@ -795,6 +795,20 @@ guard_attr(HeapTuple tup, TupleDesc desc, const char *name, bool *isnull)
     return heap_getattr(tup, att, desc, isnull);
 }
 
+/*
+ * Whether the current user may read nothing of `rel`: neither the table
+ * nor any column of it.  *missing is set when the relation is gone.
+ */
+static bool
+missing_ok_select(Oid rel, bool *missing)
+{
+    if (pg_class_aclcheck_ext(rel, GetUserId(), ACL_SELECT, missing) == ACLCHECK_OK)
+        return false;
+    if (*missing)
+        return true;
+    return pg_attribute_aclcheck_all(rel, GetUserId(), ACL_SELECT, ACLMASK_ANY) != ACLCHECK_OK;
+}
+
 /* Whether the current role writes the guarded table as one of its owner's
  * roles: a superuser, the extension's owner, and the extension's definer
  * functions, which run as that owner. */
@@ -856,8 +870,9 @@ guard_anchor(Oid anchor, Oid source)
     {
         Form_pg_class c = (Form_pg_class)GETSTRUCT(tp);
 
-        /* An anchor belongs to its graph's owner, so one of another graph
-         * over the same source is refused here. */
+        /* An anchor belongs to its graph's owner, so one of another
+         * owner's graph over the same source is refused here.  One role
+         * that owns both graphs may name either's. */
         ok = c->relkind == RELKIND_VIEW && c->relnamespace == anchor_namespace() &&
              has_privs_of_role(GetUserId(), c->relowner);
         ReleaseSysCache(tp);
@@ -975,8 +990,10 @@ _pdb_mapped_mappings_guard(PG_FUNCTION_ARGS)
         {
             bool missing = false;
 
-            if (pg_class_aclcheck_ext(source, GetUserId(), ACL_SELECT, &missing) != ACLCHECK_OK ||
-                missing)
+            /* SELECT on the table, or on any column of it: an owner may
+             * hold only the columns the graph reads, and the refresh,
+             * which runs as that owner, is what reads them. */
+            if (missing_ok_select(source, &missing) || missing)
                 ereport(ERROR,
                         (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
                          errmsg("a mapping's source must be a relation its writer may read")));

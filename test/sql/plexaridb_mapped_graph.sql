@@ -1389,6 +1389,18 @@ DELETE FROM pdb_mapped_graph_mappings WHERE graph_name = 'ow_g';
 -- an anchor that is not its source's.
 UPDATE pdb_mapped_graph_mappings SET source_oid = :ow_people_oid WHERE graph_name = 'ow_o';
 UPDATE pdb_mapped_graph_mappings SET anchor_oid = 'pg_catalog.pg_class'::regclass WHERE graph_name = 'ow_o';
+-- Reading one column of the table is reading it, for this purpose: an owner
+-- may hold only the columns its graph reads.  The same change is admitted.
+RESET ROLE;
+GRANT SELECT (id) ON ow.people_t TO ow_other;
+SET ROLE ow_other;
+BEGIN;
+UPDATE pdb_mapped_graph_mappings SET source_oid = :ow_people_oid WHERE graph_name = 'ow_o'
+RETURNING graph_name, source_oid = :ow_people_oid AS source_changed;
+ROLLBACK;
+RESET ROLE;
+REVOKE SELECT (id) ON ow.people_t FROM ow_other;
+SET ROLE ow_other;
 -- TRUNCATE is not among the grants a registering role is given; a role that
 -- was given it all the same does not empty every graph's registrations.
 RESET ROLE;

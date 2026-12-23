@@ -1167,7 +1167,7 @@ MUTATIONS = [
      'adj = palloc0(g->n * sizeof(bool) * g->n);',
      "a member count on both sides of sizeof", "graph_metrics.c"),
     ("scripts/check-dense-alloc.sh", "src/engine/algorithms/community/clustering_comparison.c",
-     '    int32 *rank_a = palloc_extended((Size) n * sizeof(int32), MCXT_ALLOC_HUGE);',
+     '    int32 *rank_a = palloc_extended((Size)n * sizeof(int32), MCXT_ALLOC_HUGE);',
      '    int32 *rank_a = palloc_extended((max_a - min_a + 1) * sizeof(int32), MCXT_ALLOC_HUGE);',
      "a table sized by the spread of a caller's labels", "clustering_comparison.c"),
     # check-worker-spi-qualified.sh: a worker that keeps the database's search_path

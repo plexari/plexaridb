@@ -108,7 +108,7 @@ impl Limits {
 
     /// Counts a new connection from `ip`, or returns false, counting
     /// nothing, when the address is at a connection cap.  Private, as are
-    /// the two functions below: the server counts a connection only through
+    /// the functions below that change a count: the server counts a connection only through
     /// a ConnSlot, whose drop is what gives the count back.
     fn connect(&self, ip: IpAddr) -> bool {
         self.with(ip, Instant::now(), |e| {

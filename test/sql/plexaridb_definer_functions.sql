@@ -140,7 +140,9 @@ SELECT c.fn AS unpinned_definer FROM public.w436_catalog c
 -- A trigger function that reads a statement's rows with its owner's rights
 -- answers only the trigger the extension attaches it to.  Read from the
 -- catalog: every definer trigger function whose body names a transition
--- table some trigger declares, and every C function in front of one.  Each
+-- table some trigger declares, and the shared C function in front of the
+-- ones it forwards to.  The C functions that have a front of their own, and
+-- the C functions that read the rows themselves, are not attached here.  Each
 -- is attached to this test's table, first under transition table names of
 -- the test's own for each event, then as a copy of each trigger the
 -- extension itself holds on it, and fired by a superuser.  Every firing is
@@ -205,7 +207,7 @@ SELECT count(DISTINCT fn) >= 30 AS every_such_function_fired,
        count(*) FILTER (WHERE how LIKE 'a copy of %') >= 10 AS copies_of_the_extensions_triggers_fired
   FROM public.w436_fired;
 SELECT fn, how, answer AS not_refused FROM public.w436_fired WHERE answer <> 'refused' ORDER BY 1, 2;
--- Called as a plain function, by name, each is refused as well.
+-- The question a rows function asks first refuses a call no front forwarded.
 SELECT _pdb_trigger_forwarded('_pdb_edge_scope_rows');
 DROP TABLE public.w436_rows, public.w436_fired;
 

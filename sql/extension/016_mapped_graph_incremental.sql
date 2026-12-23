@@ -258,8 +258,9 @@ BEGIN
 END $$;
 REVOKE EXECUTE ON FUNCTION _pdb_vchange_stmt_insert_rows() FROM PUBLIC;
 
--- The trigger's function: it checks where the trigger is attached and what
--- transition tables it names, then hands the call to _pdb_vchange_stmt_insert_rows.
+-- The trigger's function: it checks what transition tables the trigger
+-- names, then hands the call to _pdb_vchange_stmt_insert_rows, which checks
+-- that the table is a registered source.
 CREATE OR REPLACE FUNCTION _pdb_vchange_stmt_insert() RETURNS trigger
 AS 'MODULE_PATHNAME', 'pdb_definer_trigger' LANGUAGE C;
 REVOKE EXECUTE ON FUNCTION _pdb_vchange_stmt_insert() FROM PUBLIC;
@@ -299,8 +300,9 @@ BEGIN
 END $$;
 REVOKE EXECUTE ON FUNCTION _pdb_vchange_stmt_delete_rows() FROM PUBLIC;
 
--- The trigger's function: it checks where the trigger is attached and what
--- transition tables it names, then hands the call to _pdb_vchange_stmt_delete_rows.
+-- The trigger's function: it checks what transition tables the trigger
+-- names, then hands the call to _pdb_vchange_stmt_delete_rows, which checks
+-- that the table is a registered source.
 CREATE OR REPLACE FUNCTION _pdb_vchange_stmt_delete() RETURNS trigger
 AS 'MODULE_PATHNAME', 'pdb_definer_trigger' LANGUAGE C;
 REVOKE EXECUTE ON FUNCTION _pdb_vchange_stmt_delete() FROM PUBLIC;
@@ -357,8 +359,9 @@ BEGIN
 END $$;
 REVOKE EXECUTE ON FUNCTION _pdb_vchange_stmt_update_rows() FROM PUBLIC;
 
--- The trigger's function: it checks where the trigger is attached and what
--- transition tables it names, then hands the call to _pdb_vchange_stmt_update_rows.
+-- The trigger's function: it checks what transition tables the trigger
+-- names, then hands the call to _pdb_vchange_stmt_update_rows, which checks
+-- that the table is a registered source.
 CREATE OR REPLACE FUNCTION _pdb_vchange_stmt_update() RETURNS trigger
 AS 'MODULE_PATHNAME', 'pdb_definer_trigger' LANGUAGE C;
 REVOKE EXECUTE ON FUNCTION _pdb_vchange_stmt_update() FROM PUBLIC;

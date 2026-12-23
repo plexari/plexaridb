@@ -33,9 +33,14 @@ Each entry names the test that proves it.
   Cypher `CREATE` or `DELETE` on a topology graph synced the graph as the
   extension's owner; it now syncs as the graph's owner, like a refresh, and a
   key of a domain type is compared in the domain's base type.  And the
-  trigger functions that read a statement's rows with their owner's rights
-  could be attached to another table; each now runs only from the trigger
-  the extension attaches it to.
+  PL/pgSQL trigger functions that read a statement's rows with their
+  owner's rights could be attached to another table; each now runs only
+  from the trigger the extension attaches it to.  The trigger functions
+  written in C that read those rows themselves (the label-count
+  maintainers among them) are not yet held to their table, and the node
+  map and refresh state of a mapped graph are not yet held to its owner:
+  keep `TRIGGER` on the extension's tables ungranted, and give the
+  registration grants only to roles trusted with every mapped graph.
   - **Test:** `test/sql/plexaridb_mapped_graph.sql`,
     `test/sql/plexaridb_topology_writes.sql`,
     `test/sql/plexaridb_definer_functions.sql`; rule:
@@ -61,8 +66,8 @@ Each entry names the test that proves it.
   - modularity and the clustering comparisons (NMI, ARI) accept any integer
     as a community or cluster label, negative ones included;
   - **Breaking:** Leiden's `max_iterations` must be between 1 and 1000, and
-    `pdb_link_prediction`'s `top_k` must not be negative; both raised no
-    error before;
+    `pdb_link_prediction`'s `top_k` must not be negative; neither was
+    checked before;
   - `substring()` with a length near the 64-bit limit, an `ORDER BY` under a
     `LIMIT` above 536,870,911, `label()` of a hand-built map,
     `duration.between()` of maps whose month is not 1 to 12 (now an error,

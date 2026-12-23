@@ -167,7 +167,7 @@ pdb_louvain_communities(node_ids BIGINT[], resolution REAL DEFAULT 1.0, max_iter
 |------|------|---------|-------------|
 | node_ids | `BIGINT[]` |  | Array of node IDs to analyze |
 | resolution | `REAL` | `1.0` | Resolution parameter (default: 1.0, higher = more/smaller communities) |
-| max_iterations | `INTEGER` | `10` | Maximum optimization iterations, 1 to 1000 (default: 10) |
+| max_iterations | `INTEGER` | `10` | Maximum optimization iterations (default: 10) |
 
 **Returns:** `TABLE`
 
