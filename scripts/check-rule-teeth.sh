@@ -4434,6 +4434,12 @@ MUTATIONS = [
      'content=\\"0; url=/docs/\\"',
      "a page at the host's root that leads elsewhere",
      "the host's root does not send the reader to /plexaridb/"),
+    # check-compose-loopback.sh
+    ("scripts/check-compose-loopback.sh", "docker-compose.yml",
+     '"${PDB_BIND_ADDRESS:-127.0.0.1}:${PDB_BOLT_PORT:-7687}:7687"',
+     '"${PDB_BOLT_PORT:-7687}:7687"',
+     "the Bolt port published on every interface",
+     "is not published on ${PDB_BIND_ADDRESS:-127.0.0.1}"),
     # check-sign-offs.sh
     ("scripts/check-sign-offs.sh", "scripts/ci/sign-offs.sh",
      '"signed-off-by: "*" <${author,,}>") signed=yes ;;',

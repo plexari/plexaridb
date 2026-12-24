@@ -170,13 +170,14 @@ if [ "$CONFIGURE_PRELOAD" -eq 1 ] && [ -n "$RUNNING_PG" ] && [ "$RUNNING_PG" != 
 fi
 
 # --- Detect architecture ---
+AVX2=""
 ARCH=$(uname -m)
 case "$ARCH" in
     x86_64)
         # Release binaries target x86-64-v3 (AVX2, Haswell 2013+ / Zen+).
         if ! grep -q avx2 /proc/cpuinfo 2>/dev/null; then
-            echo "Warning: this CPU lacks AVX2; pre-built binaries will not run here."
-            echo "         Build from source instead: https://github.com/plexari/plexaridb#manual"
+            AVX2=missing
+            echo "Warning: this CPU has no AVX2, which PlexariDB needs on x86-64."
         fi
         ;;
 esac
@@ -394,6 +395,11 @@ tar xzf "$TMPDIR/plexaridb.tar.gz" -C "$PKG"
 # With plexaridb in shared_preload_libraries, a library that does not load
 # keeps PostgreSQL from starting, so what would stop it is looked for here,
 # before any file is replaced.
+
+if [ "$AVX2" = missing ]; then
+    echo "Error: PlexariDB does not run on this CPU.  Nothing was changed."
+    exit 1
+fi
 
 # The files go where pg_config says, which must be the PostgreSQL the
 # package is for.
