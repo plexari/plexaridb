@@ -94,8 +94,8 @@ secret scan and the source checks; `license-boundary.yml`
 checks the license boundary; and `sign-off.yml` checks that the commits of
 a pull request from a fork are signed off.  The local gate covers more (the full regress
 suite, the health/metrics and Bolt suites, the fast-path differential), so
-CI does not substitute for it.  `release-artifacts.yml` only builds tarballs on
-version tags.
+CI does not substitute for it.  `release-artifacts.yml` builds the release
+tarballs and installs each one; on a version tag it then publishes the release.
 
 Test counts and how to run each tier live in `CONTRIBUTING.md` (Tiers 1–3).
 The project layout and "adding a new function" walkthrough are there too —

@@ -109,6 +109,11 @@ not official LDBC Benchmark Results.
 
 ### Known limits
 
+- The pre-built packages need the PostgreSQL minor release they were compiled
+  against or a later one (15.20, 16.16, 17.12 and 18.7 at the time of writing;
+  the installer checks it), glibc 2.34 or later (so not Alpine), and the OpenMP runtime
+  (`libgomp1` on Debian and Ubuntu, `libgomp` on RHEL).  A build from source
+  runs on the server it is built for.
 - Managed Postgres services run only the extensions on their approved lists,
   so they cannot run PlexariDB today; it runs on self-managed Postgres.
   The Kubernetes manifests and Helm chart are not deployed by any test,

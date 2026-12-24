@@ -468,6 +468,7 @@ GATE_EXEMPT_CI_SCRIPTS=(
     "memleak_check:watches a backend's memory over many calls, a long run; run it by hand"
     "pre-commit-audit:prints the security playbook's checks for a staged diff; advice at commit time, not a verdict"
     "runner-parity:runs the regress and TCK runners serially and in parallel and compares them, a long run; run it when a runner changes"
+    "release-install-test:installs the release tarballs on Debian and Rocky Linux, which needs them built; release-artifacts.yml runs it before it publishes"
     "run:an older entry point that runs build, lint, typecheck, test, tap and smoke; the gate runs each of those or a stronger form"
     "runtime-image-check:builds and starts the production images; run it when docker/ changes"
     "sanitizer:a build of its own under AddressSanitizer and UndefinedBehaviorSanitizer, with the main schedule; CI runs it"

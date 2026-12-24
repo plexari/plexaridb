@@ -84,7 +84,8 @@ scripts/release.sh plan                  # the next version, and why
 
 The tag stays local.  Publishing it is a separate decision, made by the
 maintainer, and one command: pushing the tag starts
-`.github/workflows/release-artifacts.yml`, which builds the tarballs and
+`.github/workflows/release-artifacts.yml`, which builds the tarballs, installs
+each one on the official PostgreSQL image and on Rocky Linux 9 (`scripts/ci/release-install-test.sh`) and
 creates the GitHub release with the tag's message as its notes.  The release
 carries `install-remote.sh` as `install.sh`, and `https://plexari.com/plexaridb/install.sh`
 redirects to the latest release's copy, so an installer change reaches users

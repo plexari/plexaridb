@@ -75,13 +75,98 @@ echo "  PlexariDB Installer"
 echo "==============================="
 
 # --- Detect PostgreSQL ---
+
+# Every statement this script runs is a superuser's, in databases whose
+# owners choose the search_path their sessions start with.  The path is
+# pinned for each psql below, which a connection option does over a
+# database's or a role's setting, so a name resolves in pg_catalog or in the
+# schema the statement writes.
+PSQL_PATH_PIN='-c search_path=pg_catalog'
+
+# Runs one SQL statement against the local server as the postgres superuser
+# (falling back to the current user). Prints tuples-only output; returns
+# non-zero if no server is reachable. SQL passed here must not contain
+# double quotes — the su fallback re-quotes it.
+psql_super() {
+    local sql=$1
+    if [ "$(id -u)" -eq 0 ] && id postgres &>/dev/null; then
+        if command -v sudo &>/dev/null; then
+            sudo -u postgres env ${PGPORT:+PGPORT="$PGPORT"} PGOPTIONS="$PSQL_PATH_PIN" psql -X -tAc "$sql" 2>/dev/null
+        else
+            PGOPTIONS="$PSQL_PATH_PIN" su postgres -c "psql -X -tAc \"$sql\"" 2>/dev/null
+        fi
+    else
+        PGOPTIONS="$PSQL_PATH_PIN" psql -X -tAc "$sql" 2>/dev/null
+    fi
+}
+
+# Prints the release of the server a pg_config belongs to, such as 16.16.
+# The server's own answer comes first: a system can have the pg_config of
+# another release's client library beside it.
+#   postgres (PostgreSQL) 16.16 (Debian ...)
+#   PostgreSQL 16.16 (Debian ...)
+server_release() {
+    local server
+    server="$("$1" --bindir)/postgres"
+    if [ -x "$server" ]; then
+        "$server" --version | awk '{ print $3 }'
+    else
+        "$1" --version | awk '{ print $2 }'
+    fi
+}
+
+# Prints the pg_config of a major version: the first in PATH where that is
+# the version's, or else the one in the directory the Debian and the RHEL
+# packages of that version use.  Debian's in PATH answers for the newest
+# version installed, and sudo replaces PATH, so PATH alone cannot choose.
+# With neither, prints PATH's; the check before the install refuses it.
+pg_config_of() {
+    local c first
+    first=$(command -v pg_config || true)
+    if [ -n "$first" ] && [[ "$(server_release "$first")" =~ ^$1([^0-9]|$) ]]; then
+        echo "$first"
+        return
+    fi
+    for c in "/usr/lib/postgresql/$1/bin/pg_config" "/usr/pgsql-$1/bin/pg_config"; do
+        if [ -x "$c" ]; then
+            echo "$c"
+            return
+        fi
+    done
+    [ -n "$first" ] && echo "$first"
+}
+
+# The major version of the server that is running, or nothing.
+RUNNING_PG=$(psql_super "SHOW server_version_num" </dev/null || true)
+# What answers may not be PostgreSQL, and bash runs commands it finds in an
+# arithmetic expression: only digits may reach one.
+if [[ "$RUNNING_PG" =~ ^[0-9]{5,6}$ ]]; then
+    RUNNING_PG=$((RUNNING_PG / 10000))
+else
+    RUNNING_PG=""
+fi
+
 if [ -z "$PG_VERSION" ]; then
-    if command -v pg_config &>/dev/null; then
-        PG_VERSION=$(pg_config --version | grep -oP '\d+' | sed -n '1p')
+    if [ -n "$RUNNING_PG" ]; then
+        PG_VERSION=$RUNNING_PG
+    elif command -v pg_config &>/dev/null; then
+        PG_VERSION=$(server_release "$(command -v pg_config)" | sed 's/^\([0-9]*\).*/\1/')
     else
         echo "Error: PostgreSQL not found. Install PostgreSQL first, or pass --pg-version"
         exit 1
     fi
+fi
+if ! PG_CONFIG=$(pg_config_of "$PG_VERSION"); then
+    echo "Error: no pg_config found for PostgreSQL $PG_VERSION. Install PostgreSQL first."
+    exit 1
+fi
+# ALTER SYSTEM would name the library to a server that does not get it, and
+# that server would not start again.
+if [ "$CONFIGURE_PRELOAD" -eq 1 ] && [ -n "$RUNNING_PG" ] && [ "$RUNNING_PG" != "$PG_VERSION" ]; then
+    echo "Error: --configure-preload would change the running server, which is PostgreSQL $RUNNING_PG, not $PG_VERSION."
+    echo "    Name the PostgreSQL $PG_VERSION server's port, as in: ... | sudo env PGPORT=5433 bash -s -- ..."
+    echo "    or leave the option out.  Nothing was changed."
+    exit 1
 fi
 
 # --- Detect architecture ---
@@ -112,34 +197,10 @@ echo "==> Target:   PostgreSQL $PG_VERSION"
 echo "==> Version:  PlexariDB $PDB_VERSION"
 
 # --- Resolve paths ---
-LIBDIR=$(pg_config --pkglibdir)
-EXTDIR=$(pg_config --sharedir)/extension
-MODDIR=$(pg_config --sharedir)/plexaridb
+LIBDIR=$("$PG_CONFIG" --pkglibdir)
+EXTDIR=$("$PG_CONFIG" --sharedir)/extension
+MODDIR=$("$PG_CONFIG" --sharedir)/plexaridb
 BINDIR=/usr/local/bin
-
-# Every statement this script runs is a superuser's, in databases whose
-# owners choose the search_path their sessions start with.  The path is
-# pinned for each psql below, which a connection option does over a
-# database's or a role's setting, so a name resolves in pg_catalog or in the
-# schema the statement writes.
-PSQL_PATH_PIN='-c search_path=pg_catalog'
-
-# Runs one SQL statement against the local server as the postgres superuser
-# (falling back to the current user). Prints tuples-only output; returns
-# non-zero if no server is reachable. SQL passed here must not contain
-# double quotes — the su fallback re-quotes it.
-psql_super() {
-    local sql=$1
-    if [ "$(id -u)" -eq 0 ] && id postgres &>/dev/null; then
-        if command -v sudo &>/dev/null; then
-            sudo -u postgres env PGOPTIONS="$PSQL_PATH_PIN" psql -X -tAc "$sql" 2>/dev/null
-        else
-            PGOPTIONS="$PSQL_PATH_PIN" su postgres -c "psql -X -tAc \"$sql\"" 2>/dev/null
-        fi
-    else
-        PGOPTIONS="$PSQL_PATH_PIN" psql -X -tAc "$sql" 2>/dev/null
-    fi
-}
 
 # Runs one SQL statement in the named database, as psql_super does, and
 # lets the server's error through.  The database travels in PGDATABASE, so
@@ -148,7 +209,7 @@ psql_db() {
     local db=$1 sql=$2
     if [ "$(id -u)" -eq 0 ] && id postgres &>/dev/null; then
         if command -v sudo &>/dev/null; then
-            sudo -u postgres env PGDATABASE="$db" PGOPTIONS="$PSQL_PATH_PIN" psql -X -tAc "$sql"
+            sudo -u postgres env ${PGPORT:+PGPORT="$PGPORT"} PGDATABASE="$db" PGOPTIONS="$PSQL_PATH_PIN" psql -X -tAc "$sql"
         else
             PGDATABASE="$db" PGOPTIONS="$PSQL_PATH_PIN" su postgres -c "psql -X -tAc \"$sql\""
         fi
@@ -328,6 +389,63 @@ PKG="$TMPDIR/pkg"
 mkdir -p "$PKG"
 tar xzf "$TMPDIR/plexaridb.tar.gz" -C "$PKG"
 
+# --- Check that this server can load the library ---
+#
+# With plexaridb in shared_preload_libraries, a library that does not load
+# keeps PostgreSQL from starting, so what would stop it is looked for here,
+# before any file is replaced.
+
+# The files go where pg_config says, which must be the PostgreSQL the
+# package is for.
+HAVE_PG=$(server_release "$PG_CONFIG")
+if [[ ! "$HAVE_PG" =~ ^${PG_VERSION}([^0-9]|$) ]]; then
+    echo "Error: the package is for PostgreSQL $PG_VERSION, but $PG_CONFIG is PostgreSQL $HAVE_PG's."
+    echo "    Install PostgreSQL $PG_VERSION, or pass --pg-version.  Nothing was changed."
+    exit 1
+fi
+
+# A minor release can add functions to the server that its headers then make
+# an extension call: 15.20, 16.16, 17.12 and 18.7 did, for a security fix.  A
+# library compiled against one does not load in an older minor.
+if [ -f "$PKG/built-for-postgresql" ]; then
+    BUILT_PG=$(cat "$PKG/built-for-postgresql")
+    if [[ "$HAVE_PG" =~ ^[0-9]+\.([0-9]+) ]]; then
+        HAVE_MINOR=${BASH_REMATCH[1]}
+        if [[ "$BUILT_PG" =~ ^[0-9]+\.([0-9]+)$ ]] && [ "$HAVE_MINOR" -lt "${BASH_REMATCH[1]}" ]; then
+            echo "Error: this package needs PostgreSQL $BUILT_PG or a later $PG_VERSION release; this is $HAVE_PG."
+            echo "    Update PostgreSQL, or build PlexariDB from source.  Nothing was changed."
+            exit 1
+        fi
+    fi
+fi
+
+# What the library needs of the system.  ldd reads it by loading it, which a
+# /tmp mounted noexec does not allow; then only the OpenMP runtime, libgomp,
+# is looked for, the library a small system can lack.
+NEEDS=$(ldd "$PKG/plexaridb.so" 2>&1 || true)
+MISSING=""
+GLIBC=$(getconf GNU_LIBC_VERSION 2>/dev/null || true)
+if [[ "$NEEDS" == *ld-musl* || "$NEEDS" == *"version \`GLIBC_"*"not found"* ]] ||
+   { [[ "$GLIBC" =~ ^glibc\ 2\.([0-9]+) ]] && [ "${BASH_REMATCH[1]}" -lt 34 ]; }; then
+    echo "Error: the package needs the GNU C library, glibc, 2.34 or later, which this system does not have."
+    echo "    Build PlexariDB from source instead.  Nothing was changed."
+    exit 1
+elif [[ "$NEEDS" == *"=>"* ]]; then
+    MISSING=$(awk '$2 == "=>" && $3 == "not" { print $1 }' <<< "$NEEDS" | sort -u)
+elif LIBRARIES=$(PATH="$PATH:/sbin:/usr/sbin" ldconfig -p 2>/dev/null); then
+    [[ "$LIBRARIES" == *libgomp.so.1* ]] || MISSING="libgomp.so.1"
+else
+    echo "    Not checked: whether this system has the libraries the package needs (libgomp)."
+fi
+if [ -n "$MISSING" ]; then
+    echo "Error: PlexariDB needs system libraries that are not installed: ${MISSING//$'\n'/ }"
+    case "$MISSING" in *libgomp*)
+        echo "    libgomp.so.1 is in the package libgomp1 (Debian, Ubuntu) or libgomp (RHEL, Fedora)." ;;
+    esac
+    echo "    Install them and run this again.  Nothing was changed."
+    exit 1
+fi
+
 # --- Install ---
 echo "==> Installing core extension..."
 install -m 755 "$PKG/plexaridb.so"       "$LIBDIR/"
@@ -375,24 +493,32 @@ ls -lh "$EXTDIR/plexaridb.control"
 # are silently absent.
 NEEDS_RESTART=0
 PRELOAD_MSG=""
-if PRELOAD=$(psql_super "SHOW shared_preload_libraries"); then
+
+# Prints a preload list with plexaridb added, as ALTER SYSTEM takes it: each
+# library in quotes of its own.  One quoted string is one library's name to
+# PostgreSQL, commas and all, and a server told to load it does not start.
+#   pg_stat_statements, auto_explain
+#   -> 'pg_stat_statements', 'auto_explain', 'plexaridb'
+preload_list() {
+    sed "s/ *, */', '/g; s/^/'/; s/\$/', 'plexaridb'/; s/^'', //" <<< "$1"
+}
+
+if [ "$RUNNING_PG" = "$PG_VERSION" ] && PRELOAD=$(psql_super "SHOW shared_preload_libraries"); then
     if [[ ",${PRELOAD}," == *plexaridb* ]]; then
         # Already preloaded — but the server is still running the OLD .so;
         # the file we just replaced is only picked up at startup.
         NEEDS_RESTART=1
         PRELOAD_MSG="shared_preload_libraries already includes plexaridb."
     elif [ "$CONFIGURE_PRELOAD" -eq 1 ]; then
-        if [[ "$PRELOAD" == *"'"* || "$PRELOAD" == *'"'* ]]; then
-            PRELOAD_MSG="Could not safely edit shared_preload_libraries='$PRELOAD' (quoting); add plexaridb manually."
+        # The value goes back to the server through a shell where there is no
+        # sudo, so one with a character a shell or SQL reads is left alone.
+        if [[ ! "$PRELOAD" =~ ^[A-Za-z0-9_./,\ -]*$ ]]; then
+            PRELOAD_MSG="Could not safely edit shared_preload_libraries='$PRELOAD'; add plexaridb manually."
         else
-            if [ -z "$PRELOAD" ]; then
-                NEWVAL="plexaridb"
-            else
-                NEWVAL="$PRELOAD, plexaridb"
-            fi
-            if psql_super "ALTER SYSTEM SET shared_preload_libraries = '$NEWVAL'" >/dev/null; then
+            NEWVAL=$(preload_list "$PRELOAD")
+            if psql_super "ALTER SYSTEM SET shared_preload_libraries = $NEWVAL" >/dev/null; then
                 NEEDS_RESTART=1
-                PRELOAD_MSG="Set shared_preload_libraries = '$NEWVAL' (via ALTER SYSTEM)."
+                PRELOAD_MSG="Set shared_preload_libraries = $NEWVAL (via ALTER SYSTEM)."
             else
                 PRELOAD_MSG="ALTER SYSTEM failed (needs superuser); add plexaridb to shared_preload_libraries manually."
             fi
@@ -401,7 +527,7 @@ if PRELOAD=$(psql_super "SHOW shared_preload_libraries"); then
         PRELOAD_MSG="shared_preload_libraries does not include plexaridb.
     Enable the full engine (shared graph cache, background workers) with:
 
-        ALTER SYSTEM SET shared_preload_libraries = '${PRELOAD:+$PRELOAD, }plexaridb';
+        ALTER SYSTEM SET shared_preload_libraries = $(preload_list "$PRELOAD");
 
     or re-run this installer with --configure-preload.
     Without it, CREATE EXTENSION works in a degraded mode (no shared CSR
@@ -409,7 +535,7 @@ if PRELOAD=$(psql_super "SHOW shared_preload_libraries"); then
         NEEDS_RESTART=1
     fi
 else
-    PRELOAD_MSG="No running PostgreSQL server detected — before starting one, add to postgresql.conf:
+    PRELOAD_MSG="No running PostgreSQL $PG_VERSION server detected — before starting one, add to postgresql.conf:
 
         shared_preload_libraries = 'plexaridb'"
 fi
