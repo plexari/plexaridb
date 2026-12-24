@@ -18,7 +18,8 @@
 # site holds the host (a site published privately must: the organization's
 # path does not reach it), set the variable DOCS_SITE_HOLDS_HOST to "true"
 # and the built site is published inside a directory named for the base
-# path, so that the address is the same either way.
+# path, so that the address is the same either way, with a page at the
+# host's root that sends the reader there.
 
 name: Docs site
 
@@ -54,6 +55,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/site"
           if [ "$HOLDS_HOST" = true ]; then
             cp -r docs/dist "$RUNNER_TEMP/site$base"
+            # Nothing else answers at the host's root, which people type.
+            printf '%s\n' '<!doctype html>' '<html lang="en">' '<meta charset="utf-8">' \
+              '<title>PlexariDB documentation</title>' \
+              "<meta http-equiv=\"refresh\" content=\"0; url=$base/\">" \
+              "<p><a href=\"$base/\">PlexariDB documentation</a></p>" \
+              > "$RUNNER_TEMP/site/index.html"
           else
             cp -r docs/dist/. "$RUNNER_TEMP/site/"
           fi
