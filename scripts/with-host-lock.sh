@@ -22,10 +22,18 @@
 #
 # The lock is flock(2) on one file for the whole host, PDB_HOST_LOCK
 # (default /tmp/pdb_gate.lock); runs given different files do not wait for
-# each other.  The command and everything it starts on the host inherit the
-# open file, so the lock is free when the last of them has ended, however it
-# ended, and there is no stale lock to remove.  A run started under the lock
-# finds PDB_HOST_LOCK_HELD set and does not wait for itself.
+# each other.  The command inherits the open file, and so does what it
+# starts, except a process whose parent closes inherited files (Python's
+# subprocess module does).  The lock is free when the last process with the
+# file open has ended, however it ended, so there is no stale lock to remove.
+# A run started under the lock finds PDB_HOST_LOCK_HELD set and does not wait
+# for itself.
+#
+# The file stays empty.  It is in a directory every user can write to, so
+# nothing is written through its name and nothing is read from it; a waiting
+# run asks the kernel which process holds the lock.  Any user who can read
+# the file can also hold the lock: it keeps runs apart, it is not a guard
+# against another user of the host.
 #
 # Without the flock program (macOS has none) the command runs unlocked,
 # with a note saying so.
@@ -47,20 +55,36 @@ if ! command -v flock > /dev/null; then
     exec "$@"
 fi
 
-# Opened for reading, so that a file another user made serves as well.
-[ -e "$lock" ] || : >> "$lock"
+# Readable by every user whatever the umask, so that their runs can wait on
+# the same file.  noclobber creates the file or fails, and never follows a
+# symbolic link someone left under the name.
+[ -e "$lock" ] || (umask 022; set -o noclobber; : > "$lock") 2> /dev/null || true
+if [ ! -f "$lock" ] || [ ! -r "$lock" ]; then
+    echo "with-host-lock: $lock is not a file this user can read; remove it, or name another in PDB_HOST_LOCK" >&2
+    exit 1
+fi
 exec 9< "$lock"
 
-# What the holder wrote about itself, and whether its process still runs.
+# The oldest process that holds the lock.  A waiting run has the file open
+# too; only an open file that holds a lock shows one in /proc/<pid>/fdinfo.
+# Another user's processes cannot be looked into.
 holder() {
-    local text pid
-    text="$(cat "$lock" 2> /dev/null || true)"
-    pid="${text#process }"
-    pid="${pid%%[!0-9]*}"
-    echo "${text:-a run that left no description}"
-    if [ -n "$pid" ] && [ ! -d "/proc/$pid" ]; then
-        echo "with-host-lock: that process has ended; one it started still runs (fuser -v $lock)"
+    local info pid pids=""
+    while IFS= read -r info; do
+        if [ "${info/fdinfo/fd}" -ef "$lock" ]; then
+            pid="${info#/proc/}"
+            pids="$pids${pids:+,}${pid%%/*}"
+        fi
+    done < <(grep -ls '^lock:.*FLOCK' /proc/[0-9]*/fdinfo/* 2> /dev/null || true)
+    if [ -n "$pids" ]; then
+        info="$(ps -o pid=,lstart=,args= --sort=start_time -p "$pids" 2> /dev/null | head -n 1 | cut -c 1-300 || true)"
+        read -r pid info <<< "$info" || true
+        if [ -n "$pid" ]; then
+            echo "process $pid in $(readlink "/proc/$pid/cwd" 2> /dev/null || echo '?'), since $info"
+            return
+        fi
     fi
+    echo "its process is not visible to this user"
 }
 
 if ! flock -n 9; then
@@ -78,11 +102,6 @@ if ! flock -n 9; then
     done
     echo "with-host-lock: the host is free after $SECONDS seconds" >&2
 fi
-
-# For whoever waits next.  Another user's file cannot be written: the lock
-# still holds, and the description is then of an earlier run.
-{ printf 'process %s, since %s, in %s: %s\n' \
-    "$$" "$(date -u +%Y-%m-%dT%H:%MZ)" "$PWD" "$*" > "$lock"; } 2> /dev/null || true
 
 export PDB_HOST_LOCK_HELD="$lock"
 exec "$@"

@@ -486,6 +486,24 @@ MUTATIONS = [
      'export PDB_HOST_LOCK_HELD="$lock"\nexec "$@" 9<&-\n',
      "a lock the command does not hold",
      "a second command did not wait for the first"),
+    # check-host-lock.sh: a lock file only its maker can read
+    ("scripts/check-host-lock.sh", "scripts/with-host-lock.sh",
+     "(umask 022; set -o noclobber;",
+     "(set -o noclobber;",
+     "a lock file that stops another user's runs",
+     "another user cannot read a lock file made under umask 077"),
+    # check-host-lock.sh: a waiting run that takes any lock for this one
+    ("scripts/check-host-lock.sh", "scripts/with-host-lock.sh",
+     '-ef "$lock" ]; then\n',
+     '-ef /dev/null ]; then\n',
+     "a waiting run that cannot say what it waits for",
+     "the waiting command did not name the process it waited for"),
+    # check-host-lock.sh: a description written through the shared name
+    ("scripts/check-host-lock.sh", "scripts/with-host-lock.sh",
+     'export PDB_HOST_LOCK_HELD="$lock"\nexec "$@"\n',
+     'echo "$*" > "$lock"\nexport PDB_HOST_LOCK_HELD="$lock"\nexec "$@"\n',
+     "a write through a link another user left in /tmp",
+     "the file the lock's name links to was written to"),
     # check-host-lock.sh: a gate that starts without the lock
     ("scripts/check-host-lock.sh", "docker-dev.sh",
      'scripts/with-host-lock.sh" bash "$GATE_SELF" check "$@"',

@@ -23,7 +23,10 @@
 #   2. scripts/with-host-lock.sh, run here on a lock file of this check's
 #      own: a second command waits for the first and for what the first left
 #      running, a command under the lock does not wait for itself, and the
-#      command's arguments and exit status pass through.
+#      command's arguments and exit status pass through.  The waiting command
+#      names the process it waits for, the lock file is readable by every
+#      user under any umask, and a file the lock's name links to is not
+#      written to.
 #
 # KNOWN LIMITS: a new script that loads the host is not found; it is added
 # to the list here.  Without the flock program part 2 is skipped, as the
@@ -102,6 +105,17 @@ wait "$waiter" || fail "the second command failed: $(cat "$work/waiter")"
 for _ in $(seq 100); do [ "$(wc -l < "$work/order")" -lt 2 ] || break; sleep 0.1; done
 [ "$(tr '\n' ' ' < "$work/order")" = "first second " ] ||
     fail "a second command did not wait for the first, or for what it left running"
+
+grep -q 'waiting for another run on this host: process [0-9].*echo first' "$work/waiter" || [ ! -d /proc/self/fdinfo ] ||
+    fail "the waiting command did not name the process it waited for: $(cat "$work/waiter")"
+
+(umask 077; PDB_HOST_LOCK="$work/private" "${with[@]}" true)
+[ -n "$(find "$work/private" -perm -444)" ] || fail "another user cannot read a lock file made under umask 077"
+
+echo kept > "$work/victim"
+ln -s victim "$work/link"
+PDB_HOST_LOCK="$work/link" "${with[@]}" true || fail "a lock file behind a link was refused"
+[ "$(cat "$work/victim")" = kept ] || fail "the file the lock's name links to was written to"
 
 # As the gate runs a script: the outer command stays, and holds the lock,
 # while the inner one runs.
