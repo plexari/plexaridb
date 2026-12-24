@@ -22,6 +22,12 @@
 #
 # Exits non-zero if any path fails.
 set -u
+
+# One long run at a time on this host (scripts/with-host-lock.sh).
+if [ -z "${PDB_HOST_LOCK_HELD:-}" ]; then
+    exec bash "$(dirname "$0")/../with-host-lock.sh" bash "$0" "$@"
+fi
+
 cd "$(dirname "$0")/../.."
 
 PATHS="${*:-15:16 16:17 17:18}"

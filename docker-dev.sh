@@ -1382,6 +1382,12 @@ run_full_check() {
         fi
     fi
     case "$jobs" in ''|*[!0-9]*|0) print_error "GATE_JOBS takes a positive number"; return 2 ;; esac
+    # One long run at a time on this host: the gate starts itself again under
+    # the host's lock, waiting while another gate or matrix holds it.  A run
+    # refused above does not wait to be told so.
+    if [ -z "${PDB_HOST_LOCK_HELD:-}" ]; then
+        exec bash "$(dirname "$GATE_SELF")/scripts/with-host-lock.sh" bash "$GATE_SELF" check "$@"
+    fi
     GATE_STARTED=$SECONDS
     if [ "$mode" = docs ]; then
         print_status "Running the documentation gate (rules + build + README and docs examples + docs build)..."

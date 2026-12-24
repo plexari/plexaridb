@@ -468,6 +468,30 @@ MUTATIONS = [
      "",
      "ANALYZE in a fresh session sampling nothing and recording no rows",
      "pdb_tam_relation_size reads a base header before learning the store identity"),
+    # check-host-lock.sh: the lock not taken
+    ("scripts/check-host-lock.sh", "scripts/with-host-lock.sh",
+     "if ! flock -n 9; then\n",
+     "if false; then\n",
+     "two long runs on one host at once",
+     "a second command did not wait for the first"),
+    # check-host-lock.sh: a run waiting for itself
+    ("scripts/check-host-lock.sh", "scripts/with-host-lock.sh",
+     'if [ "${PDB_HOST_LOCK_HELD:-}" = "$lock" ]; then\n',
+     "if false; then\n",
+     "a run under the lock waiting for the lock it holds",
+     "a command under the lock waited for itself"),
+    # check-host-lock.sh: the lock closed before the command starts
+    ("scripts/check-host-lock.sh", "scripts/with-host-lock.sh",
+     'export PDB_HOST_LOCK_HELD="$lock"\nexec "$@"\n',
+     'export PDB_HOST_LOCK_HELD="$lock"\nexec "$@" 9<&-\n',
+     "a lock the command does not hold",
+     "a second command did not wait for the first"),
+    # check-host-lock.sh: a gate that starts without the lock
+    ("scripts/check-host-lock.sh", "docker-dev.sh",
+     'scripts/with-host-lock.sh" bash "$GATE_SELF" check "$@"',
+     'scripts/ci/lint.sh"',
+     "a gate beside another gate",
+     "docker-dev.sh: run_full_check does not start itself again"),
     # check-gate-paths.sh: verdicts at a fixed host path two gates share
     ("scripts/check-gate-paths.sh", "docker-dev.sh",
      'GATE_VERDICTS="$GATE_RUN_DIR/verdicts.txt"',

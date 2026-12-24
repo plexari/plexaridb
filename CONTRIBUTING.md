@@ -151,7 +151,12 @@ dev container they can take up to 4 GB of shared buffers each and up to
 once the steps that load the host most are done.  Each run writes its
 verdicts, every later step's output and its own servers' logs to a
 directory of its own, `/tmp/pdb_gate/<container>/<time>-<mode>-<pid>/`
-(`PDB_GATE_ROOT` moves the root), so two gates never share a file;
+(`PDB_GATE_ROOT` moves the root), so two gates never share a file.  Two
+gates never run at once on one host either: the gate, the build matrix and
+the upgrade matrix each load the whole host, so a second one waits until the
+first has ended and says which run it waits for
+(`scripts/with-host-lock.sh`, which also holds the host for a command of
+your own);
 `bash scripts/ci/gate-modes.sh` checks that a parallel run and a `--serial`
 run reached the same ones, every rule and step once.  The server needs
 enough delta slots and connections for the steps side by side
