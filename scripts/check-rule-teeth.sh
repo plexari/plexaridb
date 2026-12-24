@@ -4423,6 +4423,17 @@ MUTATIONS = [
      "  bolt:\n",
      "a job that runs outside the plexari organization",
      "job bolt has no organization guard"),
+    # check-docs-host-root.sh
+    ("scripts/check-docs-host-root.sh", ".github/workflows/docs-site.yml",
+     '> "$RUNNER_TEMP/site/index.html"',
+     '> "$RUNNER_TEMP/index.html"',
+     "a page for the host's root written where nothing publishes it",
+     "the host's root does not send the reader to /plexaridb/"),
+    ("scripts/check-docs-host-root.sh", ".github/workflows/docs-site.yml",
+     'content=\\"0; url=$base/\\"',
+     'content=\\"0; url=/docs/\\"',
+     "a page at the host's root that leads elsewhere",
+     "the host's root does not send the reader to /plexaridb/"),
     # check-sign-offs.sh
     ("scripts/check-sign-offs.sh", "scripts/ci/sign-offs.sh",
      '"signed-off-by: "*" <${author,,}>") signed=yes ;;',
