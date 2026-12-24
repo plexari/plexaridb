@@ -19,14 +19,17 @@
 #
 #   1. run_full_check in docker-dev.sh, scripts/ci/build-matrix.sh and
 #      scripts/ci/upgrade-matrix.sh start themselves again through
-#      scripts/with-host-lock.sh, before their first use of docker.
+#      scripts/with-host-lock.sh, before the first use of docker this check
+#      looks for: is_running in the gate, a line that starts with docker in
+#      the matrices.
 #   2. scripts/with-host-lock.sh, run here on a lock file of this check's
 #      own: a second command waits for the first and for what the first left
 #      running, a command under the lock does not wait for itself, and the
 #      command's arguments and exit status pass through.  The waiting command
 #      names the process it waits for, the lock file is readable by every
 #      user under any umask, and a file the lock's name links to is not
-#      written to.
+#      written to.  Without the flock program, a script that starts itself
+#      again as those three do still starts, once.
 #
 # KNOWN LIMITS: a new script that loads the host is not found; it is added
 # to the list here.  Without the flock program part 2 is skipped, as the
@@ -73,11 +76,6 @@ if bad:
     sys.exit(1)
 PY
 
-if ! command -v flock > /dev/null; then
-    echo "check-host-lock: OK (the runs take the lock; no flock program here to try it with)"
-    exit 0
-fi
-
 work="$(mktemp -d)"
 trap 'rm -r -- "$work"' EXIT
 export PDB_HOST_LOCK="$work/lock"
@@ -90,6 +88,24 @@ fail() {
     echo "  scripts/with-host-lock.sh: $1"
     exit 1
 }
+
+# A PATH with nothing but bash and cat on it, so no flock program.
+mkdir "$work/bin"
+ln -s "$(command -v bash)" "$(command -v cat)" "$work/bin/"
+cat > "$work/again.sh" <<'SH'
+if [ -z "${PDB_HOST_LOCK_HELD:-}" ]; then
+    exec bash scripts/with-host-lock.sh bash "$0" "$@"
+fi
+echo "started $1"
+SH
+limit="$(command -v timeout || true)"
+got="$(PATH="$work/bin" ${limit:+"$limit" 10} bash "$work/again.sh" once 2> /dev/null)" || true
+[ "$got" = "started once" ] || fail "without flock, a run that starts itself again never starts"
+
+if ! command -v flock > /dev/null; then
+    echo "check-host-lock: OK (the runs go through scripts/with-host-lock.sh; no flock program here to try the lock with)"
+    exit 0
+fi
 
 # The first command's own process ends at once and leaves one behind, which
 # holds the lock until the file "go" appears.

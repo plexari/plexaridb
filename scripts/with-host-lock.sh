@@ -52,6 +52,9 @@ if [ "${PDB_HOST_LOCK_HELD:-}" = "$lock" ]; then
 fi
 if ! command -v flock > /dev/null; then
     echo "with-host-lock: no flock program here; running without the host lock" >&2
+    # Set here too: a run that starts itself again through this script does so
+    # until it finds the variable.
+    export PDB_HOST_LOCK_HELD="$lock"
     exec "$@"
 fi
 
@@ -59,6 +62,10 @@ fi
 # the same file.  noclobber creates the file or fails, and never follows a
 # symbolic link someone left under the name.
 [ -e "$lock" ] || (umask 022; set -o noclobber; : > "$lock") 2> /dev/null || true
+if [ ! -e "$lock" ]; then
+    echo "with-host-lock: cannot create $lock; name a file in a directory this user can write to in PDB_HOST_LOCK" >&2
+    exit 1
+fi
 if [ ! -f "$lock" ] || [ ! -r "$lock" ]; then
     echo "with-host-lock: $lock is not a file this user can read; remove it, or name another in PDB_HOST_LOCK" >&2
     exit 1
@@ -77,7 +84,7 @@ holder() {
         fi
     done < <(grep -ls '^lock:.*FLOCK' /proc/[0-9]*/fdinfo/* 2> /dev/null || true)
     if [ -n "$pids" ]; then
-        info="$(ps -o pid=,lstart=,args= --sort=start_time -p "$pids" 2> /dev/null | head -n 1 | cut -c 1-300 || true)"
+        info="$(ps -o pid=,lstart=,args= --sort=start_time -p "$pids" 2> /dev/null | sed -n '1p' | cut -c 1-300 || true)"
         read -r pid info <<< "$info" || true
         if [ -n "$pid" ]; then
             echo "process $pid in $(readlink "/proc/$pid/cwd" 2> /dev/null || echo '?'), since $info"

@@ -486,13 +486,19 @@ MUTATIONS = [
      'export PDB_HOST_LOCK_HELD="$lock"\nexec "$@" 9<&-\n',
      "a lock the command does not hold",
      "a second command did not wait for the first"),
+    # check-host-lock.sh: a run that starts itself again forever
+    ("scripts/check-host-lock.sh", "scripts/with-host-lock.sh",
+     '    export PDB_HOST_LOCK_HELD="$lock"\n    exec "$@"\n',
+     '    exec "$@"\n',
+     "a gate that never starts on a host without flock",
+     "without flock, a run that starts itself again never starts"),
     # check-host-lock.sh: a lock file only its maker can read
     ("scripts/check-host-lock.sh", "scripts/with-host-lock.sh",
      "(umask 022; set -o noclobber;",
      "(set -o noclobber;",
      "a lock file that stops another user's runs",
      "another user cannot read a lock file made under umask 077"),
-    # check-host-lock.sh: a waiting run that takes any lock for this one
+    # check-host-lock.sh: a waiting run that does not find the holder
     ("scripts/check-host-lock.sh", "scripts/with-host-lock.sh",
      '-ef "$lock" ]; then\n',
      '-ef /dev/null ]; then\n',
