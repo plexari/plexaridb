@@ -88,7 +88,7 @@ For a PostgreSQL %%tests.pgRange%% you run yourself, on Linux (amd64 with AVX2, 
 curl -fsSL https://plexari.com/plexaridb/install.sh | sudo bash -s -- --configure-preload
 ```
 
-The script downloads the [latest release](https://github.com/plexari/plexaridb/releases/latest) for the PostgreSQL that is running, checks it against the release's checksum file, and installs the extension and the Bolt server (`/usr/local/bin/plexaridb-bolt`). With `--configure-preload` it also adds `plexaridb` to `shared_preload_libraries` and keeps what is there; where it cannot, it prints what to add. Then:
+The script downloads the [latest release](https://github.com/plexari/plexaridb/releases/latest) for the PostgreSQL that is running, checks it against the release's checksum file, and installs the extension and the Bolt server (`/usr/local/bin/plexaridb-bolt`). With `--configure-preload` it also adds `plexaridb` to `shared_preload_libraries`, after the libraries the running server has loaded; where it cannot, it prints what to add. If you changed that setting and have not restarted since, restart before you run the script, or your change is lost. Then:
 
 1. Restart PostgreSQL. The script never does that for you.
 2. [Set up a database](#set-up-a-database), by hand: the script named there is in the repository. `CREATE EXTENSION vector` needs pgvector, which the packages do not include and only hybrid search uses.
@@ -97,6 +97,7 @@ It needs these, and stops before it replaces a file if one is missing:
 
 - glibc 2.34 or later, as in Ubuntu 22.04, Debian 12 and RHEL 9;
 - the minor release of PostgreSQL the package was compiled against, or a later one;
+- `pg_config`, which some distributions put in PostgreSQL's development package;
 - the OpenMP runtime: `libgomp1` on Debian and Ubuntu, `libgomp` on RHEL.
 
 On amd64 it also needs AVX2, from source as well. The script of release 0.1.0 only warns where the CPU has none: do not install it there, since PostgreSQL may not start with it. Later ones stop.

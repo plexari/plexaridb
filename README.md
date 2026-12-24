@@ -245,7 +245,7 @@ curl -fsSL https://plexari.com/plexaridb/install.sh | sudo bash -s -- --configur
 
 This installs the latest release's extension and Bolt server for the PostgreSQL that is
 running, 15 to 18, after checking the download's checksum, and adds `plexaridb` to
-`shared_preload_libraries`. It needs a current minor release of PostgreSQL and the OpenMP
+`shared_preload_libraries`, or prints what to add where it cannot. It needs a current minor release of PostgreSQL and the OpenMP
 runtime (`libgomp1` on Debian and Ubuntu, `libgomp` on RHEL), and stops before it changes
 anything if either is missing. On an amd64 CPU without AVX2 do not install it: release
 0.1.0's script only warns. Then restart Postgres, and in each database where you want a
