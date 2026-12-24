@@ -73,11 +73,11 @@ SELECT pdb_cypher('RETURN toFloatOrNull("abc") AS v');
  {"v": null}
 (1 row)
 
--- toFloatOrNull: boolean to float
-SELECT pdb_cypher('RETURN toFloatOrNull(true) AS v');
- pdb_cypher 
-------------
- {"v": 1.0}
+-- toFloatOrNull: a boolean is null, as toFloat refuses it (Neo4j 5.26)
+SELECT pdb_cypher('RETURN toFloatOrNull(true) AS a, toFloatOrNull(false) AS b');
+       pdb_cypher       
+------------------------
+ {"a": null, "b": null}
 (1 row)
 
 -- toBooleanOrNull: true string
@@ -139,6 +139,69 @@ SELECT pdb_cypher('RETURN toBooleanList(["1", 0, 2, " true ", 1.5, "x", null, tr
                         pdb_cypher                        
 ----------------------------------------------------------
  {"v": [null, false, true, true, null, null, null, true]}
+(1 row)
+
+-- The list conversions: an element that is a list or a map is one element,
+-- which gives null, so the result has the list's length.  toStringList gives
+-- a temporal value its text.  The answers are Neo4j 5.26's.
+SELECT pdb_cypher('RETURN toIntegerList([[1, 2], 3, {a: 1}, true, 1.7, "4", "x", null, point({x: 1, y: 2})]) AS v');
+                    pdb_cypher                     
+---------------------------------------------------
+ {"v": [null, 3, null, 1, 1, 4, null, null, null]}
+(1 row)
+
+SELECT pdb_cypher('RETURN toFloatList([true, 1, "2.5", "x", [1], {a: 1}, null, date("2020-01-01")]) AS v');
+                      pdb_cypher                       
+-------------------------------------------------------
+ {"v": [null, 1.0, 2.5, null, null, null, null, null]}
+(1 row)
+
+SELECT pdb_cypher('RETURN toBooleanList([[true], {a: 1}, 1.5, 1, 0, "true", "x", null, date("2020-01-01")]) AS v');
+                           pdb_cypher                           
+----------------------------------------------------------------
+ {"v": [null, null, null, true, false, true, null, null, null]}
+(1 row)
+
+SELECT pdb_cypher('RETURN toStringList([date("2020-01-01"), "a", 1, 1.5, true, null, [1], {a: 1}, duration("P1D"), datetime("2020-01-01T00:00:00Z")]) AS v');
+                                           pdb_cypher                                            
+-------------------------------------------------------------------------------------------------
+ {"v": ["2020-01-01", "a", "1", "1.5", "true", null, null, null, "P1D", "2020-01-01T00:00:00Z"]}
+(1 row)
+
+SELECT pdb_cypher('RETURN toIntegerList([]) AS a, toIntegerList(null) AS b, toStringList([[[]]]) AS c');
+            pdb_cypher             
+-----------------------------------
+ {"a": [], "b": null, "c": [null]}
+(1 row)
+
+-- toStringOrNull gives what toString gives, and null where toString refuses.
+SELECT pdb_cypher('RETURN toStringOrNull(date("2020-01-01")) AS a, toStringOrNull(duration("P1D")) AS b, toStringOrNull(localtime("10:00")) AS c, toStringOrNull(1.5) AS d, toStringOrNull([1]) AS e, toStringOrNull({a: 1}) AS f');
+                                     pdb_cypher                                     
+------------------------------------------------------------------------------------
+ {"a": "2020-01-01", "b": "P1D", "c": "10:00:00", "d": "1.5", "e": null, "f": null}
+(1 row)
+
+SELECT pdb_cypher('WITH point({x: 1, y: 2}) AS p RETURN toStringOrNull(p) = toString(p) AS same');
+   pdb_cypher   
+----------------
+ {"same": true}
+(1 row)
+
+-- A map is taken for a point only where its coordinates are numbers.
+SELECT pdb_cypher('RETURN toStringOrNull({x: "left", y: "top"}) AS a, toStringOrNull({x: 1}) AS b, toStringOrNull({x: 1, y: null}) AS c, toStringOrNull({longitude: 1, latitude: "a"}) AS d, toStringOrNull({x: 1, y: 2, z: "a"}) AS e, toStringList([{x: "left", y: "top"}, 1]) AS f');
+                                pdb_cypher                                 
+---------------------------------------------------------------------------
+ {"a": null, "b": null, "c": null, "d": null, "e": null, "f": [null, "1"]}
+(1 row)
+
+SELECT pdb_cypher('RETURN toString({x: "left", y: "top"}) AS v');
+ERROR:  TypeError: InvalidArgumentValue — toString() does not support generic MAP
+DETAIL:  PDB_ERROR: PDB.TypeError.InvalidArgumentValue
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+SELECT pdb_cypher('RETURN toStringOrNull({x: 1, y: 2, srid: 1e20}) AS v');
+            pdb_cypher            
+----------------------------------
+ {"v": "point({x: 1.0, y: 2.0})"}
 (1 row)
 
 -- toBooleanOrNull: null input

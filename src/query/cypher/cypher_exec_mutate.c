@@ -1996,6 +1996,47 @@ created_property_count(Datum props)
     return JB_ROOT_IS_OBJECT(jb) ? (int) JB_ROOT_COUNT(jb) : 0;
 }
 
+/*
+ * Append to an UPDATE of pdb_nodes' RETURNING list how many of the named
+ * labels the node had before the UPDATE, each name counted once: a label
+ * set on a node that has it, or removed from one that lacks it, changes
+ * nothing and so is not counted.  The sub-select reads the row under the
+ * snapshot the UPDATE started with, which does not see the UPDATE's own
+ * work.  Nor, under READ COMMITTED, does it see a commit the UPDATE waited
+ * for: where another transaction made the same change first both count it,
+ * and where it made the opposite change this one counts nothing.
+ */
+static void
+append_labels_held(StringInfo sql, const char *label, char **extra, int extra_count)
+{
+    char *q = quote_literal_cstr(label);
+    int i;
+
+    appendStringInfo(sql,
+                     ", (SELECT count(DISTINCT named.label) FROM pdb_nodes o, "
+                     "unnest(ARRAY[%s",
+                     q);
+    pfree(q);
+    for (i = 0; i < extra_count; i++)
+    {
+        q = quote_literal_cstr(extra[i]);
+        appendStringInfo(sql, ", %s", q);
+        pfree(q);
+    }
+    appendStringInfoString(sql, "]::text[]) AS named(label) WHERE o.node_id = pdb_nodes.node_id "
+                                "AND named.label = ANY(o.node_labels))");
+}
+
+/* The count append_labels_held() put in column col of the row returned. */
+static int64
+returned_labels_held(int col)
+{
+    bool isnull;
+    Datum d = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, col, &isnull);
+
+    return isnull ? 0 : DatumGetInt64(d);
+}
+
 /* The labels a created node counts in labels_added: each distinct name. */
 static int
 created_label_count(char **labels, int count)
@@ -2005,6 +2046,7 @@ created_label_count(char **labels, int count)
 
     for (i = 0; i < count; i++)
     {
+        CHECK_FOR_INTERRUPTS();
         for (j = 0; j < i; j++)
             if (strcmp(labels[i], labels[j]) == 0)
                 break;
@@ -7523,13 +7565,14 @@ exec_set_labels(CypherPlanSetLabels *sl, CypherExecContext *ctx)
             cypher_scope_clause(&sql, "pdb_nodes", PDB_SCOPE_NODE, ctx);
             appendStringInfoString(&sql,
                 " RETURNING array_to_string(node_labels, ',')");
+            append_labels_held(&sql, sl->label, NULL, 0);
             pfree(q);
         }
         ret = SPI_execute(sql.data, false, 0);
         pfree(sql.data);
         if (ret == SPI_OK_UPDATE_RETURNING && SPI_processed > 0)
         {
-            ctx->counters.labels_added++;
+            ctx->counters.labels_added += 1 - returned_labels_held(2);
             cypher_scope_written_node(ctx, entity_id);
         }
 
@@ -7888,6 +7931,7 @@ exec_remove_labels(CypherPlanRemoveLabels *rl, CypherExecContext *ctx)
             appendStringInfoString(&sql,
                 " RETURNING array_to_string(node_labels, ','), ");
             cypher_scope_labels_admit_sql(&sql, "node_labels", ctx);
+            append_labels_held(&sql, rl->label, rl->extra_labels, rl->extra_label_count);
             pfree(expr.data);
         }
         ret = SPI_execute(sql.data, false, 0);
@@ -7913,7 +7957,7 @@ exec_remove_labels(CypherPlanRemoveLabels *rl, CypherExecContext *ctx)
                          errhint("Keep an allowed label on the node.")));
         }
 
-        ctx->counters.labels_removed += 1 + rl->extra_label_count;
+        ctx->counters.labels_removed += returned_labels_held(3);
         cypher_scope_written_node(ctx, entity_id);
 
         /* Update in-memory entity with new labels */
@@ -8211,13 +8255,14 @@ apply_set_labels_inline(CypherPlanSetLabels *sl, CypherExecRow *row,
         mutate_inline_target_scope(&sql, "pdb_nodes", PDB_SCOPE_NODE, entity_id, ctx);
         appendStringInfoString(&sql,
             " RETURNING array_to_string(node_labels, ',')");
+        append_labels_held(&sql, sl->label, NULL, 0);
         pfree(q);
     }
     ret = SPI_execute(sql.data, false, 0);
     pfree(sql.data);
     if (ret == SPI_OK_UPDATE_RETURNING && SPI_processed > 0)
     {
-        ctx->counters.labels_added++;
+        ctx->counters.labels_added += 1 - returned_labels_held(2);
         cypher_scope_written_node(ctx, entity_id);
         updated_labels_csv = SPI_getvalue(SPI_tuptable->vals[0],
                                            SPI_tuptable->tupdesc, 1);

@@ -542,29 +542,48 @@ SELECT pdb_cypher('RETURN point({longitude:13.4, latitude:52.5, height:100}) AS 
  {"p": {"srid": 4979, "height": 100.0, "latitude": 52.5, "longitude": 13.4}}
 (1 row)
 
--- toString(point) renders the canonical point({...}) form, not raw JSON.
+-- toString(point) gives Neo4j's text: x, y and z in every reference system,
+-- each coordinate in full as a float, and the system's name.
 SELECT pdb_cypher('RETURN toString(point({x:1, y:2})) AS s');
-          pdb_cypher          
-------------------------------
- {"s": "point({x: 1, y: 2})"}
+                     pdb_cypher                     
+----------------------------------------------------
+ {"s": "point({x: 1.0, y: 2.0, crs: 'cartesian'})"}
 (1 row)
 
 SELECT pdb_cypher('RETURN toString(point({x:1, y:2, z:3})) AS s');
-             pdb_cypher             
-------------------------------------
- {"s": "point({x: 1, y: 2, z: 3})"}
+                          pdb_cypher                           
+---------------------------------------------------------------
+ {"s": "point({x: 1.0, y: 2.0, z: 3.0, crs: 'cartesian-3d'})"}
 (1 row)
 
 SELECT pdb_cypher('RETURN toString(point({longitude:13.4, latitude:52.5})) AS s');
                     pdb_cypher                     
 ---------------------------------------------------
- {"s": "point({longitude: 13.4, latitude: 52.5})"}
+ {"s": "point({x: 13.4, y: 52.5, crs: 'wgs-84'})"}
 (1 row)
 
 SELECT pdb_cypher('RETURN toString(point({longitude:13.4, latitude:52.5, height:100})) AS s');
                            pdb_cypher                           
 ----------------------------------------------------------------
- {"s": "point({longitude: 13.4, latitude: 52.5, height: 100})"}
+ {"s": "point({x: 13.4, y: 52.5, z: 100.0, crs: 'wgs-84-3d'})"}
+(1 row)
+
+SELECT pdb_cypher('RETURN toString(point({longitude: 13.4049540123, latitude: 52.5200065999})) AS s');
+                             pdb_cypher                              
+---------------------------------------------------------------------
+ {"s": "point({x: 13.4049540123, y: 52.5200065999, crs: 'wgs-84'})"}
+(1 row)
+
+SELECT pdb_cypher('RETURN toString(point({x: 123456789.125, y: 1.5e-7})) AS s');
+                            pdb_cypher                             
+-------------------------------------------------------------------
+ {"s": "point({x: 1.23456789125E8, y: 1.5E-7, crs: 'cartesian'})"}
+(1 row)
+
+SELECT pdb_cypher('RETURN toStringOrNull(point({x: 1, y: 2})) AS s, toStringList([point({x: 0.1, y: 1e20, z: 3})]) AS l');
+                                                      pdb_cypher                                                      
+----------------------------------------------------------------------------------------------------------------------
+ {"l": ["point({x: 0.1, y: 1.0E20, z: 3.0, crs: 'cartesian-3d'})"], "s": "point({x: 1.0, y: 2.0, crs: 'cartesian'})"}
 (1 row)
 
 -- ==============================================================================

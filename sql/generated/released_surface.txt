@@ -1856,6 +1856,7 @@ setting plexaridb.allowed_labels
 setting plexaridb.allowed_operations
 setting plexaridb.anchored_expand_sql
 setting plexaridb.auto_analyze_threshold
+setting plexaridb.backup_hold_max_mb
 setting plexaridb.base_node_memo
 setting plexaridb.batch_key_probes
 setting plexaridb.bulk_edge_insert

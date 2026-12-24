@@ -10,7 +10,8 @@
 -- the map it writes (nulls dropped) and the node's distinct labels; SET n.p,
 -- REMOVE n.p count one; SET n += map counts each key written and each old
 -- key a null removes; SET n = map counts each key written and each old key
--- it drops; MERGE ... ON CREATE / ON MATCH actions count as their clauses.
+-- it drops; SET n:L and REMOVE n:L count a label only where the node gains or
+-- loses it; MERGE ... ON CREATE / ON MATCH actions count as their clauses.
 -- The statements run in order on one graph, twice: with the batched create
 -- paths on, then off, and the two runs must agree.
 
@@ -37,7 +38,24 @@ INSERT INTO v521_q VALUES
  (19, $q$MATCH (n:V521M) SET n.i = 0$q$),
  (20, $q$MATCH (n:V521M) REMOVE n.j$q$),
  (21, $q$MATCH (n:V521M) SET n:V521L$q$),
- (22, $q$MATCH (n:V521M) DETACH DELETE n$q$);
+ (22, $q$MATCH (n:V521M) DETACH DELETE n$q$),
+ -- A label counts only where it changes the node: not one the node already
+ -- has, nor the removal of one it lacks.  The counts are Neo4j 5.26's.
+ (23, $q$CREATE (:V521N)$q$),
+ (24, $q$MATCH (n:V521N) SET n:V521N$q$),
+ (25, $q$MATCH (n:V521N) SET n:V521N:V521O$q$),
+ (26, $q$MATCH (n:V521N) SET n:V521P:V521P$q$),
+ (27, $q$MATCH (n:V521N) REMOVE n:V521Q$q$),
+ (28, $q$MATCH (n:V521N) REMOVE n:V521O:V521Q$q$),
+ (29, $q$MATCH (n:V521N) REMOVE n:V521P:V521P$q$),
+ (30, $q$MATCH (n:V521N) UNWIND [1, 2] AS i SET n:V521T$q$),
+ (31, $q$MERGE (n:V521N) ON MATCH SET n:V521N$q$),
+ (32, $q$MERGE (n:V521N) ON MATCH SET n:V521U$q$),
+ (33, $q$MERGE (n:V521W) ON CREATE SET n:V521W$q$),
+ (34, $q$MERGE (n:V521X) ON CREATE SET n:V521Y$q$),
+ (35, $q$MATCH (n:V521N) SET n:V521Z REMOVE n:V521Z$q$),
+ (36, $q$CREATE (:V521AA:V521AA)$q$),
+ (37, $q$MATCH (n:V521AA) REMOVE n:V521AA$q$);
 
 -- Each statement's counters, the nonzero ones, in a fresh graph.
 CREATE FUNCTION v521_run() RETURNS TABLE (ord int, txt text, counters jsonb)
@@ -71,6 +89,12 @@ RESET plexaridb.create_edge_batch;
 SELECT b.ord, b.counters AS batched, w.counters AS rowwise
   FROM v521_batched b JOIN v521_rowwise w USING (ord)
  WHERE b.counters IS DISTINCT FROM w.counters;
+
+-- A label written twice in a pattern is one label: the node holds it once
+SELECT pdb_cypher('CREATE (n:V521AB:V521AC:V521AB) RETURN labels(n) AS l');
+SELECT pdb_cypher('UNWIND [1, 2] AS i CREATE (n:V521AD:V521AD {i: i}) RETURN labels(n) AS l');
+SELECT pdb_cypher('MERGE (n:V521AE:V521AE {k: 1}) RETURN labels(n) AS l');
+SELECT pdb_cypher('MATCH (n:V521AB:V521AB) RETURN labels(n) AS l');
 
 SELECT count(*) FROM pdb_cypher('MATCH (n) WHERE any(l IN labels(n) WHERE l STARTS WITH ''V521'') DETACH DELETE n');
 

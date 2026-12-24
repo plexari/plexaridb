@@ -298,8 +298,14 @@ such a view.
     duplicate from the start, whichever of the graph and the constraint
     the restore loads first, unless the restore ran with triggers off
     (`--disable-triggers`, or `session_replication_role = replica`): then
-    it holds from that call on.  Until the call, no lookup uses the keys
-    in `pdb_node_unique_keys`.  If the source already held a duplicate, the
+    a constraint that keeps its keys in `pdb_node_unique_keys` holds fully
+    only from that call on.  Until the call, no lookup uses the keys in
+    that table, except after a data-only restore with `--disable-triggers`
+    into the database the dump came from, or a copy of it made with
+    `CREATE DATABASE ... TEMPLATE`: the restored constraint can then still
+    say its keys are whole, and a lookup that trusts it can miss a
+    node.  After any restore with `--disable-triggers`, make the call
+    before you use the graph.  If the source already held a duplicate, the
     restore fails on the graph when the constraint was loaded first.  When
     the graph was, the constraint is restored; if it keeps its keys in
     `pdb_node_unique_keys`, as every constraint on more than one property
@@ -605,9 +611,7 @@ Two settings size the history, the way `wal_keep_size` sizes WAL:
 | `plexaridb.csr_journal_keep_mb` | 1024 | retained history kept below the live base's position; older segments are deleted oldest-first once the total exceeds it |
 
 A standby's redo writes the journal entries and the property bytes they
-name without a flush per record, so it keeps pace with a primary writing
-nodes rather than falling behind it (the changelog records the
-measurement). Redo flushes both at a cadence instead:
+name without a flush per record. It flushes both at a cadence instead:
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -736,9 +740,8 @@ disk would cost more than taking the backup again.
 It copies each file of the running source a megabyte at a time and opens
 the file again for each piece. If the source publishes a build of its
 store between two pieces, the copy of the base is the old build's
-beginning and the new one's end. A base in the current format names its
-build at both ends, so the rewound server refuses such a copy instead of
-answering from it (for a base in an older format, see below):
+beginning and the new one's end. A base names its build at both ends, so
+the rewound server refuses such a copy instead of answering from it:
 
 ```text
 ERROR:  graph store base "..." is unreadable: its beginning and its end are from two different builds
@@ -776,24 +779,16 @@ readable:
 
 - A fold segment copied in two parts, or one that was written over another
   base than the copy holds, is not read. Its changes are in the base already
-  or come from the journal, and the next build removes it. A segment written
-  by 0.1.0 carries no build id, so a torn one is not noticed: a build on the
-  source before `pg_rewind` starts removes it.
+  or come from the journal, and the next build removes it.
 - A projection copied in two parts is not found, and is not listed. Create
   it again with `pdb_projection_create`.
 
 The server log names the file and the reason in each case.
 `test/tap/t/085_torn_segment_projection.pl` is the proving test.
 
-A base written before this check existed names its build only at the
-beginning, so a torn copy of one is not always noticed, by the
-`SELECT count(*)` check above or by a build. Before `pg_rewind` starts, run
-`SELECT plexaridb.pdb_graph_store_build()` on the source in each database
-that holds a graph: that writes the current format. Do not run it on the
-rewound server instead: a build there can carry a torn base's wrong rows
-into a new base that passes the check. `test/tap/t/084_store_torn_base.pl` is the
-proving test: it copies a base with the calls `pg_rewind` makes, builds
-between two of them, and starts a server over the copy.
+`test/tap/t/084_store_torn_base.pl` is the proving test for the base: it
+copies one with the calls `pg_rewind` makes, builds between two of them, and
+starts a server over the copy.
 
 If `plexaridb.store_directory` points outside the data directory, your
 backup tool does not copy it: include that directory in the backup, or

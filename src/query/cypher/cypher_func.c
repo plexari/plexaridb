@@ -857,6 +857,101 @@ tostring_zone_offset(const char *ts_in, const char *tz, char *buf, size_t buflen
     return computed;
 }
 
+/*
+ * Whether a map has numeric coordinates, as every map that point() makes
+ * does: x and y, or longitude and latitude, and a third that is a number
+ * where there is one.  Sets the coordinates, longitude first, and z to
+ * a null pointer where the point has two.
+ */
+static bool
+point_coordinates(Datum map, Datum *x, Datum *y, Datum *z)
+{
+    *x = cypher_jsonb_get_field(map, "x");
+    *y = cypher_jsonb_get_field(map, "y");
+    *z = cypher_jsonb_get_field(map, "z");
+    if (DatumGetPointer(*x) == NULL || DatumGetPointer(*y) == NULL)
+    {
+        *x = cypher_jsonb_get_field(map, "longitude");
+        *y = cypher_jsonb_get_field(map, "latitude");
+        *z = cypher_jsonb_get_field(map, "height");
+        if (DatumGetPointer(*x) == NULL || DatumGetPointer(*y) == NULL)
+            return false;
+    }
+    return strcmp(cypher_jsonb_type_name(*x), "NUMBER") == 0 &&
+           strcmp(cypher_jsonb_type_name(*y), "NUMBER") == 0 &&
+           (DatumGetPointer(*z) == NULL || strcmp(cypher_jsonb_type_name(*z), "NUMBER") == 0);
+}
+
+/*
+ * Whether toString takes a value: a number, a string, a boolean, or a
+ * temporal value or point.  Those last are stored as maps and known by
+ * their fields; any other map, and a list, node, relationship or path, is
+ * refused.
+ */
+static bool
+tostring_takes(Datum value)
+{
+    static const char *const fields[] = {"year", "years", "days", "hour"};
+    const char *tn = cypher_jsonb_type_name(value);
+    Datum x, y, z;
+    int i;
+
+    if (strcmp(tn, "LIST") == 0 || strcmp(tn, "NODE") == 0 || strcmp(tn, "RELATIONSHIP") == 0 ||
+        strcmp(tn, "PATH") == 0)
+        return false;
+    if (strcmp(tn, "MAP") != 0)
+        return true;
+    for (i = 0; i < (int)lengthof(fields); i++)
+        if (DatumGetPointer(cypher_jsonb_get_field(value, fields[i])) != NULL)
+            return true;
+    return point_coordinates(value, &x, &y, &z);
+}
+
+/*
+ * The text Neo4j's toString gives a point, or NULL where the map is not
+ * one: point({x: 13.4, y: 52.5, crs: 'wgs-84'}).  The coordinates are
+ * named x, y and z in every reference system, so a geographic point's
+ * longitude comes first, and each is written as toString writes a float.
+ * A map with no srid, or one that Cypher has no name for, gets no crs.
+ */
+static char *
+point_text(Datum map)
+{
+    Datum x, y, z;
+    Datum srid = cypher_jsonb_get_field(map, "srid");
+    StringInfoData s;
+
+    if (!point_coordinates(map, &x, &y, &z))
+        return NULL;
+
+    initStringInfo(&s);
+    appendStringInfo(&s, "point({x: %s, y: %s",
+                     cypher_float_display_text(cypher_jsonb_to_float8(x)),
+                     cypher_float_display_text(cypher_jsonb_to_float8(y)));
+    if (DatumGetPointer(z) != NULL)
+        appendStringInfo(&s, ", z: %s", cypher_float_display_text(cypher_jsonb_to_float8(z)));
+    if (DatumGetPointer(srid) != NULL)
+    {
+        /* As a double, which takes an integer beyond int64: a client's map
+         * can hold one here. */
+        double id = cypher_jsonb_to_float8(srid);
+        const char *crs = NULL;
+
+        if (id == 7203)
+            crs = "cartesian";
+        else if (id == 9157)
+            crs = "cartesian-3d";
+        else if (id == 4326)
+            crs = "wgs-84";
+        else if (id == 4979)
+            crs = "wgs-84-3d";
+        if (crs != NULL)
+            appendStringInfo(&s, ", crs: '%s'", crs);
+    }
+    appendStringInfoString(&s, "})");
+    return s.data;
+}
+
 /* toString(value) -> string */
 static Datum
 func_tostring(Datum *args, bool *arg_nulls, int nargs)
@@ -866,52 +961,21 @@ func_tostring(Datum *args, bool *arg_nulls, int nargs)
     if (nargs < 1 || arg_nulls[0])
         return cypher_make_jsonb_null();
 
-    /* Spec TypeError on list and "plain" map/node/rel/path.  Temporal
-     * objects and points are stored as maps but have a recognized
-     * shape that toString renders below — those remain valid.  The
-     * simplest check: reject LIST outright, and reject MAP only if it
-     * isn't one of the recognized temporal/point shapes. */
+    if (!tostring_takes(args[0]))
     {
         const char *tn = cypher_jsonb_type_name(args[0]);
-        if (strcmp(tn, "LIST") == 0 ||
-            strcmp(tn, "NODE") == 0 ||
-            strcmp(tn, "RELATIONSHIP") == 0 ||
-            strcmp(tn, "PATH") == 0)
-        {
-            ereport(ERROR,
-                    (errcode(ERRCODE_DATATYPE_MISMATCH),
-                     errmsg("TypeError: InvalidArgumentValue — "
-                            "toString() requires NUMBER, STRING, "
-                            "BOOLEAN, or temporal/point, got %s", tn),
-                     PDB_ERRDETAIL("PDB.TypeError.InvalidArgumentValue")));
-        }
+
         if (strcmp(tn, "MAP") == 0)
-        {
-            /* Reject plain maps; allow only temporal / point /
-             * time shapes (date, datetime, localdatetime, duration,
-             * time, localtime, point). */
-            Datum yr_d   = cypher_jsonb_get_field(args[0], "year");
-            Datum dur_y  = cypher_jsonb_get_field(args[0], "years");
-            Datum dur_d  = cypher_jsonb_get_field(args[0], "days");
-            Datum hour_d = cypher_jsonb_get_field(args[0], "hour");
-            Datum x_d    = cypher_jsonb_get_field(args[0], "x");
-            Datum lat_d  = cypher_jsonb_get_field(args[0], "latitude");
-            bool is_recognized =
-                (DatumGetPointer(yr_d) != NULL) ||
-                (DatumGetPointer(dur_y) != NULL) ||
-                (DatumGetPointer(dur_d) != NULL) ||
-                (DatumGetPointer(hour_d) != NULL) ||
-                (DatumGetPointer(x_d) != NULL) ||
-                (DatumGetPointer(lat_d) != NULL);
-            if (!is_recognized)
-            {
-                ereport(ERROR,
-                        (errcode(ERRCODE_DATATYPE_MISMATCH),
-                         errmsg("TypeError: InvalidArgumentValue — "
-                                "toString() does not support generic MAP"),
-                         PDB_ERRDETAIL("PDB.TypeError.InvalidArgumentValue")));
-            }
-        }
+            ereport(ERROR, (errcode(ERRCODE_DATATYPE_MISMATCH),
+                            errmsg("TypeError: InvalidArgumentValue — "
+                                   "toString() does not support generic MAP"),
+                            PDB_ERRDETAIL("PDB.TypeError.InvalidArgumentValue")));
+        ereport(ERROR, (errcode(ERRCODE_DATATYPE_MISMATCH),
+                        errmsg("TypeError: InvalidArgumentValue — "
+                               "toString() requires NUMBER, STRING, "
+                               "BOOLEAN, or temporal/point, got %s",
+                               tn),
+                        PDB_ERRDETAIL("PDB.TypeError.InvalidArgumentValue")));
     }
 
     /* toString(value, precision) — optional precision for floats */
@@ -1162,58 +1226,15 @@ func_tostring(Datum *args, bool *arg_nulls, int nargs)
                 }
             }
 
-            /* point: detect via {x,y[,z],srid} (cartesian) or
-             * {latitude, longitude[, height], srid} (WGS84).  Render
-             * in the canonical Cypher form, e.g.
-             *   point({x: 1, y: 2})
-             *   point({longitude: 13.4, latitude: 52.5}). */
             {
-                Datum x_d = cypher_jsonb_get_field(args[0], "x");
-                Datum y_d = cypher_jsonb_get_field(args[0], "y");
-                Datum lat_d = cypher_jsonb_get_field(args[0], "latitude");
-                Datum lon_d = cypher_jsonb_get_field(args[0], "longitude");
-                Datum srid_d = cypher_jsonb_get_field(args[0], "srid");
+                char *text = point_text(args[0]);
 
-                if (DatumGetPointer(x_d) != NULL &&
-                    DatumGetPointer(y_d) != NULL)
+                if (text != NULL)
                 {
-                    Datum z_d = cypher_jsonb_get_field(args[0], "z");
-                    StringInfoData s;
-                    initStringInfo(&s);
-                    appendStringInfo(&s, "point({x: %g, y: %g",
-                                     cypher_jsonb_to_float8(x_d),
-                                     cypher_jsonb_to_float8(y_d));
-                    if (DatumGetPointer(z_d) != NULL)
-                        appendStringInfo(&s, ", z: %g",
-                                         cypher_jsonb_to_float8(z_d));
-                    appendStringInfoString(&s, "})");
-                    {
-                        Datum d = cypher_make_jsonb_string(s.data);
-                        pfree(s.data);
-                        (void) srid_d;
-                        return d;
-                    }
-                }
-                if (DatumGetPointer(lat_d) != NULL &&
-                    DatumGetPointer(lon_d) != NULL)
-                {
-                    Datum h_d = cypher_jsonb_get_field(args[0], "height");
-                    StringInfoData s;
-                    initStringInfo(&s);
-                    appendStringInfo(&s,
-                        "point({longitude: %g, latitude: %g",
-                        cypher_jsonb_to_float8(lon_d),
-                        cypher_jsonb_to_float8(lat_d));
-                    if (DatumGetPointer(h_d) != NULL)
-                        appendStringInfo(&s, ", height: %g",
-                                         cypher_jsonb_to_float8(h_d));
-                    appendStringInfoString(&s, "})");
-                    {
-                        Datum d = cypher_make_jsonb_string(s.data);
-                        pfree(s.data);
-                        (void) srid_d;
-                        return d;
-                    }
+                    Datum d = cypher_make_jsonb_string(text);
+
+                    pfree(text);
+                    return d;
                 }
             }
         }
@@ -1360,9 +1381,8 @@ float_word_is_java(const char *str, double val)
     return *p == '\0';
 }
 
-/* toFloatOrNull(value) -> float or null
- * Like toFloat but also parses numeric strings. Returns null for
- * unconvertible values (openCypher spec). */
+/* toFloatOrNull(value) -> float or null: a number or a numeric string as a
+ * float, anything else null, a boolean included, as in Neo4j. */
 static Datum
 func_tofloatornull(Datum *args, bool *arg_nulls, int nargs)
 {
@@ -1379,10 +1399,7 @@ func_tofloatornull(Datum *args, bool *arg_nulls, int nargs)
     JsonbExtractScalar(&jb->root, &scalar);
 
     if (scalar.type == jbvNumeric)
-        return cypher_make_jsonb_float(
-            cypher_numeric_to_float8(scalar.val.numeric));
-    if (scalar.type == jbvBool)
-        return cypher_make_jsonb_float(scalar.val.boolean ? 1.0 : 0.0);
+        return cypher_make_jsonb_float(cypher_numeric_to_float8(scalar.val.numeric));
     if (scalar.type == jbvString)
     {
         char *str = pnstrdup(scalar.val.string.val, scalar.val.string.len);
@@ -1409,34 +1426,19 @@ func_tofloatornull(Datum *args, bool *arg_nulls, int nargs)
     return cypher_make_jsonb_null();
 }
 
-/* toStringOrNull(expr) -> string or null on failure */
+/* toStringOrNull(expr) -> what toString gives, or null for a value toString
+ * refuses. */
 static Datum
 func_tostringornull(Datum *args, bool *arg_nulls, int nargs)
 {
-    char *str;
-
-    if (nargs < 1 || arg_nulls[0])
+    if (nargs < 1 || arg_nulls[0] || !tostring_takes(args[0]))
         return cypher_make_jsonb_null();
-
-    /* Neo4j: only scalars stringify; lists/maps/nodes return null. */
-    {
-        Jsonb *tjb = DatumGetJsonbP(args[0]);
-        if (!JB_ROOT_IS_SCALAR(tjb))
-            return cypher_make_jsonb_null();
-    }
-
-    str = cypher_jsonb_to_display_cstring(args[0]);
-    if (str == NULL)
-        return cypher_make_jsonb_null();
-
-    {
-        Datum d = cypher_make_jsonb_string(str);
-        pfree(str);
-        return d;
-    }
+    return func_tostring(args, arg_nulls, 1);
 }
 
-/* Helper: iterate a JSONB list and convert each element with a converter function */
+/* Convert each element of a list with a converter function.  A nested list
+ * or map is one element, handed to the converter whole, so the result always
+ * has the length of the list. */
 static Datum
 func_convert_list(Datum *args, bool *arg_nulls, int nargs,
                   Datum (*converter)(Datum *, bool *, int))
@@ -1460,7 +1462,7 @@ func_convert_list(Datum *args, bool *arg_nulls, int nargs,
     elems = palloc(sizeof(Datum) * cap);
     it = JsonbIteratorInit(&jb->root);
 
-    while ((r = JsonbIteratorNext(&it, &v, false)) != WJB_DONE)
+    while ((r = JsonbIteratorNext(&it, &v, true)) != WJB_DONE)
     {
         if (r == WJB_ELEM)
         {
@@ -1469,14 +1471,14 @@ func_convert_list(Datum *args, bool *arg_nulls, int nargs,
             Datum elem_datum;
             bool elem_null;
 
-            /* Build a scalar JSONB from the iterator value */
+            /* Build a JSONB value from the iterator value */
             {
                 JsonbValue jbv;
-                Jsonb *scalar_jb;
+                Jsonb *elem_jb;
 
                 jbv = *elem_val;
-                scalar_jb = JsonbValueToJsonb(&jbv);
-                elem_datum = PointerGetDatum(scalar_jb);
+                elem_jb = JsonbValueToJsonb(&jbv);
+                elem_datum = PointerGetDatum(elem_jb);
             }
 
             elem_null = (v.type == jbvNull);
@@ -1526,11 +1528,12 @@ func_tointegerlist(Datum *args, bool *arg_nulls, int nargs)
     return func_convert_list(args, arg_nulls, nargs, func_tointegerornull);
 }
 
-/* toStringList(list) -> list of strings */
+/* toStringList(list) -> list of strings.  An element toString would refuse
+ * (a list, a map) becomes null, as in Neo4j. */
 static Datum
 func_tostringlist(Datum *args, bool *arg_nulls, int nargs)
 {
-    return func_convert_list(args, arg_nulls, nargs, func_tostring);
+    return func_convert_list(args, arg_nulls, nargs, func_tostringornull);
 }
 
 /* Resolve the numeric UTC offset (in seconds, east-positive) for a

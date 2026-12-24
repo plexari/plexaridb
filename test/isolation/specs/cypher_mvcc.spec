@@ -32,6 +32,12 @@ step s1_add_node {
     SELECT * FROM pdb_cypher('CREATE (n:MvccIso) SET n.name = "added_by_s1"');
 }
 
+step s1_sql_add_node {
+    INSERT INTO pdb_nodes (node_id, node_type, node_labels) VALUES (9004, 'MvccIso', ARRAY['MvccIso']);
+}
+
+step s1_sql_count { SELECT count(*) FROM pdb_nodes WHERE node_type = 'MvccIso'; }
+
 step s1_add_edge {
     SELECT * FROM pdb_cypher(
         'MATCH (a:MvccIso), (b:MvccIso) WHERE a.name = "seed1" AND b.name = "seed2" CREATE (a)-[:MVCC_LINK]->(b)'
@@ -60,6 +66,10 @@ permutation s1_read_count s2_read_count
 # s1's node and edge, uncommitted, are seen by s1 only; s2 sees them once
 # s1 commits.
 permutation s1_begin s1_add_node s1_add_edge s1_read_count s2_read_count s2_read_edges s1_commit s2_read_count s2_read_edges
+
+# In one transaction, Cypher reads the node SQL wrote and SQL the node
+# Cypher wrote; s2 sees neither until the commit.
+permutation s1_begin s1_sql_add_node s1_read_count s1_add_node s1_sql_count s1_read_count s2_read_count s1_commit s2_read_count
 
 # A REPEATABLE READ snapshot in s2 keeps the count and edges it began with
 # across s1's committed writes, and sees them once it starts again.

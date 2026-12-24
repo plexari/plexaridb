@@ -7727,22 +7727,28 @@ strip_varexpand_edge_preds(CypherAstNode *where, CypherPlanNode *plan)
  * Index filter pushdown — strip pushed scalar predicates.
  *
  * After push_where_to_expands() copies scalar predicates into scan/expand
- * SQL, the originals remain in the residual WHERE for redundant per-row
- * evaluation via cypher_eval_expr_bool().  This function strips predicates
- * that were successfully pushed, eliminating the redundant Filter overhead
- * and allowing PostgreSQL to rely solely on SQL-level (index-aware) filtering.
+ * SQL, the originals remain in the residual WHERE and the Filter evaluates
+ * them again on every row, through cypher_eval_expr_bool().  This pass
+ * removes from the Filter the predicates whose pushed SQL is left to
+ * decide a row alone, so those are evaluated once, in SQL.
  *
- * A predicate is considered "pushed" if:
- *  1. It matches the push criteria (var.prop OP literal, IS NULL/NOT NULL,
- *     bare var.prop, NOT var.prop, same-var OR)
- *  2. A matching target (ScanNodes/Expand/VarExpand) exists in the plan
+ * A predicate is removed only if both hold (is_scalar_pred_pushed):
+ *  1. It is var.prop OP literal (not every operator and literal: the
+ *     function names the ones it refuses), var.prop IS NULL or IS NOT
+ *     NULL, var.prop IN pdb_sql(...) or id(var) IN pdb_sql(...), or NOT
+ *     of either IN form.
+ *  2. A matching target (ScanNodes/Expand/VarExpand) exists in the plan.
  *
- * A function predicate, func(var.prop) OP literal, is copied into the SQL
- * as well but is never stripped: its SQL form only narrows the rows, and
- * the Filter still evaluates it on each row the scan returns.
+ * Every other predicate that push_where_to_expands() copies stays in the
+ * Filter, where its pushed SQL only narrows the rows the Filter then
+ * decides: a bare var.prop and NOT var.prop (the SQL keeps a value that
+ * is not a boolean, the Filter raises Cypher's type error for it), an OR
+ * over one variable, a function predicate, func(var.prop) OP literal, and a
+ * comparison with a parameter the caller named, var.prop OP $name (the SQL
+ * leaves out a value that is a list or a map).
  *
- * This mirrors how strip_varexpand_edge_preds() and strip_label_preds() work,
- * but covers all scalar predicate types that push_where_to_expands() handles.
+ * strip_varexpand_edge_preds() and strip_label_preds() do the same for
+ * edge predicates of a variable-length expand and for label predicates.
  */
 
 /*

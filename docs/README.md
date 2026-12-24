@@ -79,7 +79,7 @@ and publishes it to GitHub Pages once the repository variable
    a rule in `docs/scripts/reference-internal.tsv`
    (`scripts/check-reference-coverage.sh`); after adding or removing a
    function, `bash scripts/check-reference-coverage.sh --regenerate` first.
-3. **Every example runs.** `test/docs/check_examples.py` runs each page's
+3. **Examples run.** `test/docs/check_examples.py` runs each guide page's
    `sql` and `cypher` blocks in order, in one session on a fresh install, as
    a reader pastes them, and compares every result row a page shows (a
    `-- {json}` comment after a statement).  A block that cannot run as

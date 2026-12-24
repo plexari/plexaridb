@@ -150,8 +150,8 @@ who did not choose to read it.
   the same grants still let a registering role write another graph's nodes and
   its sync bookkeeping. Give them only to roles you trust with every mapped
   graph in the database.
-- A Cypher `CREATE` or `DELETE` on a topology graph writes the source as the role
-  that runs it, then brings the graph in step as the graph's owner, as a refresh
+- A Cypher `CREATE` or `DELETE` on a topology graph checks the rights of the role
+  that runs it and writes the source as the table's owner, then brings the graph in step as the graph's owner, as a refresh
   does. If the owner can no longer read the source, the statement is refused.
 
 Three reads do not switch to the owner:

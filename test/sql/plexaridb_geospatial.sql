@@ -303,11 +303,15 @@ DELETE FROM pdb_nodes WHERE node_id BETWEEN 42301 AND 42305;
 SELECT pdb_cypher('RETURN point({x:1, y:2, z:3}) AS p');
 SELECT pdb_cypher('RETURN point({longitude:13.4, latitude:52.5, height:100}) AS p');
 
--- toString(point) renders the canonical point({...}) form, not raw JSON.
+-- toString(point) gives Neo4j's text: x, y and z in every reference system,
+-- each coordinate in full as a float, and the system's name.
 SELECT pdb_cypher('RETURN toString(point({x:1, y:2})) AS s');
 SELECT pdb_cypher('RETURN toString(point({x:1, y:2, z:3})) AS s');
 SELECT pdb_cypher('RETURN toString(point({longitude:13.4, latitude:52.5})) AS s');
 SELECT pdb_cypher('RETURN toString(point({longitude:13.4, latitude:52.5, height:100})) AS s');
+SELECT pdb_cypher('RETURN toString(point({longitude: 13.4049540123, latitude: 52.5200065999})) AS s');
+SELECT pdb_cypher('RETURN toString(point({x: 123456789.125, y: 1.5e-7})) AS s');
+SELECT pdb_cypher('RETURN toStringOrNull(point({x: 1, y: 2})) AS s, toStringList([point({x: 0.1, y: 1e20, z: 3})]) AS l');
 
 -- ==============================================================================
 -- A geospatial pre-filter reads the node through the alias each statement

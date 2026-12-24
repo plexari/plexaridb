@@ -208,6 +208,7 @@ FUNCS = {
     "cypher_exec_mutate.c:topology_node_delete": ("exempt", "returns no row: it counts the relationships of a node the delete removes, by the graph's membership, as the native plain DELETE probes them; its caller checked the node's scope under its row lock and refused a DETACH DELETE over a relationship the scope hides"),
     "cypher_exec_mutate.c:exec_set_labels": ("builder", "write target"),
     "cypher_exec_mutate.c:set_map_count_returning": ("exempt", "a RETURNING column counting the old keys of the row the scoped UPDATE is writing, by its id; read only when that UPDATE returned the row"),
+    "cypher_exec_mutate.c:append_labels_held": ("exempt", "a RETURNING column counting which of the named labels the row the scoped UPDATE is writing already had, by its id; read only when that UPDATE returned the row, and only into the label counters"),
     "cypher_exec_mutate.c:exec_remove_property": ("builder", "write target"),
     "cypher_exec_mutate.c:exec_remove_labels": ("builder", "write target"),
     "cypher_exec_mutate.c:apply_remove_property_inline": ("builder", "write target"),
