@@ -16,9 +16,11 @@ use PostgreSQL::Test::Utils;
 use Test::More;
 
 # ============================================================================
-# The installer's two safeguards for an update: it installs a tarball only
-# when the release's checksum file vouches for it, and --update brings the
-# extension in every database to the version of the installed files.  And
+# The installer's safeguards: it installs a tarball only when the release's
+# checksum file vouches for it, and only on a system and a server that can
+# load it; it adds to the preloaded libraries and keeps the others; and
+# --update brings the extension in every database to the version of the
+# installed files.  And
 # where it downloads from: the GitHub release it was asked for, or the
 # latest one, under the names the release build gives the files, which the
 # release workflow's publish step puts there.
@@ -204,12 +206,181 @@ ok(!$ok, 'a release that is not there is refused');
 like($out, qr{could not download \Q$releases/download/v8.8.8/$sums\E}, 'and the installer names the address');
 
 # ---------------------------------------------------------------------------
+# A package this server could not load is refused before any file is
+# replaced: with the library preloaded, PostgreSQL would not start.  The
+# package here is an archive with an empty library, and stand-ins for
+# pg_config and ldd answer for the system.
+# ---------------------------------------------------------------------------
+like($build, qr{--version \| awk '\{ print \$2 \}' > "\$STAGING/built-for-postgresql"},
+     'the release build records the PostgreSQL it compiled against');
+{
+    my $staging = "$dir/staging";
+    my $sys = "$dir/sys";
+    mkdir $_ or die $! for ($staging, $sys);
+    append_to_file("$staging/plexaridb.so", '');
+    # No PostgreSQL 96 is installed anywhere, so the installer finds no
+    # directory of that version's packages and takes the stand-in from PATH.
+    append_to_file("$staging/built-for-postgresql", "96.16\n");
+    my $archive = "$dir/plexaridb-9.9.9-pg96.tar.gz";
+    system('tar', 'czf', $archive, '-C', $staging, '.') == 0 or die 'tar';
+    # A directory that is not there: were a check to let the package
+    # through, the copy would fail and nothing outside this test be touched.
+    append_to_file("$sys/pg_config", <<"PGCONFIG");
+#!/bin/bash
+case "\$1" in
+    --version) echo "PostgreSQL \$FAKE_PG (Debian \$FAKE_PG-1)" ;;
+    --bindir) echo "\${FAKE_BINDIR:-$dir/not-there}" ;;
+    *) echo "\${FAKE_PREFIX:-$dir/not-there}" ;;
+esac
+PGCONFIG
+    append_to_file("$sys/ldd", <<'LDD');
+#!/bin/bash
+printf '%b\n' "$FAKE_LDD"
+LDD
+    append_to_file("$sys/ldconfig", <<'LDCONFIG');
+#!/bin/bash
+echo "$FAKE_LDCONFIG"
+LDCONFIG
+    # The server that is running, by what psql answers.
+    append_to_file("$sys/psql", <<'PSQL');
+#!/bin/bash
+# The statement is the last argument.  Records it with the port it went to.
+sql=${!#}
+echo "${PGPORT:-default} $sql" >> "$FAKE_PSQL_LOG"
+[ -n "$FAKE_RUNNING" ] || exit 2
+case "$sql" in
+    *server_version_num*) echo "$FAKE_RUNNING" ;;
+    "SHOW shared_preload_libraries") echo "$FAKE_PRELOAD" ;;
+    *datname*) echo somedb ;;
+    *"SELECT match"*) echo t ;;
+    *default_version*|*extversion*|*binary_version*) echo 9.9.9 ;;
+esac
+PSQL
+    # The installer runs as root, and then asks through sudo, which does not
+    # hand on the port of its caller's environment.
+    append_to_file("$sys/id", "#!/bin/bash\n[ \"\$1\" = -u ] && echo 0\nexit 0\n");
+    append_to_file("$sys/sudo", "#!/bin/bash\nunset PGPORT\nshift 2\nexec \"\$@\"\n");
+    chmod 0755, map { "$sys/$_" } qw(pg_config ldd ldconfig psql id sudo) or die $!;
+    my $psql_log = "$dir/psql_log";
+    my $server_bin = "$dir/server_bin";
+    mkdir $server_bin or die $!;
+    append_to_file("$server_bin/postgres", "#!/bin/bash\necho 'postgres (PostgreSQL) 96.16'\n");
+    chmod 0755, "$server_bin/postgres" or die $!;
+
+    my $all = '\tlibgomp.so.1 => /lib/libgomp.so.1 (0x1)\n\tlibc.so.6 => /lib/libc.so.6 (0x1)';
+    my $install = sub {
+        my ($pg, $ldd, %o) = @_;
+        local $ENV{PATH} = "$sys:$ENV{PATH}";
+        local $ENV{FAKE_PG} = $pg;
+        local $ENV{FAKE_LDD} = $ldd;
+        local $ENV{FAKE_LDCONFIG} = $o{ldconfig} // '';
+        local $ENV{FAKE_RUNNING} = $o{running} // '';
+        local $ENV{FAKE_BINDIR} = $o{bindir} // '';
+        local $ENV{FAKE_PREFIX} = $o{prefix} // '';
+        local $ENV{FAKE_PRELOAD} = $o{preload} // '';
+        local $ENV{FAKE_PSQL_LOG} = $psql_log;
+        local $ENV{PGPORT} = $o{port} // '';
+        unlink $psql_log;
+        my ($o, $e);
+        my $done = IPC::Run::run(['bash', $installer, '--package', $archive, @{ $o{args} // [ '--pg-version', '96' ] }],
+                                 '>', \$o, '2>', \$e);
+        return ($done, $o);
+    };
+    my $refused = sub {
+        my ($what, $why, @call) = @_;
+        my ($done, $o) = $install->(@call);
+        ok(!$done, "$what is refused");
+        like($o, $why, 'and the installer says why');
+        unlike($o, qr/Installing core extension/, 'before it installs a file');
+    };
+    my $passes = sub {
+        my ($what, @call) = @_;
+        my (undef, $o) = $install->(@call);
+        like($o, qr/Installing core extension/, "$what passes the checks");
+        return $o;
+    };
+
+    $refused->('a server older than the one the package was built against',
+               qr/needs PostgreSQL 96\.16 or a later 96 release; this is 96\.15/, '96.15', $all);
+    $refused->('an older server with a vendor\'s version', qr/this is 96\.15-vendor1/, '96.15-vendor1', $all);
+    $refused->('a pg_config of another major version', qr/is for PostgreSQL 96, but \S+ is PostgreSQL 97\.1's/, '97.1', $all);
+    $refused->('a system without a library the package needs',
+               qr/not installed: libgomp\.so\.1\n.*package libgomp1/, '96.16', '\tlibgomp.so.1 => not found');
+    $refused->('a system whose C library is too old', qr/needs the GNU C library, glibc, 2\.34 or later/, '96.16',
+               "/x/plexaridb.so: /lib/libc.so.6: version `GLIBC_2.33' not found\\n$all");
+    $refused->('a system with another C library, as Alpine has', qr/needs the GNU C library/, '96.16',
+               "\\t/lib/ld-musl-x86_64.so.1 (0x1)\\n$all");
+    # On a /tmp mounted noexec, ldd cannot read the library.
+    my $noexec = '\tnot a dynamic executable';
+    $refused->('a missing libgomp where ldd cannot answer', qr/not installed: libgomp\.so\.1/, '96.16', $noexec,
+               ldconfig => 'libc.so.6 (libc6,x86-64) => /lib/libc.so.6');
+    $passes->('a libgomp only ldconfig finds', '96.16', $noexec,
+              ldconfig => 'libgomp.so.1 (libc6,x86-64) => /lib/libgomp.so.1');
+    $passes->("PostgreSQL $_ with the libraries", $_, $all) for ('96.16', '96.17');
+    $passes->('a client library\'s pg_config beside the right server', '13.23', $all, bindir => $server_bin);
+
+    # The running server decides what is installed for, and is never told to
+    # preload a library that another version gets.
+    like($passes->('the running server\'s version', '96.16', $all, running => '960016', args => []),
+         qr/Target:   PostgreSQL 96\n/, 'and is taken when no version is given');
+    $refused->('--configure-preload with a server of another version running',
+               qr/running server, which is PostgreSQL 95, not 96/, '96.16', $all, running => '950016',
+               args => [ '--pg-version', '96', '--configure-preload' ]);
+
+    # The installer runs as root, and what answers on the server's socket may
+    # be anyone's: bash would run a command found in a number's place.
+    my $ran = "$dir/ran_as_root";
+    $passes->('an answer that is no version number', '96.16', $all, running => "HOME[\$(touch $ran)]");
+    ok(!-e $ran, 'and nothing in it is run');
+
+    # A whole install, into directories of this test, with --configure-preload.
+    append_to_file("$staging/$_", '') for ('plexaridb.control', 'plexaridb--any.sql');
+    system('tar', 'czf', $archive, '-C', $staging, '.') == 0 or die 'tar';
+    my $prefix = "$dir/prefix";
+    mkdir $_ or die $! for ($prefix, "$prefix/extension");
+    my $configure = sub {
+        my ($preload, %o) = @_;
+        my ($done, $o) = $install->('96.16', $all, running => '960016', prefix => $prefix, preload => $preload,
+                                    args => [ '--pg-version', '96', '--configure-preload' ], %o);
+        ok($done, "an install with '$preload' preloaded succeeds") or diag($o);
+        my ($set) = slurp_file($psql_log) =~ /ALTER SYSTEM SET shared_preload_libraries = (.*)/;
+        return ($set, $o);
+    };
+    my ($set, $said) = $configure->('');
+    is($set, "'plexaridb'", 'and names plexaridb alone');
+    # Each library in quotes of its own: PostgreSQL takes one quoted string for
+    # one library's name.
+    ($set) = $configure->('pg_stat_statements,auto_explain , my-lib');
+    is($set, "'pg_stat_statements', 'auto_explain', 'my-lib', 'plexaridb'", 'and adds plexaridb to the list');
+    for my $odd ("x\$(touch $ran)", "x`touch $ran`", "x'; SELECT 1; --", 'x"y')
+    {
+        ($set, $said) = $configure->($odd);
+        is($set, undef, 'and leaves the setting alone');
+        like($said, qr/Could not safely edit .*add plexaridb manually/, 'and says so');
+    }
+    ok(!-e $ran, 'and nothing in any of them is run');
+    (undef, $said) = $install->('96.16', $all, running => '960016', prefix => $prefix, preload => 'auto_explain');
+    like($said, qr/ALTER SYSTEM SET shared_preload_libraries = 'auto_explain', 'plexaridb';/,
+         'without the option, the statement to run is printed');
+
+    # The port reaches every question asked, through sudo.
+    $configure->('', port => 5433);
+    my @asked = split /\n/, slurp_file($psql_log);
+    ok(@asked >= 3 && !grep({ !/^5433 / } @asked), 'PGPORT names the server an install configures');
+    (my $done_update, $said) = $install->('96.16', $all, running => '960016', port => 5433, args => ['--update']);
+    ok($done_update, '--update succeeds') or diag($said);
+    @asked = split /\n/, slurp_file($psql_log);
+    ok(@asked >= 5 && !grep({ !/^5433 / } @asked), 'and the server whose databases --update brings up to date');
+}
+
+# ---------------------------------------------------------------------------
 # The release workflow's publish step, run as the workflow has it, with a
 # stand-in for gh that hands over two builds' files and records the release
 # it is asked to create.
 # ---------------------------------------------------------------------------
 my $workflow = slurp_file("$root/.github/workflows/release-artifacts.yml");
-like($workflow, qr{publish:\n\s+name: publish\n\s+needs: build\n}, 'a release is published once every build is done');
+like($workflow, qr{publish:\n\s+name: publish\n\s+needs: \[build, install\]\n},
+     'a release is published once every tarball is built and has been installed');
 my ($publish) = $workflow =~ /- name: Publish the release\n\s+run: \|\n((?:(?: {10}.*)?\n)+)/;
 ok($publish, 'the release workflow has a publish step');
 $publish =~ s/^ {10}//mg;

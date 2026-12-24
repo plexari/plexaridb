@@ -18,6 +18,9 @@
 #   modules/optional/ + load_runtime_modules.sh    the optional SQL modules
 #       (change capture), which are not part of the extension, and the
 #       loader that applies the ones PDB_OPTIONAL_MODULES names
+#   built-for-postgresql                           the PostgreSQL release the
+#       library was compiled against, such as 16.16; install-remote.sh
+#       refuses an older server (see there)
 #
 # plexaridb_enterprise (commercially licensed) is deliberately not packaged here; it ships
 # through its own licensed channel.
@@ -119,6 +122,9 @@ for PG_VER in $PG_VERSIONS; do
     mkdir -p "$STAGING/modules"
     cp -r sql/modules/optional "$STAGING/modules/optional"
     cp scripts/load_runtime_modules.sh "$STAGING/"
+
+    # "PostgreSQL 16.16 (Ubuntu ...)" -> 16.16
+    "$PG_CONFIG" --version | awk '{ print $2 }' > "$STAGING/built-for-postgresql"
 
     TARBALL="plexaridb-${VERSION}-pg${PG_VER}-${OS}-${ARCH_LABEL}.tar.gz"
     tar czf "dist/$TARBALL" -C "$STAGING" .

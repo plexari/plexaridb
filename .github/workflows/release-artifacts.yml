@@ -95,12 +95,38 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-  # One job publishes, once both builds are done.  `gh release create` keeps
+  # Each tarball is installed as a user would, on a Debian and a RHEL-family
+  # system: a library that asks for something the system or its server
+  # lacks builds and passes every test on the machine that built it.
+  install:
+    name: install (${{ matrix.arch }})
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-22.04 }
+          - { arch: arm64, runner: ubuntu-22.04-arm }
+    permissions:
+      contents: read
+      actions: read     # read this run's tarballs
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install every tarball and run a query
+        run: |
+          gh run download "$GITHUB_RUN_ID" --pattern "*-${{ matrix.arch }}" --dir "$RUNNER_TEMP/builds"
+          bash scripts/ci/release-install-test.sh "$RUNNER_TEMP"/builds/*
+
+  # One job publishes, once every tarball is built and has been installed.  `gh release create` keeps
   # the release a draft until every file is uploaded, so the release that
   # installers take as the latest is never one with files missing.
   publish:
     name: publish
-    needs: build
+    needs: [build, install]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-22.04
     permissions:

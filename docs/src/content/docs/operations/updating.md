@@ -63,6 +63,13 @@ the catalog up to date. After the update `match` is true.
   you downloaded yourself, pass the checksum file too:
   `--package <tarball> --checksums <SHA256SUMS file>`. Without `--checksums` a local tarball is
   installed unverified, and the installer says so. Add `--check` to verify without installing.
+- **The server.** A package is compiled against the newest minor releases of PostgreSQL, and
+  needs that minor or a later one: a library built for 16.16 does not load in 16.15, and a
+  preloaded library that does not load keeps PostgreSQL from starting. The installer compares
+  the two, and looks for the system libraries the package needs (`libgomp`, the OpenMP
+  runtime, is one a small system can lack; it is the only one checked where `/tmp` is mounted
+  `noexec`). The packages need glibc 2.34 or later, so they do not run on Alpine. If a check fails it says what to do and
+  stops before it replaces a file.
 - **The restart.** `--update` compares the version of the library the server is running with
   the version of the installed files. If they differ, the server has not been restarted since
   the install: `--update` says so and changes nothing.
@@ -70,9 +77,12 @@ the catalog up to date. After the update `match` is true.
   The installer goes on to the other databases and exits non-zero at the end.
 
 `test/tap/t/077_installer_update.pl` checks the checksum cases, which release the installer
-downloads from (with a stand-in for `curl`), and `--update` over databases with and without the
+downloads from (with a stand-in for `curl`), the refusal of an older server or a missing
+library (with stand-ins for `pg_config` and `ldd`), and `--update` over databases with and without the
 extension, including one that cannot be updated. This tree holds one version of the extension,
-so that test does not run an update that changes a version.
+so that test does not run an update that changes a version. Before a release is published,
+`scripts/ci/release-install-test.sh` installs each of its packages on the official PostgreSQL
+image and on Rocky Linux 9, restarts the server and runs a query.
 
 ## What a release carries
 
