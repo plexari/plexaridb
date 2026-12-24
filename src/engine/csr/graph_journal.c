@@ -32,6 +32,9 @@
 #include <sys/stat.h>
 #include <sys/uio.h>
 #include <unistd.h>
+#ifdef __SSE4_2__
+#include <nmmintrin.h>
+#endif
 
 #include "access/transam.h"
 #include "access/xlog.h"
@@ -116,15 +119,58 @@ gs_blob_len_ok(uint32 len, uint64 max)
     return len > 0 && (uint64) len <= max;
 }
 
+/*
+ * The CRC-32C of a buffer, the value PostgreSQL's COMP_CRC32C gives.  On
+ * x86-64 it is computed here: that macro calls a function whose name
+ * depends on how the server was built (pg_comp_crc32c where it picks the
+ * instruction at run time, pg_comp_crc32c_sse42 where it was compiled for a
+ * CPU that has it, as RHEL's are), so a library built against one server
+ * would not load in the other.  An assertion build compares the two.
+ */
+static pg_crc32c
+gs_crc32c(const void *data, size_t len)
+{
+    pg_crc32c crc;
+#ifdef __SSE4_2__
+    const unsigned char *p = data;
+    size_t left = len;
+    uint64 wide;
+
+    INIT_CRC32C(crc);
+    wide = crc;
+    for (; left >= sizeof(uint64); p += sizeof(uint64), left -= sizeof(uint64))
+    {
+        uint64 word;
+
+        memcpy(&word, p, sizeof(word));
+        wide = _mm_crc32_u64(wide, word);
+    }
+    crc = (pg_crc32c)wide;
+    for (; left > 0; p++, left--)
+        crc = _mm_crc32_u8(crc, *p);
+    FIN_CRC32C(crc);
+#ifdef USE_ASSERT_CHECKING
+    {
+        pg_crc32c server;
+
+        INIT_CRC32C(server);
+        COMP_CRC32C(server, data, len);
+        FIN_CRC32C(server);
+        Assert(EQ_CRC32C(crc, server));
+    }
+#endif
+#else
+    INIT_CRC32C(crc);
+    COMP_CRC32C(crc, data, len);
+    FIN_CRC32C(crc);
+#endif
+    return crc;
+}
+
 static uint32
 gs_blob_crc(const void *bytes, uint32 len)
 {
-    pg_crc32c c;
-
-    INIT_CRC32C(c);
-    COMP_CRC32C(c, bytes, len);
-    FIN_CRC32C(c);
-    return (uint32) c;
+    return (uint32)gs_crc32c(bytes, len);
 }
 
 /*
@@ -749,13 +795,9 @@ uint32
 gs_journal_entry_crc(const GsJournalEntry *e)
 {
     GsJournalEntry c = *e;
-    pg_crc32c crc;
 
     c.crc = 0;
-    INIT_CRC32C(crc);
-    COMP_CRC32C(crc, &c, sizeof(c));
-    FIN_CRC32C(crc);
-    return (uint32) crc;
+    return (uint32)gs_crc32c(&c, sizeof(c));
 }
 
 bool
@@ -2137,12 +2179,7 @@ gs_journal_durable_path(Oid db, int graph_id)
 static uint32
 gs_durable_crc(const GsDurableRec *r)
 {
-    pg_crc32c crc;
-
-    INIT_CRC32C(crc);
-    COMP_CRC32C(crc, r, offsetof(GsDurableRec, crc));
-    FIN_CRC32C(crc);
-    return (uint32) crc;
+    return (uint32)gs_crc32c(r, offsetof(GsDurableRec, crc));
 }
 
 static bool
