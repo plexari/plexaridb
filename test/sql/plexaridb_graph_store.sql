@@ -1221,71 +1221,81 @@ BEGIN
     RETURN shape;
 END $$;
 SELECT pg_temp.ship_cap_plan() AS ship_cap_cached_plan;
+-- The server may discard a prepared statement's plan at any moment: other
+-- sessions' catalog changes, another database's among them, can overflow the
+-- shared invalidation queue, and a session that fell behind drops every plan
+-- it kept.  Made again after the transaction's writes, the plan is serial and
+-- reads them itself.  DISCARD PLANS stands in for the other sessions here.
+BEGIN;
+INSERT INTO plexaridb.pdb_nodes (node_id, node_type, node_labels)
+SELECT 9310000 + i, 'ShipCapN', ARRAY['ShipCapN'] FROM generate_series(1, 20) i;
+DISCARD PLANS;
+SELECT pg_temp.ship_cap_plan() AS ship_cap_plan_made_after_writes;
+EXECUTE ship_cap_q;
+ROLLBACK;
+-- So a case that needs the plan made before the writes cannot make it once
+-- and count on it.  Each attempt prepares and plans the statement, writes the
+-- given number of nodes, and runs the statement if its plan is still the
+-- parallel one; the attempt's subtransaction then takes the writes back.  A
+-- serial plan made after the writes outlives them, so only preparing the
+-- statement again brings a parallel one.  The first attempt discards its plan
+-- on purpose, so every run of this test shows that the next attempt recovers.
+-- An attempt also counts for nothing when a busy server grants the plan no
+-- worker: the leader answers alone, and a refusal that is a worker's is not
+-- raised.  Returns the error, or the count where wants_answer says that the
+-- statement should answer.
+CREATE FUNCTION pg_temp.ship_cap_case(writes int, wants_answer boolean DEFAULT false)
+RETURNS text LANGUAGE plpgsql AS $$
+DECLARE n bigint; st text; msg text; hint text;
+BEGIN
+    FOR attempt IN 1..120 LOOP
+        BEGIN
+            EXECUTE 'DEALLOCATE ship_cap_q';
+            EXECUTE $q$PREPARE ship_cap_q AS SELECT count(*) FROM plexaridb.pdb_nodes WHERE node_type = 'ShipCapN'$q$;
+            PERFORM pg_temp.ship_cap_plan();
+            INSERT INTO plexaridb.pdb_nodes (node_id, node_type, node_labels, properties)
+            SELECT 9310000 + i, 'ShipCapN', ARRAY['ShipCapN'], jsonb_build_object('pad', repeat('x', 200))
+            FROM generate_series(1, writes) i;
+            IF attempt = 1 THEN
+                EXECUTE 'DISCARD PLANS';
+            END IF;
+            IF pg_temp.ship_cap_plan() = 'serial' THEN
+                RAISE EXCEPTION 'the plan was made again' USING ERRCODE = 'PW002';
+            END IF;
+            EXECUTE 'EXECUTE ship_cap_q' INTO n;
+            IF wants_answer THEN
+                RETURN 'answered ' || n;
+            END IF;
+            RAISE EXCEPTION 'nothing was refused' USING ERRCODE = 'PW003';
+        EXCEPTION
+            WHEN SQLSTATE 'PW002' THEN NULL;
+            WHEN SQLSTATE 'PW003' THEN PERFORM pg_sleep(0.5);
+            WHEN OTHERS THEN
+                GET STACKED DIAGNOSTICS st = RETURNED_SQLSTATE, msg = MESSAGE_TEXT, hint = PG_EXCEPTION_HINT;
+                RETURN st || ' ' || msg || CASE WHEN hint <> '' THEN ' / ' || hint ELSE '' END;
+        END;
+    END LOOP;
+    RETURN 'no error in 120 attempts';
+END $$;
 BEGIN;
 SET LOCAL plexaridb.parallel_ship_max_kb = 1;
-INSERT INTO plexaridb.pdb_nodes (node_id, node_type, node_labels, properties)
-SELECT 9310000 + i, 'ShipCapN', ARRAY['ShipCapN'], jsonb_build_object('pad', repeat('x', 200))
-FROM generate_series(1, 20) i;
-SELECT pg_temp.ship_cap_plan() AS ship_cap_plan_after_writes;
-SET LOCAL client_min_messages = notice;
-DO $$
-DECLARE st text; msg text; hint text;
-BEGIN
-    EXECUTE 'EXECUTE ship_cap_q';
-    RAISE NOTICE 'ship cap: no error';
-EXCEPTION WHEN OTHERS THEN
-    GET STACKED DIAGNOSTICS st = RETURNED_SQLSTATE, msg = MESSAGE_TEXT, hint = PG_EXCEPTION_HINT;
-    RAISE NOTICE 'ship cap: % % / %', st, msg, hint;
-END $$;
+SELECT pg_temp.ship_cap_case(20) AS ship_cap;
+ROLLBACK;
 -- Within the limit the cached parallel plan answers with the writes.
+BEGIN;
 SET LOCAL plexaridb.parallel_ship_max_kb = 1024;
-EXECUTE ship_cap_q;
+SELECT pg_temp.ship_cap_case(20, wants_answer => true) AS within_the_limit;
 ROLLBACK;
 -- A worker reads its leader's handoff whole or refuses, never reads without
 -- it: writes whose header claims more than their segment holds, and a base
 -- name it cannot read (plexaridb.debug_parallel_handoff, a test setting).
--- The refusal is a worker's, and a busy server may grant the plan no worker:
--- the leader then answers alone and nothing is refused.  Each case runs the
--- statement again, up to 120 times, until it raises.
 BEGIN;
-INSERT INTO plexaridb.pdb_nodes (node_id, node_type, node_labels)
-SELECT 9310100 + i, 'ShipCapN', ARRAY['ShipCapN'] FROM generate_series(1, 3) i;
 SET LOCAL plexaridb.debug_parallel_handoff = 'truncated_writes';
-SET LOCAL client_min_messages = notice;
-DO $$
-DECLARE st text; msg text;
-BEGIN
-    FOR attempt IN 1..120 LOOP
-        BEGIN
-            EXECUTE 'EXECUTE ship_cap_q';
-        EXCEPTION WHEN OTHERS THEN
-            GET STACKED DIAGNOSTICS st = RETURNED_SQLSTATE, msg = MESSAGE_TEXT;
-            RAISE NOTICE 'truncated writes: % %', st, msg;
-            RETURN;
-        END;
-        PERFORM pg_sleep(0.5);
-    END LOOP;
-    RAISE NOTICE 'truncated writes: no error';
-END $$;
+SELECT pg_temp.ship_cap_case(3) AS truncated_writes;
 ROLLBACK;
 BEGIN;
 SET LOCAL plexaridb.debug_parallel_handoff = 'malformed_name';
-SET LOCAL client_min_messages = notice;
-DO $$
-DECLARE st text; msg text;
-BEGIN
-    FOR attempt IN 1..120 LOOP
-        BEGIN
-            EXECUTE 'EXECUTE ship_cap_q';
-        EXCEPTION WHEN OTHERS THEN
-            GET STACKED DIAGNOSTICS st = RETURNED_SQLSTATE, msg = MESSAGE_TEXT;
-            RAISE NOTICE 'malformed name: % %', st, msg;
-            RETURN;
-        END;
-        PERFORM pg_sleep(0.5);
-    END LOOP;
-    RAISE NOTICE 'malformed name: no error';
-END $$;
+SELECT pg_temp.ship_cap_case(0) AS malformed_name;
 ROLLBACK;
 -- A base name an earlier statement left does not serve a later plan that
 -- scans no store table.  A: a parallel store scan names the base; B: the
