@@ -2206,11 +2206,13 @@ ROLLBACK;
 -- parallel one; the attempt's subtransaction then takes the writes back.  A
 -- serial plan made after the writes outlives them, so only preparing the
 -- statement again brings a parallel one.  The first attempt discards its plan
--- on purpose, so every run of this test shows that the next attempt recovers.
--- An attempt also counts for nothing when a busy server grants the plan no
--- worker: the leader answers alone, and a refusal that is a worker's is not
--- raised.  Returns the error, or the count where wants_answer says that the
--- statement should answer.
+-- on purpose: in a case that writes, it is made again serial, so every run of
+-- this test shows that the next attempt recovers.  Returns the error, or the
+-- count where wants_answer says that the statement should answer.
+-- A busy server may grant the plan no worker, and the leader then answers
+-- alone.  Where a refusal is expected, that attempt is made again.  Where an
+-- answer is expected it is returned: the count is the same either way, and
+-- nothing here tells whether a worker took part.
 CREATE FUNCTION pg_temp.ship_cap_case(writes int, wants_answer boolean DEFAULT false)
 RETURNS text LANGUAGE plpgsql AS $$
 DECLARE n bigint; st text; msg text; hint text;
@@ -2253,8 +2255,11 @@ SELECT pg_temp.ship_cap_case(20) AS ship_cap;
 (1 row)
 
 ROLLBACK;
--- Within the limit the cached parallel plan answers with the writes.
+-- Within the limit the cached parallel plan answers with the writes.  The
+-- leader reads no rows itself when a worker starts, so the count is then the
+-- workers' alone.
 BEGIN;
+SET LOCAL parallel_leader_participation = off;
 SET LOCAL plexaridb.parallel_ship_max_kb = 1024;
 SELECT pg_temp.ship_cap_case(20, wants_answer => true) AS within_the_limit;
  within_the_limit 
