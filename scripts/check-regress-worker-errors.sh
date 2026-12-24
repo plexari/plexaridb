@@ -25,9 +25,14 @@
 # a worker.  An error caught in a block and printed as a notice, or printed
 # under terse verbosity, is not seen by this check.
 # A test of a worker's refusal runs the statement inside a block that tries
-# again until a worker has run it and prints the error in a notice (the
-# parallel handoff cases of test/sql/plexaridb_graph_store.sql show the two
-# forms: a plain retry, and a retry with the leader kept out of the scan).
+# again until a worker has run it, and prints the error as a value or in a
+# notice.  The parallel handoff cases of test/sql/plexaridb_graph_store.sql
+# show the two forms: pg_temp.ship_cap_case, and a retry with the leader kept
+# out of the scan.  Trying the same prepared statement again is not enough
+# after the transaction's own graph writes: the server may discard its plan,
+# and a plan made after the writes is serial, so no worker ever starts.
+# ship_cap_case prepares the statement again before the writes of each
+# attempt.
 #
 # Exit 0 when clean, 1 with the findings otherwise.
 
