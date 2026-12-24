@@ -158,7 +158,6 @@ ALLOWED = {
     ("src/query/cypher/cypher_expr.c", "float_print_reparse"): "the stored text itself",
     ("src/query/cypher/cypher_expr.c", "cypher_numeric_to_float8"): "a verification message",
     ("src/query/cypher/cypher_exec.c", "exec_ann_search"): "a vector literal, every double printed exactly before its float4 cast",
-    ("src/query/cypher/cypher_func.c", "func_tostring"): "a point's text for toString",
     ("src/query/cypher/cypher_func.c", "cypher_agg_set_percentile"): "an error message",
     ("src/query/cypher/cypher_func.c", "cypher_agg_finalize"): "a percentile's key name",
 }

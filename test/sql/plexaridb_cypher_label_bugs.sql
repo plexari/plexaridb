@@ -131,7 +131,7 @@ SELECT pdb_cypher('RETURN -1000000000000 AS val');
 -- Section 6: SET n:Label - change node labels
 -- ==============================================================================
 
-SELECT 'Test: SET n:NewLabel changes label' AS test_description;
+SELECT 'Test: SET n:NewLabel adds a label' AS test_description;
 SELECT pdb_cypher('
     MATCH (n:Animal {name: "Charlie"})
     SET n:Pet
@@ -139,18 +139,18 @@ SELECT pdb_cypher('
 ');
 
 -- Verify it changed in database
-SELECT 'Verify: Animal is now Pet' AS test_description;
+SELECT 'Verify: Charlie is now a Pet too' AS test_description;
 SELECT pdb_cypher('MATCH (n:Pet) RETURN n.name');
 
--- Verify old label no longer matches
-SELECT 'Verify: Animal label no longer matches' AS test_description;
+-- SET adds a label and keeps the old one
+SELECT 'Verify: Animal label still matches' AS test_description;
 SELECT pdb_cypher('MATCH (n:Animal) RETURN n.name');
 
--- Change it back
+-- Setting a label the node has adds nothing
 SELECT pdb_cypher('MATCH (n:Pet {name: "Charlie"}) SET n:Animal');
 
--- Verify restored
-SELECT 'Verify: label restored to Animal' AS test_description;
+-- Verify the label is still there
+SELECT 'Verify: Animal label still there' AS test_description;
 SELECT pdb_cypher('MATCH (n:Animal) RETURN n.name');
 
 -- ==============================================================================

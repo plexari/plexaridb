@@ -287,10 +287,10 @@ SELECT pdb_cypher('RETURN -1000000000000 AS val');
 -- ==============================================================================
 -- Section 6: SET n:Label - change node labels
 -- ==============================================================================
-SELECT 'Test: SET n:NewLabel changes label' AS test_description;
-          test_description          
-------------------------------------
- Test: SET n:NewLabel changes label
+SELECT 'Test: SET n:NewLabel adds a label' AS test_description;
+         test_description          
+-----------------------------------
+ Test: SET n:NewLabel adds a label
 (1 row)
 
 SELECT pdb_cypher('
@@ -304,10 +304,10 @@ SELECT pdb_cypher('
 (1 row)
 
 -- Verify it changed in database
-SELECT 'Verify: Animal is now Pet' AS test_description;
-     test_description      
----------------------------
- Verify: Animal is now Pet
+SELECT 'Verify: Charlie is now a Pet too' AS test_description;
+         test_description         
+----------------------------------
+ Verify: Charlie is now a Pet too
 (1 row)
 
 SELECT pdb_cypher('MATCH (n:Pet) RETURN n.name');
@@ -316,11 +316,11 @@ SELECT pdb_cypher('MATCH (n:Pet) RETURN n.name');
  {"n.name": "Charlie"}
 (1 row)
 
--- Verify old label no longer matches
-SELECT 'Verify: Animal label no longer matches' AS test_description;
-            test_description            
-----------------------------------------
- Verify: Animal label no longer matches
+-- SET adds a label and keeps the old one
+SELECT 'Verify: Animal label still matches' AS test_description;
+          test_description          
+------------------------------------
+ Verify: Animal label still matches
 (1 row)
 
 SELECT pdb_cypher('MATCH (n:Animal) RETURN n.name');
@@ -329,18 +329,18 @@ SELECT pdb_cypher('MATCH (n:Animal) RETURN n.name');
  {"n.name": "Charlie"}
 (1 row)
 
--- Change it back
+-- Setting a label the node has adds nothing
 SELECT pdb_cypher('MATCH (n:Pet {name: "Charlie"}) SET n:Animal');
                                                                                        pdb_cypher                                                                                       
 ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
- {"labels_added": 1, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
+ {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 0, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 0}
 (1 row)
 
--- Verify restored
-SELECT 'Verify: label restored to Animal' AS test_description;
+-- Verify the label is still there
+SELECT 'Verify: Animal label still there' AS test_description;
          test_description         
 ----------------------------------
- Verify: label restored to Animal
+ Verify: Animal label still there
 (1 row)
 
 SELECT pdb_cypher('MATCH (n:Animal) RETURN n.name');

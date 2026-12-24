@@ -3669,10 +3669,26 @@ parse_node_pattern(CypherParser *p)
         }
         else
         {
-            /* No OR: copy labels from group into flat labels list */
-            int i;
+            /* No OR: copy the group's labels into the flat labels list, each
+             * name once: (:A:A) is (:A), and a node created from the pattern
+             * must not store the label twice. */
+            int i, j;
+
             for (i = 0; i < current_group->elements.count; i++)
-                cypher_ast_list_append(&np->labels, current_group->elements.items[i]);
+            {
+                CypherAstLiteralString *lbl =
+                    (CypherAstLiteralString *)current_group->elements.items[i];
+
+                /* A statement can name very many labels, and each is
+                 * compared with all before it. */
+                CHECK_FOR_INTERRUPTS();
+                for (j = 0; j < np->labels.count; j++)
+                    if (strcmp(((CypherAstLiteralString *)np->labels.items[j])->value,
+                               lbl->value) == 0)
+                        break;
+                if (j == np->labels.count)
+                    cypher_ast_list_append(&np->labels, (CypherAstNode *)lbl);
+            }
         }
     }
 
