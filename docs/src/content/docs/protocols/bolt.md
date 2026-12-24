@@ -81,7 +81,7 @@ With `--packed-params on`, a statement whose parameters are all nulls, booleans,
 
 Most options have environment-variable equivalents (`PLEXARIDB_BIND_ADDRESS`, `PLEXARIDB_USER_FILE`, `BOLT_REQUIRE_TLS`, …); a flag given on the command line wins over its variable, and a number outside its range stops the server at start with a message naming the setting. Secrets have file-based variants (`--pg-user-file`, `--pg-password-file`, `--api-key-file`, `--jwt-secret-file`) suitable for Docker/Kubernetes secrets. The [deployment guide](/operations/deployment/) covers the Helm chart and StatefulSet, which expose Bolt on 7687 and the metrics port on 8080.
 
-In the Docker environment the server is already running with `--port 7687 --metrics-port 8080 --metrics-bind-address 0.0.0.0 --insecure-open-access`: no authentication, reachable from outside the container. That is for development only; see [Authentication](#authentication). Compose publishes the port on the host's `127.0.0.1`, unless `PDB_BIND_ADDRESS` names another address.
+In the Docker environment the server is already running with `--port 7687 --metrics-port 8080 --metrics-bind-address 0.0.0.0 --insecure-open-access`: no authentication, reachable from outside the container. That is for development only; see [Authentication](#authentication). Compose publishes the port on the host's `127.0.0.1`, unless `PDB_BIND_ADDRESS` names another address; Docker Engine older than 28.0.0 still lets other machines on the same local network reach it there.
 
 ### When a transaction starts
 

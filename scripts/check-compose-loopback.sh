@@ -6,8 +6,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# check-compose-loopback.sh -- the trial environment is reachable from its
-# own machine only, unless its user says otherwise.
+# check-compose-loopback.sh -- the trial environment publishes its ports
+# on 127.0.0.1 only, unless its user says otherwise.
 #
 # THE CLASS
 #

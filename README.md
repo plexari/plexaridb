@@ -37,7 +37,9 @@ machine with about 8 GB of RAM. Without `psql` on your machine, run
 
 It is for trying out, not for real data: the Postgres superuser's password is
 `postgres` and the Bolt server accepts any credentials. Both ports are published
-on this machine only, unless you set `PDB_BIND_ADDRESS`.
+on this machine only, unless you set `PDB_BIND_ADDRESS`. With Docker Engine
+older than 28.0.0, other machines on the same local network can still reach
+them, so run it only on a network you trust.
 
 ```bash
 git clone https://github.com/plexari/plexaridb.git

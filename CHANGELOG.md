@@ -13,7 +13,8 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 - **`docker compose up` publishes its ports on `127.0.0.1` only.**  They were
   published on every network interface, with a known superuser password and a
   Bolt server that takes any credentials.  `PDB_BIND_ADDRESS` names another
-  address.
+  address.  Docker Engine older than 28.0.0 still lets other machines on the
+  same local network reach ports published there.
   - **Test:** `scripts/check-compose-loopback.sh`.
 
 ### Fixed

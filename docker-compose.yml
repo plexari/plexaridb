@@ -14,8 +14,9 @@ services:
       # default install leaves out.
       PDB_OPTIONAL_MODULES: ${PDB_OPTIONAL_MODULES:-}
     # Published on this machine only: the superuser's password is known and
-    # the Bolt server takes any credentials.  PDB_BIND_ADDRESS names another
-    # address to publish them on.
+    # the Bolt server takes any credentials.  Docker Engine older than 28.0.0
+    # still lets other machines on the same local network reach them.
+    # PDB_BIND_ADDRESS names another address to publish them on.
     ports:
       - "${PDB_BIND_ADDRESS:-127.0.0.1}:${PDB_PORT:-5434}:5432"
       - "${PDB_BIND_ADDRESS:-127.0.0.1}:${PDB_BOLT_PORT:-7687}:7687"

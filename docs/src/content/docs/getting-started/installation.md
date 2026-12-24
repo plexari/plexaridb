@@ -19,7 +19,7 @@ cd plexaridb
 docker compose up -d --build
 ```
 
-This builds the image (a few minutes the first time), starts the container, and creates the `plexaridb` database, ready to use: the `plexaridb` and `vector` extensions, the `search_path`, and the audit log (`scripts/init_database.sh`). Two ports are published, on this machine only (`127.0.0.1`), because the superuser's password is `postgres` and the Bolt server accepts any credentials:
+This builds the image (a few minutes the first time), starts the container, and creates the `plexaridb` database, ready to use: the `plexaridb` and `vector` extensions, the `search_path`, and the audit log (`scripts/init_database.sh`). Two ports are published, on this machine only (`127.0.0.1`), because the superuser's password is `postgres` and the Bolt server accepts any credentials. With Docker Engine older than 28.0.0, other machines on the same local network [can still reach them](https://docs.docker.com/engine/network/port-publishing/), so run it only on a network you trust:
 
 | Service | Container port | Host port |
 |---|---|---|
