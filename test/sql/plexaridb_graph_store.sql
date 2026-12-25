@@ -1459,17 +1459,31 @@ SELECT sum(d.degree) AS dgr_parallel FROM dgr_rows t, LATERAL pdb_csr_degree(ARR
 SET LOCAL max_parallel_workers_per_gather = 0;
 SELECT sum(d.degree) AS dgr_serial FROM dgr_rows t, LATERAL pdb_csr_degree(ARRAY[t.id], 'DGR_E', 0) d;
 ROLLBACK;
--- The edge-creator check in a worker whose leader named no base.
+-- The edge-creator check in a worker whose leader named no base.  As above,
+-- the leader takes no part in the scan, and a plan that got no worker fails
+-- at its first row and is run again.
 SET plexaridb.current_user_id = 'dgr_user';
+SET parallel_leader_participation = off;
 DO $$
 DECLARE st text; msg text;
 BEGIN
-    PERFORM count(*) FROM dgr_rows WHERE pdb_edge_creator_admits(id);
-    RAISE NOTICE 'edge creator in a worker: no error';
-EXCEPTION WHEN OTHERS THEN
-    GET STACKED DIAGNOSTICS st = RETURNED_SQLSTATE, msg = MESSAGE_TEXT;
-    RAISE NOTICE 'edge creator in a worker: % %', st, msg;
+    FOR attempt IN 1..120 LOOP
+        BEGIN
+            EXECUTE 'SELECT count(*) FROM dgr_rows WHERE pdb_edge_creator_admits(pg_temp.in_a_worker(id))';
+            RAISE NOTICE 'edge creator in a worker: no error';
+            RETURN;
+        EXCEPTION
+            WHEN SQLSTATE 'PW001' THEN NULL;
+            WHEN OTHERS THEN
+                GET STACKED DIAGNOSTICS st = RETURNED_SQLSTATE, msg = MESSAGE_TEXT;
+                RAISE NOTICE 'edge creator in a worker: % %', st, msg;
+                RETURN;
+        END;
+        PERFORM pg_sleep(0.5);
+    END LOOP;
+    RAISE NOTICE 'edge creator in a worker: no parallel worker started in 120 attempts';
 END $$;
+RESET parallel_leader_participation;
 RESET plexaridb.current_user_id;
 RESET parallel_setup_cost;
 RESET parallel_tuple_cost;
