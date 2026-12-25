@@ -97,11 +97,15 @@ limited() {
     python3 -c '
 import os, signal, subprocess, sys
 p = subprocess.Popen(sys.argv[1:], start_new_session=True)
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
 try:
-    sys.exit(p.wait(timeout=10))
-except subprocess.TimeoutExpired:
+    rc = p.wait(timeout=10)
+except BaseException as e:
     os.killpg(p.pid, signal.SIGKILL)
-    sys.exit(124)' "$@"
+    if isinstance(e, subprocess.TimeoutExpired):
+        sys.exit(124)
+    raise
+sys.exit(rc)' "$@"
 }
 
 # A PATH with nothing but bash and cat on it, so no flock program.

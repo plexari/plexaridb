@@ -715,6 +715,8 @@ run_every_other_check() {
     local GATE_RULES_STARTED
     GATE_RULES_STARTED=$(date +%s)
     export GATE_RULES_STARTED
+    # Set by hand, it would leave the other rules' mutations out.
+    unset RULE_TEETH_ONLY
     for name in "${todo[@]}"; do
         while [ "$(jobs -rp | wc -l)" -ge "${GATE_RULE_JOBS:-8}" ]; do wait -n || true; done
         ( run_check "$name" > "$d/$name.log" 2>&1; echo $? > "$d/$name.rc" ) &

@@ -22,7 +22,8 @@
 # 1 runs them one after another).  Each rule below passes on the copy as
 # it is; then each mutation is applied on one worker's copy -- the exact
 # text it replaces must still be there, or the mutation is stale and this
-# check fails until it is updated -- the rule is run, and it must fail;
+# check fails until it is updated -- the rule is run, and it must fail
+# (NEEDS_OF_HOST below names the few that some hosts cannot try);
 # the files are restored before that worker's next.  Every rule is handed
 # the container scripts/pdb-env.sh names for the real tree, since the copy
 # cannot name it, and the run fails if the copy would reach another.  The
@@ -247,7 +248,8 @@
 # graph),
 # check-mapped-graph-name.sh (the feature's old name in a document) and
 # check-playbook-classes.sh (a security class named with no section).
-# Pass a repository root to check another tree.
+# Pass a repository root to check another tree.  RULE_TEETH_ONLY, a rule's
+# path, applies that rule's mutations alone; the gate unsets it.
 set -u
 root="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 
@@ -469,6 +471,24 @@ MUTATIONS = [
      "",
      "ANALYZE in a fresh session sampling nothing and recording no rows",
      "pdb_tam_relation_size reads a base header before learning the store identity"),
+    # check-rule-teeth-clock.sh: a pass with mutations not applied
+    ("scripts/check-rule-teeth-clock.sh", "scripts/check-rule-teeth.sh",
+     "    if bad or len(found) < len(groups):\n        sys.exit(1)\n",
+     "    if bad:\n        sys.exit(1)\n",
+     "a mutation run that passes when its time is up",
+     "passes with no time to apply a mutation"),
+    # check-rule-teeth-clock.sh: the step's start not counted from
+    ("scripts/check-rule-teeth-clock.sh", "scripts/check-rule-teeth.sh",
+     'float(os.environ.get("GATE_RULES_STARTED") or STARTED) + int(limit.group(1)) * BUDGET_SHARE\n',
+     "STARTED + int(limit.group(1)) * BUDGET_SHARE\n",
+     "a mutation run that does not know when the gate's step began",
+     "passes when the gate's rules step has used its time"),
+    # check-rule-teeth-clock.sh: mutations left out where they can be tried
+    ("scripts/check-rule-teeth-clock.sh", "scripts/check-rule-teeth.sh",
+     'FLOCK = shutil.which("flock") is not None\nNEEDS_OF_HOST',
+     "FLOCK = False\nNEEDS_OF_HOST",
+     "a mutation run that leaves out what this host can try",
+     "leaves mutations out on a host that can run their tests"),
     # check-host-lock.sh: the lock not taken
     ("scripts/check-host-lock.sh", "scripts/with-host-lock.sh",
      "if ! flock -n 9; then\n",
@@ -6038,6 +6058,12 @@ if lost:
         print(f"  {f}")
     sys.exit(1)
 MUTATIONS = kept + group
+only = os.environ.get("RULE_TEETH_ONLY")
+if only:
+    MUTATIONS = [m for m in MUTATIONS if m[0] == only]
+    if not MUTATIONS:
+        print(f"check-rule-teeth: RULE_TEETH_ONLY names {only!r}, which no mutation is for")
+        sys.exit(1)
 # The documentation gate (docker-dev.sh check --docs sets GATE_DOCS_RUN)
 # runs only for a change to the prose scripts/ci/gate-scope.sh lists, and
 # such a change can make stale only a mutation of one of those files.  So
@@ -6239,9 +6265,9 @@ try:
     # no mutation is started once a share of that limit has passed since the
     # step began (the gate says when, in GATE_RULES_STARTED; a run by hand
     # counts from its own start), and the check fails by name, with the rules
-    # that took the most time.  The slowest rules' mutations go first, so
-    # those still running then are short, and the rest of the limit is
-    # theirs.  It is time that has passed, not an estimate from the runs on
+    # that took the most time.  The rest of the limit is for the mutations
+    # still running then; the slowest rules' go first, so those are of the
+    # quicker rules.  It is time that has passed, not an estimate from the runs on
     # the clean tree: those are made while the gate's other steps load the
     # host, and say how loaded it was more than what the mutations will take.
     # RULE_TEETH_BUDGET (seconds from this check's start) sets it by hand.
@@ -6308,6 +6334,7 @@ try:
     if bad or len(found) < len(groups):
         sys.exit(1)
     print(f"check-rule-teeth: OK ({sum(1 for m in MUTATIONS if m[4])} mutations, each failing its rule"
+          + (f", those of {only} alone" if only else "")
           + (", those of prose files alone" if os.environ.get("GATE_DOCS_RUN") else "")
           + (f"; {left_out} left out, whose tests this host cannot run" if left_out and not os.environ.get("GATE_DOCS_RUN") else "") + ")")
 finally:
