@@ -5994,6 +5994,24 @@ MAY_BE_ABSENT_FILES = {
     "test/sql/plexaridb_license_ungated.sql",
     "test/sql/plexaridb_rbac.sql",
 }
+# check-host-lock.sh tries the lock only where it can: the lock itself with
+# the flock program, and the name of the run waited for with Linux's /proc.
+# On a host without them the rule passes these mutations, so they are left
+# out there, and the last line says how many.  By the finding each expects.
+FLOCK = shutil.which("flock") is not None
+NEEDS_OF_HOST = {
+    "a second command did not wait for the first": FLOCK,
+    "a command under the lock waited for itself": FLOCK,
+    "another user cannot read a lock file made under umask 077": FLOCK,
+    "the file the lock's name links to was written to": FLOCK,
+    "the waiting command did not name the process it waited for":
+        FLOCK and os.path.isdir("/proc/self/fdinfo"),
+}
+unknown = set(NEEDS_OF_HOST) - {m[5] for m in MUTATIONS if m[0] == "scripts/check-host-lock.sh"}
+if unknown:
+    print("check-rule-teeth: NEEDS_OF_HOST names findings no mutation expects: " + "; ".join(sorted(unknown)))
+    sys.exit(1)
+left_out = 0
 kept, group, lost = [], [], set()
 for m in MUTATIONS:
     group.append(m)
@@ -6001,7 +6019,9 @@ for m in MUTATIONS:
         gone = [g[1] for g in group if not os.path.exists(os.path.join(root, g[1]))]
         lost.update(f for f in gone
                     if not f.startswith(MAY_BE_ABSENT) and f not in MAY_BE_ABSENT_FILES)
-        if not gone:
+        if m[0] == "scripts/check-host-lock.sh" and not NEEDS_OF_HOST.get(m[5], True):
+            left_out += 1
+        elif not gone:
             kept.extend(group)
         group = []
 if lost:
@@ -6280,7 +6300,8 @@ try:
             print("  " + b)
         sys.exit(1)
     print(f"check-rule-teeth: OK ({sum(1 for m in MUTATIONS if m[4])} mutations, each failing its rule"
-          + (", those of prose files alone" if os.environ.get("GATE_DOCS_RUN") else "") + ")")
+          + (", those of prose files alone" if os.environ.get("GATE_DOCS_RUN") else "")
+          + (f"; {left_out} left out, whose tests this host cannot run" if left_out else "") + ")")
 finally:
     remove_copy(tmp)
 PY

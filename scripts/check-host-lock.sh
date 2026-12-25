@@ -32,8 +32,9 @@
 #      again as those three do still starts, once.
 #
 # KNOWN LIMITS: a new script that loads the host is not found; it is added
-# to the list here.  Without the flock program part 2 is skipped, as the
-# lock itself is.
+# to the list here.  Without the flock program only the last case of part 2
+# is tried, since there is no lock to try the others with; without Linux's
+# /proc the name of the process waited for is not.
 #
 # Exit 0 when clean, 1 with the findings otherwise.
 
@@ -108,8 +109,9 @@ if ! command -v flock > /dev/null; then
 fi
 
 # The first command's own process ends at once and leaves one behind, which
-# holds the lock until the file "go" appears.
-"${with[@]}" sh -c '(until [ -e "$1/go" ]; do sleep 0.1; done; echo first >> "$1/order") &' _ "$work"
+# holds the lock until the file "go" appears, or until this check has failed
+# and removed the directory.
+"${with[@]}" sh -c '(until [ -e "$1/go" ] || [ ! -d "$1" ]; do sleep 0.1; done; [ ! -d "$1" ] || echo first >> "$1/order") &' _ "$work"
 "${with[@]}" sh -c 'echo second >> "$1/order"' _ "$work" 2> "$work/waiter" &
 waiter=$!
 for _ in $(seq 100); do
@@ -135,7 +137,7 @@ PDB_HOST_LOCK="$work/link" "${with[@]}" true || fail "a lock file behind a link 
 
 # As the gate runs a script: the outer command stays, and holds the lock,
 # while the inner one runs.
-timeout 10 "${with[@]}" sh -c '"$@"; exit $?' _ "${with[@]}" true ||
+${limit:+"$limit" 10} "${with[@]}" sh -c '"$@"; exit $?' _ "${with[@]}" true ||
     fail "a command under the lock waited for itself"
 
 rc=0
