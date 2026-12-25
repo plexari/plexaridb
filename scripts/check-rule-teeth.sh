@@ -5997,7 +5997,8 @@ MAY_BE_ABSENT_FILES = {
 # check-host-lock.sh tries the lock only where it can: the lock itself with
 # the flock program, and the name of the run waited for with Linux's /proc.
 # On a host without them the rule passes these mutations, so they are left
-# out there, and the last line says how many.  By the finding each expects.
+# out there, and the last line says how many; the text each replaces must
+# still be there all the same.  By the finding each expects.
 FLOCK = shutil.which("flock") is not None
 NEEDS_OF_HOST = {
     "a second command did not wait for the first": FLOCK,
@@ -6021,6 +6022,11 @@ for m in MUTATIONS:
                     if not f.startswith(MAY_BE_ABSENT) and f not in MAY_BE_ABSENT_FILES)
         if m[0] == "scripts/check-host-lock.sh" and not NEEDS_OF_HOST.get(m[5], True):
             left_out += 1
+            for g in group:
+                if g[2] not in open(os.path.join(root, g[1]), encoding="utf-8").read():
+                    print(f"check-rule-teeth: stale mutation ({g[4] or 'helper'}): {g[1]} no longer has "
+                          f"{g[2].strip()[:60]!r}: update the teeth")
+                    sys.exit(1)
         elif not gone:
             kept.extend(group)
         group = []
@@ -6301,7 +6307,7 @@ try:
         sys.exit(1)
     print(f"check-rule-teeth: OK ({sum(1 for m in MUTATIONS if m[4])} mutations, each failing its rule"
           + (", those of prose files alone" if os.environ.get("GATE_DOCS_RUN") else "")
-          + (f"; {left_out} left out, whose tests this host cannot run" if left_out else "") + ")")
+          + (f"; {left_out} left out, whose tests this host cannot run" if left_out and not os.environ.get("GATE_DOCS_RUN") else "") + ")")
 finally:
     remove_copy(tmp)
 PY

@@ -90,6 +90,20 @@ fail() {
     exit 1
 }
 
+# Runs a command for at most ten seconds, then ends it and what it started,
+# so that a lock script that waits or starts itself forever is reported.  In
+# Python, which this check needs anyway: not every host has timeout(1).
+limited() {
+    python3 -c '
+import os, signal, subprocess, sys
+p = subprocess.Popen(sys.argv[1:], start_new_session=True)
+try:
+    sys.exit(p.wait(timeout=10))
+except subprocess.TimeoutExpired:
+    os.killpg(p.pid, signal.SIGKILL)
+    sys.exit(124)' "$@"
+}
+
 # A PATH with nothing but bash and cat on it, so no flock program.
 mkdir "$work/bin"
 ln -s "$(command -v bash)" "$(command -v cat)" "$work/bin/"
@@ -99,8 +113,7 @@ if [ -z "${PDB_HOST_LOCK_HELD:-}" ]; then
 fi
 echo "started $1"
 SH
-limit="$(command -v timeout || true)"
-got="$(PATH="$work/bin" ${limit:+"$limit" 10} bash "$work/again.sh" once 2> /dev/null)" || true
+got="$(limited env PATH="$work/bin" bash "$work/again.sh" once 2> /dev/null)" || true
 [ "$got" = "started once" ] || fail "without flock, a run that starts itself again never starts"
 
 if ! command -v flock > /dev/null; then
@@ -137,7 +150,7 @@ PDB_HOST_LOCK="$work/link" "${with[@]}" true || fail "a lock file behind a link 
 
 # As the gate runs a script: the outer command stays, and holds the lock,
 # while the inner one runs.
-${limit:+"$limit" 10} "${with[@]}" sh -c '"$@"; exit $?' _ "${with[@]}" true ||
+limited "${with[@]}" sh -c '"$@"; exit $?' _ "${with[@]}" true ||
     fail "a command under the lock waited for itself"
 
 rc=0
