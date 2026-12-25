@@ -19,7 +19,7 @@ cd plexaridb
 docker compose up -d --build
 ```
 
-This builds the image (a few minutes the first time), starts the container, and creates the `plexaridb` database, ready to use: the `plexaridb` and `vector` extensions, the `search_path`, and the audit log (`scripts/init_database.sh`). Two ports are published, on this machine only (`127.0.0.1`), because the superuser's password is `postgres` and the Bolt server accepts any credentials. With Docker Engine older than 28.0.0, other machines on the same local network [can still reach them](https://docs.docker.com/engine/network/port-publishing/), so run it only on a network you trust:
+This builds the image (a few minutes the first time), starts the container, and creates the `plexaridb` database, ready to use: the `plexaridb` and `vector` extensions and the `search_path` (`scripts/init_database.sh`). Two ports are published, on this machine only (`127.0.0.1`), because the superuser's password is `postgres` and the Bolt server accepts any credentials. With Docker Engine older than 28.0.0, other machines on the same local network [can still reach them](https://docs.docker.com/engine/network/port-publishing/), so run it only on a network you trust:
 
 | Service | Container port | Host port |
 |---|---|---|
@@ -91,7 +91,7 @@ curl -fsSL https://plexari.com/plexaridb/install.sh | sudo bash -s -- --configur
 The script downloads the [latest release](https://github.com/plexari/plexaridb/releases/latest) for the PostgreSQL that is running, checks it against the release's checksum file, and installs the extension and the Bolt server (`/usr/local/bin/plexaridb-bolt`). With `--configure-preload` it also adds `plexaridb` to `shared_preload_libraries`, after the libraries the running server has loaded; where it cannot, it prints what to add. If you changed that setting and have not restarted since, restart before you run the script, or your change is lost. Then:
 
 1. Restart PostgreSQL. The script never does that for you.
-2. [Set up a database](#set-up-a-database), by hand: the script named there is in the repository. `CREATE EXTENSION vector` needs pgvector, which the packages do not include. It is optional: vector and hybrid search work without it, comparing the query with every stored embedding; an [index for them](/hybrid/vector-search/#pgvector-integration) needs it.
+2. [Set up a database](#set-up-a-database), by hand: the script named there is in the repository. The `CREATE EXTENSION ... vector` line needs pgvector, which the packages do not include; without pgvector, leave that line out. pgvector is optional: vector and hybrid search work without it, comparing the query with every stored embedding; an [index for them](/hybrid/vector-search/#pgvector-integration) needs it.
 
 It needs these, and stops before it replaces a file if one is missing:
 
@@ -153,13 +153,13 @@ shared_preload_libraries = 'plexaridb'
 
 ### Set up a database
 
-One script does this whole step. It creates the database if it is missing, creates the `plexaridb` and `vector` extensions, sets the database's `search_path`, and creates the audit log. Run it from the repository checkout on the database server's host. It connects with `psql -U postgres`, so run it as an OS user who can do that (on Debian and Ubuntu, `sudo -u postgres`):
+One script does this whole step. It creates the database if it is missing, creates the `plexaridb` and `vector` extensions, and sets the database's `search_path`. Run it from the repository checkout on the database server's host. It connects with `psql -U postgres`, so run it as an OS user who can do that (on Debian and Ubuntu, `sudo -u postgres`). It needs pgvector, and stops with an error without it:
 
 ```bash
 scripts/init_database.sh mydb
 ```
 
-To do the same by hand, connect to the database you want the graph in and create the extensions:
+To do the same by hand, connect to the database you want the graph in and create the extensions. Without pgvector, leave out the `vector` line:
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS plexaridb;
