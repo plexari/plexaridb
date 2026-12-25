@@ -35,10 +35,9 @@
 # have changed there.
 #
 # The gate stops its rules step at a limit (docker-dev.sh), and this check
-# is the step's longest part.  The clean-tree runs time each rule; when the
-# mutations' total over the gate's eight workers would pass a share of that
-# limit, the check fails before applying any, naming the rules that cost
-# the most.
+# is the step's longest part.  When a share of that limit has passed, no
+# further mutation is applied and the check fails, naming the rules that
+# took the most time.
 #
 # Each mutation names a substring the rule's report must hold -- the
 # function and what it reached -- so a rule failing for another reason is
@@ -256,6 +255,8 @@ unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
 python3 -I - "$root" <<'PY'
 import os, queue, re, shutil, signal, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
+
+STARTED = time.time()
 
 root = sys.argv[1]
 GS = "src/engine/csr/graph_store.c"
@@ -6234,61 +6235,59 @@ try:
         return out
 
     # The gate runs this check inside its rules step, which is stopped at
-    # the limit docker-dev.sh gives it.  Each mutation costs about one run
-    # of its rule, and the rules' runs on the clean tree, made side by side
-    # under the host's present load, say what one costs.  Their total over
-    # the gate's workers is what the step will take; past a share of the
-    # limit the check fails here, naming the rules that cost the most, so
-    # that a growing list or a slowing rule fails by name instead of the
-    # step being stopped with no rule reporting anything.
-    # RULE_TEETH_BUDGET (seconds) sets the budget by hand.
-    GATE_TEETH_JOBS = 8
-    BUDGET_SHARE = 0.6
+    # the limit docker-dev.sh gives it, with no rule reporting anything.  So
+    # no mutation is started once a share of that limit has passed since the
+    # step began (the gate says when, in GATE_RULES_STARTED; a run by hand
+    # counts from its own start), and the check fails by name, with the rules
+    # that took the most time.  The slowest rules' mutations go first, so
+    # those still running then are short, and the rest of the limit is
+    # theirs.  It is time that has passed, not an estimate from the runs on
+    # the clean tree: those are made while the gate's other steps load the
+    # host, and say how loaded it was more than what the mutations will take.
+    # RULE_TEETH_BUDGET (seconds from this check's start) sets it by hand.
+    BUDGET_SHARE = 0.9
+    limit = re.search(r'"rules;(\d+);', open(os.path.join(root, "docker-dev.sh"),
+                                              encoding="utf-8").read())
+    if not limit:
+        print("check-rule-teeth: docker-dev.sh gives the rules step no limit "
+              "(\"rules;<seconds>;...\"): the time this check may take is read from it")
+        sys.exit(1)
+    if os.environ.get("RULE_TEETH_BUDGET"):
+        stop_at = STARTED + float(os.environ["RULE_TEETH_BUDGET"])
+        whence = f"{os.environ['RULE_TEETH_BUDGET']} s from its start, set by RULE_TEETH_BUDGET"
+    else:
+        stop_at = float(os.environ.get("GATE_RULES_STARTED") or STARTED) + int(limit.group(1)) * BUDGET_SHARE
+        whence = f"{BUDGET_SHARE:.0%} of the rules step's {limit.group(1)} s limit"
+    took = []
 
-    def over_budget():
-        limit = re.search(r'"rules;(\d+);', open(os.path.join(root, "docker-dev.sh"),
-                                                  encoding="utf-8").read())
-        if not limit:
-            return ("check-rule-teeth: docker-dev.sh gives the rules step no limit "
-                    "(\"rules;<seconds>;...\"): the budget below is read from it")
-        if os.environ.get("RULE_TEETH_BUDGET"):
-            budget = float(os.environ["RULE_TEETH_BUDGET"])
-            whence = "set by RULE_TEETH_BUDGET"
-        else:
-            budget = int(limit.group(1)) * BUDGET_SHARE
-            whence = f"{BUDGET_SHARE:.0%} of the rules step's {limit.group(1)} s limit"
+    def out_of_time(applied):
+        if not took:
+            return (f"check-rule-teeth: out of time ({whence}) after the runs on the clean tree, "
+                    f"with none of {len(groups)} mutations applied")
         cost = {}
-        for m in MUTATIONS:
-            if m[4] is not None:
-                cost[m[0]] = cost.get(m[0], 0.0) + rule_secs.get(m[0], 0.0)
-        projected = sum(cost.values()) / GATE_TEETH_JOBS
-        if projected <= budget:
-            return None
-        top = sorted(cost.items(), key=lambda x: -x[1])[:6]
-        return (f"check-rule-teeth: the mutations would take about {projected:.0f} s over "
-                f"{GATE_TEETH_JOBS} workers, past the budget of {budget:.0f} s "
-                f"({whence}).  "
-                "The rules whose runs cost the most (seconds per run x mutations):\n" +
-                "\n".join(f"    {r}: {rule_secs[r]:.1f} s x "
-                           f"{sum(1 for m in MUTATIONS if m[0] == r and m[4] is not None)}"
-                           for r, _ in top) +
+        for rule, secs in took:
+            cost.setdefault(rule, []).append(secs)
+        top = sorted(cost.items(), key=lambda x: -sum(x[1]))[:6]
+        return (f"check-rule-teeth: out of time ({whence}) with {len(groups) - applied} of "
+                f"{len(groups)} mutations not applied.  The rules that took the most time:\n" +
+                "\n".join(f"    {rule}: {sum(secs):.0f} s over {len(secs)} mutations"
+                          for rule, secs in top) +
                 "\n  Make those rules faster, or drop mutations that test the same thing.")
 
     def worker(i):
         done = {}
-        while True:
+        while time.time() < stop_at:
             try:
                 g = pending.get_nowait()
             except queue.Empty:
                 return done
+            t0 = time.monotonic()
             done[g] = apply(trees[i], groups[g])
+            took.append((groups[g][-1][0], time.monotonic() - t0))
+        return done
 
     with ThreadPoolExecutor(max_workers=jobs) as ex:
         bad = [b for b in ex.map(baseline, sorted({m[0] for m in MUTATIONS})) if b]
-        over = over_budget()
-        if over:
-            print(over)
-            sys.exit(1)
         pending = queue.Queue()
         for g in sorted(range(len(groups)),
                         key=lambda g: -sum(rule_secs.get(m[0], 0.0)
@@ -6299,11 +6298,14 @@ try:
             found.update(part)
     # reported in the list's order, whatever the job count
     for g in range(len(groups)):
-        bad += found[g]
+        bad += found.get(g, [])
     if bad:
         print("check-rule-teeth: a rule does not catch what it exists to catch:")
         for b in bad:
             print("  " + b)
+    if len(found) < len(groups):
+        print(out_of_time(len(found)))
+    if bad or len(found) < len(groups):
         sys.exit(1)
     print(f"check-rule-teeth: OK ({sum(1 for m in MUTATIONS if m[4])} mutations, each failing its rule"
           + (", those of prose files alone" if os.environ.get("GATE_DOCS_RUN") else "")

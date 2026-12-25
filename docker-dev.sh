@@ -711,6 +711,10 @@ run_every_other_check() {
         todo+=("$name")
     done
     d=$(mktemp -d)
+    # check-rule-teeth.sh stops by itself before this step's limit does.
+    local GATE_RULES_STARTED
+    GATE_RULES_STARTED=$(date +%s)
+    export GATE_RULES_STARTED
     for name in "${todo[@]}"; do
         while [ "$(jobs -rp | wc -l)" -ge "${GATE_RULE_JOBS:-8}" ]; do wait -n || true; done
         ( run_check "$name" > "$d/$name.log" 2>&1; echo $? > "$d/$name.rc" ) &
