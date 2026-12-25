@@ -42,4 +42,5 @@ renames the install scripts and every mention of them, and runs
 `scripts/check-version.sh` (`RELEASING.md` at the repository root).  It
 also gives the `unreleased` upgrade script its version.  That script is
 written with the change that needs it (`RELEASING.md`, "Upgrading an
-installed extension").
+installed extension").  After a pre-release there is none: the upgrade
+script that ends at the pre-release takes the changes.

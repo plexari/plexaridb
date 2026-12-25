@@ -316,7 +316,8 @@ Follow this checklist when adding a new SQL-callable function:
    try an edited module in a database that already exists, run
    `PDB_RELOAD_DEFAULT_MODULES=1 scripts/load_runtime_modules.sh <container> <db>`.
    Put the same definition in the upgrade script,
-   `sql/extension/versions/plexaridb--<last release>--unreleased.sql`
+   `sql/extension/versions/plexaridb--<last release>--unreleased.sql`, or
+   after a pre-release the one that ends at it
    ([RELEASING.md](RELEASING.md#upgrading-an-installed-extension)); any other
    change to those files goes there too
 3. **Regression test** -- Add a test in `test/sql/` and generate the

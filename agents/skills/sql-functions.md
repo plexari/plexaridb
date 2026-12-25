@@ -186,7 +186,9 @@ checked: describe that change in the entry yourself.
 
 Any change to `sql/extension/` or `sql/modules/` goes into
 `sql/extension/versions/plexaridb--<last release>--unreleased.sql` as well,
-with the same definitions; create the file if there is none.
+with the same definitions; create the file if there is none.  While
+`plexaridb.control` names a pre-release (`0.2.0-rc.1`), the change goes into the
+upgrade script that ends at that version instead.
 `test/tap/t/087_extension_update.pl` fails on a change it lacks
 ([RELEASING.md](../../RELEASING.md#upgrading-an-installed-extension)).
 

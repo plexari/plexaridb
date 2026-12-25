@@ -135,8 +135,9 @@ exactly what it fails on).
    `sql/extension/` or a default directory of `sql/modules/` (both are
    built into the script `CREATE EXTENSION` runs). Prefix it `pdb_`, and annotate `STRICT` and
    `VOLATILE`/`STABLE`/`IMMUTABLE` as appropriate. Put the same definition in
-   the upgrade script, `sql/extension/versions/plexaridb--<last release>--unreleased.sql`,
-   as with any change to those files (`RELEASING.md`).
+   the upgrade script, `sql/extension/versions/plexaridb--<last release>--unreleased.sql`
+   (after a pre-release, the one that ends at it), as with any change to those files
+   (`RELEASING.md`).
 3. **Regression test** — add SQL to a file in `test/sql/` and generate the
    expected output. Commit the test and its expected output together — see
    [Testing](/contributing/testing/) for the exact workflow.
