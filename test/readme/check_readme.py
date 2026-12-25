@@ -224,11 +224,11 @@ def in_dev_container(sql, py):
 
 def fresh_volume(sql, py):
     project = "pdb-readme-check"
-    env = dict(os.environ, COMPOSE_PROJECT_NAME=project, PDB_CONTAINER=project,
+    # The stack a reader gets has the compose file's defaults, so none of the
+    # settings it reads from the environment is taken from the caller's.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PDB_")}
+    env.update(COMPOSE_PROJECT_NAME=project, PDB_CONTAINER=project,
                PDB_PORT="55434", PDB_BOLT_PORT="57687")
-    for k in ("PDB_JANITOR", "PDB_DELTA_CAPACITY", "PDB_SHARED_BUFFERS", "PDB_WORK_MEM",
-              "PDB_MAINTENANCE_WORK_MEM", "PDB_EFFECTIVE_CACHE_SIZE"):
-        env.pop(k, None)
     compose = ["docker", "compose", "-f", os.path.join(ROOT, "docker-compose.yml"),
                "--env-file", os.devnull]
     try:
