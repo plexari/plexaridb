@@ -1,6 +1,6 @@
 ---
 title: Installation
-description: Install PlexariDB with Docker or build it from source against your PostgreSQL.
+description: Install PlexariDB with Docker, from pre-built packages, or from source against your PostgreSQL.
 ---
 
 <!-- examples: bare -->
@@ -19,7 +19,7 @@ cd plexaridb
 docker compose up -d --build
 ```
 
-This builds the image (a few minutes the first time), starts the container, and creates the `plexaridb` database, ready to use: the `plexaridb` and `vector` extensions, the `search_path`, and the audit log (`scripts/init_database.sh`). Two ports are published on the host:
+This builds the image (a few minutes the first time), starts the container, and creates the `plexaridb` database, ready to use: the `plexaridb` and `vector` extensions, the `search_path`, and the audit log (`scripts/init_database.sh`). Two ports are published, on this machine only (`127.0.0.1`), because the superuser's password is `postgres` and the Bolt server accepts any credentials. With Docker Engine older than 28.0.0, other machines on the same local network [can still reach them](https://docs.docker.com/engine/network/port-publishing/), so run it only on a network you trust:
 
 | Service | Container port | Host port |
 |---|---|---|
@@ -50,6 +50,7 @@ Neo4j drivers connect to `bolt://localhost:7687` with no code changes. The conta
 |---|---|---|
 | `PDB_PORT` | `5434` | Host port for PostgreSQL |
 | `PDB_BOLT_PORT` | `7687` | Host port for Bolt |
+| `PDB_BIND_ADDRESS` | `127.0.0.1` | Host address both ports are published on; another one lets others in with the credentials above |
 | `PDB_SHARED_BUFFERS` | `1GB` | `shared_buffers` |
 | `PDB_WORK_MEM` | `64MB` | `work_mem` |
 | `PDB_MAINTENANCE_WORK_MEM` | `1GB` | `maintenance_work_mem` |
@@ -78,6 +79,30 @@ PDB_EFFECTIVE_CACHE_SIZE=48GB
 Run `docker compose up -d` again to apply a change. A second stack also needs its own `PDB_PORT`, `PDB_BOLT_PORT` and `COMPOSE_PROJECT_NAME`.
 
 Rebuilding the extension after a change, running the tests and the other development commands are in [Development](/contributing/development/).
+
+## Pre-built packages
+
+For a PostgreSQL %%tests.pgRange%% you run yourself, on Linux (amd64 with AVX2, or arm64):
+
+```bash
+curl -fsSL https://plexari.com/plexaridb/install.sh | sudo bash -s -- --configure-preload
+```
+
+The script downloads the [latest release](https://github.com/plexari/plexaridb/releases/latest) for the PostgreSQL that is running, checks it against the release's checksum file, and installs the extension and the Bolt server (`/usr/local/bin/plexaridb-bolt`). With `--configure-preload` it also adds `plexaridb` to `shared_preload_libraries`, after the libraries the running server has loaded; where it cannot, it prints what to add. If you changed that setting and have not restarted since, restart before you run the script, or your change is lost. Then:
+
+1. Restart PostgreSQL. The script never does that for you.
+2. [Set up a database](#set-up-a-database), by hand: the script named there is in the repository. `CREATE EXTENSION vector` needs pgvector, which the packages do not include and only hybrid search uses.
+
+It needs these, and stops before it replaces a file if one is missing:
+
+- glibc 2.34 or later, as in Ubuntu 22.04, Debian 12 and RHEL 9;
+- the minor release of PostgreSQL the package was compiled against, or a later one;
+- `pg_config`, which some distributions put in PostgreSQL's development package;
+- the OpenMP runtime: `libgomp1` on Debian and Ubuntu, `libgomp` on RHEL.
+
+On amd64 it also needs AVX2, from source as well. The script of release 0.1.0 only warns where the CPU has none: do not install it there, since PostgreSQL may not start with it. Later ones stop.
+
+To read the script first, download it and run it with `sudo bash install.sh`. `--help` lists its options, `--pg-version` among them, for a machine with several versions of PostgreSQL. [Updating](/operations/updating/) covers a newer release.
 
 ## From source
 
@@ -180,7 +205,7 @@ A separately licensed enterprise extension, with compliance and multi-tenant add
 
 ## The Bolt server
 
-The Bolt server is a standalone daemon written in Rust, built separately with cargo:
+The Bolt server is a standalone daemon written in Rust. The pre-built packages install it as `/usr/local/bin/plexaridb-bolt`; from source it is built separately with cargo:
 
 ```bash
 sudo sh scripts/install-rust.sh   # once; installs to /usr/local/cargo, put its bin on PATH

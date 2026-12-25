@@ -241,6 +241,14 @@ LDD
 #!/bin/bash
 echo "$FAKE_LDCONFIG"
 LDCONFIG
+    # The processor, by the one question the installer has for grep.
+    chomp(my $grep = `sh -c 'command -v grep'`);
+    append_to_file("$sys/grep", <<"GREP");
+#!/bin/bash
+[ "\$1 \$2" = "-q avx2" ] && exit \${FAKE_NO_AVX2:-0}
+exec $grep "\$@"
+GREP
+    append_to_file("$sys/uname", "#!/bin/bash\n[ \"\$1\" = -m ] && echo x86_64 || echo Linux\n");
     # The server that is running, by what psql answers.
     append_to_file("$sys/psql", <<'PSQL');
 #!/bin/bash
@@ -260,7 +268,7 @@ PSQL
     # hand on the port of its caller's environment.
     append_to_file("$sys/id", "#!/bin/bash\n[ \"\$1\" = -u ] && echo 0\nexit 0\n");
     append_to_file("$sys/sudo", "#!/bin/bash\nunset PGPORT\nshift 2\nexec \"\$@\"\n");
-    chmod 0755, map { "$sys/$_" } qw(pg_config ldd ldconfig psql id sudo) or die $!;
+    chmod 0755, map { "$sys/$_" } qw(pg_config ldd ldconfig psql id sudo grep uname) or die $!;
     my $psql_log = "$dir/psql_log";
     my $server_bin = "$dir/server_bin";
     mkdir $server_bin or die $!;
@@ -277,6 +285,7 @@ PSQL
         local $ENV{FAKE_RUNNING} = $o{running} // '';
         local $ENV{FAKE_BINDIR} = $o{bindir} // '';
         local $ENV{FAKE_PREFIX} = $o{prefix} // '';
+        local $ENV{FAKE_NO_AVX2} = $o{no_avx2} // 0;
         local $ENV{FAKE_PRELOAD} = $o{preload} // '';
         local $ENV{FAKE_PSQL_LOG} = $psql_log;
         local $ENV{PGPORT} = $o{port} // '';
@@ -308,6 +317,7 @@ PSQL
                qr/not installed: libgomp\.so\.1\n.*package libgomp1/, '96.16', '\tlibgomp.so.1 => not found');
     $refused->('a system whose C library is too old', qr/needs the GNU C library, glibc, 2\.34 or later/, '96.16',
                "/x/plexaridb.so: /lib/libc.so.6: version `GLIBC_2.33' not found\\n$all");
+    $refused->('a processor without AVX2', qr/does not run on this CPU/, '96.16', $all, no_avx2 => 1);
     $refused->('a system with another C library, as Alpine has', qr/needs the GNU C library/, '96.16',
                "\\t/lib/ld-musl-x86_64.so.1 (0x1)\\n$all");
     # On a /tmp mounted noexec, ldd cannot read the library.

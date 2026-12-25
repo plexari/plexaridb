@@ -35,9 +35,11 @@ You need Git, Docker with Compose, and `psql`. The default settings suit a
 machine with about 8 GB of RAM. Without `psql` on your machine, run
 `./docker-dev.sh connect` in place of the last command.
 
-Run it only on a machine others cannot reach. Docker publishes both ports on
-every network interface, the Postgres superuser's password is `postgres`, and
-the Bolt server accepts any credentials.
+It is for trying out, not for real data: the Postgres superuser's password is
+`postgres` and the Bolt server accepts any credentials. Both ports are published
+on this machine only, unless you set `PDB_BIND_ADDRESS`. With Docker Engine
+older than 28.0.0, other machines on the same local network can still reach
+them, so run it only on a network you trust.
 
 ```bash
 git clone https://github.com/plexari/plexaridb.git
@@ -233,8 +235,32 @@ workaround where one exists.
 
 ## Install
 
-For a first look, use Docker as in [Try it](#try-it). On your own Postgres, you
-need PostgreSQL 15–18 with its server headers, and a C toolchain. Hybrid search
+For a first look, use Docker as in [Try it](#try-it).
+
+### Pre-built packages
+
+On your own Postgres, on Linux (amd64 with AVX2, or arm64, with glibc 2.34 or later):
+
+```bash
+curl -fsSL https://plexari.com/plexaridb/install.sh | sudo bash -s -- --configure-preload
+```
+
+This installs the latest release's extension and Bolt server for the PostgreSQL that is
+running, 15 to 18, after checking the download's checksum, and adds `plexaridb` to
+`shared_preload_libraries`, or prints what to add where it cannot. It needs a current minor release of PostgreSQL and the OpenMP
+runtime (`libgomp1` on Debian and Ubuntu, `libgomp` on RHEL), and stops before it changes
+anything if either is missing. On an amd64 CPU without AVX2 do not install it: release
+0.1.0's script only warns. Then restart Postgres, and in each database where you want a
+graph:
+
+```sql
+CREATE EXTENSION plexaridb;
+SET search_path = plexaridb, public;
+```
+
+### From source
+
+You need PostgreSQL 15–18 with its server headers, and a C toolchain. Hybrid search
 also needs pgvector, and the Bolt server needs Rust. On Debian or Ubuntu, with
 your server's version in place of 16 (add [PostgreSQL's apt repository](https://wiki.postgresql.org/wiki/Apt)
 if your release does not carry that version):
@@ -266,8 +292,8 @@ The [installation guide](https://docs.plexari.com/plexaridb/getting-started/inst
    ```
 
 Neo4j drivers also need the
-[Bolt server](https://docs.plexari.com/plexaridb/getting-started/installation/#the-bolt-server), which is built
-with `make bolt`. Kubernetes manifests and a Helm chart are in `deploy/`, and a
+[Bolt server](https://docs.plexari.com/plexaridb/getting-started/installation/#the-bolt-server): the packages
+install it, and `make bolt` builds it from source. Kubernetes manifests and a Helm chart are in `deploy/`, and a
 PostgreSQL operator that runs a custom image and lets you set
 `shared_preload_libraries` should be able to run PlexariDB too; neither the
 manifests nor any operator is tested.
