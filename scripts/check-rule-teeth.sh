@@ -6017,9 +6017,11 @@ MAY_BE_ABSENT_FILES = {
 }
 # check-host-lock.sh tries the lock only where it can: the lock itself with
 # the flock program, and the name of the run waited for with Linux's /proc.
-# On a host without them the rule passes these mutations, so they are left
-# out there, and the last line says how many; the text each replaces must
-# still be there all the same.  By the finding each expects.
+# check-rule-teeth-clock.sh can tell that mutations are left out for no
+# reason only where none has to be.  On a host without them these rules pass
+# the mutations below, so they are left out there, and the last line says how
+# many; the text each replaces must still be there all the same.  By the
+# finding each expects.
 FLOCK = shutil.which("flock") is not None
 NEEDS_OF_HOST = {
     "a second command did not wait for the first": FLOCK,
@@ -6028,11 +6030,14 @@ NEEDS_OF_HOST = {
     "the file the lock's name links to was written to": FLOCK,
     "the waiting command did not name the process it waited for":
         FLOCK and os.path.isdir("/proc/self/fdinfo"),
+    "leaves mutations out on a host that can run their tests":
+        FLOCK and os.path.isdir("/proc/self/fdinfo"),
 }
-unknown = set(NEEDS_OF_HOST) - {m[5] for m in MUTATIONS if m[0] == "scripts/check-host-lock.sh"}
+unknown = set(NEEDS_OF_HOST) - {m[5] for m in MUTATIONS}
 if unknown:
     print("check-rule-teeth: NEEDS_OF_HOST names findings no mutation expects: " + "; ".join(sorted(unknown)))
     sys.exit(1)
+only = os.environ.get("RULE_TEETH_ONLY")
 left_out = 0
 kept, group, lost = [], [], set()
 for m in MUTATIONS:
@@ -6041,13 +6046,15 @@ for m in MUTATIONS:
         gone = [g[1] for g in group if not os.path.exists(os.path.join(root, g[1]))]
         lost.update(f for f in gone
                     if not f.startswith(MAY_BE_ABSENT) and f not in MAY_BE_ABSENT_FILES)
-        if m[0] == "scripts/check-host-lock.sh" and not NEEDS_OF_HOST.get(m[5], True):
-            left_out += 1
-            for g in group:
-                if g[2] not in open(os.path.join(root, g[1]), encoding="utf-8").read():
-                    print(f"check-rule-teeth: stale mutation ({g[4] or 'helper'}): {g[1]} no longer has "
-                          f"{g[2].strip()[:60]!r}: update the teeth")
-                    sys.exit(1)
+        if not NEEDS_OF_HOST.get(m[5], True):
+            # With RULE_TEETH_ONLY, another rule's are neither counted nor read.
+            if only in (None, "", m[0]):
+                left_out += 1
+                for g in group:
+                    if g[2] not in open(os.path.join(root, g[1]), encoding="utf-8").read():
+                        print(f"check-rule-teeth: stale mutation ({g[4] or 'helper'}): {g[1]} no longer has "
+                              f"{g[2].strip()[:60]!r}: update the teeth")
+                        sys.exit(1)
         elif not gone:
             kept.extend(group)
         group = []
@@ -6058,7 +6065,6 @@ if lost:
         print(f"  {f}")
     sys.exit(1)
 MUTATIONS = kept + group
-only = os.environ.get("RULE_TEETH_ONLY")
 if only:
     MUTATIONS = [m for m in MUTATIONS if m[0] == only]
     if not MUTATIONS:

@@ -11,10 +11,10 @@
 #
 # THE CLASS
 #
-# check-rule-teeth.sh leaves mutations out for two reasons: its time is up,
-# or this host lacks a program their tests need.  Were the first to pass, or
-# the second to happen on a host that has the program, rules would go
-# untested with nothing said.
+# Among the reasons check-rule-teeth.sh has to leave a mutation out are that
+# its time is up and that this host lacks what the mutation's test needs.
+# Were the first to pass, or the second to happen on a host that lacks
+# nothing, rules would go untested with nothing said.
 #
 # THE RULE
 #
@@ -25,8 +25,8 @@
 #   2. fail and say it is out of time when it is given none;
 #   3. do the same when the gate's rules step began longer ago than the
 #      share of the step's limit it may use (GATE_RULES_STARTED);
-#   4. with flock hidden from PATH, pass, and count as left out exactly the
-#      mutations missing from the first run's number.
+#   4. with flock hidden from PATH, pass, and leave out more than the first run
+#      did, the applied and the left out adding up to the same number.
 #
 # KNOWN LIMITS: time running out between two mutations is not tried, since
 # when that happens depends on the host.  Without flock part 4 is skipped.
@@ -48,11 +48,18 @@ fail() {
 }
 teeth() { "$@" bash "$root/scripts/check-rule-teeth.sh" "$root" > "$work/out" 2>&1; }
 applied() { sed -n 's/^check-rule-teeth: OK (\([0-9]*\) mutations.*/\1/p' "$work/out"; }
+# How many the last line says were left out; it says nothing when none were.
+left_out() {
+    local n
+    n="$(sed -n 's/^check-rule-teeth: OK (.*; \([0-9]*\) left out.*/\1/p' "$work/out")"
+    echo "${n:-0}"
+}
 
 teeth env RULE_TEETH_BUDGET=600 || fail "fails on the mutations of $RULE_TEETH_ONLY"
-all="$(applied)"
-[ "${all:-0}" -gt 0 ] || fail "does not say how many mutations it applied"
-if command -v flock > /dev/null && [ -d /proc/self/fdinfo ] && grep -q 'left out' "$work/out"; then
+tried="$(applied)"
+[ "${tried:-0}" -gt 0 ] || fail "does not say how many mutations it applied"
+left="$(left_out)"
+if command -v flock > /dev/null && [ -d /proc/self/fdinfo ] && [ "$left" -gt 0 ]; then
     fail "leaves mutations out on a host that can run their tests"
 fi
 
@@ -76,8 +83,7 @@ for d in os.environ["PATH"].split(os.pathsep):
             os.symlink(os.path.join(os.path.abspath(d), name), link)
 PY
     teeth env PATH="$work/bin" RULE_TEETH_BUDGET=600 || fail "fails on a host without flock"
-    left="$(sed -n 's/.*; \([0-9]*\) left out.*/\1/p' "$work/out")"
-    [ "${left:-0}" -gt 0 ] && [ $(($(applied) + left)) -eq "$all" ] ||
+    [ "$(left_out)" -gt "$left" ] && [ $(($(applied) + $(left_out))) -eq $((tried + left)) ] ||
         fail "does not count what it leaves out on a host without flock"
 fi
 
