@@ -10,6 +10,8 @@ _apoc_round_div	numeric
 _apoc_sig_round	numeric
 _apoc_unit_ms	bigint
 _apoc_unit_ms2	bigint
+_pdb_ann_reach	jsonb
+_pdb_ann_restore	void
 _pdb_cluster_stamp	bigint
 _pdb_column_exists	boolean
 _pdb_companion_schema	text

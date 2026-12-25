@@ -4515,6 +4515,11 @@ MUTATIONS = [
      'content=\\"0; url=/docs/\\"',
      "a page at the host's root that leads elsewhere",
      "the host's root does not send the reader to /plexaridb/"),
+    # check-ann-reach.sh
+    ("scripts/check-ann-reach.sh", "sql/modules/advanced/hybrid_search.sql",
+     "            v_previous := _pdb_ann_reach(v_cap);\n", "",
+     "a search that takes the 40 rows an index scan returns by itself",
+     "pdb_hybrid_search orders by a pgvector distance without _pdb_ann_reach"),
     # check-compose-loopback.sh
     ("scripts/check-compose-loopback.sh", "docker-compose.yml",
      '"${PDB_BIND_ADDRESS:-127.0.0.1}:${PDB_BOLT_PORT:-7687}:7687"',
@@ -4552,6 +4557,10 @@ MUTATIONS = [
      "    SELECT s.setting::INTEGER INTO _ef FROM pdb_pgvector_setting('hnsw.ef_search') s;\n",
      "    _ef := COALESCE(current_setting('hnsw.ef_search', true)::INTEGER, 40);\n",
      "a pgvector setting read raw, with a remembered default for a new session",
+     "reads a pgvector setting raw"),
+    ("scripts/check-pgvector-settings.sh", "sql/extension/006_vector_utilities.sql",
+     "    EXECUTE format('SELECT ''[0]''::%I.vector', vschema);\n\n    wanted :=", "    wanted :=",
+     "a search that reads pgvector's settings before the library defines them",
      "reads a pgvector setting raw"),
     ("scripts/check-pgvector-versions.sh", "docker/Dockerfile.pg16-cassert",
      "ARG PGVECTOR_VERSION=0.8.6\n",

@@ -115,9 +115,10 @@ The same search, restricted to a label and/or property scope:
 
 The scope is a filter on `pdb_nodes`, applied at search time. No vector
 index can carry it, because the index is built on `pdb_node_embeddings`,
-which holds neither labels nor properties. So with an HNSW or IVFFlat
-index in place and a selective scope, the index scan can yield fewer than
-`k` rows that pass the filter.
+which holds neither labels nor properties. With an index in place and
+pgvector 0.8 or later, the search keeps scanning past the rows the scope
+turns away, but an HNSW scan stops after about `hnsw.max_scan_tuples` rows (at least 20,000 unless you set it lower), so
+a scope that few nodes pass can still yield fewer than `k` rows.
 
 ```sql
 SELECT * FROM pdb_vector_search_scoped(
@@ -148,7 +149,7 @@ per-query index tuning and **method reporting**. `options` keys:
 
 | Key | Type | Effect |
 |-----|------|--------|
-| `ef_search` | integer, from 1 up to the most the installed pgvector accepts for `hnsw.ef_search` | `SET LOCAL hnsw.ef_search` before the search (HNSW recall knob); it stays in force until the transaction ends |
+| `ef_search` | integer, from 1 up to the most the installed pgvector accepts for `hnsw.ef_search` | `SET LOCAL hnsw.ef_search` before the search (HNSW recall knob); it stays in force until the transaction ends. A value below `k` is raised to `k`, or to that most if `k` is larger, while the search runs |
 | `probes` | integer, from 1 up to the most the installed pgvector accepts for `ivfflat.probes` | `SET LOCAL ivfflat.probes` before the search; it stays in force until the transaction ends |
 | `force_exact` | boolean | Skip indexes; brute-force SIMD even if pgvector is set up |
 
@@ -382,6 +383,27 @@ IVFFlat index on that column serves them:
 ```sql
 CREATE INDEX ON pdb_node_embeddings USING hnsw (pgvector_embedding vector_cosine_ops);
 ```
+
+By default an index scan can stop by itself, however many rows you ask for: an
+HNSW scan after `hnsw.ef_search` rows (40 by default) before pgvector 1.0, and
+an IVFFlat scan after `ivfflat.probes` lists in every version. The
+search functions raise pgvector's settings to fit `k` for the length of the
+search, so an unscoped search returns `k` rows when there are that many
+(pgvector 0.8 or later), unless `k` is very large for a small `work_mem` or you
+lowered `ivfflat.max_probes`. Your own query over the column needs the settings set.
+A [scoped search](#pdb_vector_search_scoped) can still return fewer rows than
+match its scope, and so can any search under
+row security that hides most rows: a short result there is not proof that
+nothing else matches. With an IVFFlat index the
+rows can also be far from the nearest ones, because the search reads the lists
+in turn and stops when it has enough: raise `ivfflat.probes` for that.
+
+Release 0.1.0 does not raise the settings. With pgvector before 1.0, an HNSW
+index gives it at most `hnsw.ef_search` rows (40 by default); an IVFFlat index
+gives it only the rows in `ivfflat.probes` lists, with any pgvector. With
+pgvector 0.8 or later, `SET hnsw.iterative_scan = relaxed_order` or
+`SET ivfflat.iterative_scan = relaxed_order` lets the scan go on. The vector
+searches may then return rows out of order, so sort them by `similarity DESC`.
 
 Helpers:
 

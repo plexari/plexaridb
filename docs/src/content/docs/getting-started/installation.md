@@ -91,7 +91,7 @@ curl -fsSL https://plexari.com/plexaridb/install.sh | sudo bash -s -- --configur
 The script downloads the [latest release](https://github.com/plexari/plexaridb/releases/latest) for the PostgreSQL that is running, checks it against the release's checksum file, and installs the extension and the Bolt server (`/usr/local/bin/plexaridb-bolt`). With `--configure-preload` it also adds `plexaridb` to `shared_preload_libraries`, after the libraries the running server has loaded; where it cannot, it prints what to add. If you changed that setting and have not restarted since, restart before you run the script, or your change is lost. Then:
 
 1. Restart PostgreSQL. The script never does that for you.
-2. [Set up a database](#set-up-a-database), by hand: the script named there is in the repository. The `CREATE EXTENSION ... vector` line needs pgvector, which the packages do not include; without pgvector, leave that line out. pgvector is optional: vector and hybrid search work without it, comparing the query with every stored embedding; an [index for them](/hybrid/vector-search/#pgvector-integration) needs it.
+2. [Set up a database](#set-up-a-database), by hand: the script named there is in the repository. The `CREATE EXTENSION ... vector` line needs pgvector, which the packages do not include; without pgvector, leave that line out. pgvector is optional: vector and hybrid search work without it, comparing the query with every stored embedding; the `inner_product` metric and an [index for them](/hybrid/vector-search/#pgvector-integration) need it.
 
 It needs these, and stops before it replaces a file if one is missing:
 
@@ -109,7 +109,7 @@ To read the script first, download it and run it with `sudo bash install.sh`. `-
 ### Prerequisites
 
 - PostgreSQL %%tests.pgRange%% with its development headers, and a C toolchain.
-- [pgvector](https://github.com/pgvector/pgvector), for the setup script and for [indexed vector search](/hybrid/vector-search/#pgvector-integration). The engine itself does not need it, and vector and hybrid search work without it, more slowly on many embeddings. The tests that use it run on pgvector 0.8.6, built from source, which is the oldest release tested, and on the release the PostgreSQL package archive carries when the test images are built.
+- [pgvector](https://github.com/pgvector/pgvector), for the setup script and for the `inner_product` metric and [indexed vector search](/hybrid/vector-search/#pgvector-integration). The engine itself does not need it, and cosine and euclidean vector search and hybrid search work without it, more slowly on many embeddings. The tests that use it run on pgvector 0.8.6, built from source, which is the oldest release tested, and on the release the PostgreSQL package archive carries when the test images are built.
 - On x86_64, a CPU with AVX2 (Intel since Haswell, AMD since Excavator).
 - For the Bolt server only, the Rust toolchain that `bolt/rust-toolchain.toml` pins: `scripts/install-rust.sh` installs it (rustup checked against pinned hashes). The server needs neither libpq nor OpenSSL headers.
 

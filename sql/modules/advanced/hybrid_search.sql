@@ -58,8 +58,8 @@ AS $$
 -- graph, not to the answer.  Each signal names its own top candidates
 -- through the structure that serves it -- the registered full-text
 -- index's GIN when one exists (pdb_node_fulltext), pgvector's ANN index
--- when the setup gave the embeddings their vector column -- and only the
--- candidates' degrees are read.  Reciprocal Rank Fusion over the three
+-- when one was built on the vector column pdb_vector_setup adds -- and only
+-- the candidates' degrees are read.  Reciprocal Rank Fusion over the three
 -- lists; a node absent from a list ranks after every node in it; the
 -- graph score is the candidate's degree over the candidates' largest.  A
 -- query that matches nothing by text or vector returns nothing.
@@ -70,6 +70,7 @@ DECLARE
     v_vec_schema TEXT;
     v_vec_col    BOOLEAN := false;
     v_vec_sql    TEXT;
+    v_previous   JSONB;
     v_t_ids      BIGINT[];
     v_t_scores   FLOAT[];
     v_v_ids      BIGINT[];
@@ -107,7 +108,7 @@ BEGIN
      ORDER BY r.index_name LIMIT 1;
 
     -- The vector signal's structure: the pgvector column pdb_vector_setup
-    -- adds (and its ANN index), named through pgvector's own schema so
+    -- adds (and an ANN index on it, if there is one), named through pgvector's own schema so
     -- the type resolves wherever the extension was installed.
     IF p_vector IS NOT NULL THEN
         SELECT n.nspname INTO v_vec_schema
@@ -153,7 +154,10 @@ BEGIN
                           WHERE ne.pgvector_embedding IS NOT NULL
                           ORDER BY ne.pgvector_embedding OPERATOR(%1$I.<=>) $1::%1$I.vector
                           LIMIT %2$s) q', v_vec_schema, v_cap);
+            -- An index scan may stop by itself short of v_cap rows.
+            v_previous := _pdb_ann_reach(v_cap);
             EXECUTE v_vec_sql INTO v_v_ids, v_v_scores USING p_vector;
+            PERFORM _pdb_ann_restore(v_previous);
         ELSE
             SELECT array_agg(q.nid ORDER BY q.sim DESC, q.nid), array_agg(q.sim ORDER BY q.sim DESC, q.nid)
               INTO v_v_ids, v_v_scores

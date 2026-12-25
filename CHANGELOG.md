@@ -23,6 +23,22 @@ Each entry under Added, Changed and Fixed names the test that proves it.
   file.  It warned and went on, and with the library preloaded PostgreSQL may
   not start on such a CPU.
   - **Test:** `test/tap/t/077_installer_update.pl`.
+- **Vector and hybrid search are no longer cut short by the index.**  With an
+  HNSW index and pgvector before 1.0, `pdb_vector_search`,
+  `pdb_vector_search_scoped` and `pdb_ann_search` returned at most 40 rows and
+  `pdb_hybrid_search` took at most 40 vector candidates, because pgvector ended
+  the index scan at `hnsw.ef_search` rows; an IVFFlat index ended it after
+  `ivfflat.probes` lists.  Nothing said that rows were missing.  A scope that
+  few nodes pass can still yield fewer rows than match it.  pgvector before
+  0.8 cannot go on past the end of a scan, so there a search under a scope or
+  row security, one after many deletions, one through an IVFFlat index, and
+  one for more rows than `hnsw.ef_search` can be set to can still be cut
+  short.  In 0.1.0 with pgvector 0.8 or later,
+  `SET hnsw.iterative_scan = relaxed_order` avoids it for HNSW, up to some
+  thousands of rows, but the vector searches may then return rows out of
+  order: sort them by `similarity`.
+  - **Test:** `test/sql/plexaridb_ann_search_api.sql`,
+    `scripts/check-ann-reach.sh`.
 
 ## [0.1.0] - 2026-12-24
 
