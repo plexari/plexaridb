@@ -32,8 +32,9 @@
 #      again as those three do still starts, once.
 #
 # KNOWN LIMITS: a new script that loads the host is not found; it is added
-# to the list here.  Without the flock program part 2 is skipped, as the
-# lock itself is.
+# to the list here.  Without the flock program only the last case of part 2
+# is tried, since there is no lock to try the others with; without Linux's
+# /proc the name of the process waited for is not.
 #
 # Exit 0 when clean, 1 with the findings otherwise.
 
@@ -89,6 +90,24 @@ fail() {
     exit 1
 }
 
+# Runs a command for at most ten seconds, then ends it and what it started,
+# so that a lock script that waits or starts itself forever is reported.  In
+# Python, which this check needs anyway: not every host has timeout(1).
+limited() {
+    python3 -c '
+import os, signal, subprocess, sys
+p = subprocess.Popen(sys.argv[1:], start_new_session=True)
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+try:
+    rc = p.wait(timeout=10)
+except BaseException as e:
+    os.killpg(p.pid, signal.SIGKILL)
+    if isinstance(e, subprocess.TimeoutExpired):
+        sys.exit(124)
+    raise
+sys.exit(rc)' "$@"
+}
+
 # A PATH with nothing but bash and cat on it, so no flock program.
 mkdir "$work/bin"
 ln -s "$(command -v bash)" "$(command -v cat)" "$work/bin/"
@@ -98,8 +117,7 @@ if [ -z "${PDB_HOST_LOCK_HELD:-}" ]; then
 fi
 echo "started $1"
 SH
-limit="$(command -v timeout || true)"
-got="$(PATH="$work/bin" ${limit:+"$limit" 10} bash "$work/again.sh" once 2> /dev/null)" || true
+got="$(limited env PATH="$work/bin" bash "$work/again.sh" once 2> /dev/null)" || true
 [ "$got" = "started once" ] || fail "without flock, a run that starts itself again never starts"
 
 if ! command -v flock > /dev/null; then
@@ -108,8 +126,9 @@ if ! command -v flock > /dev/null; then
 fi
 
 # The first command's own process ends at once and leaves one behind, which
-# holds the lock until the file "go" appears.
-"${with[@]}" sh -c '(until [ -e "$1/go" ]; do sleep 0.1; done; echo first >> "$1/order") &' _ "$work"
+# holds the lock until the file "go" appears, or until this check has failed
+# and removed the directory.
+"${with[@]}" sh -c '(until [ -e "$1/go" ] || [ ! -d "$1" ]; do sleep 0.1; done; [ ! -d "$1" ] || echo first >> "$1/order") &' _ "$work"
 "${with[@]}" sh -c 'echo second >> "$1/order"' _ "$work" 2> "$work/waiter" &
 waiter=$!
 for _ in $(seq 100); do
@@ -135,7 +154,7 @@ PDB_HOST_LOCK="$work/link" "${with[@]}" true || fail "a lock file behind a link 
 
 # As the gate runs a script: the outer command stays, and holds the lock,
 # while the inner one runs.
-timeout 10 "${with[@]}" sh -c '"$@"; exit $?' _ "${with[@]}" true ||
+limited "${with[@]}" sh -c '"$@"; exit $?' _ "${with[@]}" true ||
     fail "a command under the lock waited for itself"
 
 rc=0
