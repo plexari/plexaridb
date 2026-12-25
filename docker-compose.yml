@@ -82,7 +82,7 @@ services:
         # that server is about to stop.
         until pg_isready -h 127.0.0.1 -U postgres -q 2>/dev/null; do sleep 0.5; done
         # The database, the extensions, the search_path (the Bolt server
-        # calls pdb_cypher_bolt unqualified here), the audit log and the
+        # calls pdb_cypher_bolt unqualified here) and the
         # optional modules PDB_OPTIONAL_MODULES names.  CREATE EXTENSION IF NOT EXISTS
         # is a no-op once the extension exists, so a database created from an
         # older bundle stays stale; scripts/ci/verify-instruments.sh checks

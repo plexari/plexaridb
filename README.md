@@ -260,8 +260,8 @@ SET search_path = plexaridb, public;
 
 ### From source
 
-You need PostgreSQL 15–18 with its server headers, and a C toolchain. Hybrid search
-also needs pgvector, and the Bolt server needs Rust. On Debian or Ubuntu, with
+You need PostgreSQL 15–18 with its server headers, and a C toolchain. Indexed vector
+search also needs pgvector, and the Bolt server needs Rust. On Debian or Ubuntu, with
 your server's version in place of 16 (add [PostgreSQL's apt repository](https://wiki.postgresql.org/wiki/Apt)
 if your release does not carry that version):
 

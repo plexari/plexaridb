@@ -62,8 +62,9 @@ ranked where it did; `combined_score` is the fused score that orders the result.
      ([`pdb_fulltext_create_index`](/hybrid/full-text/)), it reads that index; otherwise
      it renders each node's whole `properties` as text, which reads every node.
    - Vector ranks by cosine similarity. If [`pdb_vector_setup`](/hybrid/vector-search/#pgvector-integration)
-     gave the embeddings a pgvector column, it uses pgvector's index; otherwise it
-     computes the cosine over every stored embedding.
+     gave the embeddings a pgvector column, it orders by pgvector's cosine distance, which
+     an HNSW or IVFFlat index on that column serves if it is built with
+     `vector_cosine_ops`; otherwise it computes the cosine over every stored embedding.
    - A query that matches nothing by text and has no vector returns no rows.
 2. **Graph degree.** For each candidate, the number of relationships it has in the
    graph, in either direction, divided by the largest candidate's.
@@ -240,8 +241,9 @@ The cost follows the candidates, not the graph, when the indexes exist:
 - **Text** reads a registered full-text index's GIN. Without one it renders and parses
   every node's properties on each call, which grows with the graph; register an index
   with [`pdb_fulltext_create_index`](/hybrid/full-text/) for anything but a small graph.
-- **Vector** uses pgvector's index after [`pdb_vector_setup`](/hybrid/vector-search/#pgvector-integration);
-  without it, the cosine is computed over every stored embedding.
+- **Vector** uses pgvector's index once [`pdb_vector_setup`](/hybrid/vector-search/#pgvector-integration)
+  has run and you have created one with `vector_cosine_ops`; until then, the query is
+  compared with every stored embedding.
 - **Degree** is counted for the candidates only, two lookups each.
 
 A larger `p_k` raises the candidate count with it (20 per row returned, at most 50,000).
