@@ -129,10 +129,15 @@ WITH member AS (
                      pg_get_partkeydef(r.oid), pg_get_expr(r.relpartbound, r.oid))
       FROM rel r
     UNION ALL
+    -- Since 15.20, 16.16, 17.12 and 18.7, PostgreSQL keeps a version stamp of
+    -- its own, pg_attver, among a column's options.  It can differ between
+    -- databases whose columns are the same.
     SELECT concat_ws(' ', 'column', r.oid::regclass,
                      row_number() OVER (PARTITION BY r.oid ORDER BY a.attnum), a.attname,
                      format_type(a.atttypid, a.atttypmod), a.attnotnull, a.attidentity, a.attgenerated,
-                     a.attstorage, a.attcompression, a.attstattarget, a.attoptions, a.attacl, a.attcollation::regcollation,
+                     a.attstorage, a.attcompression, a.attstattarget,
+                     (SELECT array_agg(o ORDER BY o) FROM unnest(a.attoptions) o WHERE NOT starts_with(o, 'pg_attver=')),
+                     a.attacl, a.attcollation::regcollation,
                      pg_get_expr(d.adbin, d.adrelid))
       FROM rel r JOIN pg_attribute a ON a.attrelid = r.oid AND a.attnum > 0 AND NOT a.attisdropped
       LEFT JOIN pg_attrdef d ON d.adrelid = r.oid AND d.adnum = a.attnum
@@ -280,6 +285,7 @@ is(scalar(@differ), 0, 'an updated database has the objects of a fresh install')
 $node->safe_psql('updated', q{
     CREATE OR REPLACE FUNCTION plexaridb.pdb_version() RETURNS text LANGUAGE sql AS 'SELECT NULL::text';
     ALTER TABLE plexaridb.pdb_node_embeddings ADD COLUMN stray int;
+    ALTER TABLE plexaridb.pdb_nodes ALTER COLUMN node_type SET (n_distinct = 7);
     DELETE FROM plexaridb.pdb_error_codes
      WHERE code = (SELECT min(code) FROM plexaridb.pdb_error_codes WHERE is_default);
     REVOKE ALL ON FUNCTION plexaridb.pdb_pgvector_schema() FROM PUBLIC;
@@ -287,6 +293,7 @@ $node->safe_psql('updated', q{
 my $found = join("\n", differences([ facts('updated') ], \@fresh));
 like($found, qr/updated database: function plexaridb\.pdb_version\(\)/, 'a function with another body is a difference');
 like($found, qr/updated database: column plexaridb\.pdb_node_embeddings \d+ stray/, 'so is a column');
+like($found, qr/updated database: column plexaridb\.pdb_nodes \d+ node_type .*n_distinct=7/, "a column's option");
 like($found, qr/fresh install: +built-in row pdb_error_codes/, 'a built-in row');
 like($found, qr/updated database: function plexaridb\.pdb_pgvector_schema\(\)/, 'and a privilege');
 
