@@ -66,13 +66,17 @@ grep -qx "DATA = plexaridb--$ver.sql" Makefile \
 
 # An upgrade script ends at a release the CHANGELOG shows, or waits for a
 # version and starts at the current release.
+case "$ver" in
+    *-*) waits="put the change in the upgrade script that ends at $ver" ;;
+    *) waits="name it plexaridb--$ver--unreleased.sql" ;;
+esac
 for f in sql/extension/versions/plexaridb--*--*.sql; do
     [ -e "$f" ] || continue
     to=${f##*--}
     to=${to%.sql}
     if [ "$to" != unreleased ]; then
         grep -qF "## [$to] - " CHANGELOG.md \
-            || bad "$f ends at $to, which the CHANGELOG does not show as released; name it plexaridb--$ver--unreleased.sql"
+            || bad "$f ends at $to, which the CHANGELOG does not show as released; $waits"
         continue
     fi
     [ "$f" = "sql/extension/versions/plexaridb--$ver--unreleased.sql" ] \
@@ -84,14 +88,16 @@ done
 grep -qxF 'DATA += $(filter-out %--unreleased.sql,$(wildcard sql/extension/versions/plexaridb--*--*.sql))' Makefile \
     || bad "Makefile's DATA does not install the upgrade scripts"
 
-# Install-script names anywhere in the tracked tree.
+# Install-script names anywhere in the tracked tree.  An upgrade script's
+# name in a line is dropped first; the file's own name, before the line
+# number, stays, so that a hit says where it is.
 vre=${ver//./\\.}
 while IFS= read -r hit; do
     bad "stale install-script name: $hit"
 done < <(git grep -nIE 'plexaridb(_enterprise)?--[0-9][0-9.]*(-[0-9A-Za-z.]+)?\.sql' -- . \
             ':!bench/comparisons/results' ':!specs' ':!CHANGELOG.md' ':!HISTORY.md' \
             ':!scripts/check-rule-teeth.sh' 2>/dev/null \
-         | sed -E 's/plexaridb(_enterprise)?--[0-9][0-9A-Za-z.-]*--[0-9][0-9A-Za-z.-]*\.sql//g' \
+         | sed -E ':again; s/^([^:]+:[0-9]+:.*)plexaridb(_enterprise)?--[0-9][0-9A-Za-z.-]*--[0-9][0-9A-Za-z.-]*\.sql/\1/; t again' \
          | grep -E -o '^[^:]+:[0-9]+:|plexaridb(_enterprise)?--[0-9][0-9.]*(-[0-9A-Za-z.]+)?(--[0-9][0-9.]*(-[0-9A-Za-z.]+)?)?\.sql' \
          | awk -F: '/^[^:]+:[0-9]+:$/ {loc=$0; next} {print loc $0}' \
          | grep -vE ":plexaridb(_enterprise)?--$vre(--[0-9][0-9.]*(-[0-9A-Za-z.]+)?)?\.sql$" || true)

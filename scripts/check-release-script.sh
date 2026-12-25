@@ -154,4 +154,11 @@ an_entry
 cut "" "$want"
 [ -f "sql/extension/versions/plexaridb--$first--$want.sql" ] || fail "no upgrade script from $first to $want"
 [ -n "$(find sql/extension/versions -name "plexaridb--*--$first.sql")" ] || fail "the upgrade script to $first is gone"
+# check-version.sh says which file holds a stale name, also when that file is
+# an upgrade script, whose own name holds two versions.
+last="sql/extension/versions/plexaridb--$first--$want.sql"
+printf -- '-- plexaridb--%s.sql\n' 0.0.0 >> "$last"
+out=$(bash scripts/check-version.sh 2>&1) && fail "check-version.sh passes a stale name in $last"
+grep -qF "stale install-script name: $last:" <<<"$out" \
+    || { echo "$out"; fail "check-version.sh does not name $last, which holds a stale name"; }
 echo "check-release-script: OK ($old to $rc to $first to $want on a copy: apply, its checks, the tags and the notes)"

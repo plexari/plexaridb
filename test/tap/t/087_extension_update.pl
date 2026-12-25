@@ -232,13 +232,16 @@ WITH member AS (
                                                          false, true, '')))[1])
       FROM rel r WHERE r.relkind = 'r'
     UNION ALL
-    SELECT concat_ws(' ', 'built-in row pdb_error_codes', e) FROM plexaridb.pdb_error_codes e WHERE e.is_default
-    UNION ALL
-    SELECT concat_ws(' ', 'built-in row pdb_algorithm_limits', a) FROM plexaridb.pdb_algorithm_limits a WHERE a.is_default
-    UNION ALL
-    SELECT concat_ws(' ', 'built-in row pdb_graphs', to_jsonb(g) - 'created_at') FROM plexaridb.pdb_graphs g
-    UNION ALL
-    SELECT concat_ws(' ', 'built-in row pdb_property_graphs', to_jsonb(g) - 'created_at') FROM plexaridb.pdb_property_graphs g
+    -- Every row of every table, without what each database makes for itself:
+    -- the time a row was made, its graph store's identity, the snapshot that
+    -- store was built with, and the id of the stream that a read of
+    -- pdb_graph_dump makes.
+    SELECT concat_ws(' ', 'built-in row', r.oid::regclass, x.contents)
+      FROM rel r, unnest(xpath('/table/row/j/text()',
+                               query_to_xml(format('SELECT to_jsonb(t) - ARRAY[''created_at'', ''db_oid'', ''store_id'', ''built_snapshot'']
+                                                          #- ''{body,stream}'' AS j FROM %s t', r.oid::regclass),
+                                            false, false, ''))::text[]) x(contents)
+     WHERE r.relkind = 'r'
     UNION ALL
     SELECT concat_ws(' ', 'database setting', s.setrole, s.setconfig)
       FROM pg_db_role_setting s JOIN pg_database b ON b.oid = s.setdatabase
@@ -288,13 +291,15 @@ $node->safe_psql('updated', q{
     ALTER TABLE plexaridb.pdb_nodes ALTER COLUMN node_type SET (n_distinct = 7);
     DELETE FROM plexaridb.pdb_error_codes
      WHERE code = (SELECT min(code) FROM plexaridb.pdb_error_codes WHERE is_default);
+    UPDATE plexaridb.pdb_store_prop_epoch SET epoch = epoch + 1000;
     REVOKE ALL ON FUNCTION plexaridb.pdb_pgvector_schema() FROM PUBLIC;
 });
 my $found = join("\n", differences([ facts('updated') ], \@fresh));
 like($found, qr/updated database: function plexaridb\.pdb_version\(\)/, 'a function with another body is a difference');
 like($found, qr/updated database: column plexaridb\.pdb_node_embeddings \d+ stray/, 'so is a column');
 like($found, qr/updated database: column plexaridb\.pdb_nodes \d+ node_type .*n_distinct=7/, "a column's option");
-like($found, qr/fresh install: +built-in row pdb_error_codes/, 'a built-in row');
+like($found, qr/fresh install: +built-in row plexaridb\.pdb_error_codes/, 'a built-in row');
+like($found, qr/updated database: built-in row plexaridb\.pdb_store_prop_epoch /, 'one with another value');
 like($found, qr/updated database: function plexaridb\.pdb_pgvector_schema\(\)/, 'and a privilege');
 
 # ---------------------------------------------------------------------------

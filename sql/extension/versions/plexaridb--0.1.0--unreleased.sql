@@ -12,8 +12,11 @@
 -- test/tap/t/087_extension_update.pl compares the two catalogs.
 
 -- ============================================================================
--- Vector and hybrid search return as many rows as they were asked for when a
--- pgvector index answers.
+-- Vector and hybrid search raise hnsw.ef_search to the number of rows asked
+-- for and turn on pgvector's iterative scans, so an index scan does not end at
+-- the default hnsw.ef_search or after ivfflat.probes lists.  A search can still
+-- return fewer rows than match, for example under a scope or row security that
+-- few rows pass, or with pgvector before 0.8, which has no iterative scans.
 -- ============================================================================
 
 CREATE OR REPLACE FUNCTION _pdb_ann_reach(p_rows INTEGER)
