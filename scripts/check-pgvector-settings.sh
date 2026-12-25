@@ -29,6 +29,11 @@
 # pgvector's own row from pg_settings: the value, the starting value and
 # the range.  A function that needs any of them calls it.
 #
+# _pdb_ann_reach() is the exception.  Every search calls it, and reading
+# pg_settings there costs more than the search.  It may read the values raw
+# after its own read of the vector type, which loads the library; it names
+# no default, and leaves out a setting that answers NULL.
+#
 # Pass a repository root to check another tree.  Exit 0 when clean, 1
 # otherwise.
 set -uo pipefail
@@ -39,7 +44,13 @@ n=0
 raw="current_setting[[:space:]]*\([[:space:]]*'(hnsw|ivfflat)\.|^[^-]*SHOW[[:space:]]+(hnsw|ivfflat)\."
 while IFS= read -r f; do
     n=$((n + 1))
-    hits=$(grep -nEi "$raw" "$f" || true)
+    # _pdb_ann_reach's body after its read of the vector type, blanked.
+    hits=$(awk '
+        /^CREATE OR REPLACE FUNCTION _pdb_ann_reach\(/ { reach = 1 }
+        /^\$\$ LANGUAGE/ { reach = 0; loaded = 0 }
+        { print (reach && loaded) ? "" : $0 }
+        reach && /EXECUTE format\(.SELECT ..\[0\]..::%I\.vector., vschema\);/ { loaded = 1 }
+        ' "$f" | grep -nEi "$raw" || true)
     [ -n "$hits" ] || continue
     while IFS=: read -r line _; do
         echo "check-pgvector-settings: $f:$line reads a pgvector setting raw, which answers NULL until the session has loaded pgvector: call pdb_pgvector_setting()"

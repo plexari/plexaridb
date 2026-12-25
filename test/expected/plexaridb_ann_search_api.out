@@ -738,6 +738,231 @@ GRANT USAGE ON SCHEMA public TO PUBLIC;
 REVOKE USAGE ON SCHEMA plexaridb FROM ann_api_no_vector_schema;
 DROP ROLE ann_api_no_vector_schema;
 -- ==============================================================================
+-- Test 25: an index scan returns as many rows as the search asks for
+-- ==============================================================================
+-- pgvector ends an HNSW scan at hnsw.ef_search rows, 40 by default, and an
+-- IVFFlat scan after ivfflat.probes lists, whatever the LIMIT is.  Every
+-- search has to return its k rows all the same, and leave the session's
+-- settings as they were.  Sequential scans and sorts are discouraged so
+-- that the index is what answers; the exact answer comes from the search
+-- that uses no index.
+SELECT 'Test 25: k rows through an index' as test_description;
+         test_description         
+----------------------------------
+ Test 25: k rows through an index
+(1 row)
+
+DELETE FROM pdb_nodes WHERE node_id >= 960000;
+DO $$
+DECLARE
+    old_index TEXT;
+BEGIN
+    FOR old_index IN
+        SELECT i.indexrelid::regclass::text FROM pg_index i
+          JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_am a ON a.oid = c.relam
+         WHERE i.indrelid = 'pdb_node_embeddings'::regclass AND a.amname IN ('hnsw', 'ivfflat') LOOP
+        EXECUTE 'DROP INDEX ' || old_index;
+    END LOOP;
+END $$;
+-- The table starts over, and the column comes before the rows: PostgreSQL
+-- leaves an index unused, while an older transaction runs anywhere on the
+-- server, if the table held rows updated before the index was built.
+TRUNCATE pdb_node_embeddings;
+SELECT pdb_vector_setup(4);
+                                pdb_vector_setup                                
+--------------------------------------------------------------------------------
+ pgvector setup complete: column vector(4), 0 embeddings synced, trigger active
+(1 row)
+
+INSERT INTO pdb_nodes (node_id, node_type, properties, node_labels)
+SELECT 961000 + i, CASE WHEN i % 10 = 0 THEN 'ReachRare' ELSE 'ReachCommon' END, '{}'::jsonb,
+       ARRAY[CASE WHEN i % 10 = 0 THEN 'ReachRare' ELSE 'ReachCommon' END]
+  FROM generate_series(1, 2000) i;
+INSERT INTO pdb_node_embeddings (nid, embedding)
+SELECT 961000 + i, ARRAY[1 + sin(i), 1 + cos(i * 1.7), 1 + sin(i * 2.3), 1 + cos(i * 3.1)]::real[]
+  FROM generate_series(1, 2000) i;
+CREATE TEMP VIEW reach AS
+SELECT 'pdb_vector_search' AS search, count(*) AS rows_returned,
+       bool_and(ordered) AS nearest_first
+  FROM (SELECT similarity <= lag(similarity, 1, similarity) OVER (ORDER BY o) AS ordered
+          FROM pdb_vector_search(ARRAY[1, 1.5, 0.5, 1]::real[], 300) WITH ORDINALITY t(node_id, similarity, o)) s
+UNION ALL
+SELECT 'pdb_vector_search_scoped', count(*), bool_and(ordered)
+  FROM (SELECT similarity <= lag(similarity, 1, similarity) OVER (ORDER BY o) AS ordered
+          FROM pdb_vector_search_scoped(ARRAY[1, 1.5, 0.5, 1]::real[], 150, ARRAY['ReachRare'])
+               WITH ORDINALITY t(node_id, similarity, o)) s
+UNION ALL
+SELECT 'pdb_ann_search', count(*), bool_and(ordered)
+  FROM (SELECT similarity <= lag(similarity, 1, similarity) OVER (ORDER BY o) AS ordered
+          FROM pdb_ann_search(ARRAY[1, 1.5, 0.5, 1]::real[], 300) WITH ORDINALITY t(node_id, similarity, method, o)) s
+UNION ALL
+SELECT 'pdb_hybrid_search', count(*), NULL
+  FROM pdb_hybrid_search('no such words', ARRAY[1, 1.5, 0.5, 1]::real[], 100)
+ WHERE vector_score > 0;
+CREATE TEMP VIEW scan_settings AS
+SELECT name, setting FROM pg_settings
+ WHERE name IN ('hnsw.ef_search', 'hnsw.iterative_scan', 'hnsw.max_scan_tuples',
+                'ivfflat.probes', 'ivfflat.iterative_scan');
+SELECT count(*) > 0 AS pgvector_loaded FROM pdb_pgvector_setting('hnsw.ef_search');
+ pgvector_loaded 
+-----------------
+ t
+(1 row)
+
+CREATE TEMP TABLE settings_before AS SELECT * FROM scan_settings;
+SET enable_seqscan = off;
+SET enable_sort = off;
+CREATE INDEX reach_hnsw ON pdb_node_embeddings USING hnsw (pgvector_embedding public.vector_cosine_ops);
+ANALYZE pdb_node_embeddings;
+SELECT count(*) AS from_an_index_scan_by_itself
+  FROM (SELECT nid FROM pdb_node_embeddings
+         ORDER BY pgvector_embedding OPERATOR(public.<=>) '[1,1.5,0.5,1]'::public.vector LIMIT 300) s;
+ from_an_index_scan_by_itself 
+------------------------------
+                           40
+(1 row)
+
+SELECT * FROM reach ORDER BY search;
+          search          | rows_returned | nearest_first 
+--------------------------+---------------+---------------
+ pdb_ann_search           |           300 | t
+ pdb_hybrid_search        |           100 | 
+ pdb_vector_search        |           300 | t
+ pdb_vector_search_scoped |           150 | t
+(4 rows)
+
+SELECT count(*) >= 285 AS nearly_all_of_the_true_nearest
+  FROM (SELECT node_id FROM pdb_vector_search(ARRAY[1, 1.5, 0.5, 1]::real[], 300)
+        INTERSECT
+        SELECT node_id FROM pdb_ann_search(ARRAY[1, 1.5, 0.5, 1]::real[], 300, 'cosine', '{"force_exact": true}')) s;
+ nearly_all_of_the_true_nearest 
+--------------------------------
+ t
+(1 row)
+
+-- More rows than the longest candidate list pgvector accepts, all of them,
+-- and none.
+SELECT 1500 > max_val::INTEGER AS past_the_longest_list FROM pg_settings WHERE name = 'hnsw.ef_search';
+ past_the_longest_list 
+-----------------------
+ t
+(1 row)
+
+SELECT count(*) AS rows_returned, count(DISTINCT node_id) AS different_nodes
+  FROM pdb_vector_search(ARRAY[1, 1.5, 0.5, 1]::real[], 1500);
+ rows_returned | different_nodes 
+---------------+-----------------
+          1500 |            1500
+(1 row)
+
+SELECT count(*) AS no_limit FROM pdb_vector_search(ARRAY[1, 1.5, 0.5, 1]::real[], NULL);
+ no_limit 
+----------
+     2000
+(1 row)
+
+SELECT count(*) AS limit_zero FROM pdb_vector_search(ARRAY[1, 1.5, 0.5, 1]::real[], 0);
+ limit_zero 
+------------
+          0
+(1 row)
+
+-- An option of the call's own lasts until the transaction ends, as
+-- documented, and does not shorten the answer.
+BEGIN;
+SELECT count(*) AS with_a_short_list
+  FROM pdb_ann_search(ARRAY[1, 1.5, 0.5, 1]::real[], 300, 'cosine', '{"ef_search": 10}');
+ with_a_short_list 
+-------------------
+               300
+(1 row)
+
+SHOW hnsw.ef_search;
+ hnsw.ef_search 
+----------------
+ 10
+(1 row)
+
+ROLLBACK;
+DROP INDEX reach_hnsw;
+CREATE INDEX reach_ivfflat ON pdb_node_embeddings USING ivfflat (pgvector_embedding public.vector_cosine_ops)
+  WITH (lists = 100);
+ANALYZE pdb_node_embeddings;
+SELECT count(*) < 300 AS an_index_scan_by_itself_is_short
+  FROM (SELECT nid FROM pdb_node_embeddings
+         ORDER BY pgvector_embedding OPERATOR(public.<=>) '[1,1.5,0.5,1]'::public.vector LIMIT 300) s;
+ an_index_scan_by_itself_is_short 
+----------------------------------
+ t
+(1 row)
+
+SELECT * FROM reach ORDER BY search;
+          search          | rows_returned | nearest_first 
+--------------------------+---------------+---------------
+ pdb_ann_search           |           300 | t
+ pdb_hybrid_search        |           100 | 
+ pdb_vector_search        |           300 | t
+ pdb_vector_search_scoped |           150 | t
+(4 rows)
+
+-- With every list read, the rows are the nearest ones too.
+SELECT count(*) AS of_the_true_nearest
+  FROM (SELECT node_id FROM pdb_ann_search(ARRAY[1, 1.5, 0.5, 1]::real[], 300, 'cosine', '{"probes": 100}')
+        INTERSECT
+        SELECT node_id FROM pdb_ann_search(ARRAY[1, 1.5, 0.5, 1]::real[], 300, 'cosine', '{"force_exact": true}')) s;
+ of_the_true_nearest 
+---------------------
+                 300
+(1 row)
+
+DROP INDEX reach_ivfflat;
+-- The settings are the session's own again, inside the transaction too,
+-- and after a search that failed.
+BEGIN;
+SELECT count(*) AS found FROM pdb_vector_search(ARRAY[1, 1.5, 0.5, 1]::real[], 300);
+ found 
+-------
+   300
+(1 row)
+
+SAVEPOINT before_failure;
+SELECT count(*) FROM pdb_vector_search(ARRAY[1, 1.5]::real[], 300);
+ERROR:  different vector dimensions 4 and 2
+CONTEXT:  SQL statement "SELECT q.node_id, (1.0 - q.distance)::DOUBLE PRECISION
+                 FROM (SELECT n.node_id, ne.pgvector_embedding OPERATOR(public.<=>) $1::public.vector AS distance
+                       FROM pdb_nodes n
+                       JOIN pdb_node_embeddings ne ON ne.nid = n.node_id
+                       WHERE ne.pgvector_embedding IS NOT NULL
+                       ORDER BY ne.pgvector_embedding OPERATOR(public.<=>) $1::public.vector
+                       LIMIT $2) q
+                 ORDER BY q.distance + 0"
+PL/pgSQL function pdb_vector_search(real[],integer,text) line 24 at RETURN QUERY
+ROLLBACK TO before_failure;
+SELECT count(*) AS settings_changed
+  FROM (SELECT * FROM scan_settings EXCEPT SELECT * FROM settings_before) s;
+ settings_changed 
+------------------
+                0
+(1 row)
+
+-- A caller's own larger value is not lowered, and stays.
+SET LOCAL hnsw.ef_search = 700;
+SELECT _pdb_ann_reach(300) ? 'hnsw.ef_search' AS lowers_the_callers_value;
+ lowers_the_callers_value 
+--------------------------
+ f
+(1 row)
+
+SHOW hnsw.ef_search;
+ hnsw.ef_search 
+----------------
+ 700
+(1 row)
+
+ROLLBACK;
+RESET enable_seqscan;
+RESET enable_sort;
+-- ==============================================================================
 -- Cleanup
 -- ==============================================================================
 DELETE FROM pdb_nodes WHERE node_id >= 960000;

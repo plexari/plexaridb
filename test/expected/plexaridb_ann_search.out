@@ -451,7 +451,7 @@ FROM pdb_vector_search(ARRAY[1.0, 0.0, 0.0]::real[], 3, 'euclidean');
 -- The ELSE arm of that same tail.
 SELECT pdb_vector_search(ARRAY[1.0, 0.0, 0.0]::real[], 3, 'v20_no_such_metric');
 ERROR:  Unknown metric: v20_no_such_metric. Use cosine or euclidean.
-CONTEXT:  PL/pgSQL function pdb_vector_search(real[],integer,text) line 68 at RAISE
+CONTEXT:  PL/pgSQL function pdb_vector_search(real[],integer,text) line 80 at RAISE
 -- Results sorted by descending similarity
 SELECT CASE
     WHEN (SELECT similarity FROM pdb_vector_search(ARRAY[1.0, 0.0, 0.0]::real[], 3, 'cosine') LIMIT 1 OFFSET 0)

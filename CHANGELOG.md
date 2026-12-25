@@ -23,6 +23,15 @@ Each entry under Added, Changed and Fixed names the test that proves it.
   file.  It warned and went on, and with the library preloaded PostgreSQL may
   not start on such a CPU.
   - **Test:** `test/tap/t/077_installer_update.pl`.
+- **Vector and hybrid search return the rows asked for when an index
+  answers.**  With an HNSW index, `pdb_vector_search`,
+  `pdb_vector_search_scoped` and `pdb_ann_search` returned at most 40 rows and
+  `pdb_hybrid_search` took at most 40 vector candidates, because pgvector ends
+  an index scan at `hnsw.ef_search` rows; an IVFFlat index ended it after
+  `ivfflat.probes` lists.  Nothing said that rows were missing.  In 0.1.0,
+  `SET hnsw.iterative_scan = strict_order` avoids it for HNSW.
+  - **Test:** `test/sql/plexaridb_ann_search_api.sql`,
+    `scripts/check-ann-reach.sh`.
 
 ## [0.1.0] - 2026-12-24
 

@@ -22,6 +22,7 @@ SET search_path = plexaridb, pg_catalog, pg_temp
 AS $$
 DECLARE
     has_pgvector_col BOOLEAN;
+    previous JSONB;
     m TEXT;
 BEGIN
     m := COALESCE(metric, 'cosine');
@@ -35,40 +36,51 @@ BEGIN
     ) INTO has_pgvector_col;
 
     IF has_pgvector_col THEN
-        -- pgvector path: use native distance operators (index-accelerated)
+        -- pgvector path: use native distance operators (index-accelerated).
+        -- An index scan that goes on for more rows may return them out of
+        -- order, so the rows are sorted again; adding 0 keeps the planner
+        -- from taking the scan's order for that sort.
+        previous := _pdb_ann_reach(k);
         IF m = 'cosine' THEN
             RETURN QUERY EXECUTE format(
-                'SELECT n.node_id, (1.0 - (ne.pgvector_embedding OPERATOR(%1$I.<=>) $1::%1$I.vector))::DOUBLE PRECISION AS similarity
-                 FROM pdb_nodes n
-                 JOIN pdb_node_embeddings ne ON ne.nid = n.node_id
-                 WHERE ne.pgvector_embedding IS NOT NULL
-                 ORDER BY ne.pgvector_embedding OPERATOR(%1$I.<=>) $1::%1$I.vector
-                 LIMIT $2',
+                'SELECT q.node_id, (1.0 - q.distance)::DOUBLE PRECISION
+                 FROM (SELECT n.node_id, ne.pgvector_embedding OPERATOR(%1$I.<=>) $1::%1$I.vector AS distance
+                       FROM pdb_nodes n
+                       JOIN pdb_node_embeddings ne ON ne.nid = n.node_id
+                       WHERE ne.pgvector_embedding IS NOT NULL
+                       ORDER BY ne.pgvector_embedding OPERATOR(%1$I.<=>) $1::%1$I.vector
+                       LIMIT $2) q
+                 ORDER BY q.distance + 0',
                 pdb_pgvector_schema())
                 USING query_vector, k;
         ELSIF m = 'euclidean' THEN
             RETURN QUERY EXECUTE format(
-                'SELECT n.node_id, (1.0 / (1.0 + (ne.pgvector_embedding OPERATOR(%1$I.<->) $1::%1$I.vector)))::DOUBLE PRECISION AS similarity
-                 FROM pdb_nodes n
-                 JOIN pdb_node_embeddings ne ON ne.nid = n.node_id
-                 WHERE ne.pgvector_embedding IS NOT NULL
-                 ORDER BY ne.pgvector_embedding OPERATOR(%1$I.<->) $1::%1$I.vector
-                 LIMIT $2',
+                'SELECT q.node_id, (1.0 / (1.0 + q.distance))::DOUBLE PRECISION
+                 FROM (SELECT n.node_id, ne.pgvector_embedding OPERATOR(%1$I.<->) $1::%1$I.vector AS distance
+                       FROM pdb_nodes n
+                       JOIN pdb_node_embeddings ne ON ne.nid = n.node_id
+                       WHERE ne.pgvector_embedding IS NOT NULL
+                       ORDER BY ne.pgvector_embedding OPERATOR(%1$I.<->) $1::%1$I.vector
+                       LIMIT $2) q
+                 ORDER BY q.distance + 0',
                 pdb_pgvector_schema())
                 USING query_vector, k;
         ELSIF m = 'inner_product' OR m = 'ip' THEN
             RETURN QUERY EXECUTE format(
-                'SELECT n.node_id, (-(ne.pgvector_embedding OPERATOR(%1$I.<#>) $1::%1$I.vector))::DOUBLE PRECISION AS similarity
-                 FROM pdb_nodes n
-                 JOIN pdb_node_embeddings ne ON ne.nid = n.node_id
-                 WHERE ne.pgvector_embedding IS NOT NULL
-                 ORDER BY ne.pgvector_embedding OPERATOR(%1$I.<#>) $1::%1$I.vector
-                 LIMIT $2',
+                'SELECT q.node_id, (-q.distance)::DOUBLE PRECISION
+                 FROM (SELECT n.node_id, ne.pgvector_embedding OPERATOR(%1$I.<#>) $1::%1$I.vector AS distance
+                       FROM pdb_nodes n
+                       JOIN pdb_node_embeddings ne ON ne.nid = n.node_id
+                       WHERE ne.pgvector_embedding IS NOT NULL
+                       ORDER BY ne.pgvector_embedding OPERATOR(%1$I.<#>) $1::%1$I.vector
+                       LIMIT $2) q
+                 ORDER BY q.distance + 0',
                 pdb_pgvector_schema())
                 USING query_vector, k;
         ELSE
             RAISE EXCEPTION 'Unknown metric: %. Use cosine, euclidean, or inner_product.', m;
         END IF;
+        PERFORM _pdb_ann_restore(previous);
     ELSE
         -- Brute-force fallback: SIMD-accelerated C functions
         IF m = 'cosine' THEN
@@ -220,6 +232,90 @@ BEGIN
         FROM pg_settings s
         WHERE s.name = p_name
           AND (s.name LIKE 'hnsw.%' OR s.name LIKE 'ivfflat.%');
+END;
+$$ LANGUAGE plpgsql;
+
+-- Make this transaction's HNSW and IVFFlat index scans able to return
+-- p_rows rows, and return the settings that were changed with the values
+-- they had, for _pdb_ann_restore.
+--
+-- An index scan of pgvector's stops by itself, whatever the LIMIT above it
+-- asks for: an HNSW scan returns at most hnsw.ef_search rows (40 unless
+-- somebody set it) and an IVFFlat scan the rows of ivfflat.probes lists.
+-- A search for 100 neighbours would get 40 and no sign that there are
+-- more.  So the candidate list is made as long as the answer, up to the
+-- longest pgvector accepts, and a scan that runs out goes on for more
+-- (hnsw.iterative_scan, ivfflat.iterative_scan) until it has visited
+-- hnsw.max_scan_tuples rows, which has to be above p_rows too.  Going on
+-- is switched on for a small p_rows as well: deleted rows, a scope and row
+-- security take rows out of the list the scan returns.  A larger value,
+-- or a kind of iterative scan, that the caller chose is kept.  A setting
+-- the installed pgvector does not have is left out.
+--
+-- Every search calls this, so it reads the settings one by one and not
+-- through pg_settings, which costs more than a search through an index.
+CREATE OR REPLACE FUNCTION _pdb_ann_reach(p_rows INTEGER)
+RETURNS JSONB
+SET search_path = plexaridb, pg_catalog, pg_temp
+AS $$
+DECLARE
+    -- LIMIT NULL is no limit.
+    rows_wanted  BIGINT := COALESCE(p_rows, 2147483647);
+    vschema      TEXT := pdb_pgvector_schema();
+    had          TEXT;
+    previous     JSONB := '{}'::jsonb;
+BEGIN
+    IF rows_wanted < 1 OR vschema IS NULL OR NOT has_schema_privilege(vschema, 'USAGE') THEN
+        RETURN previous;
+    END IF;
+    -- pgvector defines its settings when its library is loaded, which a
+    -- read of the vector type does.
+    EXECUTE format('SELECT ''[0]''::%I.vector', vschema);
+
+    had := current_setting('hnsw.ef_search', true);
+    IF had::BIGINT < rows_wanted THEN
+        previous := previous || jsonb_build_object('hnsw.ef_search', had);
+        BEGIN
+            PERFORM set_config('hnsw.ef_search', rows_wanted::TEXT, true);
+        EXCEPTION WHEN invalid_parameter_value THEN
+            -- More than pgvector accepts: take the most it does.
+            PERFORM set_config('hnsw.ef_search', s.max_val, true)
+               FROM pg_settings s WHERE s.name = 'hnsw.ef_search';
+        END;
+    END IF;
+
+    had := current_setting('hnsw.max_scan_tuples', true);
+    IF had::BIGINT < rows_wanted * 2 THEN
+        previous := previous || jsonb_build_object('hnsw.max_scan_tuples', had);
+        PERFORM set_config('hnsw.max_scan_tuples', LEAST(rows_wanted * 2, 2147483647)::TEXT, true);
+    END IF;
+
+    IF current_setting('hnsw.iterative_scan', true) = 'off' THEN
+        previous := previous || jsonb_build_object('hnsw.iterative_scan', 'off');
+        PERFORM set_config('hnsw.iterative_scan', 'strict_order', true);
+    END IF;
+
+    IF current_setting('ivfflat.iterative_scan', true) = 'off' THEN
+        previous := previous || jsonb_build_object('ivfflat.iterative_scan', 'off');
+        PERFORM set_config('ivfflat.iterative_scan', 'relaxed_order', true);
+    END IF;
+    RETURN previous;
+END;
+$$ LANGUAGE plpgsql;
+
+-- Give the settings _pdb_ann_reach changed the values they had.  A search
+-- that fails in between needs no call: PostgreSQL takes the settings back
+-- with the transaction or the savepoint.
+CREATE OR REPLACE FUNCTION _pdb_ann_restore(p_previous JSONB)
+RETURNS VOID
+SET search_path = plexaridb, pg_catalog, pg_temp
+AS $$
+DECLARE
+    item RECORD;
+BEGIN
+    FOR item IN SELECT key, value FROM jsonb_each_text(p_previous) LOOP
+        PERFORM set_config(item.key, item.value, true);
+    END LOOP;
 END;
 $$ LANGUAGE plpgsql;
 
@@ -687,9 +783,10 @@ $$ LANGUAGE plpgsql;
 
 -- Search for k nearest nodes within a label+property scope.
 -- The scope filters pdb_nodes (node_type, properties) joined to the
--- embeddings; no index can carry it (see the section comment above), so
--- with an HNSW or IVFFlat index and a selective scope the index scan can
--- yield fewer than k rows that pass it.
+-- embeddings; no index can carry it (see the section comment above).  An
+-- index scan goes on past the rows the scope turns away, but an HNSW scan
+-- stops after about hnsw.max_scan_tuples rows, so a scope few nodes pass
+-- can still yield fewer than k.
 -- Falls back to brute-force SIMD if pgvector is not set up.
 CREATE OR REPLACE FUNCTION pdb_vector_search_scoped(
     query_vector REAL[],
@@ -711,6 +808,7 @@ DECLARE
     kk TEXT;
     vv TEXT;
     full_sql TEXT;
+    previous JSONB;
 BEGIN
     PERFORM pdb_json_require(p_property_filters, 'object', 'p_property_filters');
     m := COALESCE(p_metric, 'cosine');
@@ -747,13 +845,13 @@ BEGIN
 
         CASE m
             WHEN 'cosine' THEN
-                sim_expr := format('(1.0 - (ne.pgvector_embedding OPERATOR(%1$I.<=>) $1::%1$I.vector))::DOUBLE PRECISION', pdb_pgvector_schema());
+                sim_expr := '(1.0 - q.distance)::DOUBLE PRECISION';
                 order_expr := format('ne.pgvector_embedding OPERATOR(%1$I.<=>) $1::%1$I.vector', pdb_pgvector_schema());
             WHEN 'euclidean', 'l2' THEN
-                sim_expr := format('(1.0 / (1.0 + (ne.pgvector_embedding OPERATOR(%1$I.<->) $1::%1$I.vector)))::DOUBLE PRECISION', pdb_pgvector_schema());
+                sim_expr := '(1.0 / (1.0 + q.distance))::DOUBLE PRECISION';
                 order_expr := format('ne.pgvector_embedding OPERATOR(%1$I.<->) $1::%1$I.vector', pdb_pgvector_schema());
             WHEN 'inner_product', 'ip' THEN
-                sim_expr := format('(-(ne.pgvector_embedding OPERATOR(%1$I.<#>) $1::%1$I.vector))::DOUBLE PRECISION', pdb_pgvector_schema());
+                sim_expr := '(-q.distance)::DOUBLE PRECISION';
                 order_expr := format('ne.pgvector_embedding OPERATOR(%1$I.<#>) $1::%1$I.vector', pdb_pgvector_schema());
             ELSE
                 RAISE EXCEPTION 'Unknown metric: %. Use cosine, euclidean/l2, or inner_product/ip.', m;
@@ -764,11 +862,18 @@ BEGIN
         END IF;
 
         full_sql := format(
-            'SELECT n.node_id, %s AS similarity FROM pdb_nodes n JOIN pdb_node_embeddings ne ON ne.nid = n.node_id%s ORDER BY %s LIMIT $2',
+            'SELECT q.node_id, %1$s
+             FROM (SELECT n.node_id, %3$s AS distance
+                   FROM pdb_nodes n JOIN pdb_node_embeddings ne ON ne.nid = n.node_id%2$s
+                   ORDER BY %3$s LIMIT $2) q
+             ORDER BY q.distance + 0',
             sim_expr, where_clause, order_expr
         );
 
+        -- As in pdb_vector_search, sort again what the index scan returns.
+        previous := _pdb_ann_reach(k);
         RETURN QUERY EXECUTE full_sql USING query_vector, k;
+        PERFORM _pdb_ann_restore(previous);
     ELSE
         -- Brute-force fallback with scope filtering
         IF array_length(where_parts, 1) > 0 THEN
@@ -963,6 +1068,7 @@ DECLARE
     opt_ef INTEGER;
     opt_probes INTEGER;
     opt_force_exact BOOLEAN := FALSE;
+    previous JSONB;
 BEGIN
     PERFORM pdb_json_require_keys(options, 'options', ARRAY['ef_search', 'probes', 'force_exact']);
     m := COALESCE(metric, 'cosine');
@@ -1041,39 +1147,48 @@ BEGIN
 
     -- Execute search with method reporting
     IF has_pgvector_col AND NOT opt_force_exact THEN
+        -- As in pdb_vector_search, sort again what the index scan returns.
+        previous := _pdb_ann_reach(k);
         IF m = 'cosine' THEN
             RETURN QUERY EXECUTE format(
-                'SELECT n.node_id, (1.0 - (ne.pgvector_embedding OPERATOR(%1$I.<=>) $1::%1$I.vector))::DOUBLE PRECISION AS similarity, $3::TEXT AS search_method
-                 FROM pdb_nodes n
-                 JOIN pdb_node_embeddings ne ON ne.nid = n.node_id
-                 WHERE ne.pgvector_embedding IS NOT NULL
-                 ORDER BY ne.pgvector_embedding OPERATOR(%1$I.<=>) $1::%1$I.vector
-                 LIMIT $2',
+                'SELECT q.node_id, (1.0 - q.distance)::DOUBLE PRECISION, $3::TEXT
+                 FROM (SELECT n.node_id, ne.pgvector_embedding OPERATOR(%1$I.<=>) $1::%1$I.vector AS distance
+                       FROM pdb_nodes n
+                       JOIN pdb_node_embeddings ne ON ne.nid = n.node_id
+                       WHERE ne.pgvector_embedding IS NOT NULL
+                       ORDER BY ne.pgvector_embedding OPERATOR(%1$I.<=>) $1::%1$I.vector
+                       LIMIT $2) q
+                 ORDER BY q.distance + 0',
                 pdb_pgvector_schema())
                 USING query_vector, k, _method;
         ELSIF m = 'euclidean' OR m = 'l2' THEN
             RETURN QUERY EXECUTE format(
-                'SELECT n.node_id, (1.0 / (1.0 + (ne.pgvector_embedding OPERATOR(%1$I.<->) $1::%1$I.vector)))::DOUBLE PRECISION AS similarity, $3::TEXT AS search_method
-                 FROM pdb_nodes n
-                 JOIN pdb_node_embeddings ne ON ne.nid = n.node_id
-                 WHERE ne.pgvector_embedding IS NOT NULL
-                 ORDER BY ne.pgvector_embedding OPERATOR(%1$I.<->) $1::%1$I.vector
-                 LIMIT $2',
+                'SELECT q.node_id, (1.0 / (1.0 + q.distance))::DOUBLE PRECISION, $3::TEXT
+                 FROM (SELECT n.node_id, ne.pgvector_embedding OPERATOR(%1$I.<->) $1::%1$I.vector AS distance
+                       FROM pdb_nodes n
+                       JOIN pdb_node_embeddings ne ON ne.nid = n.node_id
+                       WHERE ne.pgvector_embedding IS NOT NULL
+                       ORDER BY ne.pgvector_embedding OPERATOR(%1$I.<->) $1::%1$I.vector
+                       LIMIT $2) q
+                 ORDER BY q.distance + 0',
                 pdb_pgvector_schema())
                 USING query_vector, k, _method;
         ELSIF m = 'inner_product' OR m = 'ip' THEN
             RETURN QUERY EXECUTE format(
-                'SELECT n.node_id, (-(ne.pgvector_embedding OPERATOR(%1$I.<#>) $1::%1$I.vector))::DOUBLE PRECISION AS similarity, $3::TEXT AS search_method
-                 FROM pdb_nodes n
-                 JOIN pdb_node_embeddings ne ON ne.nid = n.node_id
-                 WHERE ne.pgvector_embedding IS NOT NULL
-                 ORDER BY ne.pgvector_embedding OPERATOR(%1$I.<#>) $1::%1$I.vector
-                 LIMIT $2',
+                'SELECT q.node_id, (-q.distance)::DOUBLE PRECISION, $3::TEXT
+                 FROM (SELECT n.node_id, ne.pgvector_embedding OPERATOR(%1$I.<#>) $1::%1$I.vector AS distance
+                       FROM pdb_nodes n
+                       JOIN pdb_node_embeddings ne ON ne.nid = n.node_id
+                       WHERE ne.pgvector_embedding IS NOT NULL
+                       ORDER BY ne.pgvector_embedding OPERATOR(%1$I.<#>) $1::%1$I.vector
+                       LIMIT $2) q
+                 ORDER BY q.distance + 0',
                 pdb_pgvector_schema())
                 USING query_vector, k, _method;
         ELSE
             RAISE EXCEPTION 'Unknown metric: %. Use cosine, euclidean/l2, or inner_product/ip.', m;
         END IF;
+        PERFORM _pdb_ann_restore(previous);
     ELSE
         -- Brute-force SIMD fallback
         IF m = 'cosine' THEN

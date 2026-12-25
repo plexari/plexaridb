@@ -115,9 +115,10 @@ The same search, restricted to a label and/or property scope:
 
 The scope is a filter on `pdb_nodes`, applied at search time. No vector
 index can carry it, because the index is built on `pdb_node_embeddings`,
-which holds neither labels nor properties. So with an HNSW or IVFFlat
-index in place and a selective scope, the index scan can yield fewer than
-`k` rows that pass the filter.
+which holds neither labels nor properties. With an index in place the
+search keeps scanning past the rows the scope turns away, but an HNSW scan
+stops after about `hnsw.max_scan_tuples` rows (at least 20,000 unless you set it lower), so
+a scope that few nodes pass can still yield fewer than `k` rows.
 
 ```sql
 SELECT * FROM pdb_vector_search_scoped(
@@ -382,6 +383,17 @@ IVFFlat index on that column serves them:
 ```sql
 CREATE INDEX ON pdb_node_embeddings USING hnsw (pgvector_embedding vector_cosine_ops);
 ```
+
+By itself an index scan of pgvector's returns at most `hnsw.ef_search` rows
+(40 by default), or the rows of `ivfflat.probes` lists, however many you ask
+for. The search functions raise these limits to fit `k` for the length of the
+search (pgvector 0.8 or later), so they return `k` rows when there are that
+many; your own query over the column needs the settings set. With an IVFFlat
+index the rows can still be far from the nearest ones, because it reads one
+list at a time and stops when it has enough: raise `ivfflat.probes` for that.
+Release 0.1.0 does not do this and returns
+at most 40 rows with an HNSW index unless `hnsw.ef_search` is set higher or
+`hnsw.iterative_scan` is on.
 
 Helpers:
 

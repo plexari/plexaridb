@@ -15,6 +15,7 @@ _apoc_round_div(numeric, numeric, integer, text)	not-run	-
 _apoc_sig_round(numeric, integer, text)	not-run	-
 _apoc_unit_ms(text)	not-run	-
 _apoc_unit_ms2(text)	not-run	-
+_pdb_ann_restore(jsonb)	not-run	-
 _pdb_cdc_read(text, integer, integer, text)	not-run	-
 _pdb_column_exists(text, text, text)	not-run	-
 _pdb_companion_schema(text, text)	not-run	-
