@@ -77,7 +77,10 @@ scripts/release.sh plan                  # the next version, and why
    the tree was clean when it started, so `git reset --hard HEAD` restores
    it.
 3. Build, install and run the gate (`./docker-dev.sh check`), then commit
-   the result as `release: <version>`.
+   the result as `release: <version>`.  If the SQL has to change before the
+   tag, put the change in the upgrade script that ends at `<version>`, not in
+   a new one, and make the kept copy again:
+   `gzip -9nc sql/extension/versions/plexaridb--<version>.sql > test/upgrade/plexaridb--<version>.sql.gz`.
 4. `scripts/release.sh tag` tags the commit `v<version>`, with the
    release's changelog section as the tag's message, and writes the same
    text to `dist/release-notes-v<version>.md`.
@@ -106,7 +109,25 @@ From the first public release on, a release that changes the extension's
 SQL ships an upgrade script, `plexaridb--<previous>--<version>.sql` in
 `sql/extension/versions/`, so that `ALTER EXTENSION plexaridb UPDATE`
 brings an installed database to the new release; a release that changes
-only C ships an empty one.  The update path's test, which arrives with the
-first upgrade script, installs the previous release, updates it, and
-compares the catalog with a fresh install's.  Until that release no one has
-an install to update, and the install script is all there is.
+only C ships an empty one.
+
+The upgrade script is written with the change that needs it, not at release
+time.  A change to `sql/extension/` or `sql/modules/` puts the same
+definitions in `sql/extension/versions/plexaridb--<last release>--unreleased.sql`
+(create it if there is none), with whatever moves the data a database
+already holds.  That script is not installed or packaged.  The upgrade
+script of a release is not changed any more.
+`scripts/release.sh apply` names it for the new version, or writes an empty
+one when no change needed it.
+
+`test/tap/t/087_extension_update.pl` installs the last release, updates it
+with the script, and compares every object of the extension, and the
+built-in rows of its tables, with a fresh install's, so a change that the
+script lacks fails the gate.  It takes the last release's install script from `test/upgrade/`, where `apply` puts each
+release's.  It does not load the last release's library, and it does not
+check that existing rows were moved: a script that changes data needs a
+test of its own.
+
+After a pre-release, changes go on into its upgrade script, which `apply`
+renames for the release.  There is no script from a pre-release to the
+release it previews.

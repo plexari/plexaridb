@@ -4,20 +4,18 @@
 
 ```
 versions/
-└── plexaridb--<version>.sql                # Full install of the current release
+├── plexaridb--<version>.sql                   # Full install, built from this tree's sources
+├── plexaridb--<previous>--<version>.sql       # Upgrade from the release before it
+└── plexaridb--<version>--unreleased.sql       # Upgrade to the next release, not installed
 ```
 
 This directory holds the install script for `plexaridb.control`'s
 `default_version`, the one definition of the version
 (`scripts/check-version.sh`); `scripts/release.sh` renames it when a
-release is cut.  Once a release has been installed anywhere, each later
-release adds an upgrade script from it here:
-
-```
-versions/
-├── plexaridb--<version>.sql                # Full install of the current release
-└── plexaridb--<previous>--<version>.sql    # Upgrade from the release before it
-```
+release is cut.  Each release after the first adds an upgrade script from
+the one before it.  Between releases the install script already holds the
+changes since the last one, under the last one's version, and the
+`unreleased` script holds the same changes for a database of that release.
 
 ## How PostgreSQL uses these
 
@@ -41,7 +39,7 @@ PGXS's `DATA =` installs, is made by the Makefile whenever a source changes.
 
 `scripts/release.sh apply` sets `default_version` in both control files,
 renames the install scripts and every mention of them, and runs
-`scripts/check-version.sh` (`RELEASING.md` at the repository root).  Once a
-release has been installed anywhere, the upgrade script
-`plexaridb--<previous>--<version>.sql` is written with the change that
-needs it.
+`scripts/check-version.sh` (`RELEASING.md` at the repository root).  It
+also gives the `unreleased` upgrade script its version.  That script is
+written with the change that needs it (`RELEASING.md`, "Upgrading an
+installed extension").

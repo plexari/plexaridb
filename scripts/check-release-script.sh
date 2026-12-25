@@ -25,7 +25,9 @@
 # succeeds, which runs check-version.sh and check-changelog-breaking.sh on
 # the result; the CHANGELOG then carries the release's section and an empty
 # Unreleased one, the control files and the install scripts name the new
-# version, and released_surface.txt records it.  After a commit, `release.sh
+# version, and released_surface.txt records it.  One upgrade script leads
+# from the last release to it, none waits for a version, and the release's
+# install script is kept for the next upgrade's test.  After a commit, `release.sh
 # tag` makes the tag and the notes file.  The copy is a repository of its
 # own, removed at the end; this tree is not touched.
 set -euo pipefail
@@ -72,6 +74,24 @@ sys.exit(1 if ps.unreleased(".").strip() else 0)
 PY
     [ -f "sql/extension/versions/plexaridb--$expect.sql" ] || fail "the install script was not renamed"
     [ ! -e "sql/extension/versions/plexaridb--$prev.sql" ] || fail "the old install script is still there"
+    [ -f "sql/extension/versions/plexaridb--$stable--$expect.sql" ] \
+        || fail "no upgrade script from $stable to $expect"
+    [ -z "$(find sql/extension/versions -name '*--unreleased.sql')" ] \
+        || fail "an upgrade script still waits for a version"
+    # A released upgrade script stays; a pre-release's becomes the release's.
+    case "$prev" in
+        *-*) [ -z "$(find sql/extension/versions -name "*--$prev.sql")" ] \
+                 || fail "an upgrade script still ends at the pre-release $prev" ;;
+    esac
+    [ "$(sed -n 1p "sql/extension/versions/plexaridb--$expect.sql")" = "-- PlexariDB Extension v$expect" ] \
+        || fail "the install script's first line names another version"
+    bash tools/build_extension_sql.sh --check >/dev/null || fail "the install script is not what its sources build"
+    case "$expect" in
+        *-*) [ ! -e "test/upgrade/plexaridb--$expect.sql.gz" ] || fail "a pre-release is kept to upgrade from" ;;
+        *) gzip -dc "test/upgrade/plexaridb--$expect.sql.gz" | cmp -s - "sql/extension/versions/plexaridb--$expect.sql" \
+               || fail "test/upgrade/ does not hold the install script of $expect"
+           [ -e "test/upgrade/plexaridb--$stable.sql.gz" ] || fail "test/upgrade/ no longer holds $stable" ;;
+    esac
     grep -qx "version $expect" sql/generated/released_surface.txt \
         || fail "released_surface.txt does not record $expect"
     "${G[@]}" commit -qam "release: $expect"
@@ -88,10 +108,13 @@ PY
 }
 
 old=$(ctl)
+# The release the upgrade starts from: the last one that is not a pre-release.
+stable=$old
+case "$old" in *-*) stable=$(basename sql/extension/versions/plexaridb--*--"$old".sql | sed 's/^plexaridb--//; s/--.*//') ;; esac
 want=$(python3 -I tools/public_surface.py next-version . | sed -n 1p)
-if [ "$want" = none ]; then
-    # Straight after a release the Unreleased section is empty.  The copy is
-    # given one fix to release, so the script is exercised in that state too.
+# Straight after a release the Unreleased section is empty.  The copy is
+# given one fix to release, so the script is exercised in that state too.
+an_entry() {
     python3 -I - <<'PY'
 p = "CHANGELOG.md"
 s = open(p, encoding="utf-8").read()
@@ -101,11 +124,34 @@ PY
     "${G[@]}" commit -qam "an entry to release"
     want=$(python3 -I tools/public_surface.py next-version . | sed -n 1p)
     [ "$want" != none ] || fail "an entry under Fixed calls for no release"
-fi
-# A release candidate first, then the release it previews, which the
-# CHANGELOG then calls for with nothing new in Unreleased.
-cut "$want-rc.1" "$want-rc.1"
+}
+[ "$want" != none ] || an_entry
+# An upgrade script that waits for its version, so that naming one is
+# exercised straight after a release too.
+case "$old" in
+    *-*) ;;
+    *) waiting="sql/extension/versions/plexaridb--$old--unreleased.sql"
+       if [ ! -e "$waiting" ]; then
+           echo "-- Entered by check-release-script.sh." > "$waiting"
+           "${G[@]}" add "$waiting"
+           "${G[@]}" commit -qm "an upgrade script"
+       fi ;;
+esac
+# A release candidate first (the next one, in a tree that is at one), then
+# the release it previews, which the CHANGELOG then calls for with nothing
+# new in Unreleased.
+rc="$want-rc.1"
+case "$old" in "$want"-rc.*) rc="$want-rc.$((${old##*-rc.} + 1))" ;; esac
+cut "$rc" "$rc"
 [ "$(python3 -I tools/public_surface.py next-version . | sed -n 1p)" = "$want" ] \
-    || fail "after $want-rc.1 the next release is not $want"
+    || fail "after $rc the next release is not $want"
 cut "" "$want"
-echo "check-release-script: OK ($old to $want-rc.1 to $want on a copy: apply, its checks, the tags and the notes)"
+# Then a release after that one, which changes no SQL: the upgrade script
+# to $want stays, and an empty one leads on from it.
+first=$want
+stable=$first
+an_entry
+cut "" "$want"
+[ -f "sql/extension/versions/plexaridb--$first--$want.sql" ] || fail "no upgrade script from $first to $want"
+[ -n "$(find sql/extension/versions -name "plexaridb--*--$first.sql")" ] || fail "the upgrade script to $first is gone"
+echo "check-release-script: OK ($old to $rc to $first to $want on a copy: apply, its checks, the tags and the notes)"

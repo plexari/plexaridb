@@ -79,8 +79,9 @@ the catalog up to date. After the update `match` is true.
 `test/tap/t/077_installer_update.pl` checks the checksum cases, which release the installer
 downloads from (with a stand-in for `curl`), the refusal of an older server or a missing
 library (with stand-ins for `pg_config` and `ldd`), and `--update` over databases with and without the
-extension, including one that cannot be updated. This tree holds one version of the extension,
-so that test does not run an update that changes a version. Before a release is published,
+extension, including one that cannot be updated. `test/tap/t/087_extension_update.pl` installs the
+previous release's SQL, runs `ALTER EXTENSION plexaridb UPDATE`, and compares every object of the
+extension with a fresh install's. Before a release is published,
 `scripts/ci/release-install-test.sh` installs each of its packages on the official PostgreSQL
 image and on Rocky Linux 9, restarts the server and runs a query.
 
@@ -89,7 +90,8 @@ image and on Rocky Linux 9, restarts the server and runs a query.
 A release that changes the extension's SQL ships an upgrade script from the release before it,
 and `ALTER EXTENSION plexaridb UPDATE` follows the scripts from the version a database is at.
 A release that changes only the library ships an empty one, so the catalog's version still
-matches the library's. There are no downgrade scripts: to go back, restore the backup from
+matches the library's. A pre-release (`0.2.0-rc.1`) has no script to the release that follows
+it, so do not try one on a database you mean to keep. There are no downgrade scripts: to go back, restore the backup from
 step 1.
 
 The optional change-capture module is not part of the extension. If you loaded it, load it
