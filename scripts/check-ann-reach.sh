@@ -12,7 +12,8 @@
 # THE CLASS
 #
 # pgvector ends an index scan by itself: an HNSW scan after hnsw.ef_search
-# rows, 40 by default, and an IVFFlat scan after ivfflat.probes lists.  A
+# rows, 40 by default, before pgvector 1.0, and an IVFFlat scan after
+# ivfflat.probes lists.  A
 # query that orders by a distance and wants more rows gets the short list
 # and no sign that rows are missing, and only once an index exists, so a
 # test without one passes.

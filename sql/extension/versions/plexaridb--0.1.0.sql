@@ -16048,9 +16048,10 @@ $$ LANGUAGE plpgsql;
 --
 -- An index scan of pgvector's can stop by itself, whatever the LIMIT above
 -- it asks for: an HNSW scan after hnsw.ef_search rows and an IVFFlat scan
--- after ivfflat.probes lists, unless iterative scans are on, which they are
--- not by default before pgvector 1.0.  A search for 100 neighbours would
--- get 40 and no sign that there are more.  So:
+-- after ivfflat.probes lists, unless iterative scans are on.  By default
+-- they are off for both before pgvector 1.0, and still off for IVFFlat from
+-- 1.0.  A search for 100 neighbours would get 40 and no sign that there are
+-- more.  So:
 --   - hnsw.ef_search, the length of the candidate list, is as long as the
 --     answer, up to the longest pgvector accepts;
 --   - a scan that runs out goes on for more, for a small p_rows as well,
@@ -16061,9 +16062,12 @@ $$ LANGUAGE plpgsql;
 --   - an HNSW scan ends after hnsw.max_scan_tuples rows, or when it has
 --     used hnsw.scan_mem_multiplier times work_mem.  The first is above
 --     p_rows, and the second allows a kilobyte, more than the scan keeps,
---     for each of those rows.
+--     for each of those rows, up to the largest multiplier pgvector
+--     accepts.  Where work_mem is small and p_rows large, that can be too
+--     little, and the scan ends early.
 -- A larger number that the caller chose is kept.  A setting the installed
--- pgvector does not have is left out.
+-- pgvector does not have is left out: before 0.8 there are no iterative
+-- scans, and a scan that runs out ends there.
 --
 -- Every search calls this, so it reads the settings one by one and not
 -- through pg_settings, which costs more than a search through an index.
@@ -16598,10 +16602,11 @@ $$ LANGUAGE plpgsql;
 
 -- Search for k nearest nodes within a label+property scope.
 -- The scope filters pdb_nodes (node_type, properties) joined to the
--- embeddings; no index can carry it (see the section comment above).  An
--- index scan goes on past the rows the scope turns away, but an HNSW scan
--- stops after about hnsw.max_scan_tuples rows, so a scope few nodes pass
--- can still yield fewer than k.
+-- embeddings; no index can carry it (see the section comment above).  With
+-- pgvector 0.8 or later an index scan goes on past the rows the scope turns
+-- away, but an HNSW scan stops after about hnsw.max_scan_tuples rows; before
+-- 0.8 a scan ends where it runs out.  Either way a scope few nodes pass can
+-- yield fewer than k.
 -- Falls back to brute-force SIMD if pgvector is not set up.
 CREATE OR REPLACE FUNCTION pdb_vector_search_scoped(
     query_vector REAL[],
@@ -16861,7 +16866,7 @@ $$ LANGUAGE plpgsql;
 -- options: JSONB with optional keys:
 --   ef_search (integer): HNSW recall parameter for this query, from 1
 --     up to the most the installed pgvector accepts; the search itself
---     never uses fewer than k
+--     uses at least k, or that most if k is larger
 --   probes (integer): IVFFLAT probes for this query, within the same
 --     kind of range
 --   force_exact (boolean): force brute-force even if index exists
