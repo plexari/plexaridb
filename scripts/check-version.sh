@@ -97,7 +97,7 @@ while IFS= read -r hit; do
 done < <(git grep -nIE 'plexaridb(_enterprise)?--[0-9][0-9.]*(-[0-9A-Za-z.]+)?\.sql' -- . \
             ':!bench/comparisons/results' ':!specs' ':!CHANGELOG.md' ':!HISTORY.md' \
             ':!scripts/check-rule-teeth.sh' 2>/dev/null \
-         | sed -E ':again; s/^([^:]+:[0-9]+:.*)plexaridb(_enterprise)?--[0-9][0-9A-Za-z.-]*--[0-9][0-9A-Za-z.-]*\.sql/\1/; t again' \
+         | sed -E -e ':again' -e 's/^([^:]+:[0-9]+:.*)plexaridb(_enterprise)?--[0-9][0-9A-Za-z.-]*--[0-9][0-9A-Za-z.-]*\.sql/\1/' -e 't again' \
          | grep -E -o '^[^:]+:[0-9]+:|plexaridb(_enterprise)?--[0-9][0-9.]*(-[0-9A-Za-z.]+)?(--[0-9][0-9.]*(-[0-9A-Za-z.]+)?)?\.sql' \
          | awk -F: '/^[^:]+:[0-9]+:$/ {loc=$0; next} {print loc $0}' \
          | grep -vE ":plexaridb(_enterprise)?--$vre(--[0-9][0-9.]*(-[0-9A-Za-z.]+)?)?\.sql$" || true)
