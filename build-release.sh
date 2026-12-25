@@ -110,9 +110,11 @@ for PG_VER in $PG_VERSIONS; do
     cp plexaridb.so      "$STAGING/"
     cp plexaridb.control "$STAGING/"
     cp plexaridb--0.1.0.sql "$STAGING/"
-    # The upgrade scripts from earlier releases, once there are any.
+    # The upgrade scripts from earlier releases, once there are any; not
+    # the one that waits for its release's version.
     for f in sql/extension/versions/plexaridb--*--*.sql; do
-        [ -f "$f" ] && cp "$f" "$STAGING/"
+        case "$f" in *--unreleased.sql) continue ;; esac
+        if [ -f "$f" ]; then cp "$f" "$STAGING/"; fi
     done
 
     # Bolt/HTTP sidecar daemon

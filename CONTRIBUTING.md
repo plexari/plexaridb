@@ -83,7 +83,7 @@ pg_regress    — 260 pg_regress tests: core ops, Cypher, APOC,
                 optimizer, vector, geo, full-text, projections  (test/sql/)
 isolation     — 104 isolation tests: concurrent reads, writes, algorithm
                 execution, snapshot consistency    (test/isolation/specs/)
-TAP           — 83 TAP tests: server lifecycle, crash recovery, multi-DB
+TAP           — 84 TAP tests: server lifecycle, crash recovery, multi-DB
                                                    (test/tap/t/)
 Python HTTP   — 46 Python health/metrics tests: the metrics port
                                                    (test/test_rest_api.py)
@@ -314,7 +314,11 @@ Follow this checklist when adding a new SQL-callable function:
    `sql/extension/` or a default directory of `sql/modules/` (both are
    built into the script `CREATE EXTENSION` runs; `make` rebuilds it). To
    try an edited module in a database that already exists, run
-   `PDB_RELOAD_DEFAULT_MODULES=1 scripts/load_runtime_modules.sh <container> <db>`
+   `PDB_RELOAD_DEFAULT_MODULES=1 scripts/load_runtime_modules.sh <container> <db>`.
+   Put the same definition in the upgrade script,
+   `sql/extension/versions/plexaridb--<last release>--unreleased.sql`
+   ([RELEASING.md](RELEASING.md#upgrading-an-installed-extension)); any other
+   change to those files goes there too
 3. **Regression test** -- Add a test in `test/sql/` and generate the
    expected output by running `bash test/run_regress.sh <test_name>`
    once; copy `test/results/<name>.out` to `test/expected/<name>.out`

@@ -3508,6 +3508,18 @@ MUTATIONS = [
      "            pass\n",
      "a release that leaves the install scripts under the old version's names",
      "failed"),
+    # check-release-script.sh: a release ships the upgrade script written for it
+    ("scripts/check-release-script.sh", "scripts/release.sh",
+     "            git(\"mv\", upgrade_now, upgrade)\n",
+     "            pass\n",
+     "a release that leaves its upgrade script without a version",
+     "upgrade script"),
+    # check-version.sh: the upgrade scripts are installed
+    ("scripts/check-version.sh", "Makefile",
+     "DATA += $(filter-out %--unreleased.sql,$(wildcard sql/extension/versions/plexaridb--*--*.sql))\n",
+     "",
+     "a build that installs no upgrade script",
+     "Makefile's DATA does not install the upgrade scripts"),
     # check-release-script.sh: the compatibility rule answers its own cases
     ("scripts/check-release-script.sh", "tools/public_surface.py",
      "    return all(opt for _, _, opt, _ in new[len(old):])\n",

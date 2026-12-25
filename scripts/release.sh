@@ -15,7 +15,9 @@
 #       Rolls the Unreleased section into "## [V] - DATE" and moves the tree
 #       to V: both control files, the install scripts' names and every
 #       mention of them, the Bolt server's crate, the basic test's expected
-#       version, and sql/generated/released_surface.txt.  Then runs
+#       version, and sql/generated/released_surface.txt.  The upgrade
+#       script that waited for a version is named for V, and V's install
+#       script is kept in test/upgrade/ for the next one's test.  Then runs
 #       check-version.sh and check-changelog-breaking.sh.  Needs a clean
 #       tree; the result is left uncommitted for the gate.
 #   scripts/release.sh tag
@@ -40,7 +42,7 @@ cmd="${1:-}"
 shift
 
 python3 -I - "$root" "$cmd" "$@" <<'PY'
-import datetime, os, re, subprocess, sys
+import datetime, glob, gzip, os, re, subprocess, sys
 
 root, cmd, args = sys.argv[1], sys.argv[2], sys.argv[3:]
 sys.path.insert(0, os.path.join(root, "tools"))
@@ -112,6 +114,32 @@ def plan():
     for p in problems(want or cur):
         print(f"apply would refuse: {p}")
     return 0
+
+
+VERSIONS = "sql/extension/versions"
+EMPTY_UPGRADE = """-- Copyright (c) The PlexariDB Authors
+--
+-- This file is part of PlexariDB and is licensed under
+-- the Apache License 2.0. See LICENSE and NOTICE in the repository root.
+--
+-- SPDX-License-Identifier: Apache-2.0
+
+-- This release changes no SQL object of the extension.
+"""
+
+
+def upgrade_script(old, version):
+    """(the upgrade script's path now, or None when the release changes no
+    SQL; its path in the release; the release it starts from)."""
+    waiting = [f"{VERSIONS}/plexaridb--{old}--unreleased.sql"]
+    if "-" in old:
+        # A pre-release's upgrade script becomes the release's: both start
+        # at the release before them.
+        waiting = [os.path.relpath(p, root)
+                    for p in glob.glob(os.path.join(root, VERSIONS, f"plexaridb--*--{old}.sql"))]
+    now = next((p for p in waiting if os.path.exists(os.path.join(root, p))), None)
+    start = re.match(r"plexaridb--(.+)--", os.path.basename(now)).group(1) if now else old
+    return now, f"{VERSIONS}/plexaridb--{start}--{version}.sql", start
 
 
 def edit(path, pairs, required=True):
@@ -197,7 +225,14 @@ def apply():
         if not os.path.exists(os.path.join(root, a)):
             die(f"{a} is missing; nothing was changed")
     names = [(f"plexaridb--{old}.sql", f"plexaridb--{version}.sql"),
-             (f"plexaridb_enterprise--{old}.sql", f"plexaridb_enterprise--{version}.sql")]
+             (f"plexaridb_enterprise--{old}.sql", f"plexaridb_enterprise--{version}.sql"),
+             (f"-- PlexariDB Extension v{old}", f"-- PlexariDB Extension v{version}")]
+    upgrade_now, upgrade, start = upgrade_script(old, version)
+    if os.path.exists(os.path.join(root, upgrade)):
+        die(f"{upgrade} exists; an upgrade script waits for its version as "
+            f"plexaridb--{old}--unreleased.sql; nothing was changed")
+    kept = f"test/upgrade/plexaridb--{version}.sql.gz"
+    made = [kept] + ([] if upgrade_now else [upgrade])
     hits = git("grep", "-lIE", r"plexaridb(_enterprise)?--[0-9][0-9.]*(-[0-9A-Za-z.]+)?\.sql",
                "--", ".",
                ":!bench/comparisons/results", ":!specs", ":!CHANGELOG.md", ":!HISTORY.md",
@@ -218,10 +253,33 @@ def apply():
                     f.write(text)
         for a, b in moves:
             git("mv", a, b)
+        if upgrade_now:
+            git("mv", upgrade_now, upgrade)
+        else:
+            with open(os.path.join(root, upgrade), "w", encoding="utf-8") as f:
+                f.write(EMPTY_UPGRADE)
+            git("add", upgrade)
+        # What the next upgrade script's test installs first.  A pre-release
+        # is not a release to upgrade from.
+        if "-" not in version:
+            with open(os.path.join(root, moves[0][1]), "rb") as f:
+                script = f.read()
+            with open(os.path.join(root, kept), "wb") as f:
+                f.write(gzip.compress(script, 9, mtime=0))
+            git("add", "-f", kept)
+            for p in glob.glob(os.path.join(root, "test/upgrade/plexaridb--*.sql.gz")):
+                p = os.path.relpath(p, root)
+                if p not in (kept, f"test/upgrade/plexaridb--{start}.sql.gz"):
+                    git("rm", "-q", "-f", p)
         for tier in ps.tiers(root):
             with open(os.path.join(root, ps.RELEASED[tier]), "w", encoding="utf-8") as f:
                 f.write(ps.render(tier, version, ps.surface(root, tier)))
     except (OSError, SystemExit) as e:
+        # New files, which the reset below would leave.
+        for p in made:
+            if os.path.exists(os.path.join(root, p)):
+                git("rm", "-q", "-f", "--cached", "--ignore-unmatch", p, check=False)
+                os.remove(os.path.join(root, p))
         die(f"stopped part way ({e}); {UNDO}")
 
     for check in ("scripts/check-version.sh", "scripts/check-changelog-breaking.sh"):
@@ -248,6 +306,16 @@ def tag():
         recorded, _ = ps.load_released(root, tier)
         if recorded != version:
             die(f"{ps.RELEASED[tier]} records {recorded}, not {version}")
+    for p in glob.glob(os.path.join(root, VERSIONS, "plexaridb--*--unreleased.sql")):
+        die(f"{os.path.relpath(p, root)} is not in the release: before the tag, a change to the SQL "
+            f"goes in the upgrade script that ends at {version}")
+    if "-" not in version:
+        with open(os.path.join(root, f"{VERSIONS}/plexaridb--{version}.sql"), "rb") as f:
+            script = f.read()
+        with gzip.open(os.path.join(root, f"test/upgrade/plexaridb--{version}.sql.gz")) as f:
+            if f.read() != script:
+                die(f"test/upgrade/plexaridb--{version}.sql.gz is not the install script of {version}: "
+                    f"gzip -9nc {VERSIONS}/plexaridb--{version}.sql > test/upgrade/plexaridb--{version}.sql.gz")
     if git("log", "-1", "--format=%s").strip() != f"release: {version}":
         die(f"HEAD is not the release commit (\"release: {version}\")")
     if git("tag", "-l", f"v{version}").strip():

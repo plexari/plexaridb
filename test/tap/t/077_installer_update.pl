@@ -28,8 +28,8 @@ use Test::More;
 # The checksum cases run the installer with --check, which verifies and
 # changes nothing, so they need no write access to PostgreSQL's
 # directories.  The --update cases run it against a cluster of this test.
-# This tree has one version of the extension, so the update that succeeds
-# is not exercised here: a database whose catalog is made to record an
+# An update that succeeds is 087_extension_update.pl's to check: here a
+# database whose catalog is made to record an
 # older version shows that the installer tries the update, reports the
 # database it could not update, goes on to the others and exits non-zero.
 # ============================================================================

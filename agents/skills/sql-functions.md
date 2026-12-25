@@ -182,9 +182,18 @@ changing its type is.  A family may be named by a pattern with at least
 eight characters before its first `*`.  What a function returns is not
 checked: describe that change in the entry yourself.
 
+## The upgrade script
+
+Any change to `sql/extension/` or `sql/modules/` goes into
+`sql/extension/versions/plexaridb--<last release>--unreleased.sql` as well,
+with the same definitions; create the file if there is none.
+`test/tap/t/087_extension_update.pl` fails on a change it lacks
+([RELEASING.md](../../RELEASING.md#upgrading-an-installed-extension)).
+
 ## Verify
 
 ```bash
+bash scripts/ci/tap.sh 087_extension_update      # after the upgrade script changed
 ./tools/build_extension_sql.sh --check
 bash scripts/check-extension-inventory.sh        # after make install
 bash scripts/check-reference-coverage.sh

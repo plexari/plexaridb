@@ -11,9 +11,11 @@ OBJS := $(SOURCES:.c=.o)
 
 EXTENSION = plexaridb
 # The install script for plexaridb.control's default_version (the names
-# here and below are held to it by scripts/check-version.sh).  A later
-# schema change appends its upgrade script here.
+# here and below are held to it by scripts/check-version.sh), and the upgrade
+# scripts of the releases.  One that no release has given a version yet
+# (plexaridb--<previous>--unreleased.sql) is not installed.
 DATA = plexaridb--0.1.0.sql
+DATA += $(filter-out %--unreleased.sql,$(wildcard sql/extension/versions/plexaridb--*--*.sql))
 # pg_upgrade for a cluster that holds a graph: installed beside pg_upgrade
 # in the server's bin directory (operations/upgrades.md).
 SCRIPTS = scripts/pg_upgrade_plexaridb.sh

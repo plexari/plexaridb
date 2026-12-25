@@ -23,8 +23,8 @@
 # and table.  The optional modules (sql/modules/optional/) are not part of
 # the script; scripts/load_runtime_modules.sh loads them on request.
 #
-# Version 0.1.0 is the first release and has no upgrade script; a later
-# schema change adds one under sql/extension/versions/.
+# The upgrade script beside it is written by hand: a change here goes into
+# it too (RELEASING.md, "Upgrading an installed extension").
 #
 # Usage:
 #   ./tools/build_extension_sql.sh           # Build plexaridb--0.1.0.sql

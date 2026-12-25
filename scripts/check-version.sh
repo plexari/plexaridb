@@ -23,8 +23,11 @@
 # plexaridb.control's default_version is the one definition.
 #   - The enterprise control file names the same version.
 #   - The install scripts are plexaridb--<v>.sql (sql/extension/versions/)
-#     and enterprise/plexaridb_enterprise--<v>.sql; any other script there
-#     is an upgrade script from <v> (or a later one), never a stale name.
+#     and enterprise/plexaridb_enterprise--<v>.sql; an upgrade script's
+#     name holds two versions (plexaridb--<a>--<b>.sql).  One in
+#     sql/extension/versions/ either ends at a released version or waits
+#     for one (plexaridb--<v>--unreleased.sql), and then starts at <v>,
+#     which is no pre-release: changes after one go into its own script.
 #   - The Makefiles' DATA lines and every tracked mention of an install
 #     script name it with <v> (a dated benchmark record, the specs, the
 #     CHANGELOG and HISTORY.md are history, and check-rule-teeth.sh's mutations plant stale
@@ -61,6 +64,26 @@ fi
 grep -qx "DATA = plexaridb--$ver.sql" Makefile \
     || bad "Makefile's DATA does not name plexaridb--$ver.sql"
 
+# An upgrade script ends at a release the CHANGELOG shows, or waits for a
+# version and starts at the current release.
+for f in sql/extension/versions/plexaridb--*--*.sql; do
+    [ -e "$f" ] || continue
+    to=${f##*--}
+    to=${to%.sql}
+    if [ "$to" != unreleased ]; then
+        grep -qF "## [$to] - " CHANGELOG.md \
+            || bad "$f ends at $to, which the CHANGELOG does not show as released; name it plexaridb--$ver--unreleased.sql"
+        continue
+    fi
+    [ "$f" = "sql/extension/versions/plexaridb--$ver--unreleased.sql" ] \
+        || bad "the upgrade script $f does not start at $ver, the last release"
+    case "$ver" in
+        *-*) bad "$f: $ver is a pre-release; put the change in the upgrade script that ends at $ver" ;;
+    esac
+done
+grep -qxF 'DATA += $(filter-out %--unreleased.sql,$(wildcard sql/extension/versions/plexaridb--*--*.sql))' Makefile \
+    || bad "Makefile's DATA does not install the upgrade scripts"
+
 # Install-script names anywhere in the tracked tree.
 vre=${ver//./\\.}
 while IFS= read -r hit; do
@@ -68,6 +91,7 @@ while IFS= read -r hit; do
 done < <(git grep -nIE 'plexaridb(_enterprise)?--[0-9][0-9.]*(-[0-9A-Za-z.]+)?\.sql' -- . \
             ':!bench/comparisons/results' ':!specs' ':!CHANGELOG.md' ':!HISTORY.md' \
             ':!scripts/check-rule-teeth.sh' 2>/dev/null \
+         | sed -E 's/plexaridb(_enterprise)?--[0-9][0-9A-Za-z.-]*--[0-9][0-9A-Za-z.-]*\.sql//g' \
          | grep -E -o '^[^:]+:[0-9]+:|plexaridb(_enterprise)?--[0-9][0-9.]*(-[0-9A-Za-z.]+)?(--[0-9][0-9.]*(-[0-9A-Za-z.]+)?)?\.sql' \
          | awk -F: '/^[^:]+:[0-9]+:$/ {loc=$0; next} {print loc $0}' \
          | grep -vE ":plexaridb(_enterprise)?--$vre(--[0-9][0-9.]*(-[0-9A-Za-z.]+)?)?\.sql$" || true)
