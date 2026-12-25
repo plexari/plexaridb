@@ -149,7 +149,7 @@ per-query index tuning and **method reporting**. `options` keys:
 
 | Key | Type | Effect |
 |-----|------|--------|
-| `ef_search` | integer, from 1 up to the most the installed pgvector accepts for `hnsw.ef_search` | `SET LOCAL hnsw.ef_search` before the search (HNSW recall knob); it stays in force until the transaction ends |
+| `ef_search` | integer, from 1 up to the most the installed pgvector accepts for `hnsw.ef_search` | `SET LOCAL hnsw.ef_search` before the search (HNSW recall knob); it stays in force until the transaction ends. A value below `k` is raised to `k` while the search runs |
 | `probes` | integer, from 1 up to the most the installed pgvector accepts for `ivfflat.probes` | `SET LOCAL ivfflat.probes` before the search; it stays in force until the transaction ends |
 | `force_exact` | boolean | Skip indexes; brute-force SIMD even if pgvector is set up |
 
@@ -384,15 +384,20 @@ IVFFlat index on that column serves them:
 CREATE INDEX ON pdb_node_embeddings USING hnsw (pgvector_embedding vector_cosine_ops);
 ```
 
-By itself an index scan of pgvector's returns at most `hnsw.ef_search` rows
-(40 by default), or the rows of `ivfflat.probes` lists, however many you ask
-for. The search functions raise these limits to fit `k` for the length of the
-search (pgvector 0.8 or later), so they return `k` rows when there are that
-many; your own query over the column needs the settings set. With an IVFFlat
-index the rows can still be far from the nearest ones, because it reads one
-list at a time and stops when it has enough: raise `ivfflat.probes` for that.
-Release 0.1.0 does not do this and returns
-at most 40 rows with an HNSW index unless `hnsw.ef_search` is set higher or
+Before pgvector 1.0 an index scan stops by itself, after `hnsw.ef_search` rows
+(40 by default) or `ivfflat.probes` lists, however many rows you ask for. The
+search functions raise pgvector's settings to fit `k` for the length of the
+search, so an unscoped search returns `k` rows when there are that many
+(pgvector 0.8 or later); your own query over the column needs the settings set.
+A [scoped search](#pdb_vector_search_scoped) can still return fewer rows than
+match its scope, and so can any search under
+row security that hides most rows: a short result there is not proof that
+nothing else matches. With an IVFFlat index the
+rows can also be far from the nearest ones, because the search reads the lists
+in turn and stops when it has enough: raise `ivfflat.probes` for that.
+
+Release 0.1.0 does not raise the settings. With pgvector before 1.0 and an HNSW
+index it returns at most 40 rows, unless `hnsw.ef_search` is set higher or
 `hnsw.iterative_scan` is on.
 
 Helpers:

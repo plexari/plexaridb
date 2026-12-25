@@ -154,7 +154,7 @@ BEGIN
                           WHERE ne.pgvector_embedding IS NOT NULL
                           ORDER BY ne.pgvector_embedding OPERATOR(%1$I.<=>) $1::%1$I.vector
                           LIMIT %2$s) q', v_vec_schema, v_cap);
-            -- An index scan stops at 40 rows by default, short of v_cap.
+            -- An index scan may stop by itself short of v_cap rows.
             v_previous := _pdb_ann_reach(v_cap);
             EXECUTE v_vec_sql INTO v_v_ids, v_v_scores USING p_vector;
             PERFORM _pdb_ann_restore(v_previous);

@@ -37,9 +37,9 @@ BEGIN
 
     IF has_pgvector_col THEN
         -- pgvector path: use native distance operators (index-accelerated).
-        -- An index scan that goes on for more rows may return them out of
-        -- order, so the rows are sorted again; adding 0 keeps the planner
-        -- from taking the scan's order for that sort.
+        -- The index scan may return the rows out of order (_pdb_ann_reach),
+        -- so they are sorted again; adding 0 keeps the planner from taking
+        -- the scan's order for that sort.
         previous := _pdb_ann_reach(k);
         IF m = 'cosine' THEN
             RETURN QUERY EXECUTE format(
@@ -239,18 +239,24 @@ $$ LANGUAGE plpgsql;
 -- p_rows rows, and return the settings that were changed with the values
 -- they had, for _pdb_ann_restore.
 --
--- An index scan of pgvector's stops by itself, whatever the LIMIT above it
--- asks for: an HNSW scan returns at most hnsw.ef_search rows (40 unless
--- somebody set it) and an IVFFlat scan the rows of ivfflat.probes lists.
--- A search for 100 neighbours would get 40 and no sign that there are
--- more.  So the candidate list is made as long as the answer, up to the
--- longest pgvector accepts, and a scan that runs out goes on for more
--- (hnsw.iterative_scan, ivfflat.iterative_scan) until it has visited
--- hnsw.max_scan_tuples rows, which has to be above p_rows too.  Going on
--- is switched on for a small p_rows as well: deleted rows, a scope and row
--- security take rows out of the list the scan returns.  A larger value,
--- or a kind of iterative scan, that the caller chose is kept.  A setting
--- the installed pgvector does not have is left out.
+-- An index scan of pgvector's can stop by itself, whatever the LIMIT above
+-- it asks for: an HNSW scan after hnsw.ef_search rows and an IVFFlat scan
+-- after ivfflat.probes lists, unless iterative scans are on, which they are
+-- not by default before pgvector 1.0.  A search for 100 neighbours would
+-- get 40 and no sign that there are more.  So:
+--   - hnsw.ef_search, the length of the candidate list, is as long as the
+--     answer, up to the longest pgvector accepts;
+--   - a scan that runs out goes on for more, for a small p_rows as well,
+--     since deleted rows, a scope and row security take rows out of the
+--     list.  It goes on in relaxed order, which may return a row nearer
+--     than the one before it; strict order leaves such a row out.  Every
+--     caller sorts the rows afterwards;
+--   - an HNSW scan ends after hnsw.max_scan_tuples rows, or when it has
+--     used hnsw.scan_mem_multiplier times work_mem.  The first is above
+--     p_rows, and the second allows a kilobyte, more than the scan keeps,
+--     for each of those rows.
+-- A larger number that the caller chose is kept.  A setting the installed
+-- pgvector does not have is left out.
 --
 -- Every search calls this, so it reads the settings one by one and not
 -- through pg_settings, which costs more than a search through an index.
@@ -262,7 +268,10 @@ DECLARE
     -- LIMIT NULL is no limit.
     rows_wanted  BIGINT := COALESCE(p_rows, 2147483647);
     vschema      TEXT := pdb_pgvector_schema();
+    names        TEXT[] := ARRAY['hnsw.ef_search', 'hnsw.max_scan_tuples', 'hnsw.scan_mem_multiplier'];
+    wanted       NUMERIC[];
     had          TEXT;
+    item         TEXT;
     previous     JSONB := '{}'::jsonb;
 BEGIN
     IF rows_wanted < 1 OR vschema IS NULL OR NOT has_schema_privilege(vschema, 'USAGE') THEN
@@ -272,33 +281,32 @@ BEGIN
     -- read of the vector type does.
     EXECUTE format('SELECT ''[0]''::%I.vector', vschema);
 
-    had := current_setting('hnsw.ef_search', true);
-    IF had::BIGINT < rows_wanted THEN
-        previous := previous || jsonb_build_object('hnsw.ef_search', had);
-        BEGIN
-            PERFORM set_config('hnsw.ef_search', rows_wanted::TEXT, true);
-        EXCEPTION WHEN invalid_parameter_value THEN
-            -- More than pgvector accepts: take the most it does.
-            PERFORM set_config('hnsw.ef_search', s.max_val, true)
-               FROM pg_settings s WHERE s.name = 'hnsw.ef_search';
-        END;
-    END IF;
+    wanted := ARRAY[
+        rows_wanted,
+        rows_wanted * 2,
+        ceil(GREATEST(rows_wanted * 2, current_setting('hnsw.max_scan_tuples', true)::BIGINT) * 1024.0
+             / pg_size_bytes(current_setting('work_mem')))];
+    FOR i IN 1 .. array_length(names, 1) LOOP
+        had := current_setting(names[i], true);
+        IF had::NUMERIC < wanted[i] THEN
+            previous := previous || jsonb_build_object(names[i], had);
+            BEGIN
+                PERFORM set_config(names[i], wanted[i]::TEXT, true);
+            EXCEPTION WHEN invalid_parameter_value THEN
+                -- More than pgvector accepts: take the most it does.
+                PERFORM set_config(names[i], s.max_val, true)
+                   FROM pg_settings s WHERE s.name = names[i];
+            END;
+        END IF;
+    END LOOP;
 
-    had := current_setting('hnsw.max_scan_tuples', true);
-    IF had::BIGINT < rows_wanted * 2 THEN
-        previous := previous || jsonb_build_object('hnsw.max_scan_tuples', had);
-        PERFORM set_config('hnsw.max_scan_tuples', LEAST(rows_wanted * 2, 2147483647)::TEXT, true);
-    END IF;
-
-    IF current_setting('hnsw.iterative_scan', true) = 'off' THEN
-        previous := previous || jsonb_build_object('hnsw.iterative_scan', 'off');
-        PERFORM set_config('hnsw.iterative_scan', 'strict_order', true);
-    END IF;
-
-    IF current_setting('ivfflat.iterative_scan', true) = 'off' THEN
-        previous := previous || jsonb_build_object('ivfflat.iterative_scan', 'off');
-        PERFORM set_config('ivfflat.iterative_scan', 'relaxed_order', true);
-    END IF;
+    FOREACH item IN ARRAY ARRAY['hnsw.iterative_scan', 'ivfflat.iterative_scan'] LOOP
+        had := current_setting(item, true);
+        IF had <> 'relaxed_order' THEN
+            previous := previous || jsonb_build_object(item, had);
+            PERFORM set_config(item, 'relaxed_order', true);
+        END IF;
+    END LOOP;
     RETURN previous;
 END;
 $$ LANGUAGE plpgsql;
@@ -1045,7 +1053,8 @@ $$ LANGUAGE plpgsql;
 -- Explicit ANN search with per-query tuning and method reporting.
 -- options: JSONB with optional keys:
 --   ef_search (integer): HNSW recall parameter for this query, from 1
---     up to the most the installed pgvector accepts
+--     up to the most the installed pgvector accepts; the search itself
+--     never uses fewer than k
 --   probes (integer): IVFFLAT probes for this query, within the same
 --     kind of range
 --   force_exact (boolean): force brute-force even if index exists

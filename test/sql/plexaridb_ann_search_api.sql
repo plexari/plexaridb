@@ -431,10 +431,11 @@ DROP ROLE ann_api_no_vector_schema;
 -- ==============================================================================
 -- Test 25: an index scan returns as many rows as the search asks for
 -- ==============================================================================
--- pgvector ends an HNSW scan at hnsw.ef_search rows, 40 by default, and an
--- IVFFlat scan after ivfflat.probes lists, whatever the LIMIT is.  Every
--- search has to return its k rows all the same, and leave the session's
--- settings as they were.  Sequential scans and sorts are discouraged so
+-- With iterative scans off, the default before pgvector 1.0, pgvector ends
+-- an HNSW scan at hnsw.ef_search rows, 40 by default, and an IVFFlat scan
+-- after ivfflat.probes lists, whatever the LIMIT is.  Every search has to
+-- return its k rows all the same, and leave the session's settings as they
+-- were.  Sequential scans and sorts are discouraged so
 -- that the index is what answers; the exact answer comes from the search
 -- that uses no index.
 SELECT 'Test 25: k rows through an index' as test_description;
@@ -483,8 +484,11 @@ SELECT 'pdb_hybrid_search', count(*), NULL
 CREATE TEMP VIEW scan_settings AS
 SELECT name, setting FROM pg_settings
  WHERE name IN ('hnsw.ef_search', 'hnsw.iterative_scan', 'hnsw.max_scan_tuples',
-                'ivfflat.probes', 'ivfflat.iterative_scan');
+                'hnsw.scan_mem_multiplier', 'ivfflat.probes', 'ivfflat.iterative_scan');
 SELECT count(*) > 0 AS pgvector_loaded FROM pdb_pgvector_setting('hnsw.ef_search');
+SET hnsw.iterative_scan = off;
+SET ivfflat.iterative_scan = off;
+SET ivfflat.probes = 1;
 CREATE TEMP TABLE settings_before AS SELECT * FROM scan_settings;
 SET enable_seqscan = off;
 SET enable_sort = off;
@@ -504,6 +508,10 @@ SELECT count(*) >= 285 AS nearly_all_of_the_true_nearest
 SELECT 1500 > max_val::INTEGER AS past_the_longest_list FROM pg_settings WHERE name = 'hnsw.ef_search';
 SELECT count(*) AS rows_returned, count(DISTINCT node_id) AS different_nodes
   FROM pdb_vector_search(ARRAY[1, 1.5, 0.5, 1]::real[], 1500);
+-- The scan may use little memory when work_mem is small.
+SET work_mem = '64kB';
+SELECT count(*) AS with_little_memory FROM pdb_vector_search(ARRAY[1, 1.5, 0.5, 1]::real[], 1900);
+RESET work_mem;
 SELECT count(*) AS no_limit FROM pdb_vector_search(ARRAY[1, 1.5, 0.5, 1]::real[], NULL);
 SELECT count(*) AS limit_zero FROM pdb_vector_search(ARRAY[1, 1.5, 0.5, 1]::real[], 0);
 -- An option of the call's own lasts until the transaction ends, as
@@ -532,7 +540,9 @@ DROP INDEX reach_ivfflat;
 -- The settings are the session's own again, inside the transaction too,
 -- and after a search that failed.
 BEGIN;
-SELECT count(*) AS found FROM pdb_vector_search(ARRAY[1, 1.5, 0.5, 1]::real[], 300);
+SELECT * FROM reach ORDER BY search;
+SELECT count(*) AS settings_changed
+  FROM (SELECT * FROM scan_settings EXCEPT SELECT * FROM settings_before) s;
 SAVEPOINT before_failure;
 SELECT count(*) FROM pdb_vector_search(ARRAY[1, 1.5]::real[], 300);
 ROLLBACK TO before_failure;

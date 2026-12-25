@@ -4526,7 +4526,7 @@ MUTATIONS = [
      "a pgvector setting read raw, with a remembered default for a new session",
      "reads a pgvector setting raw"),
     ("scripts/check-pgvector-settings.sh", "sql/extension/006_vector_utilities.sql",
-     "    EXECUTE format('SELECT ''[0]''::%I.vector', vschema);\n\n    had :=", "    had :=",
+     "    EXECUTE format('SELECT ''[0]''::%I.vector', vschema);\n\n    wanted :=", "    wanted :=",
      "a search that reads pgvector's settings before the library defines them",
      "reads a pgvector setting raw"),
     ("scripts/check-pgvector-versions.sh", "docker/Dockerfile.pg16-cassert",
