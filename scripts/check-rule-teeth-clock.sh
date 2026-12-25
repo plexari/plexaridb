@@ -27,6 +27,9 @@
 #      share of the step's limit it may use (GATE_RULES_STARTED);
 #   4. with flock hidden from PATH, pass, and leave out more than the first run
 #      did, the applied and the left out adding up to the same number.
+# And docker-dev.sh's run_every_other_check, run on a stand-in rule, has to
+# hand its rules the time it began (GATE_RULES_STARTED) and no
+# RULE_TEETH_ONLY, whatever its caller has set.
 #
 # KNOWN LIMITS: time running out between two mutations is not tried, since
 # when that happens depends on the host.  Without flock part 4 is skipped.
@@ -54,6 +57,32 @@ left_out() {
     n="$(sed -n 's/^check-rule-teeth: OK (.*; \([0-9]*\) left out.*/\1/p' "$work/out")"
     echo "${n:-0}"
 }
+
+# The gate's side: its own function, on a tree whose one rule says what it
+# was handed.
+mkdir -p "$work/gate/scripts"
+echo 'echo "handed ${GATE_RULES_STARTED:-nothing} ${RULE_TEETH_ONLY:-all}"' > "$work/gate/scripts/check-stand-in.sh"
+sed -n '/^run_every_other_check() {$/,/^}$/p' "$root/docker-dev.sh" > "$work/function"
+began="$(date +%s)"
+(
+    cd "$work/gate" || exit 1
+    gate_named_checks() { :; }
+    print_status() { :; }
+    print_error() { echo "$*"; }
+    run_check() { bash "scripts/check-$1.sh"; }
+    GATE_EXEMPT_CHECKS=()
+    # shellcheck source=/dev/null
+    . "$work/function"
+    run_every_other_check
+) > "$work/out" 2>&1
+read -r _ started only < <(grep '^handed ' "$work/out") || true
+case "${started:-nothing}" in
+    *[!0-9]*) started=0 ;;
+esac
+if [ "$started" -lt "$began" ] || [ "$started" -gt "$(date +%s)" ]; then
+    fail "is not told by docker-dev.sh when the gate's rules step began"
+fi
+[ "$only" = all ] || fail "is handed its caller's RULE_TEETH_ONLY by docker-dev.sh"
 
 teeth env RULE_TEETH_BUDGET=600 || fail "fails on the mutations of $RULE_TEETH_ONLY"
 tried="$(applied)"

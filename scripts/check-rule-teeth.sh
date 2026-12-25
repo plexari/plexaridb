@@ -483,6 +483,18 @@ MUTATIONS = [
      "STARTED + int(limit.group(1)) * BUDGET_SHARE\n",
      "a mutation run that does not know when the gate's step began",
      "passes when the gate's rules step has used its time"),
+    # check-rule-teeth-clock.sh: the gate not saying when its step began
+    ("scripts/check-rule-teeth-clock.sh", "docker-dev.sh",
+     "    export GATE_RULES_STARTED\n",
+     "",
+     "a mutation run the gate stops at its limit with nothing reported",
+     "is not told by docker-dev.sh when the gate's rules step began"),
+    # check-rule-teeth-clock.sh: the gate running one rule's mutations alone
+    ("scripts/check-rule-teeth-clock.sh", "docker-dev.sh",
+     "    unset RULE_TEETH_ONLY\n",
+     "",
+     "a gate that leaves the other rules' mutations out",
+     "is handed its caller's RULE_TEETH_ONLY by docker-dev.sh"),
     # check-rule-teeth-clock.sh: mutations left out where they can be tried
     ("scripts/check-rule-teeth-clock.sh", "scripts/check-rule-teeth.sh",
      'FLOCK = shutil.which("flock") is not None\nNEEDS_OF_HOST',
