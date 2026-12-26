@@ -95,16 +95,14 @@ SELECT pdb_cypher('
 (1 row)
 
 -- ============================================================
--- 3. point() with x/y and explicit srid override
+-- 3. point() refuses a srid Cypher does not have
 -- ============================================================
 SELECT pdb_cypher('
   RETURN point({x: 10.0, y: 20.0, srid: 9999}) AS p
 ');
-                 pdb_cypher                  
----------------------------------------------
- {"p": {"x": 10.0, "y": 20.0, "srid": 9999}}
-(1 row)
-
+ERROR:  unknown coordinate reference system: srid 9999
+HINT:  Cypher has 7203 (cartesian), 9157 (cartesian-3d), 4326 (wgs-84) and 4979 (wgs-84-3d).
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
 -- ============================================================
 -- 4. point() with null returns null
 -- ============================================================
@@ -351,10 +349,10 @@ SELECT pdb_cypher('RETURN distance(point({x: 0.0, y: 0.0}), point({x: 3.0, y: 4.
 (1 row)
 
 -- point with SRID
-SELECT pdb_cypher('RETURN point({x: 10.0, y: 20.0, srid: 9999}) AS p');
+SELECT pdb_cypher('RETURN point({x: 10.0, y: 20.0, srid: 7203}) AS p');
                  pdb_cypher                  
 ---------------------------------------------
- {"p": {"x": 10.0, "y": 20.0, "srid": 9999}}
+ {"p": {"x": 10.0, "y": 20.0, "srid": 7203}}
 (1 row)
 
 -- point(null) returns null
@@ -584,6 +582,299 @@ SELECT pdb_cypher('RETURN toStringOrNull(point({x: 1, y: 2})) AS s, toStringList
                                                       pdb_cypher                                                      
 ----------------------------------------------------------------------------------------------------------------------
  {"l": ["point({x: 0.1, y: 1.0E20, z: 3.0, crs: 'cartesian-3d'})"], "s": "point({x: 1.0, y: 2.0, crs: 'cartesian'})"}
+(1 row)
+
+-- ==============================================================================
+-- crs and srid name the coordinate reference system, as in Neo4j.  Each
+-- expected text is Neo4j 5.26's toString of the same point, and "error"
+-- stands where Neo4j refuses it.
+-- ==============================================================================
+CREATE FUNCTION public.point_answer(p_map text) RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE
+    r jsonb;
+BEGIN
+    SELECT c INTO r FROM plexaridb.pdb_cypher(
+        'WITH point({' || p_map || '}) AS p RETURN toString(p) AS s, p.srid AS i, p.crs AS c') c;
+    RETURN coalesce(r->>'s', 'null') || coalesce(' ' || (r->>'i') || ' ' || (r->>'c'), '');
+EXCEPTION WHEN invalid_parameter_value THEN
+    RETURN 'error';
+END
+$f$;
+CREATE TEMP TABLE point_cases (map text, neo4j text);
+INSERT INTO point_cases VALUES
+    ($$x: 1, y: 2$$, $$point({x: 1.0, y: 2.0, crs: 'cartesian'}) 7203 cartesian$$),
+    ($$x: 1, y: 2, crs: 'cartesian'$$, $$point({x: 1.0, y: 2.0, crs: 'cartesian'}) 7203 cartesian$$),
+    ($$x: 1, y: 2, crs: 'cartesian-3d'$$, $$error$$),
+    ($$x: 1, y: 2, crs: 'wgs-84'$$, $$point({x: 1.0, y: 2.0, crs: 'wgs-84'}) 4326 wgs-84$$),
+    ($$x: 1, y: 2, crs: 'wgs-84-3d'$$, $$error$$),
+    ($$x: 1, y: 2, srid: 7203$$, $$point({x: 1.0, y: 2.0, crs: 'cartesian'}) 7203 cartesian$$),
+    ($$x: 1, y: 2, srid: 9157$$, $$error$$),
+    ($$x: 1, y: 2, srid: 4326$$, $$point({x: 1.0, y: 2.0, crs: 'wgs-84'}) 4326 wgs-84$$),
+    ($$x: 1, y: 2, srid: 4979$$, $$error$$),
+    ($$x: 1, y: 2, z: 3$$, $$point({x: 1.0, y: 2.0, z: 3.0, crs: 'cartesian-3d'}) 9157 cartesian-3d$$),
+    ($$x: 1, y: 2, z: 3, crs: 'cartesian'$$, $$error$$),
+    ($$x: 1, y: 2, z: 3, crs: 'cartesian-3d'$$, $$point({x: 1.0, y: 2.0, z: 3.0, crs: 'cartesian-3d'}) 9157 cartesian-3d$$),
+    ($$x: 1, y: 2, z: 3, crs: 'wgs-84'$$, $$error$$),
+    ($$x: 1, y: 2, z: 3, crs: 'wgs-84-3d'$$, $$point({x: 1.0, y: 2.0, z: 3.0, crs: 'wgs-84-3d'}) 4979 wgs-84-3d$$),
+    ($$x: 1, y: 2, z: 3, srid: 7203$$, $$error$$),
+    ($$x: 1, y: 2, z: 3, srid: 9157$$, $$point({x: 1.0, y: 2.0, z: 3.0, crs: 'cartesian-3d'}) 9157 cartesian-3d$$),
+    ($$x: 1, y: 2, z: 3, srid: 4326$$, $$error$$),
+    ($$x: 1, y: 2, z: 3, srid: 4979$$, $$point({x: 1.0, y: 2.0, z: 3.0, crs: 'wgs-84-3d'}) 4979 wgs-84-3d$$),
+    ($$longitude: 1, latitude: 2$$, $$point({x: 1.0, y: 2.0, crs: 'wgs-84'}) 4326 wgs-84$$),
+    ($$longitude: 1, latitude: 2, crs: 'cartesian'$$, $$error$$),
+    ($$longitude: 1, latitude: 2, crs: 'cartesian-3d'$$, $$error$$),
+    ($$longitude: 1, latitude: 2, crs: 'wgs-84'$$, $$point({x: 1.0, y: 2.0, crs: 'wgs-84'}) 4326 wgs-84$$),
+    ($$longitude: 1, latitude: 2, crs: 'wgs-84-3d'$$, $$error$$),
+    ($$longitude: 1, latitude: 2, srid: 7203$$, $$error$$),
+    ($$longitude: 1, latitude: 2, srid: 9157$$, $$error$$),
+    ($$longitude: 1, latitude: 2, srid: 4326$$, $$point({x: 1.0, y: 2.0, crs: 'wgs-84'}) 4326 wgs-84$$),
+    ($$longitude: 1, latitude: 2, srid: 4979$$, $$error$$),
+    ($$longitude: 1, latitude: 2, height: 3$$, $$point({x: 1.0, y: 2.0, z: 3.0, crs: 'wgs-84-3d'}) 4979 wgs-84-3d$$),
+    ($$longitude: 1, latitude: 2, height: 3, crs: 'cartesian'$$, $$error$$),
+    ($$longitude: 1, latitude: 2, height: 3, crs: 'cartesian-3d'$$, $$error$$),
+    ($$longitude: 1, latitude: 2, height: 3, crs: 'wgs-84'$$, $$error$$),
+    ($$longitude: 1, latitude: 2, height: 3, crs: 'wgs-84-3d'$$, $$point({x: 1.0, y: 2.0, z: 3.0, crs: 'wgs-84-3d'}) 4979 wgs-84-3d$$),
+    ($$longitude: 1, latitude: 2, height: 3, srid: 7203$$, $$error$$),
+    ($$longitude: 1, latitude: 2, height: 3, srid: 9157$$, $$error$$),
+    ($$longitude: 1, latitude: 2, height: 3, srid: 4326$$, $$error$$),
+    ($$longitude: 1, latitude: 2, height: 3, srid: 4979$$, $$point({x: 1.0, y: 2.0, z: 3.0, crs: 'wgs-84-3d'}) 4979 wgs-84-3d$$),
+    ($$longitude: 1, latitude: 2, z: 3$$, $$point({x: 1.0, y: 2.0, z: 3.0, crs: 'wgs-84-3d'}) 4979 wgs-84-3d$$),
+    ($$longitude: 1, latitude: 2, z: 3, crs: 'cartesian'$$, $$error$$),
+    ($$longitude: 1, latitude: 2, z: 3, crs: 'cartesian-3d'$$, $$error$$),
+    ($$longitude: 1, latitude: 2, z: 3, crs: 'wgs-84'$$, $$error$$),
+    ($$longitude: 1, latitude: 2, z: 3, crs: 'wgs-84-3d'$$, $$point({x: 1.0, y: 2.0, z: 3.0, crs: 'wgs-84-3d'}) 4979 wgs-84-3d$$),
+    ($$longitude: 1, latitude: 2, z: 3, srid: 7203$$, $$error$$),
+    ($$longitude: 1, latitude: 2, z: 3, srid: 9157$$, $$error$$),
+    ($$longitude: 1, latitude: 2, z: 3, srid: 4326$$, $$error$$),
+    ($$longitude: 1, latitude: 2, z: 3, srid: 4979$$, $$point({x: 1.0, y: 2.0, z: 3.0, crs: 'wgs-84-3d'}) 4979 wgs-84-3d$$),
+    ($$x: 1, y: 2, height: 3$$, $$point({x: 1.0, y: 2.0, crs: 'cartesian'}) 7203 cartesian$$),
+    ($$x: 1, y: 2, height: 3, crs: 'cartesian'$$, $$point({x: 1.0, y: 2.0, crs: 'cartesian'}) 7203 cartesian$$),
+    ($$x: 1, y: 2, height: 3, crs: 'cartesian-3d'$$, $$error$$),
+    ($$x: 1, y: 2, height: 3, crs: 'wgs-84'$$, $$point({x: 1.0, y: 2.0, crs: 'wgs-84'}) 4326 wgs-84$$),
+    ($$x: 1, y: 2, height: 3, crs: 'wgs-84-3d'$$, $$error$$),
+    ($$x: 1, y: 2, height: 3, srid: 7203$$, $$point({x: 1.0, y: 2.0, crs: 'cartesian'}) 7203 cartesian$$),
+    ($$x: 1, y: 2, height: 3, srid: 9157$$, $$error$$),
+    ($$x: 1, y: 2, height: 3, srid: 4326$$, $$point({x: 1.0, y: 2.0, crs: 'wgs-84'}) 4326 wgs-84$$),
+    ($$x: 1, y: 2, height: 3, srid: 4979$$, $$error$$),
+    ($$x: 1, y: 2, crs: 'WGS-84'$$, $$point({x: 1.0, y: 2.0, crs: 'wgs-84'}) 4326 wgs-84$$),
+    ($$x: 1, y: 2, crs: 'Cartesian'$$, $$point({x: 1.0, y: 2.0, crs: 'cartesian'}) 7203 cartesian$$),
+    ($$x: 1, y: 2, crs: 'WGS-84-3D'$$, $$error$$),
+    ($$x: 1, y: 2, crs: 'bogus'$$, $$error$$),
+    ($$x: 1, y: 2, crs: ''$$, $$error$$),
+    ($$x: 1, y: 2, crs: 4326$$, $$error$$),
+    ($$x: 1, y: 2, crs: null$$, $$null$$),
+    ($$x: 1, y: 2, srid: null$$, $$null$$),
+    ($$x: 1, y: 2, srid: 9999$$, $$error$$),
+    ($$x: 1, y: 2, srid: 0$$, $$error$$),
+    ($$x: 1, y: 2, srid: 4326.5$$, $$error$$),
+    ($$x: 1, y: 2, srid: '4326'$$, $$error$$),
+    ($$x: 1, y: 2, srid: true$$, $$error$$),
+    ($$x: 1, y: 2, crs: 'wgs-84', srid: 4326$$, $$error$$),
+    ($$x: 1, y: 2, crs: 'wgs-84', srid: 7203$$, $$error$$),
+    ($$x: 1, y: 2, crs: 'cartesian', srid: 4326$$, $$error$$),
+    ($$longitude: 1, latitude: 2, crs: 'wgs-84', srid: 4326$$, $$error$$),
+    ($$longitude: 1, latitude: 2, crs: 'bogus'$$, $$error$$),
+    ($$longitude: 1, latitude: 2, srid: 9999$$, $$error$$),
+    ($$x: 1, y: 2, longitude: 3, latitude: 4$$, $$point({x: 1.0, y: 2.0, crs: 'cartesian'}) 7203 cartesian$$),
+    ($$x: 1, y: 2, longitude: 3, latitude: 4, crs: 'cartesian'$$, $$point({x: 1.0, y: 2.0, crs: 'cartesian'}) 7203 cartesian$$),
+    ($$x: 1, y: 2, longitude: 3, latitude: 4, crs: 'wgs-84'$$, $$point({x: 1.0, y: 2.0, crs: 'wgs-84'}) 4326 wgs-84$$),
+    ($$x: 1, y: 2, foo: 3$$, $$point({x: 1.0, y: 2.0, crs: 'cartesian'}) 7203 cartesian$$),
+    ($$x: 1, y: 2, z: 3, height: 4$$, $$point({x: 1.0, y: 2.0, z: 3.0, crs: 'cartesian-3d'}) 9157 cartesian-3d$$),
+    ($$longitude: 1, latitude: 2, z: 3, height: 4$$, $$point({x: 1.0, y: 2.0, z: 3.0, crs: 'wgs-84-3d'}) 4979 wgs-84-3d$$),
+    ($$x: 180, y: 52, crs: 'wgs-84'$$, $$point({x: 180.0, y: 52.0, crs: 'wgs-84'}) 4326 wgs-84$$),
+    ($$x: -180, y: 52, crs: 'wgs-84'$$, $$point({x: -180.0, y: 52.0, crs: 'wgs-84'}) 4326 wgs-84$$),
+    ($$x: 1, y: 2, CRS: 'wgs-84'$$, $$point({x: 1.0, y: 2.0, crs: 'wgs-84'}) 4326 wgs-84$$),
+    ($$x: 1, y: 2, SRID: 4326$$, $$point({x: 1.0, y: 2.0, crs: 'wgs-84'}) 4326 wgs-84$$);
+SELECT count(*) AS cases,
+       count(*) FILTER (WHERE neo4j = 'error') AS refused,
+       count(*) FILTER (WHERE public.point_answer(map) = neo4j) AS agree
+  FROM point_cases;
+ cases | refused | agree 
+-------+---------+-------
+    83 |      45 |    83
+(1 row)
+
+SELECT map, neo4j, public.point_answer(map) AS ours
+  FROM point_cases WHERE public.point_answer(map) <> neo4j ORDER BY map;
+ map | neo4j | ours 
+-----+-------+------
+(0 rows)
+
+DROP TABLE point_cases;
+DROP FUNCTION public.point_answer(text);
+-- toString's text, used in a query, makes the same point.
+SELECT pdb_cypher('RETURN toString(point({longitude: 13.4, latitude: 52.5})) AS s, point({x: 13.4, y: 52.5, crs: ''wgs-84''}) = point({longitude: 13.4, latitude: 52.5}) AS same');
+                           pdb_cypher                            
+-----------------------------------------------------------------
+ {"s": "point({x: 13.4, y: 52.5, crs: 'wgs-84'})", "same": true}
+(1 row)
+
+-- What the refusals say.
+SELECT pdb_cypher('RETURN point({x: 1, y: 2, crs: "mercator"}) AS p');
+ERROR:  unknown coordinate reference system: mercator
+HINT:  Cypher has cartesian, cartesian-3d, wgs-84 and wgs-84-3d.
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+SELECT pdb_cypher('RETURN point({x: 1, y: 2, crs: 4326}) AS p');
+ERROR:  point() requires crs to be a string
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+SELECT pdb_cypher('RETURN point({x: 1, y: 2, srid: "4326"}) AS p');
+ERROR:  point() requires srid to be an integer
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+SELECT pdb_cypher('RETURN point({x: 1, y: 2, crs: "wgs-84", srid: 4326}) AS p');
+ERROR:  point() takes crs or srid, not both
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+SELECT pdb_cypher('RETURN point({x: 1, y: 2, z: 3, crs: "wgs-84"}) AS p');
+ERROR:  the coordinate reference system wgs-84 does not take 3 coordinates
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+SELECT pdb_cypher('RETURN point({longitude: 1, latitude: 2, crs: "cartesian"}) AS p');
+ERROR:  a point with longitude and latitude cannot have the coordinate reference system cartesian
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+-- A WGS-84 point is the same point however it was written: the distance is
+-- in meters, and the two spellings are equal, as literals, from a parameter
+-- and stored.
+SELECT pdb_cypher('
+  WITH point({longitude: 13.4, latitude: 52.5}) AS berlin, point({longitude: 2.35, latitude: 48.85}) AS paris
+  RETURN point.distance(point({x: 13.4, y: 52.5, crs: "wgs-84"}), point({x: 2.35, y: 48.85, crs: "wgs-84"})) = point.distance(berlin, paris) AS crs,
+         point.distance(point({x: 13.4, y: 52.5, srid: 4326}), paris) = point.distance(berlin, paris) AS srid,
+         point.distance(berlin, paris) > 870000 AS meters,
+         point({x: 13.4, y: 52.5, crs: "wgs-84"}) = berlin AS equal
+');
+                         pdb_cypher                         
+------------------------------------------------------------
+ {"crs": true, "srid": true, "equal": true, "meters": true}
+(1 row)
+
+SELECT pdb_cypher('RETURN point($m) = point({longitude: 13.4, latitude: 52.5}) AS equal',
+                  '{"m": {"x": 13.4, "y": 52.5, "crs": "WGS-84"}}');
+   pdb_cypher    
+-----------------
+ {"equal": true}
+(1 row)
+
+SELECT pdb_cypher('CREATE (:PtCrs {id: 1, a: point({x: 13.4, y: 52.5, crs: "wgs-84"}), b: point({x: 1, y: 2, z: 3})})') IS NOT NULL AS made;
+ made 
+------
+ t
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:PtCrs) WHERE n.a = point({longitude: 13.4, latitude: 52.5}) RETURN n.id AS id');
+ pdb_cypher 
+------------
+ {"id": 1}
+(1 row)
+
+-- x, y, z and crs read every point; a map that is not exactly a point has
+-- only what it holds.
+SELECT pdb_cypher('MATCH (n:PtCrs) RETURN n.a.x AS ax, n.a.y AS ay, n.a.longitude AS alon, n.a.crs AS acrs, n.b.z AS bz, n.b.crs AS bcrs');
+                                         pdb_cypher                                          
+---------------------------------------------------------------------------------------------
+ {"ax": 13.4, "ay": 52.5, "bz": 3.0, "acrs": "wgs-84", "alon": 13.4, "bcrs": "cartesian-3d"}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:PtCrs) WHERE n.a.x > 13 AND n.a.crs = "wgs-84" RETURN n.id AS id');
+ pdb_cypher 
+------------
+ {"id": 1}
+(1 row)
+
+SELECT pdb_cypher('WITH point({longitude: 1, latitude: 2, height: 3}) AS p RETURN p.x AS x, p.y AS y, p.z AS z, p.crs AS crs');
+                     pdb_cypher                     
+----------------------------------------------------
+ {"x": 1.0, "y": 2.0, "z": 3.0, "crs": "wgs-84-3d"}
+(1 row)
+
+SELECT pdb_cypher('RETURN {longitude: 1, latitude: 2}.x AS no_srid, {longitude: 1, latitude: 2, srid: 4326, q: 1}.x AS other_key, {longitude: 1, latitude: 2, srid: 1}.crs AS unknown');
+                      pdb_cypher                       
+-------------------------------------------------------
+ {"no_srid": null, "unknown": null, "other_key": null}
+(1 row)
+
+-- A map with x, y and srid 4326, as a stored value can be, is measured in meters.
+SELECT pdb_cypher('RETURN point.distance($p, point({longitude: 13.4, latitude: 52.5})) AS d, toGeoJSON($p) AS g',
+                  '{"p": {"x": 13.4, "y": 52.5, "srid": 4326}}');
+                           pdb_cypher                            
+-----------------------------------------------------------------
+ {"d": 0.0, "g": {"type": "Point", "coordinates": [13.4, 52.5]}}
+(1 row)
+
+-- The coordinate range is pushed for a crs or srid beside the coordinates,
+-- on either side, as it is without one: the scan returns one row of three.
+-- A crs that contradicts the center's leaves the call to the evaluator.
+SELECT pdb_cypher('CREATE (:PtBox {id: 1, x: 10, y: 20}), (:PtBox {id: 2, x: 50, y: 60}), (:PtBox {id: 3, x: 20, y: 10})') IS NOT NULL AS made;
+ made 
+------
+ t
+(1 row)
+
+CREATE FUNCTION public.point_scan_rows(p_point text, p_center text) RETURNS text LANGUAGE sql AS $f$
+    SELECT substring(c->>'profile' FROM 'ScanNodes[^,]*, ([0-9]+) rows')
+      FROM plexaridb.pdb_cypher('PROFILE MATCH (n:PtBox) WHERE point.withinDistance(point({' || p_point
+           || '}), point({' || p_center || '}), 5) RETURN n.id AS id') c
+$f$;
+SELECT p.point, c.center, public.point_scan_rows(p.point, c.center) AS scanned
+  FROM (VALUES ('longitude: n.x, latitude: n.y'), ('x: n.x, y: n.y, crs: "wgs-84"'), ('srid: 4326, y: n.y, x: n.x')) p(point),
+       (VALUES ('longitude: 10, latitude: 20'), ('x: 10, y: 20, crs: "WGS-84"'), ('x: 10, y: 20, srid: 4326')) c(center)
+ ORDER BY 1, 2;
+             point             |           center            | scanned 
+-------------------------------+-----------------------------+---------
+ longitude: n.x, latitude: n.y | longitude: 10, latitude: 20 | 1
+ longitude: n.x, latitude: n.y | x: 10, y: 20, crs: "WGS-84" | 1
+ longitude: n.x, latitude: n.y | x: 10, y: 20, srid: 4326    | 1
+ srid: 4326, y: n.y, x: n.x    | longitude: 10, latitude: 20 | 1
+ srid: 4326, y: n.y, x: n.x    | x: 10, y: 20, crs: "WGS-84" | 1
+ srid: 4326, y: n.y, x: n.x    | x: 10, y: 20, srid: 4326    | 1
+ x: n.x, y: n.y, crs: "wgs-84" | longitude: 10, latitude: 20 | 1
+ x: n.x, y: n.y, crs: "wgs-84" | x: 10, y: 20, crs: "WGS-84" | 1
+ x: n.x, y: n.y, crs: "wgs-84" | x: 10, y: 20, srid: 4326    | 1
+(9 rows)
+
+SELECT public.point_scan_rows('x: n.x, y: n.y, crs: "cartesian"', 'x: 10, y: 20, srid: 7203') AS cartesian;
+ cartesian 
+-----------
+ 1
+(1 row)
+
+SELECT public.point_scan_rows('x: n.x, y: n.y, crs: "wgs-84"', 'x: 10, y: 20') AS mixed;
+ERROR:  distance() requires both points in the same coordinate system
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project > Filter (depth 3)
+SQL function "point_scan_rows" statement 1
+SELECT public.point_scan_rows('x: n.x, y: n.y, crs: "wgs-84-3d"', 'longitude: 10, latitude: 20') AS dimensions;
+ERROR:  the coordinate reference system wgs-84-3d does not take 2 coordinates
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project > Filter (depth 3)
+SQL function "point_scan_rows" statement 1
+SELECT public.point_scan_rows('x: n.x, y: n.y, crs: "mercator"', 'longitude: 10, latitude: 20') AS unknown_crs;
+ERROR:  unknown coordinate reference system: mercator
+HINT:  Cypher has cartesian, cartesian-3d, wgs-84 and wgs-84-3d.
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project > Filter (depth 3)
+SQL function "point_scan_rows" statement 1
+SELECT public.point_scan_rows('x: n.x, y: n.y', 'x: 10, y: 20, srid: 1') AS unknown_srid;
+ERROR:  unknown coordinate reference system: srid 1
+HINT:  Cypher has 7203 (cartesian), 9157 (cartesian-3d), 4326 (wgs-84) and 4979 (wgs-84-3d).
+CONTEXT:  Cypher query stack trace: at ProduceResults > Project > Filter (depth 3)
+SQL function "point_scan_rows" statement 1
+DROP FUNCTION public.point_scan_rows(text, text);
+-- Statements that differ only in the system each keep their own plan.
+SELECT pdb_cypher('MATCH (n:PtBox) WHERE point.withinDistance(point({x: n.x, y: n.y, crs: "cartesian"}), point({x: 10, y: 21, crs: "cartesian"}), 5) RETURN n.id AS id');
+ pdb_cypher 
+------------
+ {"id": 1}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n:PtBox) WHERE point.withinDistance(point({x: n.x, y: n.y, crs: "wgs-84"}), point({x: 10, y: 21, crs: "wgs-84"}), 5) RETURN n.id AS id');
+ pdb_cypher 
+------------
+(0 rows)
+
+SELECT pdb_cypher('MATCH (n:PtBox) WHERE point.withinDistance(point({x: n.x, y: n.y, crs: "cartesian"}), point({x: 10, y: 21, crs: "cartesian"}), 5) RETURN n.id AS id');
+ pdb_cypher 
+------------
+ {"id": 1}
+(1 row)
+
+SELECT pdb_cypher('MATCH (n) WHERE n:PtCrs OR n:PtBox DETACH DELETE n') IS NOT NULL AS removed;
+ removed 
+---------
+ t
 (1 row)
 
 -- ==============================================================================
@@ -826,6 +1117,18 @@ RETURNS SETOF record LANGUAGE sql AS $f$
                 CASE jsonb_typeof(b.properties->'lon') WHEN 'number' THEN (b.properties->>'lon')::float8 ELSE 0 END,
                 -1, 22.5, 13.5, 23.5)))
     UNION ALL
+    SELECT 'radius across the antimeridian, x and y with crs',
+        'MATCH (a:W630GA)-[:W630GR]->(b) WHERE point.withinDistance(point({x: b.lon, y: b.lat, crs: "wgs-84"}), point({x: 179.95, y: 10, srid: 4326}), 50000) RETURN id(b) AS v',
+        public.w630g_ids(ARRAY(SELECT h.dst FROM public.w630g_hops('W630GR') h
+            JOIN public.w630g_nodes('W630GA') a ON a.id = h.src
+            JOIN public.w630g_nodes('W630GB') b ON b.id = h.dst
+            WHERE public.w630g_dist(b.lat, b.lon, 10, 179.95) <= 50000))
+    UNION ALL
+    SELECT 'scan, box, x and y with srid',
+        'MATCH (b:W630GB) WHERE point.withinBBox(point({x: b.lon, y: b.lat, srid: 4326}), point({latitude: 12.5, longitude: 22.5}), point({x: 23.5, y: 13.5, crs: "WGS-84"})) RETURN id(b) AS v',
+        public.w630g_ids(ARRAY(SELECT id FROM public.w630g_nodes('W630GB')
+            WHERE public.w630g_in_box(lat, lon, 12.5, 22.5, 13.5, 23.5)))
+    UNION ALL
     SELECT 'Cartesian radius',
         'MATCH (c:W630GC) WHERE distance(point({x: c.x, y: c.y}), point({x: 0, y: 0})) < 100 RETURN id(c) AS v',
         public.w630g_ids(ARRAY(SELECT n.node_id FROM plexaridb.pdb_nodes n
@@ -842,24 +1145,26 @@ RETURNS SETOF record LANGUAGE sql AS $f$
       CROSS JOIN LATERAL (SELECT public.w630g_cypher(s.cypher) AS v) a
 $f$;
 SELECT * FROM public.w630g_probes() ORDER BY shape;
-                shape                 |                           cypher                            | agrees | unpushed_agrees | unfused_agrees 
---------------------------------------+-------------------------------------------------------------+--------+-----------------+----------------
- Cartesian radius                     | {"v": 9630110} {"v": 9630111}                               | t      | t               | t
- box across the antimeridian          | {"v": 9630105} {"v": 9630106}                               | t      | t               | t
- hop, any label, box                  | {"v": 9630102} {"v": 9630104} {"v": 9630109} {"v": 9630113} | t      | t               | t
- hop, destination box                 | {"v": 9630102} {"v": 9630104} {"v": 9630113}                | t      | t               | t
- hop, destination box, count          | {"v": 3}                                                    | t      | t               | t
- hop, source box                      | {"v": 9630102} {"v": 9630104} {"v": 9630107} {"v": 9630108} | t      | t               | t
- hop, source box, count               | {"v": 4}                                                    | t      | t               | t
- radius across the antimeridian       | {"v": 9630105} {"v": 9630106}                               | t      | t               | t
- radius around a pole                 | {"v": 9630107} {"v": 9630108}                               | t      | t               | t
- scan, box                            | {"v": 9630102} {"v": 9630104} {"v": 9630113}                | t      | t               | t
- scan, box beside a pushed comparison | {"v": 9630102} {"v": 9630104} {"v": 9630113}                | t      | t               | t
- scan, box, count                     | {"v": 3}                                                    | t      | t               | t
- scan, box, grouped                   | {"k": 22.8, "v": 1} {"k": 23, "v": 2}                       | t      | t               | t
- two hops, first box                  | {"v": 9630107}                                              | t      | t               | t
- two hops, last box                   | {"v": 9630102} {"v": 9630104}                               | t      | t               | t
-(15 rows)
+                      shape                       |                           cypher                            | agrees | unpushed_agrees | unfused_agrees 
+--------------------------------------------------+-------------------------------------------------------------+--------+-----------------+----------------
+ Cartesian radius                                 | {"v": 9630110} {"v": 9630111}                               | t      | t               | t
+ box across the antimeridian                      | {"v": 9630105} {"v": 9630106}                               | t      | t               | t
+ hop, any label, box                              | {"v": 9630102} {"v": 9630104} {"v": 9630109} {"v": 9630113} | t      | t               | t
+ hop, destination box                             | {"v": 9630102} {"v": 9630104} {"v": 9630113}                | t      | t               | t
+ hop, destination box, count                      | {"v": 3}                                                    | t      | t               | t
+ hop, source box                                  | {"v": 9630102} {"v": 9630104} {"v": 9630107} {"v": 9630108} | t      | t               | t
+ hop, source box, count                           | {"v": 4}                                                    | t      | t               | t
+ radius across the antimeridian                   | {"v": 9630105} {"v": 9630106}                               | t      | t               | t
+ radius across the antimeridian, x and y with crs | {"v": 9630105} {"v": 9630106}                               | t      | t               | t
+ radius around a pole                             | {"v": 9630107} {"v": 9630108}                               | t      | t               | t
+ scan, box                                        | {"v": 9630102} {"v": 9630104} {"v": 9630113}                | t      | t               | t
+ scan, box beside a pushed comparison             | {"v": 9630102} {"v": 9630104} {"v": 9630113}                | t      | t               | t
+ scan, box, count                                 | {"v": 3}                                                    | t      | t               | t
+ scan, box, grouped                               | {"k": 22.8, "v": 1} {"k": 23, "v": 2}                       | t      | t               | t
+ scan, box, x and y with srid                     | {"v": 9630102} {"v": 9630104} {"v": 9630113}                | t      | t               | t
+ two hops, first box                              | {"v": 9630107}                                              | t      | t               | t
+ two hops, last box                               | {"v": 9630102} {"v": 9630104}                               | t      | t               | t
+(17 rows)
 
 SET client_min_messages TO warning;
 DROP ROLE IF EXISTS pdb_test_w630g;
@@ -873,24 +1178,26 @@ CREATE POLICY w630g_all ON pdb_nodes USING (true);
 CREATE POLICY w630g_hide ON pdb_nodes AS RESTRICTIVE USING (node_id <> 9630104);
 SET ROLE pdb_test_w630g;
 SELECT * FROM public.w630g_probes() ORDER BY shape;
-                shape                 |                    cypher                    | agrees | unpushed_agrees | unfused_agrees 
---------------------------------------+----------------------------------------------+--------+-----------------+----------------
- Cartesian radius                     | {"v": 9630110} {"v": 9630111}                | t      | t               | t
- box across the antimeridian          | {"v": 9630105} {"v": 9630106}                | t      | t               | t
- hop, any label, box                  | {"v": 9630102} {"v": 9630109} {"v": 9630113} | t      | t               | t
- hop, destination box                 | {"v": 9630102} {"v": 9630113}                | t      | t               | t
- hop, destination box, count          | {"v": 2}                                     | t      | t               | t
- hop, source box                      | {"v": 9630102} {"v": 9630107}                | t      | t               | t
- hop, source box, count               | {"v": 2}                                     | t      | t               | t
- radius across the antimeridian       | {"v": 9630105} {"v": 9630106}                | t      | t               | t
- radius around a pole                 | {"v": 9630107} {"v": 9630108}                | t      | t               | t
- scan, box                            | {"v": 9630102} {"v": 9630113}                | t      | t               | t
- scan, box beside a pushed comparison | {"v": 9630102} {"v": 9630113}                | t      | t               | t
- scan, box, count                     | {"v": 2}                                     | t      | t               | t
- scan, box, grouped                   | {"k": 23, "v": 2}                            | t      | t               | t
- two hops, first box                  | {"v": 9630107}                               | t      | t               | t
- two hops, last box                   | {"v": 9630102}                               | t      | t               | t
-(15 rows)
+                      shape                       |                    cypher                    | agrees | unpushed_agrees | unfused_agrees 
+--------------------------------------------------+----------------------------------------------+--------+-----------------+----------------
+ Cartesian radius                                 | {"v": 9630110} {"v": 9630111}                | t      | t               | t
+ box across the antimeridian                      | {"v": 9630105} {"v": 9630106}                | t      | t               | t
+ hop, any label, box                              | {"v": 9630102} {"v": 9630109} {"v": 9630113} | t      | t               | t
+ hop, destination box                             | {"v": 9630102} {"v": 9630113}                | t      | t               | t
+ hop, destination box, count                      | {"v": 2}                                     | t      | t               | t
+ hop, source box                                  | {"v": 9630102} {"v": 9630107}                | t      | t               | t
+ hop, source box, count                           | {"v": 2}                                     | t      | t               | t
+ radius across the antimeridian                   | {"v": 9630105} {"v": 9630106}                | t      | t               | t
+ radius across the antimeridian, x and y with crs | {"v": 9630105} {"v": 9630106}                | t      | t               | t
+ radius around a pole                             | {"v": 9630107} {"v": 9630108}                | t      | t               | t
+ scan, box                                        | {"v": 9630102} {"v": 9630113}                | t      | t               | t
+ scan, box beside a pushed comparison             | {"v": 9630102} {"v": 9630113}                | t      | t               | t
+ scan, box, count                                 | {"v": 2}                                     | t      | t               | t
+ scan, box, grouped                               | {"k": 23, "v": 2}                            | t      | t               | t
+ scan, box, x and y with srid                     | {"v": 9630102} {"v": 9630113}                | t      | t               | t
+ two hops, first box                              | {"v": 9630107}                               | t      | t               | t
+ two hops, last box                               | {"v": 9630102}                               | t      | t               | t
+(17 rows)
 
 RESET ROLE;
 DROP POLICY w630g_all ON pdb_nodes;
@@ -908,24 +1215,26 @@ SELECT count(*) AS w630g_marker FROM pdb_default_graph_partial;
 (1 row)
 
 SELECT * FROM public.w630g_probes() ORDER BY shape;
-                shape                 |                    cypher                    | agrees | unpushed_agrees | unfused_agrees 
---------------------------------------+----------------------------------------------+--------+-----------------+----------------
- Cartesian radius                     | {"v": 9630110} {"v": 9630111}                | t      | t               | t
- box across the antimeridian          | {"v": 9630105} {"v": 9630106}                | t      | t               | t
- hop, any label, box                  | {"v": 9630104} {"v": 9630109} {"v": 9630113} | t      | t               | t
- hop, destination box                 | {"v": 9630104} {"v": 9630113}                | t      | t               | t
- hop, destination box, count          | {"v": 2}                                     | t      | t               | t
- hop, source box                      | {"v": 9630104} {"v": 9630108}                | t      | t               | t
- hop, source box, count               | {"v": 2}                                     | t      | t               | t
- radius across the antimeridian       | {"v": 9630105} {"v": 9630106}                | t      | t               | t
- radius around a pole                 | {"v": 9630107} {"v": 9630108}                | t      | t               | t
- scan, box                            | {"v": 9630104} {"v": 9630113}                | t      | t               | t
- scan, box beside a pushed comparison | {"v": 9630104} {"v": 9630113}                | t      | t               | t
- scan, box, count                     | {"v": 2}                                     | t      | t               | t
- scan, box, grouped                   | {"k": 22.8, "v": 1} {"k": 23, "v": 1}        | t      | t               | t
- two hops, first box                  |                                              | t      | t               | t
- two hops, last box                   | {"v": 9630104}                               | t      | t               | t
-(15 rows)
+                      shape                       |                    cypher                    | agrees | unpushed_agrees | unfused_agrees 
+--------------------------------------------------+----------------------------------------------+--------+-----------------+----------------
+ Cartesian radius                                 | {"v": 9630110} {"v": 9630111}                | t      | t               | t
+ box across the antimeridian                      | {"v": 9630105} {"v": 9630106}                | t      | t               | t
+ hop, any label, box                              | {"v": 9630104} {"v": 9630109} {"v": 9630113} | t      | t               | t
+ hop, destination box                             | {"v": 9630104} {"v": 9630113}                | t      | t               | t
+ hop, destination box, count                      | {"v": 2}                                     | t      | t               | t
+ hop, source box                                  | {"v": 9630104} {"v": 9630108}                | t      | t               | t
+ hop, source box, count                           | {"v": 2}                                     | t      | t               | t
+ radius across the antimeridian                   | {"v": 9630105} {"v": 9630106}                | t      | t               | t
+ radius across the antimeridian, x and y with crs | {"v": 9630105} {"v": 9630106}                | t      | t               | t
+ radius around a pole                             | {"v": 9630107} {"v": 9630108}                | t      | t               | t
+ scan, box                                        | {"v": 9630104} {"v": 9630113}                | t      | t               | t
+ scan, box beside a pushed comparison             | {"v": 9630104} {"v": 9630113}                | t      | t               | t
+ scan, box, count                                 | {"v": 2}                                     | t      | t               | t
+ scan, box, grouped                               | {"k": 22.8, "v": 1} {"k": 23, "v": 1}        | t      | t               | t
+ scan, box, x and y with srid                     | {"v": 9630104} {"v": 9630113}                | t      | t               | t
+ two hops, first box                              |                                              | t      | t               | t
+ two hops, last box                               | {"v": 9630104}                               | t      | t               | t
+(17 rows)
 
 DROP FUNCTION public.w630g_probes();
 DROP FUNCTION public.w630g_shapes();

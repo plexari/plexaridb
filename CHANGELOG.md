@@ -19,6 +19,18 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 
 ### Fixed
 
+- **`point()` follows `crs` and `srid`.**  `point({x: 13.4, y: 52.5, crs:
+  'wgs-84'})` made a Cartesian point without an error, so distances from it
+  were measured in the plane and not in meters; `srid: 4326` had the same
+  effect.  Such a point is now a WGS-84 one, equal to the one written with
+  `longitude` and `latitude`.  As in Neo4j, a map with both `x`, `y` and
+  `longitude`, `latitude` takes the first pair, `z` is a WGS-84 point's height
+  too, and `.x`, `.y`, `.z` and `.crs` read every point.
+  - **Test:** `plexaridb_geospatial`.
+  - **Breaking:** `point()` refuses a `crs` or `srid` that is unknown, does not
+    fit the coordinates, or comes with the other.  A point that 0.1.0 stored
+    from `x`, `y` and `crs: 'wgs-84'` was stored as a Cartesian one: write it
+    again.  One stored with `srid: 4326` is now measured in meters as it is.
 - **The installer refuses an x86-64 CPU without AVX2** before it replaces a
   file.  It warned and went on, and with the library preloaded PostgreSQL may
   not start on such a CPU.

@@ -102,6 +102,7 @@ MANIFEST = {
     "cypher_exec_agg.c:exec_agg_func_names": (C, None),
     "cypher_func.c:cypher_builtin_func_names": (C, None),
     "cypher_func.c:cypher_direct_funcs": (C, None),
+    "cypher_func.c:point_systems": (C, None),
     "cypher_exec_traverse.c:latest_last": (O, "points only at string literals, which outlive every statement"),
     "cypher_planner.c:prop_key_collector": (W, "its pointers are read only while active is set; every use sets all its members first and clears active in PG_FINALLY"),
     "cypher_func.c:epoch_memo_val": (O, "a TopMemoryContext memo of the last value built"),

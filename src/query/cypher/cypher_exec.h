@@ -815,6 +815,15 @@ Datum   cypher_temporal_duration_mul(Datum dur, Datum num);
 Datum   cypher_temporal_duration_div(Datum dur, Datum num);
 Datum   cypher_temporal_date_diff(Datum d1, Datum d2);
 Datum   cypher_temporal_computed_accessor(Datum temporal, const char *prop);
+
+/* The spatial reference identifiers of the coordinate reference systems
+ * Cypher has. */
+#define POINT_SRID_CARTESIAN 7203
+#define POINT_SRID_CARTESIAN_3D 9157
+#define POINT_SRID_WGS84 4326
+#define POINT_SRID_WGS84_3D 4979
+int cypher_point_srid_by_name(const char *name, int len);
+Datum cypher_point_computed_accessor(Datum map, const char *prop);
 int     cypher_temporal_int_field(Datum map, const char *field,
                                    int default_val);
 int64   cypher_temporal_ymd_to_jdn(int y, int m, int d);

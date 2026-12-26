@@ -8472,6 +8472,8 @@ cypher_eval_expr(CypherAstNode *expr, CypherExecRow *row,
                         /* Check for computed temporal accessors */
                         Datum computed = cypher_temporal_computed_accessor(
                             base, pa->prop_name);
+                        if (DatumGetPointer(computed) == NULL)
+                            computed = cypher_point_computed_accessor(base, pa->prop_name);
                         if (DatumGetPointer(computed) != NULL)
                             return computed;
                         return cypher_make_jsonb_null();

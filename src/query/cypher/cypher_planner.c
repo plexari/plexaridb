@@ -5759,8 +5759,9 @@ try_push_func_predicate(CypherAstNode *expr, CypherPlanNode *plan)
  * carries values, not SQL naming a table.
  *
  * Supported patterns, the point written as point({latitude: n.a,
- * longitude: n.b}) (WGS-84) or point({x: n.a, y: n.b}) (Cartesian), the
- * constants as point() calls of the same system with literal numbers:
+ * longitude: n.b}) (WGS-84) or point({x: n.a, y: n.b}) (Cartesian, or WGS-84
+ * with crs: 'wgs-84' or srid: 4326 beside them), the constants as point()
+ * calls of the same system with literal numbers:
  *   distance(point, center) < N   (or <=, or N > distance(...))
  *   point.withinDistance(point, center, N)
  *   point.withinBBox(point, lowerLeft, upperRight)
@@ -5771,10 +5772,10 @@ try_push_func_predicate(CypherAstNode *expr, CypherPlanNode *plan)
  * distance(B, A) both work.
  * ============================================================================ */
 
-/* The map keys of a point() call, as func_point reads them (exactly, case
- * and all): a WGS-84 point is keyed latitude and longitude, a Cartesian one
- * x and y.  Any other key (lat, LATITUDE, height, srid) leaves the call to
- * the evaluator. */
+/* The coordinate keys of a point() call, as func_point reads them (exactly,
+ * case and all): latitude and longitude, or x and y.  A crs or srid may
+ * stand beside them (point_entry_srid); any other key (lat, LATITUDE,
+ * height) leaves the call to the evaluator. */
 #define GEO_KEYS_NONE       0
 #define GEO_KEYS_WGS84      1
 #define GEO_KEYS_CARTESIAN  2
@@ -5790,10 +5791,51 @@ point_key_system(const char *key, bool *is_first)
 }
 
 /*
- * Whether expr is point() over a map of exactly two property accesses of
- * one variable, keyed latitude/longitude or y/x.  Returns the variable,
- * the property read as latitude (or y), the one read as longitude (or x),
- * and the coordinate system.
+ * Whether a map entry of a point() call is crs or srid, in any case, as a
+ * literal.  *srid is the identifier it gives, 0 for a system Cypher does
+ * not have.
+ */
+static bool
+point_entry_srid(CypherAstMapEntry *entry, int64 *srid)
+{
+    if (pg_strcasecmp(entry->key, "crs") == 0 && entry->value->tag == CYP_AST_LITERAL_STRING)
+    {
+        const char *name = ((CypherAstLiteralString *)entry->value)->value;
+
+        *srid = name == NULL ? 0 : cypher_point_srid_by_name(name, (int)strlen(name));
+        return true;
+    }
+    if (pg_strcasecmp(entry->key, "srid") == 0 && entry->value->tag == CYP_AST_LITERAL_INT)
+    {
+        *srid = ((CypherAstLiteralInt *)entry->value)->value;
+        return true;
+    }
+    return false;
+}
+
+/*
+ * The coordinate system of a point() call from its two coordinate keys and
+ * the crs or srid beside them, as func_point decides it.  False where
+ * func_point raises an error, so that the call reaches it.
+ */
+static bool
+point_system_resolve(int *system, bool has_srid, int64 srid)
+{
+    if (!has_srid)
+        return true;
+    if (srid == POINT_SRID_WGS84)
+    {
+        *system = GEO_KEYS_WGS84;
+        return true;
+    }
+    return srid == POINT_SRID_CARTESIAN && *system == GEO_KEYS_CARTESIAN;
+}
+
+/*
+ * Whether expr is point() over a map of two property accesses of one
+ * variable, keyed latitude/longitude or y/x, and at most a literal crs or
+ * srid beside them.  Returns the variable, the property read as latitude (or
+ * y), the one read as longitude (or x), and the coordinate system.
  */
 static bool
 point_references_var(CypherAstNode *expr, const char **var_name,
@@ -5804,6 +5846,8 @@ point_references_var(CypherAstNode *expr, const char **var_name,
     CypherAstLiteralMap *map;
     int i;
     const char *vname = NULL;
+    bool has_srid = false;
+    int64 srid = 0;
 
     *lat_prop = NULL;
     *lon_prop = NULL;
@@ -5819,7 +5863,7 @@ point_references_var(CypherAstNode *expr, const char **var_name,
         return false;
 
     map = (CypherAstLiteralMap *) fc->args.items[0];
-    if (map->entries.count != 2)
+    if (map->entries.count != 2 && map->entries.count != 3)
         return false;
     for (i = 0; i < map->entries.count; i++)
     {
@@ -5829,8 +5873,14 @@ point_references_var(CypherAstNode *expr, const char **var_name,
         bool        first;
         int         sys;
 
-        if (!entry->key || !entry->value ||
-            entry->value->tag != CYP_AST_PROP_ACCESS)
+        if (!entry->key || !entry->value)
+            return false;
+        if (!has_srid && point_entry_srid(entry, &srid))
+        {
+            has_srid = true;
+            continue;
+        }
+        if (entry->value->tag != CYP_AST_PROP_ACCESS)
             return false;
         pa = (CypherAstPropAccess *) entry->value;
         if (!pa->expr || pa->expr->tag != CYP_AST_IDENT)
@@ -5850,16 +5900,17 @@ point_references_var(CypherAstNode *expr, const char **var_name,
             *lon_prop = pa->prop_name;
     }
 
-    if (vname == NULL || *lat_prop == NULL || *lon_prop == NULL)
+    if (vname == NULL || *lat_prop == NULL || *lon_prop == NULL ||
+        map->entries.count != (has_srid ? 3 : 2) || !point_system_resolve(system, has_srid, srid))
         return false;
     *var_name = vname;
     return true;
 }
 
 /*
- * Whether expr is point() over a map of exactly two numeric literals keyed
- * as above.  Returns the latitude (or y), the longitude (or x) and the
- * coordinate system.
+ * Whether expr is point() over a map of two numeric literals keyed as above,
+ * and at most a literal crs or srid beside them.  Returns the latitude (or
+ * y), the longitude (or x) and the coordinate system.
  */
 static bool
 point_has_constants(CypherAstNode *expr, double *lat, double *lon, int *system)
@@ -5868,6 +5919,8 @@ point_has_constants(CypherAstNode *expr, double *lat, double *lon, int *system)
     CypherAstLiteralMap *map;
     int i;
     bool got_lat = false, got_lon = false;
+    bool has_srid = false;
+    int64 srid = 0;
 
     *system = GEO_KEYS_NONE;
     if (!expr || expr->tag != CYP_AST_FUNC_CALL)
@@ -5880,7 +5933,7 @@ point_has_constants(CypherAstNode *expr, double *lat, double *lon, int *system)
         return false;
 
     map = (CypherAstLiteralMap *) fc->args.items[0];
-    if (map->entries.count != 2)
+    if (map->entries.count != 2 && map->entries.count != 3)
         return false;
     for (i = 0; i < map->entries.count; i++)
     {
@@ -5891,6 +5944,11 @@ point_has_constants(CypherAstNode *expr, double *lat, double *lon, int *system)
 
         if (!entry->key || !entry->value)
             return false;
+        if (!has_srid && point_entry_srid(entry, &srid))
+        {
+            has_srid = true;
+            continue;
+        }
         if (entry->value->tag == CYP_AST_LITERAL_FLOAT)
             val = ((CypherAstLiteralFloat *) entry->value)->value;
         else if (entry->value->tag == CYP_AST_LITERAL_INT)
@@ -5915,7 +5973,8 @@ point_has_constants(CypherAstNode *expr, double *lat, double *lon, int *system)
             got_lon = true;
         }
     }
-    return got_lat && got_lon;
+    return got_lat && got_lon && map->entries.count == (has_srid ? 3 : 2) &&
+           point_system_resolve(system, has_srid, srid);
 }
 
 /*
