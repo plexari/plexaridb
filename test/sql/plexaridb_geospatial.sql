@@ -716,6 +716,20 @@ SELECT public.shape_answer('fromGeoJSON({type: "Point", coordinates: [null, 2, 5
        public.shape_answer('distance({a: 1}, {x: 1, y: 2})') AS no_keys;
 SELECT public.shape_answer('fromGeoJSON({type: "Point", coordinates: [0, 95]})') AS from_past_pole,
        public.shape_answer('geo.centroid([{longitude: 0, latitude: 92}, {longitude: 4, latitude: 92}, {longitude: 4, latitude: 96}])') AS centroid_past_pole;
+-- The centroid of a small shape far from 0, 0: a square's is its middle and a
+-- triangle's is the mean of its corners, also with one at a pole or past the
+-- meridian, with a hole in the middle, and for two squares together.
+SELECT pdb_cypher('UNWIND [[-74.006, 40.7128], [179.99995, 5], [0, 89.9999], [151.2, -33.86], [0, 0]] AS at
+  WITH at, at[0] AS lon, at[1] AS lat, 0.0001 AS d
+  WITH at, lon, lat, d, [[lon, lat], [lon + d, lat], [lon + d, lat + d], [lon, lat + d], [lon, lat]] AS outer,
+       [[lon + 0.4 * d, lat + 0.4 * d], [lon + 0.6 * d, lat + 0.4 * d], [lon + 0.6 * d, lat + 0.6 * d], [lon + 0.4 * d, lat + 0.6 * d], [lon + 0.4 * d, lat + 0.4 * d]] AS hole,
+       [[lon + 2 * d, lat], [lon + 3 * d, lat], [lon + 3 * d, lat + d], [lon + 2 * d, lat + d], [lon + 2 * d, lat]] AS second
+  WITH at, point({longitude: lon + d / 2, latitude: lat + d / 2}) AS middle, point({longitude: lon + 1.5 * d, latitude: lat + d / 2}) AS between,
+       point({longitude: lon + d / 3, latitude: lat + 2 * d / 3}) AS mean, outer, hole, second, lon, lat, d
+  RETURN at, distance(geo.centroid({type: "Polygon", coordinates: [outer]}), middle) < 0.001 AS square,
+         distance(geo.centroid({type: "Polygon", coordinates: [outer, hole]}), middle) < 0.001 AS holed,
+         distance(geo.centroid({type: "MultiPolygon", coordinates: [[outer], [second]]}), between) < 0.001 AS two,
+         distance(geo.centroid([{longitude: lon, latitude: lat}, {longitude: lon + d, latitude: lat + d}, {longitude: lon, latitude: lat + d}]), mean) < 0.001 AS triangle');
 -- A polygon of too few points for an area is not refused by every function.
 SELECT s.shape, public.shape_answer('geo.area(' || s.value || ')') AS area,
        public.shape_answer('geo.perimeter(' || s.value || ')') AS perimeter,

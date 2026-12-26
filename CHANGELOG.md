@@ -44,16 +44,22 @@ Each entry under Added, Changed and Fixed names the test that proves it.
   - **Breaking:** `point()` and the functions on points refuse a coordinate
     that is not a finite number, and `point()` a latitude past 90 or -90; it
     stores a longitude past 180 or -180 as the same meridian's within them.
-    `fromGeoJSON` and `geo.centroid` make their points by the same rule.
+    `fromGeoJSON` and `geo.centroid` make their points by the same rule, so
+    `geo.centroid` refuses a GeoJSON polygon whose center is past a pole, as
+    one in plain coordinates can be: GeoJSON is longitude and latitude.
     The distance between points of different systems is null, not an error.
     The `geo.*` functions and `fromGeoJSON` refuse a polygon or a position
     with a null or non-numeric part, which they skipped, and a number, a map
     or another GeoJSON geometry in place of a polygon, for which `geo.area`
-    answered 0.  It still answers 0 for a polygon of fewer than three points,
-    an empty list among them.  A polygon's corners are taken as they are written: give one across the 180th meridian as maps
+    answered 0.  `geo.area` still answers 0 for a polygon of fewer than three
+    points, an empty list among them.  A polygon's corners are taken as they
+    are written: give one across the 180th meridian as maps
     (`{longitude: 190, latitude: 0}`) or GeoJSON, which keep the longitude, and
     not as `point()` values.  `geo.contains` finds a point in it by either
     longitude, 185 or -175.
+- **`geo.centroid` of a small polygon is inside it.**  Rounding put the
+  centroid of a square 10 meters wide more than 100 meters away.
+  - **Test:** `plexaridb_geospatial`.
 - **The installer refuses an x86-64 CPU without AVX2** before it replaces a
   file.  It warned and went on, and with the library preloaded PostgreSQL may
   not start on such a CPU.

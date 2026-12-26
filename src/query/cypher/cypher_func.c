@@ -4795,8 +4795,8 @@ point_wrap_longitude(double lon)
 }
 
 /* The longitude a WGS-84 point is made with, from -180 to 180.  A latitude
- * past a pole is an error.  Every function that makes such a point calls
- * this, so that one place on the globe is one value. */
+ * past a pole is an error.  The functions here that make a point from a
+ * longitude and a latitude all call this, so that they agree with point(). */
 static double
 point_globe_longitude(double lon, double lat)
 {
@@ -5992,17 +5992,18 @@ func_geo_area(Datum *args, bool *nulls, int nargs)
  * Computes the centroid of a polygon: the area-weighted centroid of every
  * polygon's exterior ring less its holes.  Returns a point (PlexariDB
  * format), or null for a polygon of no area.
+ *
+ * The sums take each corner relative to the first one.  Taken from 0, 0, the
+ * products of a small polygon's coordinates are nearly equal, and what is
+ * left of their difference after rounding can put the centroid of a building
+ * outside it.
  */
 static Datum
 func_geo_centroid(Datum *args, bool *nulls, int nargs)
 {
     GeoPolygonSet set;
-    double      area = 0.0,
-                mx = 0.0,
-                my = 0.0,
-                cx,
-                cy;
-    bool        wgs84;
+    double area = 0.0, mx = 0.0, my = 0.0, ox = 0.0, oy = 0.0, cx, cy;
+    bool wgs84, have_origin = false;
     int         p,
                 k,
                 i;
@@ -6026,14 +6027,22 @@ func_geo_centroid(Datum *args, bool *nulls, int nargs)
 
             if (ring->n < 3)
                 continue;
+            if (!have_origin)
+            {
+                ox = ring->x[0];
+                oy = ring->y[0];
+                have_origin = true;
+            }
             for (i = 0; i < ring->n; i++)
             {
                 int         j = (i + 1) % ring->n;
-                double      cross = ring->x[i] * ring->y[j] - ring->x[j] * ring->y[i];
+                double xi = ring->x[i] - ox, yi = ring->y[i] - oy, xj = ring->x[j] - ox,
+                       yj = ring->y[j] - oy;
+                double cross = xi * yj - xj * yi;
 
                 a2 += cross;
-                rx += (ring->x[i] + ring->x[j]) * cross;
-                ry += (ring->y[i] + ring->y[j]) * cross;
+                rx += (xi + xj) * cross;
+                ry += (yi + yj) * cross;
             }
             /* The exterior ring adds its area and a hole takes its own
              * away, whichever way each ring winds. */
@@ -6047,8 +6056,8 @@ func_geo_centroid(Datum *args, bool *nulls, int nargs)
 
     if (fabs(area) < 1e-15)
         return cypher_make_jsonb_null();
-    cx = mx / area;
-    cy = my / area;
+    cx = ox + mx / area;
+    cy = oy + my / area;
 
     if (wgs84)
     {
