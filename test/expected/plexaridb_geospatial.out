@@ -1105,6 +1105,114 @@ SELECT pdb_cypher('RETURN point.withinBBox(point({x: 1, y: 1}), point({x: 4, y: 
 SELECT pdb_cypher('RETURN geo.area([{x: 0, y: 0}, {x: 4, y: null}, {x: 0, y: 4}]) AS a');
 ERROR:  a point of a polygon has a null coordinate
 CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)
+CREATE FUNCTION public.shape_answer(p_expr text) RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE
+    r text;
+BEGIN
+    SELECT c->>'v' INTO r FROM plexaridb.pdb_cypher('RETURN ' || p_expr || ' AS v') c;
+    RETURN coalesce(r, 'null');
+EXCEPTION WHEN invalid_parameter_value THEN
+    RETURN 'error: ' || SQLERRM;
+END
+$f$;
+SELECT f.name, s.shape, public.shape_answer(replace(f.call, '?', s.value)) AS answer
+  FROM (VALUES ('area', 'geo.area(?)'), ('centroid', 'geo.centroid(?)'), ('perimeter', 'geo.perimeter(?)'),
+               ('intersects', 'geo.intersects(?, [{longitude: 0, latitude: 0}, {longitude: 4, latitude: 0}, {longitude: 0, latitude: 4}])'),
+               ('contains', 'geo.contains(?, {longitude: 1, latitude: 1})')) f(name, call),
+       (VALUES
+         ('list, null point', '[point({longitude: 0, latitude: 0}), point({longitude: 4, latitude: null}), point({longitude: 4, latitude: 4}), point({longitude: 0, latitude: 4})]'),
+         ('list, a number', '[{longitude: 0, latitude: 0}, 7, {longitude: 4, latitude: 4}, {longitude: 0, latitude: 4}]'),
+         ('null position', '{type: "Polygon", coordinates: [[[0, 0], null, [4, 4], [0, 4], [0, 0]]]}'),
+         ('null longitude', '{type: "Polygon", coordinates: [[[0, 0], [null, 2, 5], [4, 4], [0, 4], [0, 0]]]}'),
+         ('text latitude', '{type: "Polygon", coordinates: [[[0, 0], [4, "0"], [4, 4], [0, 4], [0, 0]]]}'),
+         ('one coordinate', '{type: "Polygon", coordinates: [[[0, 0], [4], [4, 4], [0, 4], [0, 0]]]}'),
+         ('null hole', '{type: "Polygon", coordinates: [[[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]], null]}'),
+         ('null polygon last', '{type: "MultiPolygon", coordinates: [[[[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]]], null]}'),
+         ('coordinates a map', '{type: "Polygon", coordinates: {}}'),
+         ('a line', '{type: "LineString", coordinates: [[0, 0], [4, 4]]}'),
+         ('a map', '{a: 1}'),
+         ('a number', '5'),
+         ('null polygon', '{type: "MultiPolygon", coordinates: [null, [[[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]]]]}')) s(shape, value)
+ ORDER BY s.shape, f.name;
+    name    |       shape       |                                     answer                                      
+------------+-------------------+---------------------------------------------------------------------------------
+ area       | a line            | error: a polygon must be a list of points, or a GeoJSON Polygon or MultiPolygon
+ centroid   | a line            | error: a polygon must be a list of points, or a GeoJSON Polygon or MultiPolygon
+ contains   | a line            | error: a polygon must be a list of points, or a GeoJSON Polygon or MultiPolygon
+ intersects | a line            | error: a polygon must be a list of points, or a GeoJSON Polygon or MultiPolygon
+ perimeter  | a line            | error: a polygon must be a list of points, or a GeoJSON Polygon or MultiPolygon
+ area       | a map             | error: a polygon must be a list of points, or a GeoJSON Polygon or MultiPolygon
+ centroid   | a map             | error: a polygon must be a list of points, or a GeoJSON Polygon or MultiPolygon
+ contains   | a map             | error: a polygon must be a list of points, or a GeoJSON Polygon or MultiPolygon
+ intersects | a map             | error: a polygon must be a list of points, or a GeoJSON Polygon or MultiPolygon
+ perimeter  | a map             | error: a polygon must be a list of points, or a GeoJSON Polygon or MultiPolygon
+ area       | a number          | error: a polygon must be a list of points, or a GeoJSON Polygon or MultiPolygon
+ centroid   | a number          | error: a polygon must be a list of points, or a GeoJSON Polygon or MultiPolygon
+ contains   | a number          | error: a polygon must be a list of points, or a GeoJSON Polygon or MultiPolygon
+ intersects | a number          | error: a polygon must be a list of points, or a GeoJSON Polygon or MultiPolygon
+ perimeter  | a number          | error: a polygon must be a list of points, or a GeoJSON Polygon or MultiPolygon
+ area       | coordinates a map | error: GeoJSON coordinates must be lists of positions, each a list of numbers
+ centroid   | coordinates a map | error: GeoJSON coordinates must be lists of positions, each a list of numbers
+ contains   | coordinates a map | error: GeoJSON coordinates must be lists of positions, each a list of numbers
+ intersects | coordinates a map | error: GeoJSON coordinates must be lists of positions, each a list of numbers
+ perimeter  | coordinates a map | error: GeoJSON coordinates must be lists of positions, each a list of numbers
+ area       | list, a number    | error: a polygon must be a list of points
+ centroid   | list, a number    | error: a polygon must be a list of points
+ contains   | list, a number    | error: a polygon must be a list of points
+ intersects | list, a number    | error: a polygon must be a list of points
+ perimeter  | list, a number    | error: a polygon must be a list of points
+ area       | list, null point  | error: a point of a polygon is null
+ centroid   | list, null point  | error: a point of a polygon is null
+ contains   | list, null point  | error: a point of a polygon is null
+ intersects | list, null point  | error: a point of a polygon is null
+ perimeter  | list, null point  | error: a point of a polygon is null
+ area       | null hole         | error: GeoJSON coordinates must be lists of positions, each a list of numbers
+ centroid   | null hole         | error: GeoJSON coordinates must be lists of positions, each a list of numbers
+ contains   | null hole         | error: GeoJSON coordinates must be lists of positions, each a list of numbers
+ intersects | null hole         | error: GeoJSON coordinates must be lists of positions, each a list of numbers
+ perimeter  | null hole         | error: GeoJSON coordinates must be lists of positions, each a list of numbers
+ area       | null longitude    | error: a coordinate in GeoJSON must be a finite number
+ centroid   | null longitude    | error: a coordinate in GeoJSON must be a finite number
+ contains   | null longitude    | error: a coordinate in GeoJSON must be a finite number
+ intersects | null longitude    | error: a coordinate in GeoJSON must be a finite number
+ perimeter  | null longitude    | error: a coordinate in GeoJSON must be a finite number
+ area       | null polygon      | error: GeoJSON coordinates must be lists of positions, each a list of numbers
+ centroid   | null polygon      | error: GeoJSON coordinates must be lists of positions, each a list of numbers
+ contains   | null polygon      | error: GeoJSON coordinates must be lists of positions, each a list of numbers
+ intersects | null polygon      | error: GeoJSON coordinates must be lists of positions, each a list of numbers
+ perimeter  | null polygon      | error: GeoJSON coordinates must be lists of positions, each a list of numbers
+ area       | null polygon last | error: GeoJSON coordinates must be lists of positions, each a list of numbers
+ centroid   | null polygon last | error: GeoJSON coordinates must be lists of positions, each a list of numbers
+ contains   | null polygon last | error: GeoJSON coordinates must be lists of positions, each a list of numbers
+ intersects | null polygon last | error: GeoJSON coordinates must be lists of positions, each a list of numbers
+ perimeter  | null polygon last | error: GeoJSON coordinates must be lists of positions, each a list of numbers
+ area       | null position     | error: GeoJSON coordinates must be lists of positions, each a list of numbers
+ centroid   | null position     | error: GeoJSON coordinates must be lists of positions, each a list of numbers
+ contains   | null position     | error: GeoJSON coordinates must be lists of positions, each a list of numbers
+ intersects | null position     | error: GeoJSON coordinates must be lists of positions, each a list of numbers
+ perimeter  | null position     | error: GeoJSON coordinates must be lists of positions, each a list of numbers
+ area       | one coordinate    | error: a position in GeoJSON needs a longitude and a latitude
+ centroid   | one coordinate    | error: a position in GeoJSON needs a longitude and a latitude
+ contains   | one coordinate    | error: a position in GeoJSON needs a longitude and a latitude
+ intersects | one coordinate    | error: a position in GeoJSON needs a longitude and a latitude
+ perimeter  | one coordinate    | error: a position in GeoJSON needs a longitude and a latitude
+ area       | text latitude     | error: a coordinate in GeoJSON must be a finite number
+ centroid   | text latitude     | error: a coordinate in GeoJSON must be a finite number
+ contains   | text latitude     | error: a coordinate in GeoJSON must be a finite number
+ intersects | text latitude     | error: a coordinate in GeoJSON must be a finite number
+ perimeter  | text latitude     | error: a coordinate in GeoJSON must be a finite number
+(65 rows)
+
+SELECT public.shape_answer('fromGeoJSON({type: "Point", coordinates: [null, 2, 5]})') AS from_null,
+       public.shape_answer('fromGeoJSON({type: "Point", coordinates: [1, 2, null]})') AS from_null_height,
+       public.shape_answer('geo.contains([{x: 0, y: 0}, {x: 4, y: 0}, {x: 0, y: 4}], {type: "Point", coordinates: [null, 1, 1]})') AS contains_null,
+       public.shape_answer('distance({a: 1}, {x: 1, y: 2})') AS no_keys;
+                       from_null                        |                    from_null_height                    |                     contains_null                      |                        no_keys                         
+--------------------------------------------------------+--------------------------------------------------------+--------------------------------------------------------+--------------------------------------------------------
+ error: a coordinate in GeoJSON must be a finite number | error: a coordinate in GeoJSON must be a finite number | error: a coordinate in GeoJSON must be a finite number | error: a point requires latitude/longitude or x/y keys
+(1 row)
+
+DROP FUNCTION public.shape_answer(text);
 SELECT pdb_cypher('RETURN point({x: "1", y: 2}) AS p');
 ERROR:  a coordinate of a point must be a number, not a STRING
 CONTEXT:  Cypher query stack trace: at ProduceResults > Project (depth 2)

@@ -669,6 +669,40 @@ SELECT pdb_cypher('WITH {type: "Polygon", coordinates: [[[0, 0], [1000, 0], [100
          geo.contains({type: "MultiPolygon", coordinates: [wide.coordinates]}, point({x: -100, y: 5})) AS cartesian_multi');
 SELECT pdb_cypher('RETURN point.withinBBox(point({x: 1, y: 1}), point({x: 4, y: 0}), point({x: 0, y: 4})) AS corners_swapped');
 SELECT pdb_cypher('RETURN geo.area([{x: 0, y: 0}, {x: 4, y: null}, {x: 0, y: 4}]) AS a');
+CREATE FUNCTION public.shape_answer(p_expr text) RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE
+    r text;
+BEGIN
+    SELECT c->>'v' INTO r FROM plexaridb.pdb_cypher('RETURN ' || p_expr || ' AS v') c;
+    RETURN coalesce(r, 'null');
+EXCEPTION WHEN invalid_parameter_value THEN
+    RETURN 'error: ' || SQLERRM;
+END
+$f$;
+SELECT f.name, s.shape, public.shape_answer(replace(f.call, '?', s.value)) AS answer
+  FROM (VALUES ('area', 'geo.area(?)'), ('centroid', 'geo.centroid(?)'), ('perimeter', 'geo.perimeter(?)'),
+               ('intersects', 'geo.intersects(?, [{longitude: 0, latitude: 0}, {longitude: 4, latitude: 0}, {longitude: 0, latitude: 4}])'),
+               ('contains', 'geo.contains(?, {longitude: 1, latitude: 1})')) f(name, call),
+       (VALUES
+         ('list, null point', '[point({longitude: 0, latitude: 0}), point({longitude: 4, latitude: null}), point({longitude: 4, latitude: 4}), point({longitude: 0, latitude: 4})]'),
+         ('list, a number', '[{longitude: 0, latitude: 0}, 7, {longitude: 4, latitude: 4}, {longitude: 0, latitude: 4}]'),
+         ('null position', '{type: "Polygon", coordinates: [[[0, 0], null, [4, 4], [0, 4], [0, 0]]]}'),
+         ('null longitude', '{type: "Polygon", coordinates: [[[0, 0], [null, 2, 5], [4, 4], [0, 4], [0, 0]]]}'),
+         ('text latitude', '{type: "Polygon", coordinates: [[[0, 0], [4, "0"], [4, 4], [0, 4], [0, 0]]]}'),
+         ('one coordinate', '{type: "Polygon", coordinates: [[[0, 0], [4], [4, 4], [0, 4], [0, 0]]]}'),
+         ('null hole', '{type: "Polygon", coordinates: [[[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]], null]}'),
+         ('null polygon last', '{type: "MultiPolygon", coordinates: [[[[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]]], null]}'),
+         ('coordinates a map', '{type: "Polygon", coordinates: {}}'),
+         ('a line', '{type: "LineString", coordinates: [[0, 0], [4, 4]]}'),
+         ('a map', '{a: 1}'),
+         ('a number', '5'),
+         ('null polygon', '{type: "MultiPolygon", coordinates: [null, [[[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]]]]}')) s(shape, value)
+ ORDER BY s.shape, f.name;
+SELECT public.shape_answer('fromGeoJSON({type: "Point", coordinates: [null, 2, 5]})') AS from_null,
+       public.shape_answer('fromGeoJSON({type: "Point", coordinates: [1, 2, null]})') AS from_null_height,
+       public.shape_answer('geo.contains([{x: 0, y: 0}, {x: 4, y: 0}, {x: 0, y: 4}], {type: "Point", coordinates: [null, 1, 1]})') AS contains_null,
+       public.shape_answer('distance({a: 1}, {x: 1, y: 2})') AS no_keys;
+DROP FUNCTION public.shape_answer(text);
 SELECT pdb_cypher('RETURN point({x: "1", y: 2}) AS p');
 SELECT pdb_cypher('RETURN point({longitude: 1, latitude: 91}) AS p');
 

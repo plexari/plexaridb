@@ -4796,11 +4796,12 @@ point_wrap_longitude(double lon)
 
 /*
  * Reads the coordinates a map holds under the keys of a point: x, y and z,
- * or longitude, latitude and z or height.  *geographic says which keys.
- * Returns false where one is null.
+ * or longitude, latitude and z or height.  *geographic says which keys, and
+ * who names the reader in the error for a map with neither.  Returns false
+ * where a coordinate is null.
  */
 static bool
-point_read_coordinates(Datum map, PointCoords *p, bool *geographic)
+point_read_coordinates(Datum map, const char *who, PointCoords *p, bool *geographic)
 {
     Datum x, y, z;
 
@@ -4816,7 +4817,7 @@ point_read_coordinates(Datum map, PointCoords *p, bool *geographic)
             z = cypher_jsonb_get_field(map, "height");
         if (x == (Datum)0 || y == (Datum)0)
             ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-                            errmsg("point() requires latitude/longitude or x/y keys")));
+                            errmsg("%s requires latitude/longitude or x/y keys", who)));
     }
     p->has_z = (z != (Datum)0);
 
@@ -4841,7 +4842,7 @@ point_extract(Datum point, PointCoords *p)
 {
     bool geographic;
 
-    if (!point_read_coordinates(point, p, &geographic))
+    if (!point_read_coordinates(point, "a point", p, &geographic))
         return false;
     p->wgs84 = geographic || point_xy_is_wgs84(point);
     return true;
@@ -4883,7 +4884,7 @@ func_point(Datum *args, bool *nulls, int nargs)
 
     if (nargs < 1 || nulls[0])
         return cypher_make_jsonb_null();
-    if (!point_read_coordinates(args[0], &p, &geographic))
+    if (!point_read_coordinates(args[0], "point()", &p, &geographic))
         return cypher_make_jsonb_null();
 
     point_system_members(args[0], &crs, &has_crs, &srid, &has_srid);
@@ -5158,6 +5159,59 @@ func_togeojson(Datum *args, bool *nulls, int nargs)
     return make_jsonb_map(keys, values, 2);
 }
 
+/* An iterator over GeoJSON coordinates, which must be a list. */
+static JsonbIterator *
+geojson_list_iterate(Jsonb *list)
+{
+    if (!JsonContainerIsArray(&list->root) || JsonContainerIsScalar(&list->root))
+        ereport(ERROR,
+                (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                 errmsg("GeoJSON coordinates must be lists of positions, each a list of numbers")));
+    return JsonbIteratorInit(&list->root);
+}
+
+/*
+ * Reads the longitude and latitude at the head of a GeoJSON position, a list
+ * of numbers.  Returns how many of the two the list holds.  An element that
+ * is not a finite number, a null among them, is an error: skipping it would
+ * read the next number in its place.
+ */
+static int
+geojson_position_read(Jsonb *position, double vals[2])
+{
+    JsonbIterator *it = geojson_list_iterate(position);
+    JsonbValue v;
+    JsonbIteratorToken r;
+    int count = 0;
+
+    while ((r = JsonbIteratorNext(&it, &v, true)) != WJB_DONE)
+    {
+        double d = 0.0;
+
+        if (r != WJB_ELEM)
+            continue;
+        if (v.type == jbvNumeric)
+            d = cypher_numeric_to_float8(v.val.numeric);
+        if (v.type != jbvNumeric || isnan(d) || isinf(d))
+            ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                            errmsg("a coordinate in GeoJSON must be a finite number")));
+        if (count < 2)
+            vals[count++] = d;
+    }
+    return count;
+}
+
+/* Refuses an element of GeoJSON coordinates that should be a list and is
+ * not, a null among them: skipping it would answer for another shape. */
+static void
+geojson_require_list(const JsonbValue *v)
+{
+    if (v->type != jbvBinary || !JsonContainerIsArray(v->val.binary.data))
+        ereport(ERROR,
+                (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                 errmsg("GeoJSON coordinates must be lists of positions, each a list of numbers")));
+}
+
 /*
  * fromGeoJSON(geojson)
  * Converts a GeoJSON Point to a PlexariDB point.
@@ -5168,12 +5222,8 @@ static Datum
 func_fromgeojson(Datum *args, bool *nulls, int nargs)
 {
     Datum coords_d;
-    Jsonb *coords_jb;
-    JsonbIterator *it;
-    JsonbValue v;
-    JsonbIteratorToken r;
     double vals[2];
-    int idx = 0;
+    int idx;
     const char *keys[] = {"latitude", "longitude", "srid"};
     Datum values[3];
 
@@ -5189,16 +5239,7 @@ func_fromgeojson(Datum *args, bool *nulls, int nargs)
                  errmsg("fromGeoJSON() requires a 'coordinates' array")));
     }
 
-    coords_jb = DatumGetJsonbP(coords_d);
-    it = JsonbIteratorInit(&coords_jb->root);
-    while ((r = JsonbIteratorNext(&it, &v, true)) != WJB_DONE)
-    {
-        if (r == WJB_ELEM && idx < 2)
-        {
-            if (v.type == jbvNumeric)
-                vals[idx++] = cypher_numeric_to_float8(v.val.numeric);
-        }
-    }
+    idx = geojson_position_read(DatumGetJsonbP(coords_d), vals);
 
     if (idx < 2)
     {
@@ -5233,12 +5274,21 @@ polygon_extract(Datum polygon_datum, double **x_out, double **y_out,
     double *x, *y;
     bool first_crs_set = false;
 
+    if (!JsonContainerIsArray(&jb->root) || JsonContainerIsScalar(&jb->root))
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                        errmsg("a polygon must be a list of points, or a GeoJSON Polygon or "
+                               "MultiPolygon")));
+
     x = palloc(capacity * sizeof(double));
     y = palloc(capacity * sizeof(double));
 
     it = JsonbIteratorInit(&jb->root);
     while ((r = JsonbIteratorNext(&it, &v, true)) != WJB_DONE)
     {
+        if (r == WJB_ELEM && v.type != jbvBinary)
+            ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                            v.type == jbvNull ? errmsg("a point of a polygon is null")
+                                              : errmsg("a polygon must be a list of points")));
         if (r == WJB_ELEM && v.type == jbvBinary)
         {
             /* Each element is a point map */
@@ -5360,48 +5410,36 @@ geojson_ring_extract(Datum ring_datum, double **x_out, double **y_out)
     x = palloc(capacity * sizeof(double));
     y = palloc(capacity * sizeof(double));
 
-    it = JsonbIteratorInit(&jb->root);
+    it = geojson_list_iterate(jb);
     while ((r = JsonbIteratorNext(&it, &v, true)) != WJB_DONE)
     {
-        if (r == WJB_ELEM && v.type == jbvBinary)
+        if (r == WJB_ELEM)
         {
             /* Each element is a [lon, lat] array */
-            Jsonb *coord_jb = (Jsonb *) palloc(VARHDRSZ + v.val.binary.len);
-            JsonbIterator *cit;
-            JsonbValue cv;
-            JsonbIteratorToken cr;
+            Jsonb *coord_jb;
             double vals[2];
-            int idx = 0;
 
+            geojson_require_list(&v);
+            coord_jb = (Jsonb *)palloc(VARHDRSZ + v.val.binary.len);
             SET_VARSIZE(coord_jb, VARHDRSZ + v.val.binary.len);
             memcpy(VARDATA(coord_jb), v.val.binary.data, v.val.binary.len);
-
-            cit = JsonbIteratorInit(&coord_jb->root);
-            while ((cr = JsonbIteratorNext(&cit, &cv, true)) != WJB_DONE)
-            {
-                if (cr == WJB_ELEM && cv.type == jbvNumeric && idx < 2)
-                {
-                    vals[idx++] = cypher_numeric_to_float8(cv.val.numeric);
-                }
-            }
+            if (geojson_position_read(coord_jb, vals) < 2)
+                ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                                errmsg("a position in GeoJSON needs a longitude and a latitude")));
             pfree(coord_jb);
 
-            if (idx >= 2)
+            if (count >= capacity)
             {
-                if (count >= capacity)
-                {
-                    if (capacity > INT_MAX / 2)
-                        ereport(ERROR,
-                                (errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
-                                 errmsg("geometry ring has too many points")));
-                    capacity *= 2;
-                    x = repalloc(x, capacity * sizeof(double));
-                    y = repalloc(y, capacity * sizeof(double));
-                }
-                x[count] = vals[0];  /* longitude */
-                y[count] = vals[1];  /* latitude */
-                count++;
+                if (capacity > INT_MAX / 2)
+                    ereport(ERROR, (errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+                                    errmsg("geometry ring has too many points")));
+                capacity *= 2;
+                x = repalloc(x, capacity * sizeof(double));
+                y = repalloc(y, capacity * sizeof(double));
             }
+            x[count] = vals[0]; /* longitude */
+            y[count] = vals[1]; /* latitude */
+            count++;
         }
     }
 
@@ -5501,76 +5539,6 @@ detect_geojson_type(Datum geom)
 }
 
 /*
- * Helper: test if a point (lon, lat, or x, y where wgs84 is false) is inside
- * a GeoJSON Polygon.
- * Handles holes: point must be in exterior ring AND not in any hole.
- * coordinates is the "coordinates" field of the GeoJSON Polygon.
- */
-static bool
-geojson_polygon_contains_point(Datum coordinates, double ptx, double pty, bool wgs84)
-{
-    Jsonb *jb = DatumGetJsonbP(coordinates);
-    JsonbIterator *it;
-    JsonbValue v;
-    JsonbIteratorToken r;
-    int ring_idx = 0;
-    bool in_exterior = false;
-
-    it = JsonbIteratorInit(&jb->root);
-    while ((r = JsonbIteratorNext(&it, &v, true)) != WJB_DONE)
-    {
-        if (r == WJB_ELEM && v.type == jbvBinary)
-        {
-            /* Each element is a ring (array of coordinate pairs) */
-            Jsonb *ring_jb = (Jsonb *) palloc(VARHDRSZ + v.val.binary.len);
-            double *rx, *ry;
-            int rn;
-
-            SET_VARSIZE(ring_jb, VARHDRSZ + v.val.binary.len);
-            memcpy(VARDATA(ring_jb), v.val.binary.data, v.val.binary.len);
-
-            rn = geojson_ring_extract(JsonbPGetDatum(ring_jb), &rx, &ry);
-            pfree(ring_jb);
-
-            if (rn >= 3)
-            {
-                bool inside;
-
-                if (ring_idx == 0 && wgs84)
-                    ptx = ring_longitude(ptx, rx, rn);
-                inside = point_in_ring(ptx, pty, rx, ry, rn);
-                if (ring_idx == 0)
-                {
-                    /* Exterior ring */
-                    in_exterior = inside;
-                    if (!in_exterior)
-                    {
-                        pfree(rx);
-                        pfree(ry);
-                        return false;  /* Not in exterior → done */
-                    }
-                }
-                else
-                {
-                    /* Hole ring — if point is inside hole, it's outside polygon */
-                    if (inside)
-                    {
-                        pfree(rx);
-                        pfree(ry);
-                        return false;
-                    }
-                }
-            }
-            pfree(rx);
-            pfree(ry);
-            ring_idx++;
-        }
-    }
-
-    return in_exterior;
-}
-
-/*
  * A polygon geometry read whole: every polygon of a MultiPolygon, and
  * every ring of each polygon, the first ring its exterior and the rest
  * its holes.  geo.area, geo.centroid, geo.perimeter and geo.intersects
@@ -5612,7 +5580,7 @@ geo_container_copy(JsonbValue *v)
 static void
 geo_polygon_read(Jsonb *coords, GeoPolygon *poly)
 {
-    JsonbIterator *it = JsonbIteratorInit(&coords->root);
+    JsonbIterator *it = geojson_list_iterate(coords);
     JsonbValue  v;
     JsonbIteratorToken r;
     int         cap = 4;
@@ -5624,8 +5592,9 @@ geo_polygon_read(Jsonb *coords, GeoPolygon *poly)
         Jsonb      *ring_jb;
 
         CHECK_FOR_INTERRUPTS();
-        if (r != WJB_ELEM || v.type != jbvBinary)
+        if (r != WJB_ELEM)
             continue;
+        geojson_require_list(&v);
         if (poly->nrings >= cap)
         {
             cap *= 2;
@@ -5643,8 +5612,8 @@ geo_polygon_read(Jsonb *coords, GeoPolygon *poly)
 
 /*
  * Read a polygon argument: a GeoJSON Polygon or MultiPolygon, or a list of
- * points (one ring).  Any other GeoJSON geometry is refused, naming the
- * function, rather than read as an empty polygon.
+ * points (one ring).  Anything else is refused rather than read as an empty
+ * polygon, and a part that is null or of the wrong kind rather than skipped.
  */
 static void
 geo_polygon_set_read(Datum geom, const char *fname, GeoPolygonSet *set)
@@ -5686,7 +5655,7 @@ geo_polygon_set_read(Datum geom, const char *fname, GeoPolygonSet *set)
         }
         else
         {
-            JsonbIterator *it = JsonbIteratorInit(&coords->root);
+            JsonbIterator *it = geojson_list_iterate(coords);
             JsonbValue  v;
             JsonbIteratorToken r;
             int         cap = 4;
@@ -5697,8 +5666,9 @@ geo_polygon_set_read(Datum geom, const char *fname, GeoPolygonSet *set)
                 Jsonb      *poly_jb;
 
                 CHECK_FOR_INTERRUPTS();
-                if (r != WJB_ELEM || v.type != jbvBinary)
+                if (r != WJB_ELEM)
                     continue;
+                geojson_require_list(&v);
                 if (set->npolys >= cap)
                 {
                     cap *= 2;
@@ -5833,6 +5803,9 @@ func_geo_contains(Datum *args, bool *nulls, int nargs)
     double ptx, pty;
     bool pt_wgs84;
     const char *geom_type;
+    GeoPolygonSet set;
+    bool inside = false;
+    int k;
 
     if (nargs < 2 || nulls[0] || nulls[1])
         return cypher_make_jsonb_null();
@@ -5849,19 +5822,9 @@ func_geo_contains(Datum *args, bool *nulls, int nargs)
             Datum coords_d = cypher_jsonb_get_field(args[1], "coordinates");
             if (coords_d != (Datum) 0)
             {
-                Jsonb *cjb = DatumGetJsonbP(coords_d);
-                JsonbIterator *cit;
-                JsonbValue cv;
-                JsonbIteratorToken cr;
                 double vals[2];
-                int idx = 0;
+                int idx = geojson_position_read(DatumGetJsonbP(coords_d), vals);
 
-                cit = JsonbIteratorInit(&cjb->root);
-                while ((cr = JsonbIteratorNext(&cit, &cv, true)) != WJB_DONE)
-                {
-                    if (cr == WJB_ELEM && cv.type == jbvNumeric && idx < 2)
-                        vals[idx++] = cypher_numeric_to_float8(cv.val.numeric);
-                }
                 if (idx >= 2)
                 {
                     ptx = vals[0];  /* longitude */
@@ -5895,92 +5858,28 @@ func_geo_contains(Datum *args, bool *nulls, int nargs)
         }
     }
 
-    if (geom_type && strcmp(geom_type, "Polygon") == 0)
+    geo_polygon_set_read(args[0], "geo.contains", &set);
+    if (geom_type == NULL)
     {
-        /* GeoJSON Polygon with holes support */
-        Datum coords_d = cypher_jsonb_get_field(args[0], "coordinates");
-        if (coords_d == (Datum) 0)
-            ereport(ERROR,
-                    (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-                     errmsg("geo.contains() GeoJSON Polygon requires 'coordinates' field")));
-
-        return cypher_make_jsonb_bool(geojson_polygon_contains_point(coords_d, ptx, pty, pt_wgs84));
+        if (set.polys[0].rings[0].n < 3)
+            ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                            errmsg("geo.contains() requires a polygon with at least 3 points")));
+        if (pt_wgs84 != set.wgs84)
+            ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                            errmsg("geo.contains() requires point and polygon in the same "
+                                   "coordinate system")));
     }
-    else if (geom_type && strcmp(geom_type, "MultiPolygon") == 0)
+    for (k = 0; k < set.npolys && !inside; k++)
     {
-        /* GeoJSON MultiPolygon — true if in ANY polygon */
-        Datum coords_d = cypher_jsonb_get_field(args[0], "coordinates");
-        Jsonb *jb;
-        JsonbIterator *it;
-        JsonbValue v;
-        JsonbIteratorToken r;
+        const GeoPolygon *poly = &set.polys[k];
+        double x = ptx;
 
-        if (coords_d == (Datum) 0)
-            ereport(ERROR,
-                    (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-                     errmsg("geo.contains() GeoJSON MultiPolygon requires 'coordinates' field")));
-
-        jb = DatumGetJsonbP(coords_d);
-        it = JsonbIteratorInit(&jb->root);
-        while ((r = JsonbIteratorNext(&it, &v, true)) != WJB_DONE)
-        {
-            if (r == WJB_ELEM && v.type == jbvBinary)
-            {
-                /* Each element is a Polygon's coordinates array */
-                Jsonb *poly_jb = (Jsonb *) palloc(VARHDRSZ + v.val.binary.len);
-                SET_VARSIZE(poly_jb, VARHDRSZ + v.val.binary.len);
-                memcpy(VARDATA(poly_jb), v.val.binary.data, v.val.binary.len);
-
-                if (geojson_polygon_contains_point(JsonbPGetDatum(poly_jb), ptx, pty, pt_wgs84))
-                {
-                    pfree(poly_jb);
-                    return cypher_make_jsonb_bool(true);
-                }
-                pfree(poly_jb);
-            }
-        }
-        return cypher_make_jsonb_bool(false);
+        if (pt_wgs84 && poly->nrings > 0)
+            x = ring_longitude(ptx, poly->rings[0].x, poly->rings[0].n);
+        inside = geo_polygon_has_point(poly, x, pty);
     }
-    else
-    {
-        /* A list of points (simple polygon ring, no holes) */
-        double *px, *py;
-        int n;
-        bool poly_wgs84;
-
-        n = polygon_extract(args[0], &px, &py, &poly_wgs84);
-        if (n < 3)
-        {
-            pfree(px);
-            pfree(py);
-            ereport(ERROR,
-                    (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-                     errmsg("geo.contains() requires a polygon with at least 3 points")));
-        }
-
-        /* For a list of points, polygon_extract already handles the
-     * coordinate system swap */
-        {
-            bool inside;
-
-            /* Re-extract the point in the list-of-points coordinate space */
-            if (pt_wgs84 != poly_wgs84)
-            {
-                pfree(px);
-                pfree(py);
-                ereport(ERROR,
-                        (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-                         errmsg("geo.contains() requires point and polygon in the same coordinate system")));
-            }
-
-            if (poly_wgs84)
-                ptx = ring_longitude(ptx, px, n);
-            inside = point_in_ring(ptx, pty, px, py, n);
-            pfree(px);
-            pfree(py);
-            return cypher_make_jsonb_bool(inside);
-        }
-    }
+    geo_polygon_set_free(&set);
+    return cypher_make_jsonb_bool(inside);
 }
 
 /*
