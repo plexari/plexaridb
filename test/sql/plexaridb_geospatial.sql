@@ -671,6 +671,16 @@ SELECT pdb_cypher('WITH {type: "Polygon", coordinates: [[[170, 0], [190, 0], [19
 SELECT pdb_cypher('UNWIND [-540, -200, -180, 0, 180, 200, 535] AS lon
   WITH lon, fromGeoJSON({type: "Point", coordinates: [lon, 5]}) AS g, point({longitude: lon, latitude: 5}) AS p
   RETURN lon, g.longitude AS longitude, g = p AS same');
+-- A height is the third number of a position, both ways, and counts in a
+-- distance; numbers after it are left out.  A polygon's heights are not used.
+SELECT pdb_cypher('WITH fromGeoJSON({type: "Point", coordinates: [1, 2, 100]}) AS g, point({longitude: 1, latitude: 2, height: 100}) AS p
+  RETURN g, g = p AS same, point.distance(g, point({longitude: 1, latitude: 2, height: 130})) AS up, point.distance(g, point({longitude: 1, latitude: 2})) AS flat,
+         toGeoJSON(p) AS geojson, fromGeoJSON(toGeoJSON(p)) = p AS back, toGeoJSON(point({x: 1, y: 2, z: 3})) AS cartesian,
+         fromGeoJSON({type: "Point", coordinates: [1, 2, 100, 7]}) = p AS longer');
+SELECT pdb_cypher('WITH {type: "Polygon", coordinates: [[[0, 0, 5], [4, 0, 6], [4, 4, 7], [0, 4, 8], [0, 0, 5]]]} AS high,
+       {type: "Polygon", coordinates: [[[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]]]} AS flat
+  RETURN geo.area(high) = geo.area(flat) AS area, geo.centroid(high) = geo.centroid(flat) AS centroid,
+         geo.contains(high, {type: "Point", coordinates: [1, 1, 9]}) AS contains');
 SELECT pdb_cypher('WITH geo.centroid([{longitude: 180, latitude: 0}, {longitude: 200, latitude: 0}, {longitude: 200, latitude: 10}, {longitude: 180, latitude: 10}]) AS maps,
        geo.centroid({type: "Polygon", coordinates: [[[-200, 0], [-180, 0], [-180, 10], [-200, 10], [-200, 0]]]}) AS geojson,
        geo.centroid([{x: 180, y: 0}, {x: 200, y: 0}, {x: 200, y: 100}, {x: 180, y: 100}]) AS cartesian

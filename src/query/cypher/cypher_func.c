@@ -4795,8 +4795,7 @@ point_wrap_longitude(double lon)
 }
 
 /* The longitude a WGS-84 point is made with, from -180 to 180.  A latitude
- * past a pole is an error.  The functions here that make a point from a
- * longitude and a latitude all call this, so that they agree with point(). */
+ * past a pole is an error. */
 static double
 point_globe_longitude(double lon, double lat)
 {
@@ -4868,6 +4867,45 @@ point_same_system(const PointCoords *a, const PointCoords *b)
 }
 
 /*
+ * The map a point is stored as, with the srid its system and number of
+ * coordinates have.  Every function here that returns a point makes it with
+ * this, so that they agree on a longitude past 180 and a latitude past a
+ * pole, and equal points are equal maps.
+ */
+static Datum
+point_make(const PointCoords *p)
+{
+    const char *keys[4];
+    Datum values[4];
+    int n = 0;
+
+    if (p->wgs84)
+    {
+        keys[n] = "latitude";
+        values[n++] = cypher_make_jsonb_float(p->y);
+        keys[n] = "longitude";
+        values[n++] = cypher_make_jsonb_float(point_globe_longitude(p->x, p->y));
+    }
+    else
+    {
+        keys[n] = "x";
+        values[n++] = cypher_make_jsonb_float(p->x);
+        keys[n] = "y";
+        values[n++] = cypher_make_jsonb_float(p->y);
+    }
+    if (p->has_z)
+    {
+        keys[n] = p->wgs84 ? "height" : "z";
+        values[n++] = cypher_make_jsonb_float(p->z);
+    }
+    keys[n] = "srid";
+    values[n++] = cypher_make_jsonb_int(
+        p->wgs84 ? (p->has_z ? POINT_SRID_WGS84_3D : POINT_SRID_WGS84)
+                 : (p->has_z ? POINT_SRID_CARTESIAN_3D : POINT_SRID_CARTESIAN));
+    return make_jsonb_map(keys, values, n);
+}
+
+/*
  * point(map)
  *
  * The coordinates are x and y, with z for a third, or longitude and
@@ -4890,9 +4928,6 @@ func_point(Datum *args, bool *nulls, int nargs)
     JsonbValue crs, srid;
     bool has_crs, has_srid, geographic;
     int id;
-    const char *keys[4];
-    Datum values[4];
-    int n = 0;
 
     if (nargs < 1 || nulls[0])
         return cypher_make_jsonb_null();
@@ -4950,23 +4985,7 @@ func_point(Datum *args, bool *nulls, int nargs)
                         errmsg("the coordinate reference system %s does not take %d coordinates",
                                point_system_name(id), p.has_z ? 3 : 2)));
 
-    if (p.wgs84)
-    {
-        p.x = point_globe_longitude(p.x, p.y);
-    }
-
-    keys[n] = p.wgs84 ? "latitude" : "x";
-    values[n++] = cypher_make_jsonb_float(p.wgs84 ? p.y : p.x);
-    keys[n] = p.wgs84 ? "longitude" : "y";
-    values[n++] = cypher_make_jsonb_float(p.wgs84 ? p.x : p.y);
-    if (p.has_z)
-    {
-        keys[n] = p.wgs84 ? "height" : "z";
-        values[n++] = cypher_make_jsonb_float(p.z);
-    }
-    keys[n] = "srid";
-    values[n++] = cypher_make_jsonb_int(id);
-    return make_jsonb_map(keys, values, n);
+    return point_make(&p);
 }
 
 /*
@@ -5146,6 +5165,7 @@ func_bearing(Datum *args, bool *nulls, int nargs)
  * Converts a PlexariDB point to GeoJSON format.
  * WGS-84: {"type": "Point", "coordinates": [longitude, latitude]}
  * Cartesian: {"type": "Point", "coordinates": [x, y]}
+ * A height or z is a third coordinate.
  */
 static Datum
 func_togeojson(Datum *args, bool *nulls, int nargs)
@@ -5153,7 +5173,7 @@ func_togeojson(Datum *args, bool *nulls, int nargs)
     PointCoords p;
     const char *keys[] = {"type", "coordinates"};
     Datum values[2];
-    Datum coords[2];
+    Datum coords[3];
 
     if (nargs < 1 || nulls[0] || !point_extract(args[0], &p))
         return cypher_make_jsonb_null();
@@ -5161,9 +5181,11 @@ func_togeojson(Datum *args, bool *nulls, int nargs)
     /* GeoJSON writes the longitude first, as PointCoords holds it. */
     coords[0] = cypher_make_jsonb_float(p.x);
     coords[1] = cypher_make_jsonb_float(p.y);
+    if (p.has_z)
+        coords[2] = cypher_make_jsonb_float(p.z);
 
     values[0] = cypher_make_jsonb_string("Point");
-    values[1] = make_jsonb_list(coords, 2);
+    values[1] = make_jsonb_list(coords, p.has_z ? 3 : 2);
 
     return make_jsonb_map(keys, values, 2);
 }
@@ -5180,13 +5202,13 @@ geojson_list_iterate(Jsonb *list)
 }
 
 /*
- * Reads the longitude and latitude at the head of a GeoJSON position, a list
- * of numbers.  Returns how many of the two the list holds.  An element that
- * is not a finite number, a null among them, is an error: skipping it would
- * read the next number in its place.
+ * Reads the longitude, latitude and height at the head of a GeoJSON
+ * position, a list of numbers.  Returns how many of the three the list
+ * holds.  An element that is not a finite number, a null among them, is an
+ * error: skipping it would read the next number in its place.
  */
 static int
-geojson_position_read(Jsonb *position, double vals[2])
+geojson_position_read(Jsonb *position, double vals[3])
 {
     JsonbIterator *it = geojson_list_iterate(position);
     JsonbValue v;
@@ -5204,7 +5226,7 @@ geojson_position_read(Jsonb *position, double vals[2])
         if (v.type != jbvNumeric || isnan(d) || isinf(d))
             ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
                             errmsg("a coordinate in GeoJSON must be a finite number")));
-        if (count < 2)
+        if (count < 3)
             vals[count++] = d;
     }
     return count;
@@ -5224,18 +5246,17 @@ geojson_require_list(const JsonbValue *v)
 /*
  * fromGeoJSON(geojson)
  * Converts a GeoJSON Point to a PlexariDB point.
- * Input: {"type": "Point", "coordinates": [longitude, latitude]}
- * Output: {"latitude": Y, "longitude": X, "srid": 4326}, the point that
- * point() makes from the same longitude and latitude
+ * Input: {"type": "Point", "coordinates": [longitude, latitude]}, or with a
+ * height as the third coordinate
+ * Output: the WGS-84 point that point() makes from the same coordinates
  */
 static Datum
 func_fromgeojson(Datum *args, bool *nulls, int nargs)
 {
     Datum coords_d;
-    double vals[2];
+    double vals[3];
     int idx;
-    const char *keys[] = {"latitude", "longitude", "srid"};
-    Datum values[3];
+    PointCoords p;
 
     if (nargs < 1 || nulls[0])
         return cypher_make_jsonb_null();
@@ -5258,12 +5279,12 @@ func_fromgeojson(Datum *args, bool *nulls, int nargs)
                  errmsg("fromGeoJSON() coordinates must have at least 2 values")));
     }
 
-    /* GeoJSON is [longitude, latitude], convert to PlexariDB point */
-    values[0] = cypher_make_jsonb_float(vals[1]);  /* latitude */
-    values[1] = cypher_make_jsonb_float(point_globe_longitude(vals[0], vals[1]));
-    values[2] = cypher_make_jsonb_int(4326);
-
-    return make_jsonb_map(keys, values, 3);
+    p.x = vals[0];
+    p.y = vals[1];
+    p.z = idx > 2 ? vals[2] : 0.0;
+    p.has_z = idx > 2;
+    p.wgs84 = true;
+    return point_make(&p);
 }
 
 /*
@@ -5427,7 +5448,7 @@ geojson_ring_extract(Datum ring_datum, double **x_out, double **y_out)
         {
             /* Each element is a [lon, lat] array */
             Jsonb *coord_jb;
-            double vals[2];
+            double vals[3];
 
             geojson_require_list(&v);
             coord_jb = (Jsonb *)palloc(VARHDRSZ + v.val.binary.len);
@@ -5833,7 +5854,7 @@ func_geo_contains(Datum *args, bool *nulls, int nargs)
             Datum coords_d = cypher_jsonb_get_field(args[1], "coordinates");
             if (coords_d != (Datum) 0)
             {
-                double vals[2];
+                double vals[3];
                 int idx = geojson_position_read(DatumGetJsonbP(coords_d), vals);
 
                 if (idx >= 2)
@@ -6002,8 +6023,9 @@ static Datum
 func_geo_centroid(Datum *args, bool *nulls, int nargs)
 {
     GeoPolygonSet set;
-    double area = 0.0, mx = 0.0, my = 0.0, ox = 0.0, oy = 0.0, cx, cy;
-    bool wgs84, have_origin = false;
+    double area = 0.0, mx = 0.0, my = 0.0, ox = 0.0, oy = 0.0;
+    PointCoords centroid = {0};
+    bool have_origin = false;
     int         p,
                 k,
                 i;
@@ -6012,7 +6034,7 @@ func_geo_centroid(Datum *args, bool *nulls, int nargs)
         return cypher_make_jsonb_null();
 
     geo_polygon_set_read(args[0], "geo.centroid", &set);
-    wgs84 = set.wgs84;
+    centroid.wgs84 = set.wgs84;
     for (p = 0; p < set.npolys; p++)
     {
         const GeoPolygon *poly = &set.polys[p];
@@ -6056,28 +6078,9 @@ func_geo_centroid(Datum *args, bool *nulls, int nargs)
 
     if (fabs(area) < 1e-15)
         return cypher_make_jsonb_null();
-    cx = ox + mx / area;
-    cy = oy + my / area;
-
-    if (wgs84)
-    {
-        /* cx=longitude, cy=latitude */
-        const char *keys[] = {"latitude", "longitude", "srid"};
-        Datum values[3];
-        values[0] = cypher_make_jsonb_float(cy);
-        values[1] = cypher_make_jsonb_float(point_globe_longitude(cx, cy));
-        values[2] = cypher_make_jsonb_int(4326);
-        return make_jsonb_map(keys, values, 3);
-    }
-    else
-    {
-        const char *keys[] = {"x", "y", "srid"};
-        Datum values[3];
-        values[0] = cypher_make_jsonb_float(cx);
-        values[1] = cypher_make_jsonb_float(cy);
-        values[2] = cypher_make_jsonb_int(7203);
-        return make_jsonb_map(keys, values, 3);
-    }
+    centroid.x = ox + mx / area;
+    centroid.y = oy + my / area;
+    return point_make(&centroid);
 }
 
 /*

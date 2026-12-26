@@ -47,6 +47,9 @@ Each entry under Added, Changed and Fixed names the test that proves it.
     `fromGeoJSON` and `geo.centroid` make their points by the same rule, so
     `geo.centroid` refuses a GeoJSON polygon whose center is past a pole, as
     one in plain coordinates can be: GeoJSON is longitude and latitude.
+    `fromGeoJSON` and `toGeoJSON` keep a height, the third number of a
+    position, which they left out.  A point read from such a position has
+    three dimensions, and its distance to a point without a height is null.
     The distance between points of different systems is null, not an error.
     The `geo.*` functions and `fromGeoJSON` refuse a polygon or a position
     with a null or non-numeric part, which they skipped, and a number, a map
