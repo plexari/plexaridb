@@ -46,7 +46,7 @@ SELECT pdb_cypher('
 ');
 
 -- ============================================================
--- 3. point() with x/y and explicit srid override
+-- 3. point() refuses a srid Cypher does not have
 -- ============================================================
 SELECT pdb_cypher('
   RETURN point({x: 10.0, y: 20.0, srid: 9999}) AS p
@@ -212,7 +212,7 @@ SELECT pdb_cypher('RETURN point({x: 3.0, y: 4.0}) AS p');
 SELECT pdb_cypher('RETURN distance(point({x: 0.0, y: 0.0}), point({x: 3.0, y: 4.0})) AS d');
 
 -- point with SRID
-SELECT pdb_cypher('RETURN point({x: 10.0, y: 20.0, srid: 9999}) AS p');
+SELECT pdb_cypher('RETURN point({x: 10.0, y: 20.0, srid: 7203}) AS p');
 
 -- point(null) returns null
 SELECT pdb_cypher('RETURN point(null) AS p');
@@ -312,6 +312,178 @@ SELECT pdb_cypher('RETURN toString(point({longitude:13.4, latitude:52.5, height:
 SELECT pdb_cypher('RETURN toString(point({longitude: 13.4049540123, latitude: 52.5200065999})) AS s');
 SELECT pdb_cypher('RETURN toString(point({x: 123456789.125, y: 1.5e-7})) AS s');
 SELECT pdb_cypher('RETURN toStringOrNull(point({x: 1, y: 2})) AS s, toStringList([point({x: 0.1, y: 1e20, z: 3})]) AS l');
+
+-- ==============================================================================
+-- crs and srid name the coordinate reference system, as in Neo4j.  Each
+-- expected text is Neo4j 5.26's toString of the same point, and "error"
+-- stands where Neo4j refuses it.
+-- ==============================================================================
+CREATE FUNCTION public.point_answer(p_map text) RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE
+    r jsonb;
+BEGIN
+    SELECT c INTO r FROM plexaridb.pdb_cypher(
+        'WITH point({' || p_map || '}) AS p RETURN toString(p) AS s, p.srid AS i, p.crs AS c') c;
+    RETURN coalesce(r->>'s', 'null') || coalesce(' ' || (r->>'i') || ' ' || (r->>'c'), '');
+EXCEPTION WHEN invalid_parameter_value THEN
+    RETURN 'error';
+END
+$f$;
+CREATE TEMP TABLE point_cases (map text, neo4j text);
+INSERT INTO point_cases VALUES
+    ($$x: 1, y: 2$$, $$point({x: 1.0, y: 2.0, crs: 'cartesian'}) 7203 cartesian$$),
+    ($$x: 1, y: 2, crs: 'cartesian'$$, $$point({x: 1.0, y: 2.0, crs: 'cartesian'}) 7203 cartesian$$),
+    ($$x: 1, y: 2, crs: 'cartesian-3d'$$, $$error$$),
+    ($$x: 1, y: 2, crs: 'wgs-84'$$, $$point({x: 1.0, y: 2.0, crs: 'wgs-84'}) 4326 wgs-84$$),
+    ($$x: 1, y: 2, crs: 'wgs-84-3d'$$, $$error$$),
+    ($$x: 1, y: 2, srid: 7203$$, $$point({x: 1.0, y: 2.0, crs: 'cartesian'}) 7203 cartesian$$),
+    ($$x: 1, y: 2, srid: 9157$$, $$error$$),
+    ($$x: 1, y: 2, srid: 4326$$, $$point({x: 1.0, y: 2.0, crs: 'wgs-84'}) 4326 wgs-84$$),
+    ($$x: 1, y: 2, srid: 4979$$, $$error$$),
+    ($$x: 1, y: 2, z: 3$$, $$point({x: 1.0, y: 2.0, z: 3.0, crs: 'cartesian-3d'}) 9157 cartesian-3d$$),
+    ($$x: 1, y: 2, z: 3, crs: 'cartesian'$$, $$error$$),
+    ($$x: 1, y: 2, z: 3, crs: 'cartesian-3d'$$, $$point({x: 1.0, y: 2.0, z: 3.0, crs: 'cartesian-3d'}) 9157 cartesian-3d$$),
+    ($$x: 1, y: 2, z: 3, crs: 'wgs-84'$$, $$error$$),
+    ($$x: 1, y: 2, z: 3, crs: 'wgs-84-3d'$$, $$point({x: 1.0, y: 2.0, z: 3.0, crs: 'wgs-84-3d'}) 4979 wgs-84-3d$$),
+    ($$x: 1, y: 2, z: 3, srid: 7203$$, $$error$$),
+    ($$x: 1, y: 2, z: 3, srid: 9157$$, $$point({x: 1.0, y: 2.0, z: 3.0, crs: 'cartesian-3d'}) 9157 cartesian-3d$$),
+    ($$x: 1, y: 2, z: 3, srid: 4326$$, $$error$$),
+    ($$x: 1, y: 2, z: 3, srid: 4979$$, $$point({x: 1.0, y: 2.0, z: 3.0, crs: 'wgs-84-3d'}) 4979 wgs-84-3d$$),
+    ($$longitude: 1, latitude: 2$$, $$point({x: 1.0, y: 2.0, crs: 'wgs-84'}) 4326 wgs-84$$),
+    ($$longitude: 1, latitude: 2, crs: 'cartesian'$$, $$error$$),
+    ($$longitude: 1, latitude: 2, crs: 'cartesian-3d'$$, $$error$$),
+    ($$longitude: 1, latitude: 2, crs: 'wgs-84'$$, $$point({x: 1.0, y: 2.0, crs: 'wgs-84'}) 4326 wgs-84$$),
+    ($$longitude: 1, latitude: 2, crs: 'wgs-84-3d'$$, $$error$$),
+    ($$longitude: 1, latitude: 2, srid: 7203$$, $$error$$),
+    ($$longitude: 1, latitude: 2, srid: 9157$$, $$error$$),
+    ($$longitude: 1, latitude: 2, srid: 4326$$, $$point({x: 1.0, y: 2.0, crs: 'wgs-84'}) 4326 wgs-84$$),
+    ($$longitude: 1, latitude: 2, srid: 4979$$, $$error$$),
+    ($$longitude: 1, latitude: 2, height: 3$$, $$point({x: 1.0, y: 2.0, z: 3.0, crs: 'wgs-84-3d'}) 4979 wgs-84-3d$$),
+    ($$longitude: 1, latitude: 2, height: 3, crs: 'cartesian'$$, $$error$$),
+    ($$longitude: 1, latitude: 2, height: 3, crs: 'cartesian-3d'$$, $$error$$),
+    ($$longitude: 1, latitude: 2, height: 3, crs: 'wgs-84'$$, $$error$$),
+    ($$longitude: 1, latitude: 2, height: 3, crs: 'wgs-84-3d'$$, $$point({x: 1.0, y: 2.0, z: 3.0, crs: 'wgs-84-3d'}) 4979 wgs-84-3d$$),
+    ($$longitude: 1, latitude: 2, height: 3, srid: 7203$$, $$error$$),
+    ($$longitude: 1, latitude: 2, height: 3, srid: 9157$$, $$error$$),
+    ($$longitude: 1, latitude: 2, height: 3, srid: 4326$$, $$error$$),
+    ($$longitude: 1, latitude: 2, height: 3, srid: 4979$$, $$point({x: 1.0, y: 2.0, z: 3.0, crs: 'wgs-84-3d'}) 4979 wgs-84-3d$$),
+    ($$longitude: 1, latitude: 2, z: 3$$, $$point({x: 1.0, y: 2.0, z: 3.0, crs: 'wgs-84-3d'}) 4979 wgs-84-3d$$),
+    ($$longitude: 1, latitude: 2, z: 3, crs: 'cartesian'$$, $$error$$),
+    ($$longitude: 1, latitude: 2, z: 3, crs: 'cartesian-3d'$$, $$error$$),
+    ($$longitude: 1, latitude: 2, z: 3, crs: 'wgs-84'$$, $$error$$),
+    ($$longitude: 1, latitude: 2, z: 3, crs: 'wgs-84-3d'$$, $$point({x: 1.0, y: 2.0, z: 3.0, crs: 'wgs-84-3d'}) 4979 wgs-84-3d$$),
+    ($$longitude: 1, latitude: 2, z: 3, srid: 7203$$, $$error$$),
+    ($$longitude: 1, latitude: 2, z: 3, srid: 9157$$, $$error$$),
+    ($$longitude: 1, latitude: 2, z: 3, srid: 4326$$, $$error$$),
+    ($$longitude: 1, latitude: 2, z: 3, srid: 4979$$, $$point({x: 1.0, y: 2.0, z: 3.0, crs: 'wgs-84-3d'}) 4979 wgs-84-3d$$),
+    ($$x: 1, y: 2, height: 3$$, $$point({x: 1.0, y: 2.0, crs: 'cartesian'}) 7203 cartesian$$),
+    ($$x: 1, y: 2, height: 3, crs: 'cartesian'$$, $$point({x: 1.0, y: 2.0, crs: 'cartesian'}) 7203 cartesian$$),
+    ($$x: 1, y: 2, height: 3, crs: 'cartesian-3d'$$, $$error$$),
+    ($$x: 1, y: 2, height: 3, crs: 'wgs-84'$$, $$point({x: 1.0, y: 2.0, crs: 'wgs-84'}) 4326 wgs-84$$),
+    ($$x: 1, y: 2, height: 3, crs: 'wgs-84-3d'$$, $$error$$),
+    ($$x: 1, y: 2, height: 3, srid: 7203$$, $$point({x: 1.0, y: 2.0, crs: 'cartesian'}) 7203 cartesian$$),
+    ($$x: 1, y: 2, height: 3, srid: 9157$$, $$error$$),
+    ($$x: 1, y: 2, height: 3, srid: 4326$$, $$point({x: 1.0, y: 2.0, crs: 'wgs-84'}) 4326 wgs-84$$),
+    ($$x: 1, y: 2, height: 3, srid: 4979$$, $$error$$),
+    ($$x: 1, y: 2, crs: 'WGS-84'$$, $$point({x: 1.0, y: 2.0, crs: 'wgs-84'}) 4326 wgs-84$$),
+    ($$x: 1, y: 2, crs: 'Cartesian'$$, $$point({x: 1.0, y: 2.0, crs: 'cartesian'}) 7203 cartesian$$),
+    ($$x: 1, y: 2, crs: 'WGS-84-3D'$$, $$error$$),
+    ($$x: 1, y: 2, crs: 'bogus'$$, $$error$$),
+    ($$x: 1, y: 2, crs: ''$$, $$error$$),
+    ($$x: 1, y: 2, crs: 4326$$, $$error$$),
+    ($$x: 1, y: 2, crs: null$$, $$null$$),
+    ($$x: 1, y: 2, srid: null$$, $$null$$),
+    ($$x: 1, y: 2, srid: 9999$$, $$error$$),
+    ($$x: 1, y: 2, srid: 0$$, $$error$$),
+    ($$x: 1, y: 2, srid: 4326.5$$, $$error$$),
+    ($$x: 1, y: 2, srid: '4326'$$, $$error$$),
+    ($$x: 1, y: 2, srid: true$$, $$error$$),
+    ($$x: 1, y: 2, crs: 'wgs-84', srid: 4326$$, $$error$$),
+    ($$x: 1, y: 2, crs: 'wgs-84', srid: 7203$$, $$error$$),
+    ($$x: 1, y: 2, crs: 'cartesian', srid: 4326$$, $$error$$),
+    ($$longitude: 1, latitude: 2, crs: 'wgs-84', srid: 4326$$, $$error$$),
+    ($$longitude: 1, latitude: 2, crs: 'bogus'$$, $$error$$),
+    ($$longitude: 1, latitude: 2, srid: 9999$$, $$error$$),
+    ($$x: 1, y: 2, longitude: 3, latitude: 4$$, $$point({x: 1.0, y: 2.0, crs: 'cartesian'}) 7203 cartesian$$),
+    ($$x: 1, y: 2, longitude: 3, latitude: 4, crs: 'cartesian'$$, $$point({x: 1.0, y: 2.0, crs: 'cartesian'}) 7203 cartesian$$),
+    ($$x: 1, y: 2, longitude: 3, latitude: 4, crs: 'wgs-84'$$, $$point({x: 1.0, y: 2.0, crs: 'wgs-84'}) 4326 wgs-84$$),
+    ($$x: 1, y: 2, foo: 3$$, $$point({x: 1.0, y: 2.0, crs: 'cartesian'}) 7203 cartesian$$),
+    ($$x: 1, y: 2, z: 3, height: 4$$, $$point({x: 1.0, y: 2.0, z: 3.0, crs: 'cartesian-3d'}) 9157 cartesian-3d$$),
+    ($$longitude: 1, latitude: 2, z: 3, height: 4$$, $$point({x: 1.0, y: 2.0, z: 3.0, crs: 'wgs-84-3d'}) 4979 wgs-84-3d$$),
+    ($$x: 180, y: 52, crs: 'wgs-84'$$, $$point({x: 180.0, y: 52.0, crs: 'wgs-84'}) 4326 wgs-84$$),
+    ($$x: -180, y: 52, crs: 'wgs-84'$$, $$point({x: -180.0, y: 52.0, crs: 'wgs-84'}) 4326 wgs-84$$),
+    ($$x: 1, y: 2, CRS: 'wgs-84'$$, $$point({x: 1.0, y: 2.0, crs: 'wgs-84'}) 4326 wgs-84$$),
+    ($$x: 1, y: 2, SRID: 4326$$, $$point({x: 1.0, y: 2.0, crs: 'wgs-84'}) 4326 wgs-84$$);
+SELECT count(*) AS cases,
+       count(*) FILTER (WHERE neo4j = 'error') AS refused,
+       count(*) FILTER (WHERE public.point_answer(map) = neo4j) AS agree
+  FROM point_cases;
+SELECT map, neo4j, public.point_answer(map) AS ours
+  FROM point_cases WHERE public.point_answer(map) <> neo4j ORDER BY map;
+DROP TABLE point_cases;
+DROP FUNCTION public.point_answer(text);
+
+-- toString's text, used in a query, makes the same point.
+SELECT pdb_cypher('RETURN toString(point({longitude: 13.4, latitude: 52.5})) AS s, point({x: 13.4, y: 52.5, crs: ''wgs-84''}) = point({longitude: 13.4, latitude: 52.5}) AS same');
+
+-- What the refusals say.
+SELECT pdb_cypher('RETURN point({x: 1, y: 2, crs: "mercator"}) AS p');
+SELECT pdb_cypher('RETURN point({x: 1, y: 2, crs: 4326}) AS p');
+SELECT pdb_cypher('RETURN point({x: 1, y: 2, srid: "4326"}) AS p');
+SELECT pdb_cypher('RETURN point({x: 1, y: 2, crs: "wgs-84", srid: 4326}) AS p');
+SELECT pdb_cypher('RETURN point({x: 1, y: 2, z: 3, crs: "wgs-84"}) AS p');
+SELECT pdb_cypher('RETURN point({longitude: 1, latitude: 2, crs: "cartesian"}) AS p');
+
+-- A WGS-84 point is the same point however it was written: the distance is
+-- in meters, and the two spellings are equal, as literals, from a parameter
+-- and stored.
+SELECT pdb_cypher('
+  WITH point({longitude: 13.4, latitude: 52.5}) AS berlin, point({longitude: 2.35, latitude: 48.85}) AS paris
+  RETURN point.distance(point({x: 13.4, y: 52.5, crs: "wgs-84"}), point({x: 2.35, y: 48.85, crs: "wgs-84"})) = point.distance(berlin, paris) AS crs,
+         point.distance(point({x: 13.4, y: 52.5, srid: 4326}), paris) = point.distance(berlin, paris) AS srid,
+         point.distance(berlin, paris) > 870000 AS meters,
+         point({x: 13.4, y: 52.5, crs: "wgs-84"}) = berlin AS equal
+');
+SELECT pdb_cypher('RETURN point($m) = point({longitude: 13.4, latitude: 52.5}) AS equal',
+                  '{"m": {"x": 13.4, "y": 52.5, "crs": "WGS-84"}}');
+SELECT pdb_cypher('CREATE (:PtCrs {id: 1, a: point({x: 13.4, y: 52.5, crs: "wgs-84"}), b: point({x: 1, y: 2, z: 3})})') IS NOT NULL AS made;
+SELECT pdb_cypher('MATCH (n:PtCrs) WHERE n.a = point({longitude: 13.4, latitude: 52.5}) RETURN n.id AS id');
+
+-- x, y, z and crs read every point; a map that is not exactly a point has
+-- only what it holds.
+SELECT pdb_cypher('MATCH (n:PtCrs) RETURN n.a.x AS ax, n.a.y AS ay, n.a.longitude AS alon, n.a.crs AS acrs, n.b.z AS bz, n.b.crs AS bcrs');
+SELECT pdb_cypher('MATCH (n:PtCrs) WHERE n.a.x > 13 AND n.a.crs = "wgs-84" RETURN n.id AS id');
+SELECT pdb_cypher('WITH point({longitude: 1, latitude: 2, height: 3}) AS p RETURN p.x AS x, p.y AS y, p.z AS z, p.crs AS crs');
+SELECT pdb_cypher('RETURN {longitude: 1, latitude: 2}.x AS no_srid, {longitude: 1, latitude: 2, srid: 4326, q: 1}.x AS other_key, {longitude: 1, latitude: 2, srid: 1}.crs AS unknown');
+
+-- A map with x, y and srid 4326, as a stored value can be, is measured in meters.
+SELECT pdb_cypher('RETURN point.distance($p, point({longitude: 13.4, latitude: 52.5})) AS d, toGeoJSON($p) AS g',
+                  '{"p": {"x": 13.4, "y": 52.5, "srid": 4326}}');
+
+-- The coordinate range is pushed for a crs or srid beside the coordinates,
+-- on either side, as it is without one: the scan returns one row of three.
+-- A crs that contradicts the center's leaves the call to the evaluator.
+SELECT pdb_cypher('CREATE (:PtBox {id: 1, x: 10, y: 20}), (:PtBox {id: 2, x: 50, y: 60}), (:PtBox {id: 3, x: 20, y: 10})') IS NOT NULL AS made;
+CREATE FUNCTION public.point_scan_rows(p_point text, p_center text) RETURNS text LANGUAGE sql AS $f$
+    SELECT substring(c->>'profile' FROM 'ScanNodes[^,]*, ([0-9]+) rows')
+      FROM plexaridb.pdb_cypher('PROFILE MATCH (n:PtBox) WHERE point.withinDistance(point({' || p_point
+           || '}), point({' || p_center || '}), 5) RETURN n.id AS id') c
+$f$;
+SELECT p.point, c.center, public.point_scan_rows(p.point, c.center) AS scanned
+  FROM (VALUES ('longitude: n.x, latitude: n.y'), ('x: n.x, y: n.y, crs: "wgs-84"'), ('srid: 4326, y: n.y, x: n.x')) p(point),
+       (VALUES ('longitude: 10, latitude: 20'), ('x: 10, y: 20, crs: "WGS-84"'), ('x: 10, y: 20, srid: 4326')) c(center)
+ ORDER BY 1, 2;
+SELECT public.point_scan_rows('x: n.x, y: n.y, crs: "cartesian"', 'x: 10, y: 20, srid: 7203') AS cartesian;
+SELECT public.point_scan_rows('x: n.x, y: n.y, crs: "wgs-84"', 'x: 10, y: 20') AS mixed;
+SELECT public.point_scan_rows('x: n.x, y: n.y, crs: "wgs-84-3d"', 'longitude: 10, latitude: 20') AS dimensions;
+SELECT public.point_scan_rows('x: n.x, y: n.y, crs: "mercator"', 'longitude: 10, latitude: 20') AS unknown_crs;
+SELECT public.point_scan_rows('x: n.x, y: n.y', 'x: 10, y: 20, srid: 1') AS unknown_srid;
+DROP FUNCTION public.point_scan_rows(text, text);
+-- Statements that differ only in the system each keep their own plan.
+SELECT pdb_cypher('MATCH (n:PtBox) WHERE point.withinDistance(point({x: n.x, y: n.y, crs: "cartesian"}), point({x: 10, y: 21, crs: "cartesian"}), 5) RETURN n.id AS id');
+SELECT pdb_cypher('MATCH (n:PtBox) WHERE point.withinDistance(point({x: n.x, y: n.y, crs: "wgs-84"}), point({x: 10, y: 21, crs: "wgs-84"}), 5) RETURN n.id AS id');
+SELECT pdb_cypher('MATCH (n:PtBox) WHERE point.withinDistance(point({x: n.x, y: n.y, crs: "cartesian"}), point({x: 10, y: 21, crs: "cartesian"}), 5) RETURN n.id AS id');
+SELECT pdb_cypher('MATCH (n) WHERE n:PtCrs OR n:PtBox DETACH DELETE n') IS NOT NULL AS removed;
 
 -- ==============================================================================
 -- A geospatial pre-filter reads the node through the alias each statement
@@ -504,6 +676,18 @@ RETURNS SETOF record LANGUAGE sql AS $f$
                 CASE jsonb_typeof(b.properties->'lat') WHEN 'number' THEN (b.properties->>'lat')::float8 ELSE 0 END,
                 CASE jsonb_typeof(b.properties->'lon') WHEN 'number' THEN (b.properties->>'lon')::float8 ELSE 0 END,
                 -1, 22.5, 13.5, 23.5)))
+    UNION ALL
+    SELECT 'radius across the antimeridian, x and y with crs',
+        'MATCH (a:W630GA)-[:W630GR]->(b) WHERE point.withinDistance(point({x: b.lon, y: b.lat, crs: "wgs-84"}), point({x: 179.95, y: 10, srid: 4326}), 50000) RETURN id(b) AS v',
+        public.w630g_ids(ARRAY(SELECT h.dst FROM public.w630g_hops('W630GR') h
+            JOIN public.w630g_nodes('W630GA') a ON a.id = h.src
+            JOIN public.w630g_nodes('W630GB') b ON b.id = h.dst
+            WHERE public.w630g_dist(b.lat, b.lon, 10, 179.95) <= 50000))
+    UNION ALL
+    SELECT 'scan, box, x and y with srid',
+        'MATCH (b:W630GB) WHERE point.withinBBox(point({x: b.lon, y: b.lat, srid: 4326}), point({latitude: 12.5, longitude: 22.5}), point({x: 23.5, y: 13.5, crs: "WGS-84"})) RETURN id(b) AS v',
+        public.w630g_ids(ARRAY(SELECT id FROM public.w630g_nodes('W630GB')
+            WHERE public.w630g_in_box(lat, lon, 12.5, 22.5, 13.5, 23.5)))
     UNION ALL
     SELECT 'Cartesian radius',
         'MATCH (c:W630GC) WHERE distance(point({x: c.x, y: c.y}), point({x: 0, y: 0})) < 100 RETURN id(c) AS v',

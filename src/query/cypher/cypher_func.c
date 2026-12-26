@@ -857,6 +857,8 @@ tostring_zone_offset(const char *ts_in, const char *tz, char *buf, size_t buflen
     return computed;
 }
 
+static const char *point_system_name(double srid);
+
 /*
  * Whether a map has numeric coordinates, as every map that point() makes
  * does: x and y, or longitude and latitude, and a third that is a number
@@ -935,16 +937,8 @@ point_text(Datum map)
         /* As a double, which takes an integer beyond int64: a client's map
          * can hold one here. */
         double id = cypher_jsonb_to_float8(srid);
-        const char *crs = NULL;
+        const char *crs = point_system_name(id);
 
-        if (id == 7203)
-            crs = "cartesian";
-        else if (id == 9157)
-            crs = "cartesian-3d";
-        else if (id == 4326)
-            crs = "wgs-84";
-        else if (id == 4979)
-            crs = "wgs-84-3d";
         if (crs != NULL)
             appendStringInfo(&s, ", crs: '%s'", crs);
     }
@@ -4653,11 +4647,126 @@ func_l2_norm(Datum *args, bool *nulls, int nargs)
  * bearing(point1, point2) → initial bearing in degrees
  * ============================================================================ */
 
-/* Helper: extract coordinates from a point, handling both WGS-84 and Cartesian */
+/* The coordinate reference systems Cypher names, and the numbers of their
+ * spatial reference identifiers. */
+static const struct
+{
+    const char *name;
+    int srid;
+} point_systems[] = {
+    {"cartesian", POINT_SRID_CARTESIAN},
+    {"cartesian-3d", POINT_SRID_CARTESIAN_3D},
+    {"wgs-84", POINT_SRID_WGS84},
+    {"wgs-84-3d", POINT_SRID_WGS84_3D},
+};
+
+/* The identifier of a system by its name, in any case; 0 for a name Cypher
+ * does not have. */
+int
+cypher_point_srid_by_name(const char *name, int len)
+{
+    int i;
+
+    for (i = 0; i < (int)lengthof(point_systems); i++)
+        if (len == (int)strlen(point_systems[i].name) &&
+            pg_strncasecmp(name, point_systems[i].name, len) == 0)
+            return point_systems[i].srid;
+    return 0;
+}
+
+/* The name of a system by its identifier, or NULL. */
+static const char *
+point_system_name(double srid)
+{
+    int i;
+
+    for (i = 0; i < (int)lengthof(point_systems); i++)
+        if (srid == point_systems[i].srid)
+            return point_systems[i].name;
+    return NULL;
+}
+
+/*
+ * The members of a map that name its coordinate reference system: crs, a
+ * name, and srid, a number.  Cypher takes both keys in any case.  *crs and
+ * *srid have type jbvNull with *has_crs and *has_srid set where the map
+ * holds a null.
+ */
+static void
+point_system_members(Datum map, JsonbValue *crs, bool *has_crs, JsonbValue *srid, bool *has_srid)
+{
+    Jsonb *jb = DatumGetJsonbP(map);
+    JsonbIterator *it;
+    JsonbIteratorToken r;
+    JsonbValue v;
+
+    *has_crs = *has_srid = false;
+    if (!JsonContainerIsObject(&jb->root))
+        return;
+    it = JsonbIteratorInit(&jb->root);
+    while ((r = JsonbIteratorNext(&it, &v, true)) != WJB_DONE)
+    {
+        bool is_crs, is_srid;
+
+        if (r != WJB_KEY)
+            continue;
+        is_crs = v.val.string.len == 3 && pg_strncasecmp(v.val.string.val, "crs", 3) == 0;
+        is_srid = v.val.string.len == 4 && pg_strncasecmp(v.val.string.val, "srid", 4) == 0;
+        (void)JsonbIteratorNext(&it, &v, true);
+        if (is_crs)
+        {
+            *crs = v;
+            *has_crs = true;
+        }
+        else if (is_srid)
+        {
+            *srid = v;
+            *has_srid = true;
+        }
+    }
+}
+
+/*
+ * Whether a map with x and y holds a longitude and a latitude: its crs or
+ * srid names a WGS-84 system.  point() writes such a point with longitude
+ * and latitude; a stored value or a parameter that point() did not make can
+ * hold x and y.
+ */
+static bool
+point_xy_is_wgs84(Datum map)
+{
+    JsonbValue crs, srid;
+    bool has_crs, has_srid;
+    int id = 0;
+
+    point_system_members(map, &crs, &has_crs, &srid, &has_srid);
+    if (has_crs && crs.type == jbvString)
+        id = cypher_point_srid_by_name(crs.val.string.val, crs.val.string.len);
+    else if (has_srid && srid.type == jbvNumeric)
+    {
+        double d = cypher_numeric_to_float8(srid.val.numeric);
+
+        return d == POINT_SRID_WGS84 || d == POINT_SRID_WGS84_3D;
+    }
+    return id == POINT_SRID_WGS84 || id == POINT_SRID_WGS84_3D;
+}
+
+/* The coordinates of a point: latitude and longitude for a WGS-84 one, x
+ * and y for a Cartesian one. */
 static void
 point_extract(Datum point, double *coord1, double *coord2, bool *is_wgs84)
 {
     Datum d1, d2;
+
+    d1 = cypher_jsonb_get_field(point, "x");
+    d2 = cypher_jsonb_get_field(point, "y");
+    if (d1 != (Datum) 0 && d2 != (Datum) 0)
+    {
+        *is_wgs84 = point_xy_is_wgs84(point);
+        *coord1 = cypher_jsonb_to_float8(*is_wgs84 ? d2 : d1);
+        *coord2 = cypher_jsonb_to_float8(*is_wgs84 ? d1 : d2);
+        return;
+    }
 
     d1 = cypher_jsonb_get_field(point, "latitude");
     d2 = cypher_jsonb_get_field(point, "longitude");
@@ -4669,16 +4778,6 @@ point_extract(Datum point, double *coord1, double *coord2, bool *is_wgs84)
         return;
     }
 
-    d1 = cypher_jsonb_get_field(point, "x");
-    d2 = cypher_jsonb_get_field(point, "y");
-    if (d1 != (Datum) 0 && d2 != (Datum) 0)
-    {
-        *coord1 = cypher_jsonb_to_float8(d1);
-        *coord2 = cypher_jsonb_to_float8(d2);
-        *is_wgs84 = false;
-        return;
-    }
-
     ereport(ERROR,
             (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
              errmsg("point requires latitude/longitude or x/y keys")));
@@ -4686,92 +4785,140 @@ point_extract(Datum point, double *coord1, double *coord2, bool *is_wgs84)
 
 /*
  * point(map)
- * Supports both WGS-84 {latitude, longitude} and Cartesian {x, y} coordinate systems.
- * Optional srid field (4326 = WGS-84, 7203 = Cartesian).
+ *
+ * The coordinates are x and y, with z for a third, or longitude and
+ * latitude, with height or z.  crs or srid names the coordinate reference
+ * system; without one, x and y are Cartesian.  As in Neo4j, a system Cypher
+ * does not have, one with another number of dimensions than the
+ * coordinates, a Cartesian one for a longitude and latitude, and both keys
+ * at once are errors, and a null crs or srid gives null.
+ *
+ * A WGS-84 point is stored with longitude and latitude however it was
+ * written, so that two equal points are equal maps.
  */
 static Datum
 func_point(Datum *args, bool *nulls, int nargs)
 {
-    Datum d1, d2, srid_d;
-    double c1, c2;
+    Datum cx, cy, cz;
+    JsonbValue crs, srid;
+    bool has_crs, has_srid, has_z, geographic, wgs84;
+    int id;
+    const char *keys[4];
+    Datum values[4];
+    int n = 0;
 
     if (nargs < 1 || nulls[0])
         return cypher_make_jsonb_null();
 
-    /* Check for SRID hint */
-    srid_d = cypher_jsonb_get_field(args[0], "srid");
-
-    /* Try latitude/longitude first.  WGS-84 with optional height for 3D
-     * (SRID 4979 = wgs-84-3d, 4326 = 2d). */
-    d1 = cypher_jsonb_get_field(args[0], "latitude");
-    d2 = cypher_jsonb_get_field(args[0], "longitude");
-    if (d1 != (Datum) 0 && d2 != (Datum) 0)
+    cx = cypher_jsonb_get_field(args[0], "x");
+    cy = cypher_jsonb_get_field(args[0], "y");
+    cz = cypher_jsonb_get_field(args[0], "z");
+    geographic = (cx == (Datum)0 || cy == (Datum)0);
+    if (geographic)
     {
-        Datum h_d = cypher_jsonb_get_field(args[0], "height");
-        c1 = cypher_jsonb_to_float8(d1);
-        c2 = cypher_jsonb_to_float8(d2);
-        if (h_d != (Datum) 0)
-        {
-            const char *keys[] = {"latitude", "longitude", "height", "srid"};
-            Datum values[4];
-            values[0] = cypher_make_jsonb_float(c1);
-            values[1] = cypher_make_jsonb_float(c2);
-            values[2] = cypher_make_jsonb_float(cypher_jsonb_to_float8(h_d));
-            values[3] = cypher_make_jsonb_int(4979);
-            return make_jsonb_map(keys, values, 4);
-        }
-        else
-        {
-            const char *keys[] = {"latitude", "longitude", "srid"};
-            Datum values[3];
-            values[0] = cypher_make_jsonb_float(c1);
-            values[1] = cypher_make_jsonb_float(c2);
-            values[2] = cypher_make_jsonb_int(4326);
-            return make_jsonb_map(keys, values, 3);
-        }
+        cx = cypher_jsonb_get_field(args[0], "longitude");
+        cy = cypher_jsonb_get_field(args[0], "latitude");
+        if (cz == (Datum)0)
+            cz = cypher_jsonb_get_field(args[0], "height");
+        if (cx == (Datum)0 || cy == (Datum)0)
+            ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                            errmsg("point() requires latitude/longitude or x/y keys")));
     }
+    has_z = (cz != (Datum)0);
 
-    /* Try Cartesian x/y, with optional z for 3D.  SRID 7203 = 2d cart,
-     * 9157 = 3d cart. */
-    d1 = cypher_jsonb_get_field(args[0], "x");
-    d2 = cypher_jsonb_get_field(args[0], "y");
-    if (d1 != (Datum) 0 && d2 != (Datum) 0)
+    point_system_members(args[0], &crs, &has_crs, &srid, &has_srid);
+    if ((has_crs && crs.type == jbvNull) || (has_srid && srid.type == jbvNull))
+        return cypher_make_jsonb_null();
+    if (has_crs && has_srid)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                        errmsg("point() takes crs or srid, not both")));
+    if (has_crs)
     {
-        Datum z_d = cypher_jsonb_get_field(args[0], "z");
-        int srid = (z_d != (Datum) 0) ? 9157 : 7203;
-
-        c1 = cypher_jsonb_to_float8(d1);
-        c2 = cypher_jsonb_to_float8(d2);
-
-        /* Allow explicit srid override */
-        if (srid_d != (Datum) 0)
-            srid = (int) cypher_jsonb_to_float8(srid_d);
-
-        if (z_d != (Datum) 0)
-        {
-            const char *keys[] = {"x", "y", "z", "srid"};
-            Datum values[4];
-            values[0] = cypher_make_jsonb_float(c1);
-            values[1] = cypher_make_jsonb_float(c2);
-            values[2] = cypher_make_jsonb_float(cypher_jsonb_to_float8(z_d));
-            values[3] = cypher_make_jsonb_int(srid);
-            return make_jsonb_map(keys, values, 4);
-        }
-        else
-        {
-            const char *keys[] = {"x", "y", "srid"};
-            Datum values[3];
-            values[0] = cypher_make_jsonb_float(c1);
-            values[1] = cypher_make_jsonb_float(c2);
-            values[2] = cypher_make_jsonb_int(srid);
-            return make_jsonb_map(keys, values, 3);
-        }
+        if (crs.type != jbvString)
+            ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                            errmsg("point() requires crs to be a string")));
+        id = cypher_point_srid_by_name(crs.val.string.val, crs.val.string.len);
+        if (id == 0)
+            ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                            errmsg("unknown coordinate reference system: %s",
+                                   pnstrdup(crs.val.string.val, crs.val.string.len)),
+                            errhint("Cypher has cartesian, cartesian-3d, wgs-84 and wgs-84-3d.")));
     }
+    else if (has_srid)
+    {
+        double d;
 
-    ereport(ERROR,
-            (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-             errmsg("point() requires latitude/longitude or x/y keys")));
-    return (Datum) 0; /* unreachable */
+        if (srid.type != jbvNumeric)
+            ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                            errmsg("point() requires srid to be an integer")));
+        d = cypher_numeric_to_float8(srid.val.numeric);
+        if (point_system_name(d) == NULL)
+            ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                            errmsg("unknown coordinate reference system: srid %s",
+                                   DatumGetCString(DirectFunctionCall1(
+                                       numeric_out, NumericGetDatum(srid.val.numeric)))),
+                            errhint("Cypher has 7203 (cartesian), 9157 (cartesian-3d), 4326 "
+                                    "(wgs-84) and 4979 (wgs-84-3d).")));
+        id = (int)d;
+    }
+    else if (geographic)
+        id = has_z ? POINT_SRID_WGS84_3D : POINT_SRID_WGS84;
+    else
+        id = has_z ? POINT_SRID_CARTESIAN_3D : POINT_SRID_CARTESIAN;
+
+    wgs84 = (id == POINT_SRID_WGS84 || id == POINT_SRID_WGS84_3D);
+    if (geographic && !wgs84)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                        errmsg("a point with longitude and latitude cannot have the coordinate "
+                               "reference system %s",
+                               point_system_name(id))));
+    if (has_z != (id == POINT_SRID_WGS84_3D || id == POINT_SRID_CARTESIAN_3D))
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                        errmsg("the coordinate reference system %s does not take %d coordinates",
+                               point_system_name(id), has_z ? 3 : 2)));
+
+    keys[n] = wgs84 ? "latitude" : "x";
+    values[n++] = cypher_make_jsonb_float(cypher_jsonb_to_float8(wgs84 ? cy : cx));
+    keys[n] = wgs84 ? "longitude" : "y";
+    values[n++] = cypher_make_jsonb_float(cypher_jsonb_to_float8(wgs84 ? cx : cy));
+    if (has_z)
+    {
+        keys[n] = wgs84 ? "height" : "z";
+        values[n++] = cypher_make_jsonb_float(cypher_jsonb_to_float8(cz));
+    }
+    keys[n] = "srid";
+    values[n++] = cypher_make_jsonb_int(id);
+    return make_jsonb_map(keys, values, n);
+}
+
+/*
+ * The fields a point has beside those its map holds: crs in every system,
+ * and x, y and z of a WGS-84 point, whose map holds longitude, latitude and
+ * height.  Returns (Datum) 0 for another field, and for a map that is not
+ * exactly a point's: coordinates and a srid Cypher has, and nothing else.
+ */
+Datum
+cypher_point_computed_accessor(Datum map, const char *prop)
+{
+    Jsonb *jb = DatumGetJsonbP(map);
+    Datum x, y, z, srid;
+    const char *crs;
+    bool is_crs = strcmp(prop, "crs") == 0;
+
+    if (!is_crs && strcmp(prop, "x") != 0 && strcmp(prop, "y") != 0 && strcmp(prop, "z") != 0)
+        return (Datum)0;
+    if (!JsonContainerIsObject(&jb->root) || !point_coordinates(map, &x, &y, &z) ||
+        JsonContainerSize(&jb->root) != (DatumGetPointer(z) != NULL ? 4 : 3))
+        return (Datum)0;
+    srid = cypher_jsonb_get_field(map, "srid");
+    if (DatumGetPointer(srid) == NULL || strcmp(cypher_jsonb_type_name(srid), "NUMBER") != 0)
+        return (Datum)0;
+    crs = point_system_name(cypher_jsonb_to_float8(srid));
+    if (crs == NULL)
+        return (Datum)0;
+    if (is_crs)
+        return cypher_make_jsonb_string(crs);
+    return prop[0] == 'x' ? x : prop[0] == 'y' ? y : z;
 }
 
 /*

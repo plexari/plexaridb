@@ -175,13 +175,6 @@ fields, so a map of exactly those fields reaches a driver as that type: `RETURN
 {year: 2026, month: 11, day: 1}`, or `properties(n)` on a node with exactly those
 properties, arrives as a `Date`. A node's own properties always arrive as a map.
 
-### `point()` ignores `crs`
-
-`point({x: 13.4, y: 52.5, crs: 'wgs-84'})` makes a Cartesian point, without an error, so
-`point.distance` from it is a distance in the plane and not in meters. The same map with
-`srid: 4326` keeps that number, and is measured in the plane too. **Workaround:** give
-`longitude` and `latitude` (and `height`) for a WGS-84 point.
-
 ### Label counters when two sessions change one node
 
 At `READ COMMITTED`, `labels_added` and `labels_removed` are counted from the labels the

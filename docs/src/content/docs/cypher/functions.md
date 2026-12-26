@@ -43,7 +43,7 @@ RETURN coalesce(null, null, "fallback") AS val, valueType(1.5) AS t, isEmpty([])
 
 `toInteger`, `toFloat` and `toBoolean` return `null` for a string that does not convert (`toInteger` raises for one that names an integer outside 64 bits). They and `toString` raise a type error for a type they do not take, such as a list; the `...OrNull` variants (`toIntegerOrNull`, `toFloatOrNull`, `toBooleanOrNull`, `toStringOrNull`) return `null` instead. List-wise variants `toIntegerList`, `toFloatList`, `toBooleanList`, `toStringList` convert each element as the `...OrNull` variant does, so an element that does not convert is `null` and the result has the length of the list. Temporal values and points are maps inside PlexariDB, so `toString`, `toStringOrNull` and `toStringList` take a map with a field named `year`, `years`, `days` or `hour`, or with numbers in both `x` and `y` or both `longitude` and `latitude` (and in `z` or `height`, if present), for one of them and return text where Neo4j refuses the map.
 
-`toString` writes a float as Neo4j does, except that `-0.0` loses its sign (`0.0`): positional from 0.001 up to (not including) 10,000,000 (`123456.7`, `1.0`), otherwise with an exponent (`1.0E20`, `1.5E-7`, `1.0E7`). String concatenation (`'x' + 1e20`) writes it the same way; an integer keeps its digits. `toString` writes a point as Neo4j does, with coordinates named `x`, `y` and `z` in every reference system: `point({x: 13.4, y: 52.5, crs: 'wgs-84'})`. A `wgs-84` text does not read back as a query: [`point()` ignores `crs`](/reference/known-issues/#point-ignores-crs).
+`toString` writes a float as Neo4j does, except that `-0.0` loses its sign (`0.0`): positional from 0.001 up to (not including) 10,000,000 (`123456.7`, `1.0`), otherwise with an exponent (`1.0E20`, `1.5E-7`, `1.0E7`). String concatenation (`'x' + 1e20`) writes it the same way; an integer keeps its digits. `toString` writes a point as Neo4j does, with coordinates named `x`, `y` and `z` in every reference system: `point({x: 13.4, y: 52.5, crs: 'wgs-84'})`. Used in a query, that text makes the same point.
 
 ```cypher
 RETURN toInteger("42") AS i, toFloat("2.5") AS f, toBoolean("true") AS b, toIntegerOrNull("abc") AS bad
@@ -190,7 +190,7 @@ Over SQL, temporal values serialize as JSONB component maps, not ISO-8601 string
 
 ## Spatial functions
 
-`point({x, y})` (Cartesian, SRID 7203) and `point({latitude, longitude})` (WGS-84), with `point.distance`, `distance`, `point.withinBBox`, `point.withinDistance`, plus GeoJSON conversion (`toGeoJSON`, `fromGeoJSON`) and geometry helpers (`geo.area`, `geo.centroid`, `geo.contains`, `geo.intersects`, `geo.perimeter`, `bearing`).
+`point({x, y})` (Cartesian, SRID 7203) and `point({latitude, longitude})` (WGS-84, SRID 4326), each with a third coordinate as `z` or, for WGS-84, `height`. `crs` (`'cartesian'`, `'cartesian-3d'`, `'wgs-84'`, `'wgs-84-3d'`) or `srid` names the system instead: `point({x: 13.4, y: 52.5, crs: 'wgs-84'})` is the point at longitude 13.4 and latitude 52.5. A system that is unknown or does not fit the coordinates is an error, as are `crs` and `srid` together; a null one gives null. The functions on points are `point.distance`, `distance`, `point.withinBBox`, `point.withinDistance`, plus GeoJSON conversion (`toGeoJSON`, `fromGeoJSON`) and geometry helpers (`geo.area`, `geo.centroid`, `geo.contains`, `geo.intersects`, `geo.perimeter`, `bearing`).
 
 ```cypher
 RETURN point.distance(point({x: 0.0, y: 0.0}), point({x: 3.0, y: 4.0})) AS dist
