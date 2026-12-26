@@ -5996,7 +5996,7 @@ func_geo_area(Datum *args, bool *nulls, int nargs)
  * The sums take each corner relative to the first one.  Taken from 0, 0, the
  * products of a small polygon's coordinates are nearly equal, and what is
  * left of their difference after rounding can put the centroid of a building
- * outside it.
+ * well away from it.
  */
 static Datum
 func_geo_centroid(Datum *args, bool *nulls, int nargs)

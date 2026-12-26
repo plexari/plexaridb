@@ -57,8 +57,9 @@ Each entry under Added, Changed and Fixed names the test that proves it.
     (`{longitude: 190, latitude: 0}`) or GeoJSON, which keep the longitude, and
     not as `point()` values.  `geo.contains` finds a point in it by either
     longitude, 185 or -175.
-- **`geo.centroid` of a small polygon is inside it.**  Rounding put the
-  centroid of a square 10 meters wide more than 100 meters away.
+- **Rounding no longer moves the `geo.centroid` of a small polygon.**  The
+  centroid of one the size of a building, far from 0, 0, could be well
+  outside it.
   - **Test:** `plexaridb_geospatial`.
 - **The installer refuses an x86-64 CPU without AVX2** before it replaces a
   file.  It warned and went on, and with the library preloaded PostgreSQL may
