@@ -56,9 +56,9 @@ Each entry under Added, Changed and Fixed names the test that proves it.
     The `geo.*` functions and `fromGeoJSON` refuse a polygon or a position
     with a null or non-numeric part, which they skipped, and a number, a map
     or a GeoJSON geometry such as a `LineString` in place of a polygon, for
-    which `geo.area` answered 0.  `geo.area` still answers 0 for a polygon of fewer than three
-    points, an empty list among them.  A polygon's corners are taken as they
-    are written: give one across the 180th meridian as maps
+    which `geo.area` answered 0.  `geo.area` still answers 0 for a polygon of
+    fewer than three points, an empty list among them.  A polygon's corners
+    are taken as they are written: give one across the 180th meridian as maps
     (`{longitude: 190, latitude: 0}`) or GeoJSON, which keep the longitude, and
     not as `point()` values.  `geo.contains` finds a point in it by either
     longitude, 185 or -175.
@@ -69,6 +69,8 @@ Each entry under Added, Changed and Fixed names the test that proves it.
   - **Test:** `drivers/python/tests/test_driver.py`
     (`test_a_point_parameter_is_the_point_that_point_makes`).
   - **Breaking:** a point parameter with a latitude past 90 or -90 is refused.
+    A point that a driver stored with a longitude past 180 or -180 does not
+    equal the same point sent now: write it again.
 - **Rounding no longer moves the `geo.centroid` of a small polygon.**  The
   centroid of one the size of a building, far from 0, 0, could be well
   outside it.

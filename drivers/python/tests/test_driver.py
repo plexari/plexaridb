@@ -994,6 +994,7 @@ def test_a_point_parameter_is_the_point_that_point_makes():
                 assert "latitude of a point must be from -90 to 90" in str(e), (c, e)
             else:
                 raise AssertionError((c, got))
+            assert session.run("RETURN 7 AS x").single()["x"] == 7, c
         p = CartesianPoint((200, 95))
         assert session.run("RETURN $p AS p", {"p": p}).single()["p"] == p
         session.run("MATCH (n:PtParam) DETACH DELETE n").consume()

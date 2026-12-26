@@ -1194,7 +1194,7 @@ mod tests {
             params_to_json(&Value::Map(vec![("p".into(), Value::Struct(t, f))]))
         };
         for (sent, stored) in [(200.0, "-160.0"), (-200.0, "160.0"), (180.0, "180.0"), (-180.0, "-180.0"),
-                               (181.0, "-179.0"), (540.0, "180.0"), (720.5, "0.5"), (18.25, "18.25")] {
+                               (181.0, "-179.0"), (540.0, "180.0"), (-540.0, "-180.0"), (720.5, "0.5"), (18.25, "18.25")] {
             assert_eq!(point(tag::POINT2D, 4326, &[sent, 5.0]).unwrap(),
                        format!(r#"{{"p":{{"srid":4326,"longitude":{stored},"latitude":5.0}}}}"#));
         }
@@ -1207,6 +1207,7 @@ mod tests {
         for c in [[f64::NAN, 1.0], [f64::INFINITY, 1.0], [1.0, f64::NAN]] {
             assert_eq!(point(tag::POINT2D, 4326, &c), Err(REFUSED_FLOAT));
         }
+        assert!(wrap_longitude(1e300).abs() <= 180.0);
         // A Cartesian point has no globe.
         assert_eq!(point(tag::POINT2D, 7203, &[200.0, 95.0]).unwrap(), r#"{"p":{"srid":7203,"x":200.0,"y":95.0}}"#);
     }
