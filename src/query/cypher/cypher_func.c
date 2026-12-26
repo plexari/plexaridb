@@ -4794,6 +4794,18 @@ point_wrap_longitude(double lon)
     return lon;
 }
 
+/* The longitude a WGS-84 point is made with, from -180 to 180.  A latitude
+ * past a pole is an error.  Every function that makes such a point calls
+ * this, so that one place on the globe is one value. */
+static double
+point_globe_longitude(double lon, double lat)
+{
+    if (fabs(lat) > 90.0)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                        errmsg("the latitude of a point must be from -90 to 90")));
+    return point_wrap_longitude(lon);
+}
+
 /*
  * Reads the coordinates a map holds under the keys of a point: x, y and z,
  * or longitude, latitude and z or height.  *geographic says which keys, and
@@ -4940,10 +4952,7 @@ func_point(Datum *args, bool *nulls, int nargs)
 
     if (p.wgs84)
     {
-        if (fabs(p.y) > 90.0)
-            ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-                            errmsg("the latitude of a point must be from -90 to 90")));
-        p.x = point_wrap_longitude(p.x);
+        p.x = point_globe_longitude(p.x, p.y);
     }
 
     keys[n] = p.wgs84 ? "latitude" : "x";
@@ -5216,7 +5225,8 @@ geojson_require_list(const JsonbValue *v)
  * fromGeoJSON(geojson)
  * Converts a GeoJSON Point to a PlexariDB point.
  * Input: {"type": "Point", "coordinates": [longitude, latitude]}
- * Output: {"latitude": Y, "longitude": X, "srid": 4326}
+ * Output: {"latitude": Y, "longitude": X, "srid": 4326}, the point that
+ * point() makes from the same longitude and latitude
  */
 static Datum
 func_fromgeojson(Datum *args, bool *nulls, int nargs)
@@ -5250,7 +5260,7 @@ func_fromgeojson(Datum *args, bool *nulls, int nargs)
 
     /* GeoJSON is [longitude, latitude], convert to PlexariDB point */
     values[0] = cypher_make_jsonb_float(vals[1]);  /* latitude */
-    values[1] = cypher_make_jsonb_float(vals[0]);  /* longitude */
+    values[1] = cypher_make_jsonb_float(point_globe_longitude(vals[0], vals[1]));
     values[2] = cypher_make_jsonb_int(4326);
 
     return make_jsonb_map(keys, values, 3);
@@ -5612,8 +5622,9 @@ geo_polygon_read(Jsonb *coords, GeoPolygon *poly)
 
 /*
  * Read a polygon argument: a GeoJSON Polygon or MultiPolygon, or a list of
- * points (one ring).  Anything else is refused rather than read as an empty
- * polygon, and a part that is null or of the wrong kind rather than skipped.
+ * points (one ring).  A value of another kind is an error, and so is a part
+ * that is null or of the wrong kind.  A list with no points or too few for an
+ * area is read as it is: each function decides what to answer for it.
  */
 static void
 geo_polygon_set_read(Datum geom, const char *fname, GeoPolygonSet *set)
@@ -6045,7 +6056,7 @@ func_geo_centroid(Datum *args, bool *nulls, int nargs)
         const char *keys[] = {"latitude", "longitude", "srid"};
         Datum values[3];
         values[0] = cypher_make_jsonb_float(cy);
-        values[1] = cypher_make_jsonb_float(cx);
+        values[1] = cypher_make_jsonb_float(point_globe_longitude(cx, cy));
         values[2] = cypher_make_jsonb_int(4326);
         return make_jsonb_map(keys, values, 3);
     }
