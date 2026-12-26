@@ -30,7 +30,25 @@ Each entry under Added, Changed and Fixed names the test that proves it.
   - **Breaking:** `point()` refuses a `crs` or `srid` that is unknown, does not
     fit the coordinates, or comes with the other.  A point that 0.1.0 stored
     from `x`, `y` and `crs: 'wgs-84'` was stored as a Cartesian one: write it
-    again.  One stored with `srid: 4326` is now measured in meters as it is.
+    again.  One stored with `srid: 4326` is now measured in meters, but it
+    keeps its `x` and `y`: it does not equal the point that `point()` makes
+    now, and has no `latitude` or `longitude`.  Write it again too where it is
+    compared or read by those names.
+- **A point without a coordinate is null, and heights count.**  A null, missing
+  or text coordinate was read as 0, so a node without a location was found
+  near latitude 0, longitude 0.  `point.distance`, `point.withinDistance` and
+  `point.withinBBox` left out `z` and `height`.  Points off the globe were
+  kept as written.  These now answer as Neo4j does.
+  - **Test:** `plexaridb_geospatial`.
+  - **Breaking:** `point()` and the functions on points refuse a coordinate
+    that is not a finite number, and `point()` a latitude past 90 or -90; it
+    stores a longitude past 180 or -180 as the same meridian's within them.
+    The distance between points of different systems is null, not an error.
+    The `geo.*` functions refuse a polygon with a null coordinate, and read
+    one in the plane: give a polygon across the 180th meridian as maps
+    (`{longitude: 190, latitude: 0}`) or GeoJSON, which keep the longitude, and
+    not as `point()` values.  `geo.contains` finds a point in it by either
+    longitude, 185 or -175.
 - **The installer refuses an x86-64 CPU without AVX2** before it replaces a
   file.  It warned and went on, and with the library preloaded PostgreSQL may
   not start on such a CPU.
