@@ -30,7 +30,42 @@ Each entry under Added, Changed and Fixed names the test that proves it.
   - **Breaking:** `point()` refuses a `crs` or `srid` that is unknown, does not
     fit the coordinates, or comes with the other.  A point that 0.1.0 stored
     from `x`, `y` and `crs: 'wgs-84'` was stored as a Cartesian one: write it
-    again.  One stored with `srid: 4326` is now measured in meters as it is.
+    again.  One stored with `srid: 4326` is now measured in meters, but it
+    keeps its `x` and `y`: it does not equal the point that `point()` makes
+    now, and has no `latitude` or `longitude`.  Write it again too where it is
+    compared or read by those names.
+- **A point without a coordinate is null, and heights count.**  A null, missing
+  or text coordinate was read as 0, so a node without a location was found
+  near latitude 0, longitude 0.  `point.distance`, `point.withinDistance` and
+  `point.withinBBox` left out `z` and `height`.  Points off the globe were
+  kept as written.  These now follow Neo4j's rules; a distance on the globe
+  still differs from Neo4j's by about 0.1%, from the radius each uses.
+  - **Test:** `plexaridb_geospatial`.
+  - **Breaking:** `point()` and the functions on points refuse a coordinate
+    that is not a finite number, and `point()` a latitude past 90 or -90; it
+    stores a longitude past 180 or -180 as the same meridian's within them.
+    `fromGeoJSON` and `geo.centroid` make their points by the same rule, so
+    `geo.centroid` refuses a GeoJSON polygon whose center is past a pole, as
+    one in plain coordinates can be: GeoJSON is longitude and latitude.
+    `fromGeoJSON` and `toGeoJSON` keep a height, the third number of a
+    position, which they left out.  A point read from such a position has
+    three dimensions, and its distance to a point without a height is null.
+    `geo.centroid` does not use the corners' heights and gives a point without
+    one.
+    The distance between points of different systems is null, not an error.
+    The `geo.*` functions and `fromGeoJSON` refuse a polygon or a position
+    with a null or non-numeric part, which they skipped, and a number, a map
+    or another GeoJSON geometry in place of a polygon, for which `geo.area`
+    answered 0.  `geo.area` still answers 0 for a polygon of fewer than three
+    points, an empty list among them.  A polygon's corners are taken as they
+    are written: give one across the 180th meridian as maps
+    (`{longitude: 190, latitude: 0}`) or GeoJSON, which keep the longitude, and
+    not as `point()` values.  `geo.contains` finds a point in it by either
+    longitude, 185 or -175.
+- **Rounding no longer moves the `geo.centroid` of a small polygon.**  The
+  centroid of one the size of a building, far from 0, 0, could be well
+  outside it.
+  - **Test:** `plexaridb_geospatial`.
 - **The installer refuses an x86-64 CPU without AVX2** before it replaces a
   file.  It warned and went on, and with the library preloaded PostgreSQL may
   not start on such a CPU.
