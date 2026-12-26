@@ -4870,7 +4870,7 @@ point_same_system(const PointCoords *a, const PointCoords *b)
  * The map a point is stored as, with the srid its system and number of
  * coordinates have.  Every function here that returns a point makes it with
  * this, so that they agree on a longitude past 180 and a latitude past a
- * pole, and equal points are equal maps.
+ * pole, and the same coordinates always make the same map.
  */
 static Datum
 point_make(const PointCoords *p)

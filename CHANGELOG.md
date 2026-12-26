@@ -50,6 +50,8 @@ Each entry under Added, Changed and Fixed names the test that proves it.
     `fromGeoJSON` and `toGeoJSON` keep a height, the third number of a
     position, which they left out.  A point read from such a position has
     three dimensions, and its distance to a point without a height is null.
+    `geo.centroid` does not use the corners' heights and gives a point without
+    one.
     The distance between points of different systems is null, not an error.
     The `geo.*` functions and `fromGeoJSON` refuse a polygon or a position
     with a null or non-numeric part, which they skipped, and a number, a map
