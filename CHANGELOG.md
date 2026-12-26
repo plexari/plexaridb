@@ -70,7 +70,12 @@ Each entry under Added, Changed and Fixed names the test that proves it.
     (`test_a_point_parameter_is_the_point_that_point_makes`).
   - **Breaking:** a point parameter with a latitude past 90 or -90 is refused.
     A point that a driver stored with a longitude past 180 or -180 does not
-    equal the same point sent now: write it again.
+    equal the same point sent now: write it again.  A polygon built
+    from such points as parameters can change without an error: a corner sent
+    at longitude 190 is now at -170, so the `geo.*` functions read a different
+    polygon.
+    Send the corners of one across the 180th meridian as maps, which keep the
+    longitude.
 - **Rounding no longer moves the `geo.centroid` of a small polygon.**  The
   centroid of one the size of a building, far from 0, 0, could be well
   outside it.
