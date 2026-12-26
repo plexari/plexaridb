@@ -255,10 +255,10 @@ typedef struct CypherSpatialBox
     bool    lon_wraps;      /* min_lon > max_lon: the longitude range crosses
                              * the antimeridian, so it is lon >= min_lon OR
                              * lon <= max_lon */
-    bool    wgs84_offglobe; /* also keep a point stored off the globe
-                             * (|latitude| > 90 or |longitude| > 180), which
-                             * the distance measure accepts but the bounds
-                             * above do not describe */
+    bool wgs84_offglobe;    /* also keep a point stored off the globe
+                             * (|latitude| > 90 or |longitude| > 180): point()
+                             * refuses the one and moves the other, which the
+                             * bounds above do not describe */
 } CypherSpatialBox;
 
 /* ============================================================================

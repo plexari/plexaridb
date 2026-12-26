@@ -5973,8 +5973,11 @@ point_has_constants(CypherAstNode *expr, double *lat, double *lon, int *system)
             got_lon = true;
         }
     }
-    return got_lat && got_lon && map->entries.count == (has_srid ? 3 : 2) &&
-           point_system_resolve(system, has_srid, srid);
+    if (!got_lat || !got_lon || map->entries.count != (has_srid ? 3 : 2) ||
+        !point_system_resolve(system, has_srid, srid))
+        return false;
+    /* point() moves such a longitude and refuses such a latitude. */
+    return *system != GEO_KEYS_WGS84 || (fabs(*lat) <= 90.0 && fabs(*lon) <= 180.0);
 }
 
 /*
@@ -6006,10 +6009,11 @@ extract_numeric_constant(CypherAstNode *expr, double *val)
  * asin(sin(d) / cos(center latitude)), and every longitude once the cap
  * holds a pole.  A span past the antimeridian wraps.  A point stored with
  * a coordinate off the globe (|latitude| > 90, |longitude| > 180) is kept
- * for the Filter to judge, since the haversine accepts it.  The spans are
- * widened by about a millionth of a degree so the haversine's rounding
- * cannot drop a point on the boundary; past a quarter of the globe, where
- * that rounding grows and a range narrows little, nothing is pushed.
+ * for the Filter to judge, since point() refuses the one and moves the
+ * other.  The spans are widened by about a millionth of a degree so the
+ * haversine's rounding cannot drop a point on the boundary; past a quarter of
+ * the globe, where that rounding grows and a range narrows little, nothing is
+ * pushed.
  * Returns false when no range is pushed.
  */
 static bool
@@ -6147,6 +6151,9 @@ try_push_geo_predicate(CypherAstNode *expr, CypherPlanNode *plan)
             box.min_lon = nextafter(ll_lon, -INFINITY);
             box.max_lon = nextafter(ur_lon, INFINITY);
             box.lon_wraps = (var_sys == GEO_KEYS_WGS84 && ll_lon > ur_lon);
+            /* point() moves a longitude past the antimeridian and refuses a
+             * latitude past a pole, so such a row goes to the Filter. */
+            box.wgs84_offglobe = (var_sys == GEO_KEYS_WGS84);
             goto push;
         }
         else

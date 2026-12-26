@@ -4641,7 +4641,7 @@ func_l2_norm(Datum *args, bool *nulls, int nargs)
  *
  * point({latitude: X, longitude: Y}) → JSONB map (WGS-84)
  * point({x: X, y: Y}) → JSONB map (Cartesian)
- * distance(point1, point2) → Haversine distance in meters (WGS-84) or Euclidean (Cartesian)
+ * distance(point1, point2) → distance in meters (WGS-84) or Euclidean (Cartesian)
  * point.withinBBox(point, lowerLeft, upperRight) → boolean
  * point.withinDistance(point, center, distance) → boolean
  * bearing(point1, point2) → initial bearing in degrees
@@ -4751,36 +4751,107 @@ point_xy_is_wgs84(Datum map)
     return id == POINT_SRID_WGS84 || id == POINT_SRID_WGS84_3D;
 }
 
-/* The coordinates of a point: latitude and longitude for a WGS-84 one, x
- * and y for a Cartesian one. */
-static void
-point_extract(Datum point, double *coord1, double *coord2, bool *is_wgs84)
+/* The coordinates of a point, longitude or x first, and its system. */
+typedef struct PointCoords
 {
-    Datum d1, d2;
+    double x;
+    double y;
+    double z; /* 0 where the point has two coordinates */
+    bool has_z;
+    bool wgs84;
+} PointCoords;
 
-    d1 = cypher_jsonb_get_field(point, "x");
-    d2 = cypher_jsonb_get_field(point, "y");
-    if (d1 != (Datum) 0 && d2 != (Datum) 0)
+/* One coordinate, which is not null, as a double.  A value that is not a
+ * finite number is an error. */
+static double
+point_coordinate(Datum value)
+{
+    double d;
+
+    if (strcmp(cypher_jsonb_type_name(value), "NUMBER") != 0)
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                        errmsg("a coordinate of a point must be a number, not a %s",
+                               cypher_jsonb_type_name(value))));
+    d = cypher_jsonb_to_float8(value);
+    if (isnan(d) || isinf(d))
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                        errmsg("a coordinate of a point must be finite")));
+    return d;
+}
+
+/* A longitude in degrees as the same meridian's from -180 to 180.  The ends
+ * stay as they are written. */
+static double
+point_wrap_longitude(double lon)
+{
+    if (fabs(lon) <= 180.0)
+        return lon;
+    lon = fmod(lon, 360.0);
+    if (lon > 180.0)
+        return lon - 360.0;
+    if (lon < -180.0)
+        return lon + 360.0;
+    return lon;
+}
+
+/*
+ * Reads the coordinates a map holds under the keys of a point: x, y and z,
+ * or longitude, latitude and z or height.  *geographic says which keys.
+ * Returns false where one is null.
+ */
+static bool
+point_read_coordinates(Datum map, PointCoords *p, bool *geographic)
+{
+    Datum x, y, z;
+
+    x = cypher_jsonb_get_field(map, "x");
+    y = cypher_jsonb_get_field(map, "y");
+    z = cypher_jsonb_get_field(map, "z");
+    *geographic = (x == (Datum)0 || y == (Datum)0);
+    if (*geographic)
     {
-        *is_wgs84 = point_xy_is_wgs84(point);
-        *coord1 = cypher_jsonb_to_float8(*is_wgs84 ? d2 : d1);
-        *coord2 = cypher_jsonb_to_float8(*is_wgs84 ? d1 : d2);
-        return;
+        x = cypher_jsonb_get_field(map, "longitude");
+        y = cypher_jsonb_get_field(map, "latitude");
+        if (z == (Datum)0)
+            z = cypher_jsonb_get_field(map, "height");
+        if (x == (Datum)0 || y == (Datum)0)
+            ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                            errmsg("point() requires latitude/longitude or x/y keys")));
     }
+    p->has_z = (z != (Datum)0);
 
-    d1 = cypher_jsonb_get_field(point, "latitude");
-    d2 = cypher_jsonb_get_field(point, "longitude");
-    if (d1 != (Datum) 0 && d2 != (Datum) 0)
-    {
-        *coord1 = cypher_jsonb_to_float8(d1);
-        *coord2 = cypher_jsonb_to_float8(d2);
-        *is_wgs84 = true;
-        return;
-    }
+    /* A null anywhere makes the point null, whatever the others hold. */
+    if (cypher_jsonb_is_null_value(x) || cypher_jsonb_is_null_value(y) ||
+        (p->has_z && cypher_jsonb_is_null_value(z)))
+        return false;
+    p->x = point_coordinate(x);
+    p->y = point_coordinate(y);
+    p->z = p->has_z ? point_coordinate(z) : 0.0;
+    return true;
+}
 
-    ereport(ERROR,
-            (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-             errmsg("point requires latitude/longitude or x/y keys")));
+/*
+ * The coordinates and system of a point, or of a map a function on points
+ * takes for one.  Returns false where a coordinate is null, as the point
+ * would be.  A longitude past the antimeridian, which a map can hold, stays
+ * as it is: the corners of a polygon across it are read in the plane.
+ */
+static bool
+point_extract(Datum point, PointCoords *p)
+{
+    bool geographic;
+
+    if (!point_read_coordinates(point, p, &geographic))
+        return false;
+    p->wgs84 = geographic || point_xy_is_wgs84(point);
+    return true;
+}
+
+/* Whether two points are in one coordinate reference system. */
+static bool
+point_same_system(const PointCoords *a, const PointCoords *b)
+{
+    return a->wgs84 == b->wgs84 && a->has_z == b->has_z;
 }
 
 /*
@@ -4791,7 +4862,10 @@ point_extract(Datum point, double *coord1, double *coord2, bool *is_wgs84)
  * system; without one, x and y are Cartesian.  As in Neo4j, a system Cypher
  * does not have, one with another number of dimensions than the
  * coordinates, a Cartesian one for a longitude and latitude, and both keys
- * at once are errors, and a null crs or srid gives null.
+ * at once are errors.  A null coordinate, crs or srid gives null, a
+ * coordinate that is not a finite number and a latitude past a pole are
+ * errors, and a longitude past the antimeridian is taken as the same
+ * meridian's from -180 to 180.
  *
  * A WGS-84 point is stored with longitude and latitude however it was
  * written, so that two equal points are equal maps.
@@ -4799,9 +4873,9 @@ point_extract(Datum point, double *coord1, double *coord2, bool *is_wgs84)
 static Datum
 func_point(Datum *args, bool *nulls, int nargs)
 {
-    Datum cx, cy, cz;
+    PointCoords p;
     JsonbValue crs, srid;
-    bool has_crs, has_srid, has_z, geographic, wgs84;
+    bool has_crs, has_srid, geographic;
     int id;
     const char *keys[4];
     Datum values[4];
@@ -4809,22 +4883,8 @@ func_point(Datum *args, bool *nulls, int nargs)
 
     if (nargs < 1 || nulls[0])
         return cypher_make_jsonb_null();
-
-    cx = cypher_jsonb_get_field(args[0], "x");
-    cy = cypher_jsonb_get_field(args[0], "y");
-    cz = cypher_jsonb_get_field(args[0], "z");
-    geographic = (cx == (Datum)0 || cy == (Datum)0);
-    if (geographic)
-    {
-        cx = cypher_jsonb_get_field(args[0], "longitude");
-        cy = cypher_jsonb_get_field(args[0], "latitude");
-        if (cz == (Datum)0)
-            cz = cypher_jsonb_get_field(args[0], "height");
-        if (cx == (Datum)0 || cy == (Datum)0)
-            ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-                            errmsg("point() requires latitude/longitude or x/y keys")));
-    }
-    has_z = (cz != (Datum)0);
+    if (!point_read_coordinates(args[0], &p, &geographic))
+        return cypher_make_jsonb_null();
 
     point_system_members(args[0], &crs, &has_crs, &srid, &has_srid);
     if ((has_crs && crs.type == jbvNull) || (has_srid && srid.type == jbvNull))
@@ -4862,29 +4922,37 @@ func_point(Datum *args, bool *nulls, int nargs)
         id = (int)d;
     }
     else if (geographic)
-        id = has_z ? POINT_SRID_WGS84_3D : POINT_SRID_WGS84;
+        id = p.has_z ? POINT_SRID_WGS84_3D : POINT_SRID_WGS84;
     else
-        id = has_z ? POINT_SRID_CARTESIAN_3D : POINT_SRID_CARTESIAN;
+        id = p.has_z ? POINT_SRID_CARTESIAN_3D : POINT_SRID_CARTESIAN;
 
-    wgs84 = (id == POINT_SRID_WGS84 || id == POINT_SRID_WGS84_3D);
-    if (geographic && !wgs84)
+    p.wgs84 = (id == POINT_SRID_WGS84 || id == POINT_SRID_WGS84_3D);
+    if (geographic && !p.wgs84)
         ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
                         errmsg("a point with longitude and latitude cannot have the coordinate "
                                "reference system %s",
                                point_system_name(id))));
-    if (has_z != (id == POINT_SRID_WGS84_3D || id == POINT_SRID_CARTESIAN_3D))
+    if (p.has_z != (id == POINT_SRID_WGS84_3D || id == POINT_SRID_CARTESIAN_3D))
         ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
                         errmsg("the coordinate reference system %s does not take %d coordinates",
-                               point_system_name(id), has_z ? 3 : 2)));
+                               point_system_name(id), p.has_z ? 3 : 2)));
 
-    keys[n] = wgs84 ? "latitude" : "x";
-    values[n++] = cypher_make_jsonb_float(cypher_jsonb_to_float8(wgs84 ? cy : cx));
-    keys[n] = wgs84 ? "longitude" : "y";
-    values[n++] = cypher_make_jsonb_float(cypher_jsonb_to_float8(wgs84 ? cx : cy));
-    if (has_z)
+    if (p.wgs84)
     {
-        keys[n] = wgs84 ? "height" : "z";
-        values[n++] = cypher_make_jsonb_float(cypher_jsonb_to_float8(cz));
+        if (fabs(p.y) > 90.0)
+            ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                            errmsg("the latitude of a point must be from -90 to 90")));
+        p.x = point_wrap_longitude(p.x);
+    }
+
+    keys[n] = p.wgs84 ? "latitude" : "x";
+    values[n++] = cypher_make_jsonb_float(p.wgs84 ? p.y : p.x);
+    keys[n] = p.wgs84 ? "longitude" : "y";
+    values[n++] = cypher_make_jsonb_float(p.wgs84 ? p.x : p.y);
+    if (p.has_z)
+    {
+        keys[n] = p.wgs84 ? "height" : "z";
+        values[n++] = cypher_make_jsonb_float(p.z);
     }
     keys[n] = "srid";
     values[n++] = cypher_make_jsonb_int(id);
@@ -4922,132 +4990,103 @@ cypher_point_computed_accessor(Datum map, const char *prop)
 }
 
 /*
+ * The distance between two points of one system: Euclidean for Cartesian
+ * ones, and in meters for WGS-84 ones, by the haversine on a sphere.  With
+ * heights the arc is taken at their mean height, and the difference in
+ * height is the other side of a right triangle, as in Neo4j.
+ */
+static double
+point_measure(const PointCoords *a, const PointCoords *b)
+{
+    const double R = 6371000.0;
+    double dz = b->z - a->z;
+    double lat1, lat2, dlat, dlon, h, arc;
+
+    if (!a->wgs84)
+    {
+        double dx = b->x - a->x;
+        double dy = b->y - a->y;
+
+        return sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    lat1 = a->y * M_PI / 180.0;
+    lat2 = b->y * M_PI / 180.0;
+    dlat = lat2 - lat1;
+    dlon = b->x * M_PI / 180.0 - a->x * M_PI / 180.0;
+    h = sin(dlat / 2.0) * sin(dlat / 2.0) +
+        cos(lat1) * cos(lat2) * sin(dlon / 2.0) * sin(dlon / 2.0);
+    arc = 2.0 * atan2(sqrt(h), sqrt(1.0 - h));
+    if (!a->has_z)
+        return R * arc;
+    arc *= R + (a->z + b->z) / 2.0;
+    return sqrt(arc * arc + dz * dz);
+}
+
+/*
  * distance(point1, point2)
- * WGS-84 points: Haversine great-circle distance in meters.
- * Cartesian points: Euclidean distance.
+ * Null where a point is null or the two are not in one system.
  */
 static Datum
 func_distance(Datum *args, bool *nulls, int nargs)
 {
-    double c1_1, c2_1, c1_2, c2_2;
-    bool wgs84_1, wgs84_2;
+    PointCoords a, b;
 
     if (nargs < 2 || nulls[0] || nulls[1])
         return cypher_make_jsonb_null();
-
-    point_extract(args[0], &c1_1, &c2_1, &wgs84_1);
-    point_extract(args[1], &c1_2, &c2_2, &wgs84_2);
-
-    if (wgs84_1 != wgs84_2)
-    {
-        ereport(ERROR,
-                (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-                 errmsg("distance() requires both points in the same coordinate system")));
-    }
-
-    if (wgs84_1)
-    {
-        /* Haversine for WGS-84 */
-        double lat1 = c1_1 * M_PI / 180.0;
-        double lon1 = c2_1 * M_PI / 180.0;
-        double lat2 = c1_2 * M_PI / 180.0;
-        double lon2 = c2_2 * M_PI / 180.0;
-        double dlat = lat2 - lat1;
-        double dlon = lon2 - lon1;
-        double a, c;
-        const double R = 6371000.0;
-
-        a = sin(dlat / 2.0) * sin(dlat / 2.0) +
-            cos(lat1) * cos(lat2) * sin(dlon / 2.0) * sin(dlon / 2.0);
-        c = 2.0 * atan2(sqrt(a), sqrt(1.0 - a));
-        return cypher_make_jsonb_float(R * c);
-    }
-    else
-    {
-        /* Euclidean for Cartesian */
-        double dx = c1_2 - c1_1;
-        double dy = c2_2 - c2_1;
-        return cypher_make_jsonb_float(sqrt(dx * dx + dy * dy));
-    }
+    if (!point_extract(args[0], &a) || !point_extract(args[1], &b) || !point_same_system(&a, &b))
+        return cypher_make_jsonb_null();
+    return cypher_make_jsonb_float(point_measure(&a, &b));
 }
 
 /*
  * point.withinBBox(point, lowerLeft, upperRight)
- * Returns true if point is within the bounding box defined by lowerLeft and upperRight.
+ * Whether each coordinate of the point lies between the corners'.  Null
+ * where a point is null or the three are not in one system.
  */
 static Datum
 func_point_within_bbox(Datum *args, bool *nulls, int nargs)
 {
-    double pc1, pc2, ll1, ll2, ur1, ur2;
-    bool wgs_p, wgs_ll, wgs_ur;
+    PointCoords p, ll, ur;
+    bool x_ok;
 
     if (nargs < 3 || nulls[0] || nulls[1] || nulls[2])
         return cypher_make_jsonb_null();
+    if (!point_extract(args[0], &p) || !point_extract(args[1], &ll) ||
+        !point_extract(args[2], &ur) || !point_same_system(&p, &ll) || !point_same_system(&p, &ur))
+        return cypher_make_jsonb_null();
 
-    point_extract(args[0], &pc1, &pc2, &wgs_p);
-    point_extract(args[1], &ll1, &ll2, &wgs_ll);
-    point_extract(args[2], &ur1, &ur2, &wgs_ur);
-
-    /* All points must be in the same coordinate system */
-    if (wgs_p != wgs_ll || wgs_p != wgs_ur)
+    if (p.wgs84)
     {
-        ereport(ERROR,
-                (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-                 errmsg("point.withinBBox() requires all points in the same coordinate system")));
+        p.x = point_wrap_longitude(p.x);
+        ll.x = point_wrap_longitude(ll.x);
+        ur.x = point_wrap_longitude(ur.x);
     }
 
-    if (wgs_p)
-    {
-        /* WGS-84: coord1=latitude, coord2=longitude */
-        bool lat_ok = (pc1 >= ll1 && pc1 <= ur1);
-        bool lon_ok;
-
-        if (ll2 <= ur2)
-        {
-            /* Normal case: no antimeridian crossing */
-            lon_ok = (pc2 >= ll2 && pc2 <= ur2);
-        }
-        else
-        {
-            /* Antimeridian crossing: lowerLeft.lon > upperRight.lon
-             * e.g., bbox from 170E to 170W (170 to -170) */
-            lon_ok = (pc2 >= ll2 || pc2 <= ur2);
-        }
-        return cypher_make_jsonb_bool(lat_ok && lon_ok);
-    }
+    /* A WGS-84 box whose lower corner lies east of its upper one crosses
+     * the antimeridian: from 170 to -170, say. */
+    if (p.wgs84 && ll.x > ur.x)
+        x_ok = (p.x >= ll.x || p.x <= ur.x);
     else
-    {
-        /* Cartesian: coord1=x, coord2=y */
-        return cypher_make_jsonb_bool(pc1 >= ll1 && pc1 <= ur1 &&
-                                      pc2 >= ll2 && pc2 <= ur2);
-    }
+        x_ok = (p.x >= ll.x && p.x <= ur.x);
+    return cypher_make_jsonb_bool(x_ok && p.y >= ll.y && p.y <= ur.y && p.z >= ll.z && p.z <= ur.z);
 }
 
 /*
  * point.withinDistance(point, center, distanceValue)
- * Returns true if point is within distanceValue of center.
- * WGS-84: distanceValue is in meters. Cartesian: Euclidean distance.
+ * Whether the distance between the two is at most distanceValue; null where
+ * distance() is.
  */
 static Datum
 func_point_within_distance(Datum *args, bool *nulls, int nargs)
 {
-    Datum dist_args[2];
-    bool dist_nulls[2] = {false, false};
-    double actual_dist, max_dist;
-    Datum dist_result;
+    PointCoords a, b;
 
     if (nargs < 3 || nulls[0] || nulls[1] || nulls[2])
         return cypher_make_jsonb_null();
-
-    /* Compute distance between point and center */
-    dist_args[0] = args[0];
-    dist_args[1] = args[1];
-    dist_result = func_distance(dist_args, dist_nulls, 2);
-
-    actual_dist = cypher_jsonb_to_float8(dist_result);
-    max_dist = cypher_jsonb_to_float8(args[2]);
-
-    return cypher_make_jsonb_bool(actual_dist <= max_dist);
+    if (!point_extract(args[0], &a) || !point_extract(args[1], &b) || !point_same_system(&a, &b))
+        return cypher_make_jsonb_null();
+    return cypher_make_jsonb_bool(point_measure(&a, &b) <= cypher_jsonb_to_float8(args[2]));
 }
 
 /*
@@ -5058,27 +5097,27 @@ func_point_within_distance(Datum *args, bool *nulls, int nargs)
 static Datum
 func_bearing(Datum *args, bool *nulls, int nargs)
 {
+    PointCoords a, b;
     double lat1, lon1, lat2, lon2;
-    bool wgs1, wgs2;
     double dlon, x, y, bearing;
 
     if (nargs < 2 || nulls[0] || nulls[1])
         return cypher_make_jsonb_null();
 
-    point_extract(args[0], &lat1, &lon1, &wgs1);
-    point_extract(args[1], &lat2, &lon2, &wgs2);
+    if (!point_extract(args[0], &a) || !point_extract(args[1], &b))
+        return cypher_make_jsonb_null();
 
-    if (!wgs1 || !wgs2)
+    if (!a.wgs84 || !b.wgs84)
     {
         ereport(ERROR,
                 (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
                  errmsg("bearing() requires WGS-84 points (latitude/longitude)")));
     }
 
-    lat1 *= M_PI / 180.0;
-    lon1 *= M_PI / 180.0;
-    lat2 *= M_PI / 180.0;
-    lon2 *= M_PI / 180.0;
+    lat1 = a.y * M_PI / 180.0;
+    lon1 = a.x * M_PI / 180.0;
+    lat2 = b.y * M_PI / 180.0;
+    lon2 = b.x * M_PI / 180.0;
 
     dlon = lon2 - lon1;
     x = sin(dlon) * cos(lat2);
@@ -5101,28 +5140,17 @@ func_bearing(Datum *args, bool *nulls, int nargs)
 static Datum
 func_togeojson(Datum *args, bool *nulls, int nargs)
 {
-    double c1, c2;
-    bool wgs84;
+    PointCoords p;
     const char *keys[] = {"type", "coordinates"};
     Datum values[2];
     Datum coords[2];
 
-    if (nargs < 1 || nulls[0])
+    if (nargs < 1 || nulls[0] || !point_extract(args[0], &p))
         return cypher_make_jsonb_null();
 
-    point_extract(args[0], &c1, &c2, &wgs84);
-
-    if (wgs84)
-    {
-        /* GeoJSON uses [longitude, latitude] order */
-        coords[0] = cypher_make_jsonb_float(c2);  /* longitude */
-        coords[1] = cypher_make_jsonb_float(c1);  /* latitude */
-    }
-    else
-    {
-        coords[0] = cypher_make_jsonb_float(c1);  /* x */
-        coords[1] = cypher_make_jsonb_float(c2);  /* y */
-    }
+    /* GeoJSON writes the longitude first, as PointCoords holds it. */
+    coords[0] = cypher_make_jsonb_float(p.x);
+    coords[1] = cypher_make_jsonb_float(p.y);
 
     values[0] = cypher_make_jsonb_string("Point");
     values[1] = make_jsonb_list(coords, 2);
@@ -5215,23 +5243,24 @@ polygon_extract(Datum polygon_datum, double **x_out, double **y_out,
         {
             /* Each element is a point map */
             Jsonb *pt_jb = (Jsonb *) palloc(VARHDRSZ + v.val.binary.len);
-            double c1, c2;
-            bool wgs84;
+            PointCoords p;
             Datum pt_datum;
 
             SET_VARSIZE(pt_jb, VARHDRSZ + v.val.binary.len);
             memcpy(VARDATA(pt_jb), v.val.binary.data, v.val.binary.len);
             pt_datum = JsonbPGetDatum(pt_jb);
 
-            point_extract(pt_datum, &c1, &c2, &wgs84);
+            if (!point_extract(pt_datum, &p))
+                ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                                errmsg("a point of a polygon has a null coordinate")));
 
             /* Validate consistent coordinate system */
             if (!first_crs_set)
             {
-                *poly_wgs84 = wgs84;
+                *poly_wgs84 = p.wgs84;
                 first_crs_set = true;
             }
-            else if (wgs84 != *poly_wgs84)
+            else if (p.wgs84 != *poly_wgs84)
             {
                 pfree(x);
                 pfree(y);
@@ -5250,17 +5279,8 @@ polygon_extract(Datum polygon_datum, double **x_out, double **y_out,
                 x = repalloc(x, capacity * sizeof(double));
                 y = repalloc(y, capacity * sizeof(double));
             }
-            /* For WGS-84: c1=lat(y), c2=lon(x). For Cartesian: c1=x, c2=y */
-            if (wgs84)
-            {
-                x[count] = c2;  /* longitude */
-                y[count] = c1;  /* latitude */
-            }
-            else
-            {
-                x[count] = c1;
-                y[count] = c2;
-            }
+            x[count] = p.x;
+            y[count] = p.y;
             count++;
         }
     }
@@ -5412,6 +5432,33 @@ point_in_ring(double ptx, double pty, double *px, double *py, int n)
 }
 
 /*
+ * The longitude of a point as a ring in the plane writes it.  A ring across
+ * the antimeridian holds longitudes past 180, from 170 to 190, say, and the
+ * same meridian is 185 there and -175 in a point: where the longitude lies
+ * outside the ring's, one a full turn away that lies within them is taken.
+ */
+static double
+ring_longitude(double lon, const double *ring_lon, int n)
+{
+    double lo, hi;
+    int i;
+
+    if (n < 1)
+        return lon;
+    lo = hi = ring_lon[0];
+    for (i = 1; i < n; i++)
+    {
+        lo = Min(lo, ring_lon[i]);
+        hi = Max(hi, ring_lon[i]);
+    }
+    if (lon < lo && lon + 360.0 <= hi && lon + 360.0 >= lo)
+        return lon + 360.0;
+    if (lon > hi && lon - 360.0 >= lo && lon - 360.0 <= hi)
+        return lon - 360.0;
+    return lon;
+}
+
+/*
  * Helper: detect if a JSONB value is a GeoJSON geometry object.
  * Returns the geometry type string if so, NULL if not.
  * Caller must NOT pfree the returned pointer (it's from JSONB internals).
@@ -5454,12 +5501,13 @@ detect_geojson_type(Datum geom)
 }
 
 /*
- * Helper: test if a WGS-84 point (lon, lat) is inside a GeoJSON Polygon.
+ * Helper: test if a point (lon, lat, or x, y where wgs84 is false) is inside
+ * a GeoJSON Polygon.
  * Handles holes: point must be in exterior ring AND not in any hole.
  * coordinates is the "coordinates" field of the GeoJSON Polygon.
  */
 static bool
-geojson_polygon_contains_point(Datum coordinates, double ptx, double pty)
+geojson_polygon_contains_point(Datum coordinates, double ptx, double pty, bool wgs84)
 {
     Jsonb *jb = DatumGetJsonbP(coordinates);
     JsonbIterator *it;
@@ -5486,8 +5534,11 @@ geojson_polygon_contains_point(Datum coordinates, double ptx, double pty)
 
             if (rn >= 3)
             {
-                bool inside = point_in_ring(ptx, pty, rx, ry, rn);
+                bool inside;
 
+                if (ring_idx == 0 && wgs84)
+                    ptx = ring_longitude(ptx, rx, rn);
+                inside = point_in_ring(ptx, pty, rx, ry, rn);
                 if (ring_idx == 0)
                 {
                     /* Exterior ring */
@@ -5834,14 +5885,13 @@ func_geo_contains(Datum *args, bool *nulls, int nargs)
         else
         {
             /* Standard PlexariDB point */
-            point_extract(args[1], &ptx, &pty, &pt_wgs84);
-            if (pt_wgs84)
-            {
-                /* point_extract returns (lat, lon); (lon, lat) is needed for x,y */
-                double tmp = ptx;
-                ptx = pty;
-                pty = tmp;
-            }
+            PointCoords p;
+
+            if (!point_extract(args[1], &p))
+                return cypher_make_jsonb_null();
+            ptx = p.x;
+            pty = p.y;
+            pt_wgs84 = p.wgs84;
         }
     }
 
@@ -5854,8 +5904,7 @@ func_geo_contains(Datum *args, bool *nulls, int nargs)
                     (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
                      errmsg("geo.contains() GeoJSON Polygon requires 'coordinates' field")));
 
-        return cypher_make_jsonb_bool(
-            geojson_polygon_contains_point(coords_d, ptx, pty));
+        return cypher_make_jsonb_bool(geojson_polygon_contains_point(coords_d, ptx, pty, pt_wgs84));
     }
     else if (geom_type && strcmp(geom_type, "MultiPolygon") == 0)
     {
@@ -5882,7 +5931,7 @@ func_geo_contains(Datum *args, bool *nulls, int nargs)
                 SET_VARSIZE(poly_jb, VARHDRSZ + v.val.binary.len);
                 memcpy(VARDATA(poly_jb), v.val.binary.data, v.val.binary.len);
 
-                if (geojson_polygon_contains_point(JsonbPGetDatum(poly_jb), ptx, pty))
+                if (geojson_polygon_contains_point(JsonbPGetDatum(poly_jb), ptx, pty, pt_wgs84))
                 {
                     pfree(poly_jb);
                     return cypher_make_jsonb_bool(true);
@@ -5924,6 +5973,8 @@ func_geo_contains(Datum *args, bool *nulls, int nargs)
                          errmsg("geo.contains() requires point and polygon in the same coordinate system")));
             }
 
+            if (poly_wgs84)
+                ptx = ring_longitude(ptx, px, n);
             inside = point_in_ring(ptx, pty, px, py, n);
             pfree(px);
             pfree(py);
