@@ -5541,9 +5541,9 @@ detect_geojson_type(Datum geom)
 /*
  * A polygon geometry read whole: every polygon of a MultiPolygon, and
  * every ring of each polygon, the first ring its exterior and the rest
- * its holes.  geo.area, geo.centroid, geo.perimeter and geo.intersects
- * read their argument through this, so a hole or a second polygon counts
- * in the answer instead of being skipped.
+ * its holes.  geo.area, geo.centroid, geo.contains, geo.intersects and
+ * geo.perimeter read their argument through this, so a hole or a second
+ * polygon counts in the answer instead of being skipped.
  */
 typedef struct GeoRing
 {
