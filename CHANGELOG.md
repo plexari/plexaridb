@@ -30,7 +30,10 @@ Each entry under Added, Changed and Fixed names the test that proves it.
   - **Breaking:** `point()` refuses a `crs` or `srid` that is unknown, does not
     fit the coordinates, or comes with the other.  A point that 0.1.0 stored
     from `x`, `y` and `crs: 'wgs-84'` was stored as a Cartesian one: write it
-    again.  One stored with `srid: 4326` is now measured in meters as it is.
+    again.  One stored with `srid: 4326` is now measured in meters, but it
+    keeps its `x` and `y`: it does not equal the point that `point()` makes
+    now, and has no `latitude` or `longitude`.  Write it again too where it is
+    compared or read by those names.
 - **A point without a coordinate is null, and heights count.**  A null, missing
   or text coordinate was read as 0, so a node without a location was found
   near latitude 0, longitude 0.  `point.distance`, `point.withinDistance` and
