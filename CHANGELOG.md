@@ -55,13 +55,20 @@ Each entry under Added, Changed and Fixed names the test that proves it.
     The distance between points of different systems is null, not an error.
     The `geo.*` functions and `fromGeoJSON` refuse a polygon or a position
     with a null or non-numeric part, which they skipped, and a number, a map
-    or another GeoJSON geometry in place of a polygon, for which `geo.area`
-    answered 0.  `geo.area` still answers 0 for a polygon of fewer than three
+    or a GeoJSON geometry such as a `LineString` in place of a polygon, for
+    which `geo.area` answered 0.  `geo.area` still answers 0 for a polygon of fewer than three
     points, an empty list among them.  A polygon's corners are taken as they
     are written: give one across the 180th meridian as maps
     (`{longitude: 190, latitude: 0}`) or GeoJSON, which keep the longitude, and
     not as `point()` values.  `geo.contains` finds a point in it by either
     longitude, 185 or -175.
+- **A Bolt driver's point is the point that `point()` makes.**  A WGS-84
+  point sent as a parameter was stored with the longitude and latitude it came
+  with, so one at longitude 200 did not equal `point({longitude: 200, ...})`,
+  which is at -160.
+  - **Test:** `drivers/python/tests/test_driver.py`
+    (`test_a_point_parameter_is_the_point_that_point_makes`).
+  - **Breaking:** a point parameter with a latitude past 90 or -90 is refused.
 - **Rounding no longer moves the `geo.centroid` of a small polygon.**  The
   centroid of one the size of a building, far from 0, 0, could be well
   outside it.

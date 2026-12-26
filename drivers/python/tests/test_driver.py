@@ -965,6 +965,44 @@ def test_map_parameters_beside_a_literal():
 ALL_TESTS.append(test_map_parameters_beside_a_literal)
 
 
+def test_a_point_parameter_is_the_point_that_point_makes():
+    """A driver's WGS-84 point with a longitude past 180 is taken around the
+    globe and one past a pole is refused.  The longitudes are what a Neo4j 5.26
+    server returned for the same parameters; it refuses the same latitudes."""
+    from neo4j.exceptions import ClientError
+    from neo4j.spatial import CartesianPoint, WGS84Point
+
+    print("Test: A point parameter is the point that point() makes... ", end="", flush=True)
+    driver = _driver()
+    with driver.session() as session:
+        session.run("MATCH (n:PtParam) DETACH DELETE n").consume()
+        for sent, want in [(200, -160), (-200, 160), (180, 180), (-180, -180), (181, -179), (540, 180), (720.5, 0.5)]:
+            for tail in [(5.0,), (5.0, 10.0)]:
+                p = WGS84Point((sent, *tail))
+                rec = session.run(
+                    "CREATE (n:PtParam {p: $p}) WITH n "
+                    "RETURN n.p AS stored, $p AS p, [$p][0] AS listed, n.p = point($m) AS same, "
+                    "       point.distance(n.p, point($m)) AS d",
+                    {"p": p, "m": dict(zip(("longitude", "latitude", "height"), p))}).single()
+                on_globe = WGS84Point((want, *tail))
+                assert rec["stored"] == rec["p"] == rec["listed"] == on_globe, (sent, rec)
+                assert rec["same"] is True and rec["d"] == 0, (sent, rec)
+        for c in [(0, 90.1), (0, 95), (0, -91), (200, 95), (0, 95, 10)]:
+            try:
+                got = session.run("RETURN $p AS p", {"p": WGS84Point(c)}).single()
+            except ClientError as e:
+                assert "latitude of a point must be from -90 to 90" in str(e), (c, e)
+            else:
+                raise AssertionError((c, got))
+        p = CartesianPoint((200, 95))
+        assert session.run("RETURN $p AS p", {"p": p}).single()["p"] == p
+        session.run("MATCH (n:PtParam) DETACH DELETE n").consume()
+    driver.close()
+    print("PASS")
+
+ALL_TESTS.append(test_a_point_parameter_is_the_point_that_point_makes)
+
+
 def test_a_parameter_arrives_as_it_was_sent():
     """Every kind of value a driver sends comes back equal and of its type:
     returned at once, and stored as a property.  A float keeps every digit and

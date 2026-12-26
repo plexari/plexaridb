@@ -208,6 +208,8 @@ with driver.session() as session:
     print([r["x"] for r in result])   # [10, 20, 30]
 ```
 
+A driver's WGS-84 point is stored as the one `point()` makes from the same coordinates: a longitude past 180 or -180 is taken around the globe, and a latitude past 90 or -90 is refused (`test_driver.py`: `test_a_point_parameter_is_the_point_that_point_makes`).
+
 Returned values map back to driver-native types; full nodes and relationships are returned as Bolt Node/Relationship structures with their labels and properties.
 
 ## Transactions

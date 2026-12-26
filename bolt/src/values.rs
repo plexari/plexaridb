@@ -754,6 +754,7 @@ pub const REFUSED_DEPTH: &str = "a parameter is nested too deeply";
 /// a query computes one instead (0.0 / 0.0, 1.0 / 0).
 pub const REFUSED_FLOAT: &str =
     "a float parameter is NaN or infinite, which a parameter cannot carry: compute it in the query (0.0 / 0.0, 1.0 / 0)";
+pub const REFUSED_LATITUDE: &str = "the latitude of a point must be from -90 to 90";
 pub const REFUSED_NOT_MAP: &str = "the parameters are not a map";
 
 /// Converts a client's parameter map to the engine's JSON text, or returns
@@ -861,6 +862,22 @@ fn moment(local_seconds: i64, nanos: i64, zone: Option<&str>, with_date: bool) -
     s
 }
 
+/// A longitude in degrees as the same meridian's from -180 to 180, as the
+/// engine's point() stores it.  The ends stay as they are sent.
+fn wrap_longitude(lon: f64) -> f64 {
+    if lon.abs() <= 180.0 {
+        return lon;
+    }
+    let lon = lon % 360.0;
+    if lon > 180.0 {
+        lon - 360.0
+    } else if lon < -180.0 {
+        lon + 360.0
+    } else {
+        lon
+    }
+}
+
 fn struct_param(out: &mut String, t: u8, f: &[Value]) -> Result<(), &'static str> {
     let bad = Err(REFUSED_STRUCT);
     match t {
@@ -933,6 +950,14 @@ fn struct_param(out: &mut String, t: u8, f: &[Value]) -> Result<(), &'static str
             let geo = srid == if coords == 3 { 4979 } else { 4326 };
             if !geo && srid != if coords == 3 { 9157 } else { 7203 } {
                 return bad;
+            }
+            // The point that point() makes from the same coordinates, so that
+            // the two are equal.
+            if geo {
+                if g[1].abs() > 90.0 {
+                    return Err(REFUSED_LATITUDE);
+                }
+                g[0] = wrap_longitude(g[0]);
             }
             let names: [&str; 3] = if geo { ["longitude", "latitude", "height"] } else { ["x", "y", "z"] };
             out.push_str(&format!("{{\"srid\":{srid}"));
@@ -1159,6 +1184,31 @@ mod tests {
         assert_eq!(params_to_json(&m(vec![("f".into(), Value::Float(f64::NAN))])), Err(REFUSED_FLOAT));
         assert_eq!(params_to_json(&Value::List(vec![])), Err(REFUSED_NOT_MAP));
         assert_eq!(params_to_json(&m(vec![("p".into(), Value::Struct(tag::POINT2D, vec![Value::Int(1), Value::Float(0.0), Value::Float(0.0)]))])), Err(REFUSED_STRUCT));
+    }
+
+    #[test]
+    fn a_point_parameter_is_on_the_globe() {
+        let point = |t, srid, c: &[f64]| {
+            let mut f = vec![Value::Int(srid)];
+            f.extend(c.iter().map(|x| Value::Float(*x)));
+            params_to_json(&Value::Map(vec![("p".into(), Value::Struct(t, f))]))
+        };
+        for (sent, stored) in [(200.0, "-160.0"), (-200.0, "160.0"), (180.0, "180.0"), (-180.0, "-180.0"),
+                               (181.0, "-179.0"), (540.0, "180.0"), (720.5, "0.5"), (18.25, "18.25")] {
+            assert_eq!(point(tag::POINT2D, 4326, &[sent, 5.0]).unwrap(),
+                       format!(r#"{{"p":{{"srid":4326,"longitude":{stored},"latitude":5.0}}}}"#));
+        }
+        assert_eq!(point(tag::POINT3D, 4979, &[200.0, -90.0, 500.0]).unwrap(),
+                   r#"{"p":{"srid":4979,"longitude":-160.0,"latitude":-90.0,"height":500.0}}"#);
+        for lat in [90.1, 95.0, -91.0] {
+            assert_eq!(point(tag::POINT2D, 4326, &[0.0, lat]), Err(REFUSED_LATITUDE));
+            assert_eq!(point(tag::POINT3D, 4979, &[0.0, lat, 1.0]), Err(REFUSED_LATITUDE));
+        }
+        for c in [[f64::NAN, 1.0], [f64::INFINITY, 1.0], [1.0, f64::NAN]] {
+            assert_eq!(point(tag::POINT2D, 4326, &c), Err(REFUSED_FLOAT));
+        }
+        // A Cartesian point has no globe.
+        assert_eq!(point(tag::POINT2D, 7203, &[200.0, 95.0]).unwrap(), r#"{"p":{"srid":7203,"x":200.0,"y":95.0}}"#);
     }
 
     #[test]
