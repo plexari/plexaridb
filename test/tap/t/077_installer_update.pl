@@ -426,12 +426,12 @@ PSQL
 
 # ---------------------------------------------------------------------------
 # The release workflow's publish step, run as the workflow has it, with a
-# stand-in for gh that hands over two builds' files and records the release
-# it is asked to create.
+# stand-in for gh that holds two builds' files and two container images, hands
+# over the ones --pattern names, and records the release it is asked to create.
 # ---------------------------------------------------------------------------
 my $workflow = slurp_file("$root/.github/workflows/release-artifacts.yml");
-like($workflow, qr{publish:\n\s+name: publish\n\s+needs: \[build, install\]\n},
-     'a release is published once every tarball is built and has been installed');
+like($workflow, qr{publish:\n\s+name: publish\n\s+needs: \[build, install, image\]\n},
+     'a release is published once every tarball has been installed and the images checked');
 my ($publish) = $workflow =~ /- name: Publish the release\n\s+run: \|\n((?:(?: {10}.*)?\n)+)/;
 ok($publish, 'the release workflow has a publish step');
 $publish =~ s/^ {10}//mg;
@@ -441,10 +441,30 @@ mkdir $gh_bin or die $!;
 append_to_file("$gh_bin/gh", <<'GH');
 #!/bin/bash
 if [ "$1 $2" = "run download" ]; then
-    # Called as: gh run download ID --dir DIR; one directory for each build.
+    # Called as: gh run download ID [--pattern GLOB] --dir DIR.  Each of the
+    # run's artifacts that the pattern matches gets a directory of its own.
+    shift 3
+    pattern='*'
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --pattern) pattern=$2 ;;
+            --dir) dir=$2 ;;
+            *) echo "gh run download: unexpected $1" >&2; exit 1 ;;
+        esac
+        shift 2
+    done
     for arch in amd64 arm64; do
-        mkdir -p "$5/build-$arch"
-        touch "$5/build-$arch/plexaridb-$arch.tar.gz" "$5/build-$arch/SHA256SUMS-linux-$arch"
+        build="plexaridb-9.9.9-$arch"
+        # shellcheck disable=SC2053  # the pattern is a glob
+        if [[ $build == $pattern ]]; then
+            mkdir -p "$dir/$build"
+            touch "$dir/$build/plexaridb-$arch.tar.gz" "$dir/$build/SHA256SUMS-linux-$arch"
+        fi
+        # shellcheck disable=SC2053
+        if [[ image-$arch == $pattern ]]; then
+            mkdir -p "$dir/image-$arch"
+            touch "$dir/image-$arch/image-$arch.tar.gz"
+        fi
     done
 else
     printf '%s\n' "$@" > "$RUNNER_TEMP/release_args"
@@ -469,10 +489,10 @@ sub publish_args
 
 my @args = publish_args('v9.9.9');
 is("@args[0..2]", 'release create v9.9.9', 'the publish step creates the release of the tag');
-my @files = grep { /^(?:plexaridb-|SHA256SUMS-|install\.sh$)/ } @args;
+my @files = grep { /^(?:plexaridb-|SHA256SUMS-|image-|install\.sh$)/ } @args;
 is(join(' ', sort @files),
    'SHA256SUMS-linux-amd64 SHA256SUMS-linux-arm64 install.sh plexaridb-amd64.tar.gz plexaridb-arm64.tar.gz',
-   'with every build\'s files and the installer as install.sh');
+   'with every build\'s files, the installer as install.sh and no container image');
 ok(!grep({ $_ eq '--prerelease' } @args), 'a version without a hyphen is an ordinary release');
 ok(scalar(grep { $_ eq '--prerelease' } publish_args('v9.9.10-rc.1')),
    'a version with a hyphen is a pre-release, which is never the latest');
