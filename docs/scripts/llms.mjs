@@ -19,6 +19,7 @@ import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "n
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { MARKER, changelogMarkdown, latestRelease } from "./changelog.mjs";
 import { BASE, withBase } from "./site.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -76,7 +77,7 @@ function parse(text) {
 }
 
 function toMarkdown(body, isMdx) {
-  let out = body.replace(/%%([a-zA-Z0-9_.]+)%%/g, (_, p) => lookup(p));
+  let out = body.replace(MARKER, () => changelogMarkdown()).replace(/%%([a-zA-Z0-9_.]+)%%/g, (_, p) => lookup(p));
   if (isMdx) {
     out = out
       .replace(/^import .*$/gm, "")
@@ -120,11 +121,15 @@ for (const pg of pages) {
   writeFileSync(out, `# ${pg.fm.title}\n\n> ${pg.fm.description}\n\n${toMarkdown(pg.body, pg.mdx)}`);
 }
 
+const release = latestRelease();
 const home = pages.find((p) => p.slug === "index");
 const lines = [`# PlexariDB`, "", `> ${home ? home.fm.description : ""}`, ""];
 lines.push(
   "Each link below is the Markdown copy of a page; drop the `.md` and add a trailing",
   "slash for its HTML.  Start with getting-started/for-agents.md.",
+  "",
+  `The latest release is ${release.version}.${release.ahead ? "  The pages may describe changes that are not in it yet:" : ""}`,
+  ...(release.ahead ? ["getting-started/whats-new.md lists them."] : []),
   "",
   `- [Overview](${BASE}/index.md): ${home ? home.fm.description : ""}`,
   ""

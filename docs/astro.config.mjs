@@ -1,6 +1,7 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import { unified } from '@astrojs/markdown-remark';
+import remarkChangelog from './scripts/remark-changelog.mjs';
 import remarkStats from './scripts/remark-stats.mjs';
 import remarkBase from './scripts/remark-base.mjs';
 import { SITE, BASE } from './scripts/site.mjs';
@@ -18,7 +19,7 @@ export default defineConfig({
     // processor from @astrojs/markdown-remark (a direct dependency for
     // this reason) instead of Astro's default, Satteri.
     processor: unified({
-      remarkPlugins: [remarkStats, remarkBase],
+      remarkPlugins: [remarkChangelog, remarkStats, remarkBase],
     }),
   },
   integrations: [
@@ -36,6 +37,8 @@ export default defineConfig({
       social: [
         { icon: 'github', label: 'GitHub', href: 'https://github.com/plexari/plexaridb' },
       ],
+      // Names the latest release above every page.
+      routeMiddleware: './src/release-notice.mjs',
       customCss: ['./src/styles/custom.css'],
       editLink: {
         baseUrl: 'https://github.com/plexari/plexaridb/edit/main/docs/',
@@ -48,6 +51,7 @@ export default defineConfig({
             { slug: 'getting-started/quickstart' },
             { slug: 'getting-started/neo4j-migration' },
             { slug: 'getting-started/for-agents' },
+            { slug: 'getting-started/whats-new' },
           ],
         },
         {

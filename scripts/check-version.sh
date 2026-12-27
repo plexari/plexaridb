@@ -40,6 +40,10 @@
 #   - plexaridb_basic's expected output shows <v> for the extension and
 #     for pdb_version().
 #   - The Helm chart's appVersion is <v>.
+#   - The documentation pages show <v> where they show what an install
+#     answers: extversion, pdb_version() and the health endpoint.  Prose
+#     about one release ("0.1.0 only warns") names that release and is not
+#     read.
 set -euo pipefail
 root="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 cd "$root"
@@ -131,6 +135,23 @@ exp=test/expected/plexaridb_basic.out
 grep -qx " plexaridb | $ver" "$exp" || bad "$exp does not show extversion $ver"
 awk '/^SELECT pdb_version\(\);/ {f=1; next} f && /^ [0-9]/ {print; exit}' "$exp" | grep -cx " $ver" >/dev/null \
     || bad "$exp does not show pdb_version() $ver"
+
+# What the documentation's examples show an install answering.
+pages=docs/src/content/docs
+shown=$(find "$pages" -name '*.md' -o -name '*.mdx' | LC_ALL=C sort | while IFS= read -r page; do
+    awk -v page="$page" '
+        /^ plexaridb \| [0-9]/ {print page ":" FNR ": " $3}
+        /^ pdb_version$/ {at = FNR + 2}
+        FNR == at && /^ [0-9]/ {print page ":" FNR ": " $1}
+        /^\{"status":.*"version":"[0-9]/ {
+            v = $0; sub(/.*"version":"/, "", v); sub(/".*/, "", v)
+            print page ":" FNR ": " v
+        }' "$page"
+done)
+[ -n "$shown" ] || bad "no page under $pages shows an install's version; this rule reads nothing"
+while IFS= read -r hit; do
+    [ -z "$hit" ] || [ "${hit##*: }" = "$ver" ] || bad "an example shows another release: $hit"
+done <<< "$shown"
 
 if [ "$fail" -ne 0 ]; then
     echo "check-version: plexaridb.control's default_version ($ver) is the one definition; make the rest agree"

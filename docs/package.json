@@ -7,7 +7,7 @@
     "predev": "node scripts/generate-stats.mjs",
     "dev": "astro dev",
     "prebuild": "node scripts/generate-stats.mjs",
-    "build": "astro build",
+    "build": "astro build --force",
     "preview": "astro preview",
     "generate-reference": "node scripts/generate-reference.mjs",
     "generate-stats": "node scripts/generate-stats.mjs",

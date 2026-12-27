@@ -15,11 +15,12 @@
 #       Rolls the Unreleased section into "## [V] - DATE" and moves the tree
 #       to V: both control files, the install scripts' names and every
 #       mention of them, the Bolt server's crate, the basic test's expected
-#       version, and sql/generated/released_surface.txt.  The upgrade
-#       script that waited for a version is named for V, and V's install
-#       script is kept in test/upgrade/ for the next one's test.  Then runs
-#       check-version.sh and check-changelog-breaking.sh.  Needs a clean
-#       tree; the result is left uncommitted for the gate.
+#       version, the version the documentation's examples show, and
+#       sql/generated/released_surface.txt.  The upgrade script that waited
+#       for a version is named for V, and V's install script is kept in
+#       test/upgrade/ for the next one's test.  Then runs check-version.sh
+#       and check-changelog-breaking.sh.  Needs a clean tree; the result is
+#       left uncommitted for the gate.
 #   scripts/release.sh tag
 #       After the release commit: makes the annotated tag vV on HEAD, its
 #       message the release's CHANGELOG section, and writes the same text to
@@ -216,6 +217,16 @@ def apply():
         "test/expected/plexaridb_basic.out",
         [(f"\n plexaridb | {old}\n", f"\n plexaridb | {version}\n"),
          (f"\n-------------\n {old}\n", f"\n-------------\n {version}\n")])
+    # What the documentation's examples show an install answering; the
+    # forms check-version.sh reads.
+    for path in git("ls-files", "docs/src/content/docs").split("\n"):
+        if path.endswith((".md", ".mdx")):
+            shown = edit(path, [(f"\n plexaridb | {old}\n", f"\n plexaridb | {version}\n"),
+                                (f"\n pdb_version\n-------------\n {old}\n",
+                                 f"\n pdb_version\n-------------\n {version}\n"),
+                                (f'"version":"{old}"', f'"version":"{version}"')], required=False)
+            if shown is not None:
+                writes[path] = shown
     moves = [(f"sql/extension/versions/plexaridb--{old}.sql",
               f"sql/extension/versions/plexaridb--{version}.sql")]
     if ps.has_enterprise(root):
