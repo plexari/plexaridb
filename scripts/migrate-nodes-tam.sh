@@ -48,7 +48,7 @@ echo "== 3/5 the extension SQL bundle"
 # expected and tolerated; any OTHER error is reported at the end (see
 # migrate-payload-tam.sh for why it does not stop the migration here).
 bundle_log="$(mktemp)"
-sed 's|MODULE_PATHNAME|$libdir/plexaridb|g' "$ROOT/sql/extension/versions/plexaridb--0.1.0.sql" \
+sed 's|MODULE_PATHNAME|$libdir/plexaridb|g' "$ROOT/sql/extension/versions/plexaridb--0.2.0.sql" \
     | psql_in -v ON_ERROR_STOP=0 -q > "$bundle_log" 2>&1 || true
 bundle_errors="$(grep -E '^(ERROR|FATAL|PANIC)' "$bundle_log" | grep -v "already exists" || true)"
 rm -f "$bundle_log"

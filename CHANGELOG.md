@@ -8,16 +8,21 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-27
+
 Points now follow Neo4j's rules for coordinate systems, missing coordinates and
 places off the globe, whether a query, GeoJSON or a Bolt driver makes them.
-Vector and hybrid searches no longer lose rows to pgvector's index settings, and
-`docker compose up` no longer opens its ports to the network.
+With pgvector 0.8 or later, vector and hybrid searches are no longer cut short
+by an index's default settings; under a selective scope or row security they can
+still return fewer rows than match.  `docker compose up` publishes its ports on
+`127.0.0.1` only.
 
 Some queries on points now give another answer or an error, and some points
 stored with 0.1.0 have to be written again: read the lines marked **Breaking**
 before you update.  The steps are to install the new files, restart PostgreSQL
-and run `ALTER EXTENSION plexaridb UPDATE` in each database:
-[Updating PlexariDB](https://docs.plexari.com/plexaridb/operations/updating/).
+and run `ALTER EXTENSION plexaridb UPDATE` in each database; the graph store
+needs no rebuild.  [Updating PlexariDB](https://docs.plexari.com/plexaridb/operations/updating/)
+has them in full.
 
 ### Changed
 
@@ -27,6 +32,9 @@ and run `ALTER EXTENSION plexaridb UPDATE` in each database:
   address.  Docker Engine older than 28.0.0 still lets other machines on the
   same local network reach ports published there.
   - **Test:** `scripts/check-compose-loopback.sh`.
+  - **Breaking:** a client on another machine can no longer connect.
+    `PDB_BIND_ADDRESS=0.0.0.0` lets it, and everyone else who reaches the
+    machine: set it on a network you trust only.
 
 ### Fixed
 
@@ -91,6 +99,11 @@ and run `ALTER EXTENSION plexaridb UPDATE` in each database:
   centroid of one the size of a building, far from 0, 0, could be well
   outside it.
   - **Test:** `plexaridb_geospatial`.
+- **A library built over an older version's build reports its own version.**
+  After an update of the source tree, `make` without `make clean` kept the last
+  version's number in the library, and `pdb_version()` and
+  `pdb_check_version()` answered with it.
+  - **Test:** `scripts/check-version.sh`.
 - **The installer refuses an x86-64 CPU without AVX2** before it replaces a
   file.  It warned and went on, and with the library preloaded PostgreSQL may
   not start on such a CPU.

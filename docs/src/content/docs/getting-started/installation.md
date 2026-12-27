@@ -192,11 +192,11 @@ SELECT pdb_version();
 ```
   extname  | extversion
 -----------+------------
- plexaridb | 0.1.0
+ plexaridb | 0.2.0
 
  pdb_version
 -------------
- 0.1.0
+ 0.2.0
 ```
 
 ## The enterprise extension

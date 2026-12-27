@@ -11,7 +11,7 @@
 #
 # THE CLASS
 #
-# sql/extension/versions/plexaridb--0.1.0.sql, the script CREATE EXTENSION
+# sql/extension/versions/plexaridb--0.2.0.sql, the script CREATE EXTENSION
 # runs, is generated from sql/extension/*.sql (tools/build_extension_sql.sh,
 # a make rule on the sources' mtimes).  A commit that changes a source and
 # not the bundle ships the old definition: a fresh checkout's mtimes leave
@@ -25,7 +25,7 @@
 #    from the committed sources (its --check).  Regenerate with
 #    ./tools/build_extension_sql.sh and commit the bundle with the source.
 # 2. The same holds for the enterprise extension's bundle,
-#    enterprise/plexaridb_enterprise--0.1.0.sql, and
+#    enterprise/plexaridb_enterprise--0.2.0.sql, and
 #    tools/build_enterprise_sql.sh over enterprise/sql/.
 # 3. enterprise/Makefile makes that bundle a prerequisite of `all`.  PGXS
 #    installs the bundle as it finds it, so without the prerequisite an
@@ -46,7 +46,7 @@ set -euo pipefail
 root="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 bad=0
 if ! out=$("$root/tools/build_extension_sql.sh" --check 2>&1); then
-    echo "check-extension-bundle: sql/extension/versions/plexaridb--0.1.0.sql is not what its sources build:"
+    echo "check-extension-bundle: sql/extension/versions/plexaridb--0.2.0.sql is not what its sources build:"
     echo "$out" | sed 's/^/  /'
     echo "  Run ./tools/build_extension_sql.sh and commit the bundle with the source."
     bad=1
@@ -62,7 +62,7 @@ for f in tools/build_extension_sql.sh scripts/load_runtime_modules.sh; do
 done
 if [ -d "$root/enterprise/sql" ]; then
     if ! ent=$("$root/tools/build_enterprise_sql.sh" --check 2>&1); then
-        echo "check-extension-bundle: enterprise/plexaridb_enterprise--0.1.0.sql is not what enterprise/sql/ builds:"
+        echo "check-extension-bundle: enterprise/plexaridb_enterprise--0.2.0.sql is not what enterprise/sql/ builds:"
         echo "$ent" | sed 's/^/  /'
         echo "  Run ./tools/build_enterprise_sql.sh and commit the bundle with the source."
         bad=1
