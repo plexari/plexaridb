@@ -687,6 +687,13 @@ DEPDIR_LOCAL = .deps
 # silently ignores missing files (first build).
 -include $(shell find src -path 'src/*/$(DEPDIR_LOCAL)/*.d' 2>/dev/null)
 
+# The version reaches the C files on the command line, which make does not
+# compare, so the objects that hold it are also made again when the control
+# file changes.  Without this, a build over the last release's objects gives a
+# library that reports the last release.
+VERSION_SOURCES := $(shell grep -rl --include='*.c' PLEXARIDB_VERSION_STRING src)
+$(VERSION_SOURCES:.c=.o) $(VERSION_SOURCES:.c=.bc): plexaridb.control
+
 # An object with no record of the headers it read -- built before the
 # records existed, or its record lost -- is invisible to the includes
 # above: no header change rebuilds it, so a struct it shares can change

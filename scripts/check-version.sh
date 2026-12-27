@@ -33,7 +33,8 @@
 #     CHANGELOG and HISTORY.md are history, and check-rule-teeth.sh's mutations plant stale
 #     names on purpose; none of them is read).
 #   - The Makefile builds the version into the extension from the control
-#     file (PLEXARIDB_VERSION_STRING); the Bolt server's crate names the
+#     file (PLEXARIDB_VERSION_STRING), and makes the objects that hold it
+#     again when that file changes; the Bolt server's crate names the
 #     same version and its metrics read the crate's (CARGO_PKG_VERSION);
 #     no C or Rust source types a version into a build_info or version
 #     string.
@@ -111,6 +112,9 @@ grep -q '^EXTVERSION := $(shell sed -n "s/^default_version' Makefile \
     || bad "Makefile does not read EXTVERSION from plexaridb.control"
 grep -q 'PG_CPPFLAGS += -DPLEXARIDB_VERSION_STRING=\\"$(EXTVERSION)\\"' Makefile \
     || bad "Makefile does not pass PLEXARIDB_VERSION_STRING to the extension"
+grep -qF "VERSION_SOURCES := \$(shell grep -rl --include='*.c' PLEXARIDB_VERSION_STRING src)" Makefile \
+    && grep -qxF '$(VERSION_SOURCES:.c=.o) $(VERSION_SOURCES:.c=.bc): plexaridb.control' Makefile \
+    || bad "Makefile does not make the objects that hold the version again when plexaridb.control changes"
 grep -q "^VERSION=\$(sed -n \"s/^default_version" build-release.sh \
     || bad "build-release.sh does not read its version from plexaridb.control"
 # The Helm chart labels what it deploys with the release (appVersion); its
