@@ -351,6 +351,11 @@ tamper-evident audit chain, SIEM export, field encryption and graph-aware
 role-based access control. It has a commercial license and is available on
 request.
 
+To ask about it, email [partners@plexari.com](mailto:partners@plexari.com). It
+helps to say what you are building, roughly how many nodes, edges and tenants
+your graph holds, where PostgreSQL runs, and which of these features you need.
+Please leave out confidential data.
+
 Copyright (c) 2026 Matthew Alford
 
 PostgreSQL and Neo4j are trademarks of their owners. PlexariDB is an independent
