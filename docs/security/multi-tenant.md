@@ -1533,7 +1533,7 @@ policy of the same name and a looser condition.  A restore that leaves out the r
 (schema only, or excluding `pdb_rls_record`) carries no lock and no
 confinement: run the source's enable calls again before tenants connect.
 The details are in
-[Backups: row security in a dump](/operations/backups/#row-security-in-a-dump);
+[Backups: row security in a dump](https://docs.plexari.com/plexaridb/operations/backups/#row-security-in-a-dump);
 `test/tap/t/072_rls_record_restore.pl` is the proving test.
 
 ## Setup checklist

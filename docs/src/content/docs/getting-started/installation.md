@@ -223,7 +223,7 @@ Manifests and a Helm chart are in `deploy/k8s/` and `deploy/helm/` in the reposi
 
 ## Next steps
 
-- [Quickstart](/getting-started/quickstart/): create a graph and run Cypher and algorithms in five minutes.
+- [Quickstart](/getting-started/quickstart/): create a graph and run Cypher and algorithms.
 - [Migrating from Neo4j](/getting-started/neo4j-migration/): point existing Neo4j drivers at PlexariDB.
 - [Architecture](/concepts/architecture/): how the engine fits inside PostgreSQL.
 - [Updating PlexariDB](/operations/updating/): move an install to a newer release.

@@ -37,7 +37,11 @@
 #   stale-source   a src/ file the tree does not have, named as a path (in
 #                  Markdown: in backticks or a link, outside fenced code)
 # and every Markdown file, outside fenced code, for:
-#   broken-link    a relative link whose target the tree does not carry
+#   broken-link    a relative link whose target the tree does not carry; and,
+#                  outside the site's pages, a link from the root ("/...")
+#                  that names no path of the tree: GitHub reads it from the
+#                  repository's root, and only the site's build reads it
+#                  from the site's
 # and every benchmark run directory (bench/comparisons/results/<run>/) for:
 #   run-evidence   a run's log (*.log), which the tree leaves out, or a run
 #                  with neither a summary (comparison.md, accuracy.md) nor a
@@ -90,6 +94,9 @@ CONTAINER_USERS = {"tigergraph", "postgres", "neo4j"}
 PERSONAL = re.compile(r"/(?:home|Users)/([A-Za-z][A-Za-z0-9._-]*)/")
 PRIVATE_DOC = re.compile(r"(?<![A-Za-z0-9_])\.(?:internal|claude)/[A-Za-z0-9_]")
 TRACKING = re.compile(r"\b(?:WO-[0-9]+|INS-[0-9]{3}|ADR-[0-9]{3}|REQ-[A-Z]+-[0-9]{3}|AC-[A-Z]+-[0-9]{3})\b")
+INLINE_CODE = re.compile(r"`[^`]*`")
+# Read by the site's build, which puts its base path before a "/..." link.
+SITE_PAGES = ("docs/src/content/", "docs/scripts/reference-notes/")
 COMMIT = re.compile(r"\]\((?:\.\./)*commit/[0-9a-f]{7,40}\)")
 FENCE = re.compile(r"^\s*(```|~~~)")
 LINK = re.compile(r"(?<!\!)\[[^\]^][^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)|^\[[^\]^][^\]]*\]:\s*(\S+)")
@@ -135,6 +142,11 @@ for rel in files:
             continue
         if fenced:
             continue
+        if not rel.startswith(SITE_PAGES):
+            for m in LINK.finditer(INLINE_CODE.sub("code", line)):
+                target = (m.group(1) or m.group(2)).split("#")[0].split("?")[0]
+                if target.startswith("/") and not target.startswith("//") and not ships(target.strip("/")):
+                    report("broken-link", rel, n, f"{target}  ({line.strip()})")
         for m in LINK.finditer(line):
             target = (m.group(1) or m.group(2)).split("#")[0].split("?")[0]
             if not target or target.startswith(("/", "<")) or re.match(r"^[a-z][a-z0-9+.-]*:", target):

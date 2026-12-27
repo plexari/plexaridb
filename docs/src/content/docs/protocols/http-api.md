@@ -131,5 +131,5 @@ A reader that keeps its own position can read the log by snapshot pairs with `pd
 ## Next steps
 
 - [Bolt protocol](/protocols/bolt/) — Neo4j driver compatibility and authentication
-- [Quickstart](/getting-started/quickstart/) — install the extension and load data
+- [Quickstart](/getting-started/quickstart/) — create a graph and query it
 - [Deployment](/operations/deployment/) — Helm chart and Kubernetes manifests (Bolt 7687, metrics 8080)

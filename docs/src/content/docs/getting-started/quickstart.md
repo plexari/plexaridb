@@ -1,13 +1,20 @@
 ---
 title: Quickstart
-description: Create a graph with Cypher, query it, and run graph algorithms — all from psql in five minutes.
+description: Create a graph with Cypher, query it, and run graph algorithms, all from psql.
 ---
 
 This walkthrough builds a small social graph with Cypher, queries it, and runs two graph algorithms. Everything happens in `psql`: the graph is stored inside PostgreSQL, so there is no second server to run.
 
-It assumes a database set up as in [Installation](/getting-started/installation/): with Docker, that is the `plexaridb` database. Every statement below runs on each test run of the docs, starting from an empty database, and the Cypher results shown as `--` comments are checked.
+It assumes a server with PlexariDB installed, as in [Installation](/getting-started/installation/). Work in a database made for this page, so that nothing here touches a graph of yours and cleaning up is dropping it. In `psql`, as a superuser:
 
-**In a database that already holds nodes**, the node ids and the PageRank scores will differ, and the cleanup step at the end deletes every `Person` node, yours included.
+```text
+CREATE DATABASE graph_quickstart;
+ALTER DATABASE graph_quickstart SET search_path = plexaridb, public;
+\c graph_quickstart
+CREATE EXTENSION plexaridb;
+```
+
+Every statement in steps 1 to 5 runs on each test run of the docs, starting from an empty database, and the Cypher results shown as `--` comments are checked. In a database that already holds nodes, the node ids and the PageRank scores differ.
 
 ## 1. Check the install
 
@@ -165,12 +172,11 @@ Alice → Carol → Dave, skipping the longer route through Bob.
 
 ## 6. Clean up
 
-Remove the nodes this walkthrough created, with their relationships. This deletes every `Person` node in the database:
+The examples in [Projections](/concepts/projections/) and [Tuning](/performance/tuning/) run on this graph, so keep the database if you want to try those. When you are done, drop it, with everything in it:
 
-<!-- example: cleanup -->
-```sql
-SELECT * FROM pdb_cypher('MATCH (n:Person) DETACH DELETE n');
--- {"labels_added": 0, "nodes_created": 0, "nodes_deleted": 4, "labels_removed": 0, "properties_set": 0, "_mutation_stats": true, "relationships_created": 0, "relationships_deleted": 4}
+```text
+\c postgres
+DROP DATABASE graph_quickstart;
 ```
 
 ## Where to go next

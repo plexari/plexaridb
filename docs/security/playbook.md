@@ -865,7 +865,7 @@ the C readers do.  They are not a confidentiality boundary: a caller's
 own qualifier can run on a row before the end probe does
 (`plexaridb_rls_node_only` records the ordering case).  The writers,
 administration functions, integrity checks and storage reports are not
-row security aware ([graph model](/concepts/graph-model/#sql-functions-and-graph-scope)).
+row security aware ([graph model](https://docs.plexari.com/plexaridb/concepts/graph-model/#sql-functions-and-graph-scope)).
 
 ### Tier 2 — reviewer question
 For every new `CREATE FUNCTION` or `CREATE OR REPLACE FUNCTION`:
