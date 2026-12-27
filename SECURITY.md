@@ -12,12 +12,20 @@
 
 Email security reports to: security@plexari.com
 
-### Response Timeline
+### What to Expect
 
-- **48 hours**: Acknowledgment of report
-- **7 days**: Initial assessment and severity classification
-- **30 days**: Fix developed and tested
-- **45 days**: Public disclosure (coordinated)
+PlexariDB is a small project. The times below are targets, not guarantees:
+
+- We aim to acknowledge your report within 3 business days.
+- We aim to send an initial assessment, including severity, within 10
+  business days.
+- We fix the most serious problems first. How long a fix takes depends on the
+  problem, and we will keep you updated while we work on it.
+- We ask you to keep the details private until a fix is released, and we will
+  agree on a disclosure date with you. If a fix is taking longer than 90 days,
+  we will discuss with you what to publish and when.
+- We will credit you when we publish the fix, unless you would rather we
+  didn't.
 
 ### What Qualifies
 
