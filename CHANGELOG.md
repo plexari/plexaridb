@@ -8,6 +8,15 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 
 ## [Unreleased]
 
+### Added
+
+- **A container image with each release.**  `ghcr.io/plexari/plexaridb` holds
+  PostgreSQL 16, PlexariDB, pgvector and the Bolt server, for amd64 (with
+  AVX2) and arm64, so trying PlexariDB needs no build.  The Bolt server that
+  accepts any credentials starts only with `PLEXARIDB_BOLT=open`.
+  - **Test:** `scripts/ci/runtime-image-check.sh`,
+    `test/readme/check_readme.py --image`.
+
 ## [0.2.0] - 2026-12-27
 
 Points now follow Neo4j's rules for coordinate systems, missing coordinates and

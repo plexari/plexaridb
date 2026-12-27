@@ -31,6 +31,13 @@
 #  5. The hooks create the extension, vector and the audit log, and run
 #     the loader on the directory the image copied the optional modules to.
 #
+#  6. The images start through docker/entrypoint.sh, which starts the Bolt
+#     server that checks no credentials only when PLEXARIDB_BOLT asks for
+#     it, and carry LICENSE and NOTICE.
+#  7. The release workflow builds the published image for any processor of
+#     its architecture, not for the build machine's own (the Dockerfile's
+#     default, which crashes on an older processor).
+#
 # scripts/ci/runtime-image-check.sh builds both and checks a fresh volume.
 # Pass a repository root to check another tree.  Exit 0 when clean, 1
 # otherwise.
@@ -53,6 +60,11 @@ for i, (name, start) in enumerate(order):
     bodies[name] = text[start:nxt if nxt > start else end]
 
 bad = []
+ENTRY = [
+    (r'COPY docker/entrypoint\.sh /usr/local/bin/plexaridb-entrypoint\.sh\nENTRYPOINT \["plexaridb-entrypoint\.sh"\]\nCMD \["postgres"\]',
+     "starts through docker/entrypoint.sh"),
+    (r"COPY LICENSE NOTICE /usr/share/doc/plexaridb/", "carries the licence and the notices"),
+]
 NEEDS = {
     "runtime": [
         (r"COPY --from=\S+ /plexaridb/sql/modules/optional /opt/plexaridb/sql/modules/optional\s", "copies sql/modules/optional"),
@@ -61,6 +73,7 @@ NEEDS = {
         (r"shared_preload_libraries = 'plexaridb'\" >> /usr/share/postgresql/postgresql\.conf\.sample", "preloads plexaridb"),
         (r"postgresql-16-pgvector", "installs pgvector"),
         (r"libgomp1", "installs the OpenMP runtime"),
+        *ENTRY,
     ],
     "alpine-runtime": [
         (r"COPY --from=\S+ /plexaridb/sql/modules/optional /opt/plexaridb/sql/modules/optional\s", "copies sql/modules/optional"),
@@ -69,6 +82,7 @@ NEEDS = {
         (r"shared_preload_libraries = 'plexaridb'\" >> /usr/local/share/postgresql/postgresql\.conf\.sample", "preloads plexaridb"),
         (r"COPY --from=\S+ /usr/local/lib/postgresql/vector\.so", "copies pgvector"),
         (r"apk add --no-cache libgomp", "installs the OpenMP runtime"),
+        *ENTRY,
     ],
 }
 for stage, needs in NEEDS.items():
@@ -92,6 +106,17 @@ if not re.search(r"^\s*/opt/plexaridb/scripts/load_runtime_modules\.sh local \S+
     bad.append("docker/initdb/02-load-modules.sh no longer runs the loader on /opt/plexaridb/sql/modules")
 if not re.search(r"^\s*-c \"SELECT plexaridb\.pdb_audit_log_create\(\);\"", hook2, re.M):
     bad.append("docker/initdb/02-load-modules.sh no longer creates the audit log")
+
+W = ".github/workflows/release-artifacts.yml"
+workflow = open(W, encoding="utf-8").read()
+for arch, march in (("amd64", "x86-64-v3"), ("arm64", "armv8-a")):
+    if not re.search(rf"arch: {arch}, runner: \S+, march: {march} ", workflow):
+        bad.append(f"{W} no longer builds the {arch} image for {march}")
+if '--build-arg "MARCH=${{ matrix.march }}"' not in workflow:
+    bad.append(f"{W} builds the image for the runner's own processor")
+entry = open("docker/entrypoint.sh", encoding="utf-8").read()
+if not re.search(r'^case "\$\{PLEXARIDB_BOLT:-off\}" in\n    off\) exec docker-entrypoint\.sh "\$@" ;;', entry, re.M):
+    bad.append("docker/entrypoint.sh starts the open Bolt server unasked")
 
 if bad:
     print("check-runtime-images: a production image lacks what its databases need:")

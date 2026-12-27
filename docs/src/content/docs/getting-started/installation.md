@@ -9,7 +9,21 @@ PlexariDB is a PostgreSQL extension. There is no separate server to operate: the
 
 ## Docker (recommended for evaluation)
 
-The repository ships a Docker environment with PostgreSQL 16, the extension preloaded, and the Bolt server already listening.
+The published image has PostgreSQL 16 with the extension preloaded, pgvector, and the Bolt server, for amd64 (with AVX2) and arm64:
+
+```bash
+docker run -d --name plexaridb --shm-size 1g \
+  -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=plexaridb -e PLEXARIDB_BOLT=open \
+  -p 127.0.0.1:5434:5432 -p 127.0.0.1:7687:7687 \
+  ghcr.io/plexari/plexaridb
+docker exec -it plexaridb psql -h 127.0.0.1 -U postgres plexaridb
+```
+
+The first start creates the `plexaridb` database, ready to use. `PLEXARIDB_BOLT=open` starts a Bolt server that accepts any credentials and runs every client as the superuser, so keep its port on `127.0.0.1`; without the variable only PostgreSQL starts. `latest` is the newest release, and each release has a tag of its own. To run the image with real data, see [Deployment](/operations/deployment/#docker).
+
+### From the repository
+
+The repository ships a Docker environment built from source, with the same PostgreSQL and the Bolt server already listening.
 
 You need Git and Docker with Compose. `psql` on the host is optional: the helper script below runs it inside the container. The default memory settings fit a machine with about 8 GB of RAM; [Settings](#settings) has the variables that change them.
 

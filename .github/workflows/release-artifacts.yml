@@ -118,15 +118,55 @@ jobs:
 
       - name: Install every tarball and run a query
         run: |
-          gh run download "$GITHUB_RUN_ID" --pattern "*-${{ matrix.arch }}" --dir "$RUNNER_TEMP/builds"
+          gh run download "$GITHUB_RUN_ID" --pattern "plexaridb-*-${{ matrix.arch }}" --dir "$RUNNER_TEMP/builds"
           bash scripts/ci/release-install-test.sh "$RUNNER_TEMP"/builds/*
+
+  # The container image, PostgreSQL 16 with the extension.  The README's
+  # examples and scripts/ci/runtime-image-check.sh run against it, and the
+  # image that passed is the one published: it is kept as an artifact, not
+  # built again.
+  image:
+    name: image (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # march as in build-release.sh: the Dockerfile's default is the
+        # build machine's own processor.
+        include:
+          - { arch: amd64, runner: ubuntu-22.04, march: x86-64-v3 }
+          - { arch: arm64, runner: ubuntu-22.04-arm, march: armv8-a }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build the image
+        run: docker build -f docker/Dockerfile --target runtime --build-arg "MARCH=${{ matrix.march }}" -t "plexaridb-release:${{ matrix.arch }}" .
+
+      - name: Check it on a fresh volume
+        run: bash scripts/ci/runtime-image-check.sh --image "plexaridb-release:${{ matrix.arch }}"
+
+      - name: Run the README's examples on it
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q -r requirements-dev.txt
+          "$RUNNER_TEMP/venv/bin/python" test/readme/check_readme.py --image "plexaridb-release:${{ matrix.arch }}"
+
+      - name: Keep the image
+        run: docker save "plexaridb-release:${{ matrix.arch }}" | gzip > "$RUNNER_TEMP/image-${{ matrix.arch }}.tar.gz"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ matrix.arch }}
+          path: ${{ runner.temp }}/image-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+          retention-days: 7
 
   # One job publishes, once every tarball is built and has been installed.  `gh release create` keeps
   # the release a draft until every file is uploaded, so the release that
   # installers take as the latest is never one with files missing.
   publish:
     name: publish
-    needs: [build, install]
+    needs: [build, install, image]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-22.04
     permissions:
@@ -151,7 +191,7 @@ jobs:
 
       - name: Publish the release
         run: |
-          gh run download "$GITHUB_RUN_ID" --dir "$RUNNER_TEMP/builds"
+          gh run download "$GITHUB_RUN_ID" --pattern "plexaridb-*" --dir "$RUNNER_TEMP/builds"
           mkdir "$RUNNER_TEMP/release"
           mv "$RUNNER_TEMP"/builds/*/* "$RUNNER_TEMP/release/"
           cp install-remote.sh "$RUNNER_TEMP/release/install.sh"
@@ -162,3 +202,33 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --verify-tag \
             --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" \
             "${prerelease[@]}" "$RUNNER_TEMP"/release/*
+
+  # The images go out after the release, each under a tag of its own
+  # architecture, then under the version, which names both.  Only a release
+  # that is not a pre-release moves `latest`.
+  publish-image:
+    name: publish the image
+    needs: publish
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      actions: read     # read this run's images
+      packages: write   # push to ghcr.io
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - name: Push both architectures and the tags that name them
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" --pattern "image-*" --dir "$RUNNER_TEMP/images"
+          for arch in amd64 arm64; do
+            docker load -i "$RUNNER_TEMP/images/image-$arch/image-$arch.tar.gz"
+            docker tag "plexaridb-release:$arch" "$IMAGE:$version-$arch"
+            docker push "$IMAGE:$version-$arch"
+          done
+          tags=(-t "$IMAGE:$version")
+          case "$version" in *-*) ;; *) tags+=(-t "$IMAGE:latest") ;; esac
+          docker buildx imagetools create "${tags[@]}" "$IMAGE:$version-amd64" "$IMAGE:$version-arm64"

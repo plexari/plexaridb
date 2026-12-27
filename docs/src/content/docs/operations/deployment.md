@@ -95,6 +95,9 @@ each other although they touch different rows.
   docker build -f docker/Dockerfile --target runtime -t plexaridb:latest .
   ```
 
+  Each release publishes this image as `ghcr.io/plexari/plexaridb`, for amd64
+  (with AVX2) and arm64, tagged with the version and `latest`.
+
 - `alpine-runtime` — the same on `postgres:16-alpine`.
 
 On a fresh volume the runtime images create the extension and the audit log
@@ -107,15 +110,23 @@ and an optional module.
 The images expose **5432** (PostgreSQL), **7687** (Bolt), and **8080**
 (the metrics port: `/health` and `/metrics`), and ship a `pg_isready`-based `HEALTHCHECK`.
 
-They use the standard `postgres` entrypoint:
+They start PostgreSQL through the standard `postgres` entrypoint, with its
+variables and arguments:
 
 ```bash
-docker run -d --name plexaridb \
+docker run -d --name plexaridb --shm-size 1g \
   -e POSTGRES_PASSWORD="$(openssl rand -base64 32)" \
-  -p 5432:5432 -p 7687:7687 -p 8080:8080 \
+  -p 127.0.0.1:5432:5432 \
   -v plexaridb_data:/var/lib/postgresql/data \
   plexaridb:latest
 ```
+
+The Bolt server does not start by itself. Run one that checks credentials in a
+container of its own ([The Bolt server as a process](#the-bolt-server-as-a-process)), as the
+Kubernetes manifests do. `-e PLEXARIDB_BOLT=open` starts one in the same
+container that accepts any credentials and runs every client as the superuser:
+use it only to try PlexariDB out, with its port published on `127.0.0.1`. If
+that Bolt server dies, the container stops.
 
 The preload is written when the volume is first initialised. A data directory
 created elsewhere needs it set (`ALTER SYSTEM SET shared_preload_libraries =

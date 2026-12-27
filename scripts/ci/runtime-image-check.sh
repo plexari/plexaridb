@@ -9,6 +9,7 @@
 # runtime-image-check.sh -- a production image works on a fresh volume.
 #
 #   scripts/ci/runtime-image-check.sh [runtime|alpine-runtime ...]
+#   scripts/ci/runtime-image-check.sh --image IMAGE
 #
 # Builds each target of docker/Dockerfile (both by default), starts it on a
 # fresh volume with PDB_OPTIONAL_MODULES=cdc, and checks what a user gets
@@ -16,23 +17,36 @@
 # through Cypher, the default modules installed with the extension
 # (pdb_hybrid_search answers), the audit log created, and the optional
 # module the variable named loaded (pdb_cdc_poll exists).
+# Then PLEXARIDB_BOLT: no Bolt server without it, an unknown value refused,
+# and with "open" a server that listens, a clean stop, and a container that
+# ends when its Bolt server does.
 # Each container is removed after its check; the images are kept, tagged
-# plexaridb-check:<target>.  Exit 0 when every target passes.
+# plexaridb-check:<target>.  With --image nothing is built: the image named
+# is checked as it is.  Exit 0 when every target passes.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
+given=
+if [ "${1:-}" = --image ]; then
+    given="${2:?--image takes an image}"
+    set -- image
+fi
 targets=("$@")
 [ ${#targets[@]} -eq 0 ] && targets=(runtime alpine-runtime)
 fail=0
+# Whether something accepts connections on the Bolt port, over bash's own
+# TCP: the images have no network client in common.
+# shellcheck disable=SC2016  # expanded in the container
+bolt_answers='bash -c "exec 3<>/dev/tcp/127.0.0.1/7687" 2>/dev/null && echo yes || echo no'
 
 for t in "${targets[@]}"; do
-    img="plexaridb-check:$t"
+    img="${given:-plexaridb-check:$t}"
     name="plexaridb-check-$t-$$"
-    echo "=== $t: build"
     # The build's output is kept and its end printed on failure: without it
     # the log says only which command failed, not why.
     blog=$(mktemp)
-    if ! docker build --progress=plain -f docker/Dockerfile --target "$t" -t "$img" . >"$blog" 2>&1; then
+    [ -n "$given" ] || echo "=== $t: build"
+    if [ -z "$given" ] && ! docker build --progress=plain -f docker/Dockerfile --target "$t" -t "$img" . >"$blog" 2>&1; then
         tail -n 40 "$blog"
         rm -f "$blog"
         echo "FAIL: $t does not build"; fail=1; continue
@@ -65,8 +79,33 @@ for t in "${targets[@]}"; do
         check "the audit log is created" "$(q "SELECT to_regclass('plexaridb.pdb_audit_log') IS NOT NULL")" "t"
         check "PDB_OPTIONAL_MODULES loaded change capture" "$(q "SELECT to_regproc('plexaridb.pdb_cdc_poll') IS NOT NULL")" "t"
         check "no upgrade check is left to run" "$(docker exec "$name" sh -c 'test -e /usr/local/bin/plexaridb-upgrade-check.sh && echo present || echo absent')" "absent"
+        check "the licence and the notices are in the image" "$(docker exec "$name" sh -c 'cd /usr/share/doc/plexaridb && test -s LICENSE && test -s NOTICE && echo yes')" "yes"
+        check "no Bolt server runs unasked" "$(docker exec "$name" sh -c "$bolt_answers")" "no"
     fi
-    docker rm -f "$name" >/dev/null 2>&1
+    docker rm -fv "$name" >/dev/null 2>&1
+
+    echo "=== $t: PLEXARIDB_BOLT"
+    out=$(docker run --rm -e POSTGRES_PASSWORD=check -e PLEXARIDB_BOLT=yes "$img" 2>&1) && out="it started"
+    check "an unknown value is refused" "$out" 'plexaridb: PLEXARIDB_BOLT is "yes"; it takes "open" or "off"'
+    start_bolt() {
+        docker run -d --name "$name" -e POSTGRES_PASSWORD=check -e POSTGRES_DB=check -e PLEXARIDB_BOLT=open "$img" >/dev/null
+        got=no
+        for _ in $(seq 1 120); do
+            sleep 1
+            got=$(docker exec "$name" sh -c "$bolt_answers" 2>/dev/null)
+            [ "$got" != yes ] || break
+        done
+        check "the Bolt server listens" "$got" "yes"
+    }
+    start_bolt
+    docker stop -t 30 "$name" >/dev/null
+    check "a stop is clean" \
+        "$(docker inspect -f '{{.State.ExitCode}}' "$name")|$(docker logs "$name" 2>&1 | grep -c 'database system is shut down' | sed 's/^[1-9][0-9]*$/shut down/')" "0|shut down"
+    docker rm -fv "$name" >/dev/null 2>&1
+    start_bolt
+    docker exec "$name" sh -c 'for p in /proc/[0-9]*; do [ "$(cat "$p/comm" 2>/dev/null)" != plexaridb-bolt ] || kill -9 "${p#/proc/}"; done'
+    check "the container ends with its Bolt server" "$(timeout 30 docker wait "$name")" "1"
+    docker rm -fv "$name" >/dev/null 2>&1
 done
 
 if [ $fail -ne 0 ]; then
