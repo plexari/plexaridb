@@ -8,6 +8,17 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 
 ## [Unreleased]
 
+Points now follow Neo4j's rules for coordinate systems, missing coordinates and
+places off the globe, whether a query, GeoJSON or a Bolt driver makes them.
+Vector and hybrid searches no longer lose rows to pgvector's index settings, and
+`docker compose up` no longer opens its ports to the network.
+
+Some queries on points now give another answer or an error, and some points
+stored with 0.1.0 have to be written again: read the lines marked **Breaking**
+before you update.  The steps are to install the new files, restart PostgreSQL
+and run `ALTER EXTENSION plexaridb UPDATE` in each database:
+[Updating PlexariDB](https://docs.plexari.com/plexaridb/operations/updating/).
+
 ### Changed
 
 - **`docker compose up` publishes its ports on `127.0.0.1` only.**  They were
