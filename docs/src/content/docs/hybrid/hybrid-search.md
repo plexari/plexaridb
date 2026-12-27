@@ -89,8 +89,10 @@ instead of averaging the scores:
   differences do not dominate.
 - **A missing signal is handled.** A node absent from one signal's candidates ranks
   after every node in it.
-- **Ties are deterministic.** Ties in a signal, and in the combined score, are broken
-  by node id, so the result is the same on every run.
+- **Ties are broken by node id**, within a signal and in the combined score, so a search
+  normally returns the same result while the data, indexes and settings stay the same. There
+  is one exception: when the embeddings have a pgvector column, which of several equally
+  distant ones at the candidate limit are kept is not fixed.
 
 ## Worked example
 
