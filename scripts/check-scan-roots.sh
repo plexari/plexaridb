@@ -84,6 +84,7 @@ EXEMPT = [
     ("scripts/ci/docs.sh", "scripts/generate-reference.mjs", "relative to docs/, where it runs"),
     ("scripts/ci/docs.sh", "scripts/generate-stats.mjs", "relative to docs/, where it runs"),
     ("scripts/ci/docs.sh", "scripts/generate-bench-tables.mjs", "relative to docs/, where it runs"),
+    ("scripts/ci/docs.sh", "scripts/changelog.test.mjs", "relative to docs/, where it runs"),
     ("scripts/ci/docs.sh", "scripts/check-site.mjs", "relative to docs/, where it runs"),
     ("scripts/ci/compile-matrix.sh", "enterprise/plexaridb_enterprise.so", "build output"),
     ("scripts/ci/isolation.sh", "test/isolation/output_iso/regression.diffs", "test output"),
