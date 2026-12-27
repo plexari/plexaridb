@@ -19,6 +19,7 @@ import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "n
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { MARKER, changelogMarkdown, latestRelease, releaseLine } from "./changelog.mjs";
 import { BASE, withBase } from "./site.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -76,7 +77,7 @@ function parse(text) {
 }
 
 function toMarkdown(body, isMdx) {
-  let out = body.replace(/%%([a-zA-Z0-9_.]+)%%/g, (_, p) => lookup(p));
+  let out = body.replace(MARKER, () => changelogMarkdown()).replace(/%%([a-zA-Z0-9_.]+)%%/g, (_, p) => lookup(p));
   if (isMdx) {
     out = out
       .replace(/^import .*$/gm, "")
@@ -125,6 +126,8 @@ const lines = [`# PlexariDB`, "", `> ${home ? home.fm.description : ""}`, ""];
 lines.push(
   "Each link below is the Markdown copy of a page; drop the `.md` and add a trailing",
   "slash for its HTML.  Start with getting-started/for-agents.md.",
+  "",
+  `${releaseLine(latestRelease())}  What each release changed: getting-started/whats-new.md.`,
   "",
   `- [Overview](${BASE}/index.md): ${home ? home.fm.description : ""}`,
   ""

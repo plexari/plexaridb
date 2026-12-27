@@ -71,7 +71,8 @@ scripts/release.sh plan                  # the next version, and why
    rolls Unreleased into `## [<version>] - <date>` and moves the tree to the
    new version: both control files, the install scripts' names and every
    mention of them, the Bolt server's crate, the chart's `appVersion`, the
-   basic test's expected version, and both `released_surface.txt` files.
+   basic test's expected version, the version the documentation's examples
+   show, and both `released_surface.txt` files.
    It then runs `scripts/check-version.sh` and
    `scripts/check-changelog-breaking.sh`.  If it stops part way it says so;
    the tree was clean when it started, so `git reset --hard HEAD` restores
@@ -99,6 +100,12 @@ pre-release, which the installer takes only when `--version` names it.
 ```bash
 git push origin v<version>
 ```
+
+The documentation site is built from `main` and reads the latest release from
+the changelog, so it calls `<version>` released as soon as the release commit
+is on `main`.  Put that commit on `main` only when the tag is about to be
+pushed too.  The site does not call a pre-release the latest release, but its
+examples show the pre-release's version, as a build from `main` does.
 
 `scripts/check-release-script.sh` cuts a release candidate and then the
 release on a copy of the tree at every gate, so the script works on the

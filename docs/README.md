@@ -28,6 +28,7 @@ docs/
 │   ├── reference/            # GENERATED, except known-issues.md
 │   └── contributing/         # dev environment, testing
 ├── src/data/stats.json       # GENERATED counts and benchmark figures
+├── src/release-notice.mjs    # the line above every page that names the latest release
 └── scripts/
     ├── generate-reference.mjs    # reference/ from the SQL a default install loads
     ├── reference-internal.tsv    # the functions the reference lists as internal, by rule
@@ -36,9 +37,12 @@ docs/
     ├── generate-stats.mjs        # src/data/stats.json
     ├── remark-stats.mjs          # fills %%stats%% tokens in the pages
     ├── site.mjs                  # where the site is served: its host and base path
+    ├── changelog.mjs             # the latest release and the What's New page, read from CHANGELOG.md
+    ├── changelog.test.mjs        # what changelog.mjs reads, on small changelogs and on ours
+    ├── remark-changelog.mjs      # puts the changelog in the What's New page
     ├── remark-base.mjs           # puts the base path in front of the pages' root links
     ├── llms.mjs                  # llms.txt and a Markdown copy of every page (postbuild)
-    └── check-site.mjs            # internal links resolve and carry the base path; llms.txt lists every page
+    └── check-site.mjs            # internal links resolve and carry the base path; llms.txt lists every page; each names the latest release
 ```
 
 ## Building
@@ -46,9 +50,15 @@ docs/
 No Node on the host is needed: `scripts/ci/docs.sh` builds the site in a
 container with a pinned Node, from `package-lock.json`.  It regenerates the
 reference and the stats and fails if either changed (the regenerated files
-are left in the tree to commit), builds the site, checks the build, and
+are left in the tree to commit), tests how the changelog is read, builds the
+site, checks the build, and
 runs `npm audit` on the lockfile: an advisory at any severity fails it, and
 so does a registry it cannot reach.  The gate runs it.
+
+The build passes `--force` to Astro, which otherwise keeps a page it rendered
+before while the page's own file is unchanged, though `CHANGELOG.md` or
+`stats.json`, which fill it in, may have changed.  The dev server keeps it too:
+after such a change, start it with `npm run dev -- --force`.
 
 ```bash
 bash scripts/ci/docs.sh                 # what the gate runs; output in docs/dist/

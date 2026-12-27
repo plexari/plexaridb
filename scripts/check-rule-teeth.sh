@@ -3514,6 +3514,12 @@ MUTATIONS = [
      "            pass\n",
      "a release that leaves its upgrade script without a version",
      "upgrade script"),
+    # check-release-script.sh: the documentation's examples move to the release
+    ("scripts/check-release-script.sh", "scripts/release.sh",
+     "                writes[path] = shown\n",
+     "                pass\n",
+     "a release that leaves the documentation's examples at the last one",
+     "an example shows another release"),
     # check-version.sh: the upgrade scripts are installed
     ("scripts/check-version.sh", "Makefile",
      "DATA += $(filter-out %--unreleased.sql,$(wildcard sql/extension/versions/plexaridb--*--*.sql))\n",
@@ -3531,6 +3537,19 @@ MUTATIONS = [
      f"appVersion: \"{VER}\"\n", "appVersion: \"1.0.0\"\n",
      "a chart labelling its deployment with another release",
      "appVersion is not"),
+    # check-version.sh: the documentation's examples show the release
+    ("scripts/check-version.sh", "docs/src/content/docs/getting-started/installation.md",
+     f" plexaridb | {VER}\n", f" plexaridb | {OTHER_VER}\n",
+     "a page showing another release in pg_extension",
+     "an example shows another release: docs/src/content/docs/getting-started/installation.md"),
+    ("scripts/check-version.sh", "docs/src/content/docs/getting-started/quickstart.md",
+     f"-------------\n {VER}\n", f"-------------\n {OTHER_VER}\n",
+     "a page showing another release from pdb_version()",
+     "an example shows another release: docs/src/content/docs/getting-started/quickstart.md"),
+    ("scripts/check-version.sh", "docs/src/content/docs/protocols/http-api.md",
+     f"\"version\":\"{VER}\"", f"\"version\":\"{OTHER_VER}\"",
+     "a page showing another release from the health endpoint",
+     "an example shows another release: docs/src/content/docs/protocols/http-api.md"),
     # check-public-tree.sh: what the public copy carries that its reader cannot use
     ("scripts/check-public-tree.sh", "examples/single_snapshot_acl_demo.sh",
      "Documentation:  docs/src/content/docs/concepts/snapshot-consistency.md",

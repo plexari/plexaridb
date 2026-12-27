@@ -43,6 +43,17 @@
   height: 1.75rem;
 }
 
+/* The line that names the latest release is on every page, so it is quiet. */
+:root {
+  --sl-color-banner-bg: var(--sl-color-gray-6);
+  --sl-color-banner-text: var(--sl-color-gray-2);
+}
+.sl-banner {
+  font-size: var(--sl-text-sm);
+  padding-block: 0.5rem;
+  box-shadow: none;
+}
+
 /* Headings sit tighter, as on plexari.com. */
 .sl-markdown-content :is(h1, h2, h3),
 .hero h1,

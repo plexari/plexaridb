@@ -26,7 +26,7 @@ name: Docs site
 on:
   push:
     branches: [main]
-    paths: ['docs/**', 'sql/**', 'scripts/ci/docs.sh', '.github/workflows/docs-site.yml']
+    paths: ['docs/**', 'CHANGELOG.md', 'sql/**', 'scripts/ci/docs.sh', '.github/workflows/docs-site.yml']
   workflow_dispatch:
 
 permissions:
