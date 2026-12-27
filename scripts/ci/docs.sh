@@ -12,11 +12,13 @@
 # docs/package-lock.json:
 #   1. regenerates the API reference, the site's stats and the Performance
 #      pages' tables, and fails when any differs from what is committed;
-#   2. builds the site (astro build), which writes llms.txt and a Markdown
+#   2. tests what the site reads out of CHANGELOG.md
+#      (docs/scripts/changelog.test.mjs);
+#   3. builds the site (astro build), which writes llms.txt and a Markdown
 #      copy of every page (docs/scripts/llms.mjs);
-#   3. reads the build (docs/scripts/check-site.mjs): every internal link
+#   4. reads the build (docs/scripts/check-site.mjs): every internal link
 #      resolves, and llms.txt lists every page;
-#   4. audits the lockfile (npm audit): any published advisory against a
+#   5. audits the lockfile (npm audit): any published advisory against a
 #      package the site installs fails, at every severity.  The audit asks
 #      the npm registry, so this step needs the network; a registry it
 #      cannot reach fails too, never passes unchecked.
@@ -67,6 +69,9 @@ if ! diff -r "$before/reference" "$REPO_ROOT/docs/src/content/docs/reference" >/
     echo "The regenerated files are in the tree now: read the diff and commit it."
     exit 1
 fi
+
+echo "--- what the site reads out of the changelog ---"
+run_node node --test --test-reporter=dot scripts/changelog.test.mjs
 
 echo "--- astro build ---"
 run_node npm run build --silent
