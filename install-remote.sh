@@ -7,30 +7,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # PlexariDB Install Script (pre-built binaries, no build tools needed)
-#
-# Usage:
-#   curl -fsSL https://plexari.com/plexaridb/install.sh | sudo bash
-#   curl -fsSL https://plexari.com/plexaridb/install.sh | sudo bash -s -- --pg-version 17
-#
-# Options:
-#   --pg-version         PostgreSQL major version (auto-detected if omitted)
-#   --version            PlexariDB version to install (default: the latest
-#                        release)
-#   --package FILE       Install from a local tarball instead of downloading
-#   --checksums FILE     The release's checksum file for --package; the
-#                        tarball is installed only if its SHA-256 is in it
-#   --update             After installing a new release and restarting
-#                        PostgreSQL: run ALTER EXTENSION plexaridb UPDATE in
-#                        every database that has the extension, and check
-#                        each.  Installs no files and restarts nothing
-#   --configure-preload  Add plexaridb to shared_preload_libraries via
-#                        ALTER SYSTEM (requires a running server; a restart
-#                        is still needed afterwards — never done for you)
-#   --check              Verify install without changing anything; with
-#                        --package and --checksums, verify the tarball
-#
-# A downloaded tarball is always verified against the release's checksum
-# file, which is downloaded from the same GitHub release.
+# usage() below describes the options; --help prints it.
 
 set -euo pipefail
 
@@ -39,6 +16,38 @@ set -euo pipefail
 # runs nothing, and the script does not exit while curl still has some of it
 # to send, which curl would report as an error.
 {
+
+# The text is in the script and not read from its file: piped from curl, there
+# is no file.
+usage() {
+    cat <<'USAGE'
+PlexariDB Install Script (pre-built binaries, no build tools needed)
+
+Usage:
+  curl -fsSL https://plexari.com/plexaridb/install.sh | sudo bash
+  curl -fsSL https://plexari.com/plexaridb/install.sh | sudo bash -s -- --pg-version 17
+
+Options:
+  --pg-version         PostgreSQL major version (auto-detected if omitted)
+  --version            PlexariDB version to install (default: the latest
+                       release)
+  --package FILE       Install from a local tarball instead of downloading
+  --checksums FILE     The release's checksum file for --package; the
+                       tarball is installed only if its SHA-256 is in it
+  --update             After installing a new release and restarting
+                       PostgreSQL: run ALTER EXTENSION plexaridb UPDATE in
+                       every database that has the extension, and check
+                       each.  Installs no files and restarts nothing
+  --configure-preload  Add plexaridb to shared_preload_libraries via
+                       ALTER SYSTEM (requires a running server; a restart
+                       is still needed afterwards — never done for you)
+  --check              Verify install without changing anything; with
+                       --package and --checksums, verify the tarball
+
+A downloaded tarball is always verified against the release's checksum
+file, which is downloaded from the same GitHub release.
+USAGE
+}
 
 RELEASES_URL="https://github.com/plexari/plexaridb/releases"
 PDB_VERSION="latest"
@@ -59,7 +68,7 @@ while [[ $# -gt 0 ]]; do
         --configure-preload) CONFIGURE_PRELOAD=1; shift ;;
         --check)             CHECK_ONLY=1; shift ;;
         -h|--help)
-            sed -n '9,33p' "$0" | sed 's/^# \?//'
+            usage
             exit 0
             ;;
         *) echo "Unknown option: $1"; exit 1 ;;

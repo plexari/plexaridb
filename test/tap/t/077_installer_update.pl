@@ -210,6 +210,17 @@ my ($piped, $unread) = run_piped($installer, '--pg-version', '1.');
 like($piped, qr/Error: --pg-version takes/, 'piped to bash, a wrong option is refused');
 is($unread, '', 'after the whole script is read');
 
+# --help prints the options whether the script is a file or arrives in a pipe,
+# and names every option the installer takes but --help itself.
+{
+    my ($from_file, $e) = run_command(['bash', $installer, '--help']);
+    ($piped) = run_piped($installer, '--help');
+    is($piped, "$from_file\n", 'piped to bash, --help prints what it prints from a file');
+    my @taken = slurp_file($installer) =~ /^        (--[a-z-]+)\)/mg;
+    ok(@taken >= 7, 'the installer\'s options are found');
+    like($piped, qr/^  \Q$_\E /m, "--help describes $_") for @taken;
+}
+
 # A connection that breaks off: whatever part arrives, none of it runs.
 {
     my @lines = split /^/, slurp_file($installer);

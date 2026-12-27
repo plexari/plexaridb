@@ -15,6 +15,9 @@ Each entry under Added, Changed and Fixed names the test that proves it.
   leave an install half done, and a run that ended early, as `--update` does,
   could close with `curl: (23)` although it had succeeded.
   - **Test:** `test/tap/t/077_installer_update.pl`.
+- **The installer's `--help` works piped from `curl`.**  It read the text from
+  the script's file, and a piped script has none, so it printed an error.
+  - **Test:** `test/tap/t/077_installer_update.pl`.
 
 ## [0.2.0] - 2026-12-27
 
