@@ -34,6 +34,12 @@
 
 set -euo pipefail
 
+# Everything below is one group, which bash reads to its closing brace before
+# it runs any of it.  Piped from curl, a script that arrives only in part then
+# runs nothing, and the script does not exit while curl still has some of it
+# to send, which curl would report as an error.
+{
+
 RELEASES_URL="https://github.com/plexari/plexaridb/releases"
 PDB_VERSION="latest"
 PG_VERSION=""
@@ -573,3 +579,6 @@ echo ""
 echo "    Bolt protocol (Neo4j drivers) via the sidecar:"
 echo "        plexaridb-bolt --help"
 echo ""
+
+exit 0
+}

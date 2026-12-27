@@ -192,6 +192,36 @@ WGET
     like($o, qr/Verified \Q$tar17\E/, 'and verifies the tarball');
 }
 
+# Pipes a file to bash with the given options, as curl would the script.
+# Returns what it printed and what bash had not read when it exited: with
+# curl on the other side, that remainder is a write that fails.
+sub run_piped
+{
+    my ($file, @options) = @_;
+    my $unread = "$dir/unread";
+    my ($o, $e);
+    IPC::Run::run(['bash', '-c', 'cat "$1" | { bash -s -- "${@:3}"; cat > "$2"; }', 'pipe', $file, $unread, @options],
+                  '>', \$o, '2>', \$e);
+    return ($o, slurp_file($unread));
+}
+
+# A run that stops at its first check has still read the whole script.
+my ($piped, $unread) = run_piped($installer, '--pg-version', '1.');
+like($piped, qr/Error: --pg-version takes/, 'piped to bash, a wrong option is refused');
+is($unread, '', 'after the whole script is read');
+
+# A connection that breaks off: whatever part arrives, none of it runs.
+{
+    my @lines = split /^/, slurp_file($installer);
+    for my $kept (int(@lines / 4), int(@lines / 2), $#lines)
+    {
+        my $part = "$dir/part-$kept.sh";
+        append_to_file($part, join('', @lines[0 .. $kept - 1]));
+        ($piped) = run_piped($part, '--pg-version', '1.');
+        is($piped, '', "the first $kept lines of the installer alone run nothing");
+    }
+}
+
 # A version with a hyphen is read whole from the checksum file.
 (my $tar_rc = $tar17) =~ s/9\.9\.9/9.9.10-rc.1/;
 rename("$served/$tar17", "$served/$tar_rc") or die $!;
@@ -471,6 +501,10 @@ like($out, qr/upd_a: already at \Q$version\E/, '--update reports a database that
 like($out, qr/upd_b: already at \Q$version\E/, 'and the other');
 unlike($out, qr/upd_none/, 'and leaves a database without the extension alone');
 like($out, qr/Every database with PlexariDB is at \Q$version\E/, 'and says all are current');
+
+($out, $unread) = run_piped($installer, '--update');
+like($out, qr/Every database with PlexariDB is at \Q$version\E/, 'piped to bash, --update does the same');
+is($unread, '', 'and has read the whole script when it exits');
 
 # A catalog that records an older version, from which this tree has no
 # upgrade script: the update is tried, fails there, and the run fails.
