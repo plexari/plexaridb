@@ -1,7 +1,7 @@
 # The surface of the last release: what a user's code or
 # configuration names (tools/public_surface.py).  Written by
 # scripts/release.sh; never edited by hand.
-version 0.1.0
+version 0.2.0
 abi 3
 function apoc__compact_json(j jsonb)
 function apoc__crm_apply_props(p_base jsonb, p_updates jsonb)

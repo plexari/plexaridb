@@ -113,7 +113,7 @@ plexaridb/
 └── Makefile              build, install and test targets
 ```
 
-The concatenated SQL ships as `plexaridb--0.1.0.sql`, registering %%code.publicFunctions%% public
+The concatenated SQL ships as `plexaridb--0.2.0.sql`, registering %%code.publicFunctions%% public
 `pdb_*` functions. See [Architecture](/concepts/architecture/) for how the
 pieces fit together at runtime.
 

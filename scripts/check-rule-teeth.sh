@@ -3520,6 +3520,12 @@ MUTATIONS = [
      "                pass\n",
      "a release that leaves the documentation's examples at the last one",
      "an example shows another release"),
+    # check-version.sh: a build over the last release's objects reports the new one
+    ("scripts/check-version.sh", "Makefile",
+     "$(VERSION_SOURCES:.c=.o) $(VERSION_SOURCES:.c=.bc): plexaridb.control\n",
+     "",
+     "a build that keeps the objects holding the last version",
+     "Makefile does not make the objects that hold the version again"),
     # check-version.sh: the upgrade scripts are installed
     ("scripts/check-version.sh", "Makefile",
      "DATA += $(filter-out %--unreleased.sql,$(wildcard sql/extension/versions/plexaridb--*--*.sql))\n",
