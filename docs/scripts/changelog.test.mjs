@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { changelogMarkdown, latestRelease, sections } from "./changelog.mjs";
+import { changelogMarkdown, latestRelease, releaseLine, sections } from "./changelog.mjs";
 
 const RELEASED = "## [0.1.0] - 2026-01-02\n\nThe first one.\n";
 const ENTRY = "### Fixed\n\n- **A fix.**\n";
@@ -38,6 +38,14 @@ test("a pre-release is not the latest release, and its changes put main ahead", 
 test("the newest of several releases is the latest", () => {
   const all = read("## [Unreleased]\n", `## [0.2.0] - 2026-03-04\n\n${ENTRY}`, RELEASED);
   assert.deepEqual(latestRelease(all), { version: "0.2.0", ahead: false });
+});
+
+test("the release line warns of unreleased changes only while there are some", () => {
+  assert.equal(releaseLine({ version: "0.1.0", ahead: false }), "The latest release is 0.1.0.");
+  assert.equal(
+    releaseLine({ version: "0.1.0", ahead: true }),
+    "The latest release is 0.1.0. These pages may describe changes that are not in it yet."
+  );
 });
 
 test("an entry loses its test lines, wrapped ones too, and nothing else", () => {

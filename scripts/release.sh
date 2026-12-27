@@ -39,7 +39,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
 cmd="${1:-}"
-[ -n "$cmd" ] || { sed -n '10,34p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[ -n "$cmd" ] || { awk 'NR > 9 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "$0"; exit 2; }
 shift
 
 python3 -I - "$root" "$cmd" "$@" <<'PY'

@@ -17,7 +17,8 @@
 #   3. builds the site (astro build), which writes llms.txt and a Markdown
 #      copy of every page (docs/scripts/llms.mjs);
 #   4. reads the build (docs/scripts/check-site.mjs): every internal link
-#      resolves, and llms.txt lists every page;
+#      resolves, llms.txt lists every page, and every page names the
+#      latest release, and the What's New page holds the changelog;
 #   5. audits the lockfile (npm audit): any published advisory against a
 #      package the site installs fails, at every severity.  The audit asks
 #      the npm registry, so this step needs the network; a registry it

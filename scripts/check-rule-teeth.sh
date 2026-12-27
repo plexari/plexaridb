@@ -3514,6 +3514,12 @@ MUTATIONS = [
      "            pass\n",
      "a release that leaves its upgrade script without a version",
      "upgrade script"),
+    # check-release-script.sh: the documentation's examples move to the release
+    ("scripts/check-release-script.sh", "scripts/release.sh",
+     "                writes[path] = shown\n",
+     "                pass\n",
+     "a release that leaves the documentation's examples at the last one",
+     "an example shows another release"),
     # check-version.sh: the upgrade scripts are installed
     ("scripts/check-version.sh", "Makefile",
      "DATA += $(filter-out %--unreleased.sql,$(wildcard sql/extension/versions/plexaridb--*--*.sql))\n",

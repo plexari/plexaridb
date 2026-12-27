@@ -50,6 +50,12 @@ export function latestRelease(all = sections()) {
   return { version: all[at].version, ahead: all.slice(0, at).some((s) => s.body !== "") };
 }
 
+/** The sentences that name the latest release, above every page and in llms.txt. */
+export function releaseLine({ version, ahead }) {
+  const line = `The latest release is ${version}.`;
+  return ahead ? `${line} These pages may describe changes that are not in it yet.` : line;
+}
+
 // The lines that name an entry's tests are for contributors; the page
 // leaves them out and links to the file, which has them.
 function withoutTests(body) {

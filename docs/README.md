@@ -42,7 +42,7 @@ docs/
     ├── remark-changelog.mjs      # puts the changelog in the What's New page
     ├── remark-base.mjs           # puts the base path in front of the pages' root links
     ├── llms.mjs                  # llms.txt and a Markdown copy of every page (postbuild)
-    └── check-site.mjs            # internal links resolve and carry the base path; llms.txt lists every page
+    └── check-site.mjs            # internal links resolve and carry the base path; llms.txt lists every page; each names the latest release
 ```
 
 ## Building
