@@ -814,18 +814,15 @@ pdb_wal_apply_register_gucs(void)
         PGC_POSTMASTER,  /* must restart to enable; bgworker registers in _PG_init */
         0, NULL, NULL, NULL);
 
-    DefineCustomBoolVariable(
-        "plexaridb.wal_apply_auto_refresh",
-        "Refresh each graph the WAL apply worker has logged changes for.",
-        "When on (the default), the worker commits the changes to "
-        "pdb_mapped_change_log, then refreshes each graph in a transaction "
-        "after it; changes logged and not yet applied when the worker ends "
-        "are applied when it starts again.  When off, the worker stops at the "
-        "change log, and pdb_mapped_graph_refresh_incremental() applies it.",
-        &plexaridb_wal_apply_auto_refresh,
-        true,
-        PGC_SIGHUP,
-        0, NULL, NULL, NULL);
+    DefineCustomBoolVariable("plexaridb.wal_apply_auto_refresh",
+                             "Refresh each graph the WAL apply worker has logged changes for.",
+                             "When on (the default), the worker commits the changes to "
+                             "pdb_mapped_change_log, then refreshes each graph in a transaction "
+                             "after it; changes logged and not yet applied when the worker ends "
+                             "are applied when it starts again.  When off, the worker stops at the "
+                             "change log, and pdb_mapped_graph_refresh_incremental() applies it.",
+                             &plexaridb_wal_apply_auto_refresh, true, PGC_SIGHUP, 0, NULL, NULL,
+                             NULL);
 
     DefineCustomBoolVariable(
         "plexaridb.wal_apply_auto_rebuild_csr",
