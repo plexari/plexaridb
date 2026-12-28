@@ -367,6 +367,7 @@ CREATE ROLE vgi_keeper;
 CREATE ROLE vgi_other;
 CREATE SCHEMA vgi_drop;
 GRANT USAGE ON SCHEMA vgi_drop TO vgi_keeper, vgi_other;
+GRANT USAGE ON SCHEMA plexaridb TO vgi_keeper;
 CREATE TABLE vgi_drop.mine (id int PRIMARY KEY);
 CREATE TABLE vgi_drop.theirs (id int PRIMARY KEY);
 ALTER TABLE vgi_drop.mine OWNER TO vgi_keeper;
@@ -389,6 +390,7 @@ SELECT count(*) AS triggers_left FROM pg_trigger
  WHERE tgrelid IN ('vgi_drop.mine'::regclass, 'vgi_drop.theirs'::regclass) AND NOT tgisinternal;
 INSERT INTO vgi_drop.theirs VALUES (1);
 DROP SCHEMA vgi_drop CASCADE;
+REVOKE USAGE ON SCHEMA plexaridb FROM vgi_keeper;
 DROP ROLE vgi_keeper;
 DROP ROLE vgi_other;
 RESET client_min_messages;
