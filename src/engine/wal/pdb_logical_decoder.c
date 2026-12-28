@@ -322,9 +322,10 @@ pdb_decoder_shutdown(LogicalDecodingContext *ctx)
 {
     PDBDecoderState *state = (PDBDecoderState *) ctx->output_plugin_private;
 
-    elog(DEBUG1, "pdb_logical_decoder: shutdown (session totals: "
-              "%ld changes / %ld commits)",
-         (long) state->changes_seen, (long) state->commits_seen);
+    elog(DEBUG1,
+         "pdb_logical_decoder: shutdown (session totals: "
+         "%ld changes / %ld commits)",
+         (long)state->changes_seen, (long)state->commits_seen);
 
     pfree(state);
 }
