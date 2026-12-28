@@ -132,8 +132,9 @@ fails partway, or the server stops, the graph can be left empty.
 
 - **A graph fed from your own tables** ([mapped](/concepts/mapped-graph/) or
   [topology](/concepts/topology-mode/)): remove the graph, and register the tables again if you
-  want it back. Your tables keep their rows; nodes and relationships you added to the graph
-  yourself go with it. Run both, in this order and in one transaction, and write to no other
+  want it back. Your tables keep their rows. A named graph goes with everything in it, what you
+  added yourself included; `default` stays, and loses only the nodes that came from your tables
+  and the relationships that touch them. Run both, in this order and in one transaction, and write to no other
   mapped graph in it:
 
   ```sql
@@ -158,10 +159,11 @@ completes, before one commit has finished its flush. Reads then fail with the wa
 `CSR journal segment ... is missing`, and `pdb_graph_store_build()` fails too. We have seen it
 only in a test that forced that order.
 
-**Workaround:** update PlexariDB once that release is out. If it has happened, copy the store's directory somewhere safe
-(`pdb_csr` in the data directory, or where `plexaridb.store_directory` points), then restore a
-base backup that includes it and replay the archived WAL ([Backups](/operations/backups/)).
-Without archived WAL, writes since the backup are lost.
+**Workaround:** update PlexariDB once that release is out. If it has happened, stop the server and copy the whole data directory somewhere safe before anything
+else, with the store's directory if `plexaridb.store_directory` puts it elsewhere. Then restore a
+base backup that includes the store, and replay the archived WAL and the newer WAL files from the
+`pg_wal` you saved ([Backups](/operations/backups/)). Writes whose WAL is in neither place are
+lost, in ordinary tables too.
 
 ### Two writers of new relationship types under REPEATABLE READ or SERIALIZABLE
 
