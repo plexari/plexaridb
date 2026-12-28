@@ -20,7 +20,11 @@ database:
   check_readme.py --fresh-volume  a stack of its own from docker-compose.yml
                                   alone (no override file), on a new volume,
                                   started by `docker compose up` as the README
-                                  says; taken down with its volume afterwards.
+                                  offers; taken down with its volume afterwards.
+  check_readme.py --image IMAGE   the README's own `docker run` command, with
+                                  IMAGE in place of the published image and
+                                  its own name and host ports; removed with
+                                  its volume afterwards.
 
 A comment right after a statement is its expected result when it reads as
 one: a JSON value (one jsonb row), cells separated by " | " (one row; several
@@ -33,6 +37,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -262,13 +267,56 @@ def fresh_volume(sql, py):
         subprocess.run(compose + ["down", "-v"], cwd=ROOT, env=env, capture_output=True)
 
 
+def docker_run_command(image, name, pg_port, bolt_port):
+    """The README's `docker run`, changed only in its image, name and host
+    ports, so that the options a reader copies are the ones tested."""
+    text = open(README, encoding="utf-8").read()
+    found = re.findall(r"^docker run (?:.*\\\n)*.*$", text, re.M)
+    if len(found) != 1:
+        fail(f"README should hold one `docker run` command; found {len(found)}")
+    args = shlex.split(found[0].replace("\\\n", " "))
+    changes = [(r"ghcr\.io/plexari/plexaridb", image), (r"plexaridb", name),
+               (r"127\.0\.0\.1:\d+:5432", f"127.0.0.1:{pg_port}:5432"),
+               (r"127\.0\.0\.1:\d+:7687", f"127.0.0.1:{bolt_port}:7687")]
+    for pattern, new in changes:
+        at = [i for i, a in enumerate(args) if re.fullmatch(pattern, a)]
+        if len(at) != 1:
+            fail(f"the README's `docker run` should have one argument {pattern}: {found[0]}")
+        args[at[0]] = new
+    return args
+
+
+def published_image(sql, py, image):
+    name = f"pdb-readme-image-{uuid.uuid4().hex[:8]}"
+    try:
+        r = sh(*docker_run_command(image, name, 55435, 57688), check=False)
+        if r.returncode != 0:
+            fail(f"docker run: {r.stderr}")
+        start = time.time()
+        # The Bolt server starts last, once the first init is over.
+        while sh("docker", "exec", name, "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/7687", check=False).returncode:
+            if time.time() > start + 120:
+                logs = sh("docker", "logs", "--tail", "40", name, check=False)
+                fail(f"the image was not ready in 120 s:\n{logs.stdout}{logs.stderr}")
+            time.sleep(0.5)
+        ready = time.time() - start
+        n = run_sql(sql, "host=127.0.0.1 port=55435 dbname=plexaridb user=postgres password=postgres")
+        run_python(py, "bolt://127.0.0.1:57688")
+        print(f"check_readme: OK ({n} SQL statements and the Bolt example, {image}, ready in {ready:.1f} s)")
+    finally:
+        sh("docker", "rm", "-fv", name, check=False)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--fresh-volume", action="store_true")
+    ap.add_argument("--image", metavar="IMAGE")
     args = ap.parse_args()
     sql, py = try_it_blocks()
     if args.fresh_volume:
         fresh_volume(sql, py)
+    elif args.image:
+        published_image(sql, py, args.image)
     else:
         in_dev_container(sql, py)
 

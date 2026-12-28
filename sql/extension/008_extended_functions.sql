@@ -28,7 +28,7 @@
 -- file to decide whether a change crosses the license boundary, the answer is
 -- no; scripts/check-license-boundary.sh is the check, not the filename.
 --
--- The 008_ prefix is load-bearing: sql/extension/versions/plexaridb--0.2.0.sql is
+-- The 008_ prefix is load-bearing: sql/extension/versions/plexaridb--0.3.0.sql is
 -- built by lexical sort over sql/extension/[0-9]*.sql, and the index utilities
 -- above are used by later-numbered files.  Renumbering reorders the install.
 -- ============================================================================

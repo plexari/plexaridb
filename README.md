@@ -32,25 +32,28 @@ can be the graph, and graph queries read the same snapshot as your SQL.
 
 ## Try it
 
-You need Git, Docker with Compose, and `psql`. The default settings suit a
-machine with about 8 GB of RAM. Without `psql` on your machine, run
-`./docker-dev.sh connect` in place of the last command.
-
-It is for trying out, not for real data: the Postgres superuser's password is
-`postgres` and the Bolt server accepts any credentials. Both ports are published
-on this machine only, unless you set `PDB_BIND_ADDRESS`. With Docker Engine
-older than 28.0.0, other machines on the same local network can still reach
-them, so run it only on a network you trust.
+You need Docker:
 
 ```bash
-git clone https://github.com/plexari/plexaridb.git
-cd plexaridb
-docker compose up -d --build
-# Builds the image (a few minutes the first time), starts Postgres and the
-# Bolt server, and creates the plexaridb database with the extension.
-# Postgres on localhost:5434, Bolt on localhost:7687.
-psql "postgresql://postgres:postgres@localhost:5434/plexaridb"
+docker run -d --name plexaridb --shm-size 1g \
+  -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=plexaridb -e PLEXARIDB_BOLT=open \
+  -p 127.0.0.1:5434:5432 -p 127.0.0.1:7687:7687 \
+  ghcr.io/plexari/plexaridb
+# PostgreSQL 16 on localhost:5434, Bolt on localhost:7687.  The first start
+# creates the database; until it is done, psql is refused.
+docker exec -it plexaridb psql -h 127.0.0.1 -U postgres plexaridb
 ```
+
+It is for trying out, not for real data: the Postgres superuser's password is
+`postgres`, and `PLEXARIDB_BOLT=open` starts a Bolt server that accepts any
+credentials. Both ports are published on this machine only. With Docker Engine
+older than 28.0.0, other machines on the same local network can still reach
+them, so run it only on a network you trust. `docker rm -fv plexaridb` removes
+the container and its data.
+
+To build it from source instead, clone this repository and run
+`docker compose up -d --build`
+([Installation](https://docs.plexari.com/plexaridb/getting-started/installation/)).
 
 ### Turn your tables into a graph
 

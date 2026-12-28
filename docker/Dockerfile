@@ -223,6 +223,12 @@ RUN postgres --version | awk -v min="$PG_MIN_MINOR" '{ split($3, v, "."); if (v[
 
 # The production image the deploy manifests run as plexaridb:latest:
 #   docker build -f docker/Dockerfile --target runtime -t plexaridb:latest .
+# A release publishes it as ghcr.io/plexari/plexaridb, built for any
+# processor of its architecture (.github/workflows/release-artifacts.yml).
+LABEL org.opencontainers.image.source="https://github.com/plexari/plexaridb" \
+      org.opencontainers.image.description="PostgreSQL 16 with PlexariDB and pgvector" \
+      org.opencontainers.image.licenses="Apache-2.0"
+
 # libgomp1: the extension is built with OpenMP.  pgvector: the hybrid-search
 # modules' vector type.
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -245,6 +251,16 @@ COPY --from=production /plexaridb/scripts/load_runtime_modules.sh /opt/plexaridb
 # and loads the optional modules PDB_OPTIONAL_MODULES names (docker/initdb/).
 RUN echo "shared_preload_libraries = 'plexaridb'" >> /usr/share/postgresql/postgresql.conf.sample
 COPY docker/initdb/01-plexaridb.sql docker/initdb/02-load-modules.sh /docker-entrypoint-initdb.d/
+
+# The entrypoint starts the Bolt server beside PostgreSQL when PLEXARIDB_BOLT
+# asks for it.  Naming an entrypoint clears the base image's command, so the
+# command is named again.
+COPY docker/entrypoint.sh /usr/local/bin/plexaridb-entrypoint.sh
+ENTRYPOINT ["plexaridb-entrypoint.sh"]
+CMD ["postgres"]
+
+# The licence, and the notices of the libraries the Bolt server links.
+COPY LICENSE NOTICE /usr/share/doc/plexaridb/
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD pg_isready -U postgres || exit 1
@@ -306,6 +322,16 @@ COPY --from=alpine-builder /plexaridb/scripts/load_runtime_modules.sh /opt/plexa
 # Preload, and the first-init hooks, as the runtime image has them
 RUN echo "shared_preload_libraries = 'plexaridb'" >> /usr/local/share/postgresql/postgresql.conf.sample
 COPY docker/initdb/01-plexaridb.sql docker/initdb/02-load-modules.sh /docker-entrypoint-initdb.d/
+
+# The entrypoint starts the Bolt server beside PostgreSQL when PLEXARIDB_BOLT
+# asks for it.  Naming an entrypoint clears the base image's command, so the
+# command is named again.
+COPY docker/entrypoint.sh /usr/local/bin/plexaridb-entrypoint.sh
+ENTRYPOINT ["plexaridb-entrypoint.sh"]
+CMD ["postgres"]
+
+# The licence, and the notices of the libraries the Bolt server links.
+COPY LICENSE NOTICE /usr/share/doc/plexaridb/
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD pg_isready -U postgres || exit 1

@@ -817,7 +817,7 @@ pdb_wal_apply_register_gucs(void)
     DefineCustomBoolVariable("plexaridb.wal_apply_auto_refresh",
                              "Refresh each graph the WAL apply worker has logged changes for.",
                              "When on (the default), the worker commits the changes to "
-                             "pdb_mapped_change_log, then refreshes those graphs in a second "
+                             "pdb_mapped_change_log, then refreshes those graphs in a later "
                              "transaction; one whose refresh fails is left for a later one.  When "
                              "off, the worker stops at the change log, and "
                              "pdb_mapped_graph_refresh_incremental() applies it.",

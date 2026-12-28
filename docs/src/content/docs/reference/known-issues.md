@@ -146,8 +146,8 @@ fails partway, or the server stops, the graph can be left empty.
 
   In 0.2.0 and earlier, a graph with change triggers that is dropped without the first step
   leaves them on your tables. Writes to a table of the `default` graph then fail until you drop
-  the triggers named `_pdb_vchange_...` from it; for any other graph they raise a warning. The
-  release after 0.2.0 drops them with the graph (`test/sql/plexaridb_topology_default.sql`),
+  the triggers named `_pdb_vchange_...` from it; for any other graph they raise a warning. From
+  0.3.0 the drop takes them with the graph (`test/sql/plexaridb_topology_default.sql`),
   except on a table another role owns: those stay, and each write to that table raises a warning
   until its owner drops them.
 
@@ -174,14 +174,14 @@ not in that copy.
 
 ### In 0.2.0 and earlier, a crash can leave the graph unreadable
 
-This is fixed for the release after 0.2.0 (`test/tap/t/088_journal_roll_checkpoint.pl`). While
+This is fixed in 0.3.0 (`test/tap/t/088_journal_roll_checkpoint.pl`). While
 the background worker `plexaridb store flusher` is not running, a crash can lose a segment of
 the graph's journal if the journal starts two new segments, and a checkpoint starts between
 them and completes, before one commit has finished its flush. Reads then fail with the warning
 `CSR journal segment ... is missing`, and `pdb_graph_store_build()` fails too. We have seen it
 only in a test that forced that order.
 
-**Workaround:** update PlexariDB once that release is out. If it has happened, stop the server
+**Workaround:** [update PlexariDB](/operations/updating/). If it has happened, stop the server
 and copy the whole data directory somewhere safe before anything else, with what its links
 point to (`pg_wal` and tablespaces can be elsewhere) and the store's directory if
 `plexaridb.store_directory` moves it. Then restore a base backup taken before the crash that

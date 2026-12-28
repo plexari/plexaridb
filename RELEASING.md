@@ -94,7 +94,15 @@ each one on the official PostgreSQL image and on Rocky Linux 9 (`scripts/ci/rele
 creates the GitHub release with the tag's message as its notes.  The release
 carries `install-remote.sh` as `install.sh`, and `https://plexari.com/plexaridb/install.sh`
 redirects to the latest release's copy, so an installer change reaches users
-with the next release.  A version with a hyphen (`0.2.0-rc.1`) is published as a
+with the next release.  The same run builds the container image, checks it with
+the README's examples, and after the release pushes it to
+`ghcr.io/plexari/plexaridb` under the version and, when GitHub calls the
+release the latest, `latest`.  An image that fails its check stops the whole
+release.  If only the push of the image fails, the release is out without it:
+re-run the failed job within 7 days, while the run still has the image.  After the first release with an image,
+check that anyone can pull it: GitHub can create a new package as private, and
+an owner of the organization makes it public in the package's settings.  A
+version with a hyphen (`0.2.0-rc.1`) is published as a
 pre-release, which the installer takes only when `--version` names it.
 
 ```bash
