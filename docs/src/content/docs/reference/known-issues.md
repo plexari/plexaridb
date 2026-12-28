@@ -123,7 +123,7 @@ help, since the copy holds no rows to build from.
 
 `TRUNCATE plexaridb.pdb_nodes` empties the graph store at once, and nothing brings it back. So it
 is refused where a rollback could follow it: in a transaction block, beside other statements in
-one message, and in a function, a procedure or a `DO` block
+one message, and in a function, a procedure, a `DO` block or another table's trigger
 (`test/sql/plexaridb_store_subxact_state.sql`). Versions up to 0.2.0 do not refuse it, and a
 rollback there leaves the graph empty with no error. On its own it runs. If it is then cancelled or
 fails partway, or the server stops, the graph can be left empty.
@@ -131,6 +131,20 @@ fails partway, or the server stops, the graph can be left empty.
 **Workaround:** delete the rows instead, which can be rolled back: `MATCH (n) DETACH DELETE n` in
 Cypher empties one graph; `DELETE FROM plexaridb.pdb_edges` and then
 `DELETE FROM plexaridb.pdb_nodes` empties them all.
+
+### In 0.2.0 and earlier, a crash can leave the graph unreadable
+
+Later versions fix this (`test/tap/t/088_journal_roll_checkpoint.pl`). While the background
+worker `plexaridb store flusher` is not running, a crash can lose a segment of the graph's
+journal if the journal starts two new segments, and a checkpoint starts between them, before one
+commit has finished its flush. Reads then fail with the warning
+`CSR journal segment ... is missing`, and `pdb_graph_store_build()` fails too. We have seen it
+only in a test that forced that order.
+
+**Workaround:** update PlexariDB. If it has happened, copy the store's directory somewhere safe
+(`pdb_csr` in the data directory, or where `plexaridb.store_directory` points), then restore a
+base backup that includes it and replay the archived WAL ([Backups](/operations/backups/)).
+Without archived WAL, writes since the backup are lost.
 
 ### Two writers of new relationship types under REPEATABLE READ or SERIALIZABLE
 

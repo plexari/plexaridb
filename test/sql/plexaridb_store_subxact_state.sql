@@ -42,8 +42,8 @@ RESET client_min_messages;
 -- ------------------------------------------------------------------------------
 -- 1. A TRUNCATE that something after it could roll back: in a transaction
 --    block, after a savepoint, beside another statement in one message, in a
---    function, a DO block and a procedure, and of the relationships with the
---    nodes.  Every form is refused with the graph whole.
+--    function, a DO block, a procedure and another table's trigger, and of
+--    the relationships with the nodes.  Every form is refused with the graph whole.
 -- ------------------------------------------------------------------------------
 INSERT INTO pdb_nodes (node_id, node_type, node_labels)
 VALUES (9347001, 'V347A', ARRAY['V347A']), (9347002, 'V347A', ARRAY['V347A']);
@@ -70,6 +70,12 @@ CREATE PROCEDURE v347_truncate_proc() LANGUAGE plpgsql AS $$ BEGIN TRUNCATE pdb_
 SELECT v347_truncate();
 CALL v347_truncate_proc();
 DO $$ BEGIN TRUNCATE pdb_nodes; END $$;
+CREATE TABLE v347_other (i int);
+CREATE FUNCTION v347_other_trigger() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN TRUNCATE plexaridb.pdb_nodes; RETURN NULL; END $$;
+CREATE TRIGGER v347_other_truncate AFTER TRUNCATE ON v347_other
+    FOR EACH STATEMENT EXECUTE FUNCTION v347_other_trigger();
+TRUNCATE v347_other;
 \connect -
 SELECT * FROM v347_graph;
 -- What the refusal's hint offers does roll back.
@@ -83,6 +89,8 @@ SELECT * FROM v347_graph;
 TRUNCATE pdb_nodes CASCADE;
 SELECT * FROM v347_graph;
 DROP VIEW v347_graph;
+DROP TABLE v347_other;
+DROP FUNCTION v347_other_trigger();
 DROP FUNCTION v347_truncate();
 DROP PROCEDURE v347_truncate_proc();
 

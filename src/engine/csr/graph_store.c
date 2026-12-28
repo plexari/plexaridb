@@ -6219,8 +6219,8 @@ graph_store_flusher_disarm(void)
  * backend waits for nothing but the flush, and reads no table: a wait would
  * stall every checkpoint, and PostgreSQL uses the same flag, and clears it,
  * when a read sets a hint bit under checksums.  So the hold starts at the
- * roll, after the publish's checks, and gs_roll_finish follows the release
- * of the slot's lock at once.
+ * roll, which is the last thing a publish does under the slot's lock, and
+ * gs_roll_finish follows the lock's release at once.
  *
  * A commit that leaves its flush to the store flusher needs no hold, since
  * the flusher holds checkpoints itself until it has flushed.
@@ -7432,8 +7432,6 @@ gs_group_write(DeltaSlot *slot, const uint32 *members, int8 *dec, int n)
     slot->sync_journal_hi = jseq;
     slot->last_lsn = (uint64) lsn;
     ticket = ++slot->journal_written;
-    if (jend >= (off_t) plexaridb_csr_journal_segment_mb * 1024 * 1024)
-        gs_roll_if_full(slot, jseq, ticket, flush_here);
 
     /* The buffer, then the recent inserts, their count last. */
     for (a = 0; a < nacc; a++)
@@ -7506,6 +7504,9 @@ gs_group_write(DeltaSlot *slot, const uint32 *members, int8 *dec, int n)
         acc[a]->ticket = ticket;
         acc[a]->flush_here = flush_here;
     }
+    /* Last, so that nothing else runs while the roll holds checkpoints. */
+    if (jend >= (off_t) plexaridb_csr_journal_segment_mb * 1024 * 1024)
+        gs_roll_if_full(slot, jseq, ticket, flush_here);
 }
 
 /* Answer a member: its status, and the wake-up unless it is this backend. */
@@ -7709,6 +7710,7 @@ gs_publish_solo(DeltaSlot *slot, uint64 *ticket_out, bool *flush_out)
 {
     uint64  ticket = 0;
     bool    flush_here;
+    uint32  roll_seq = 0;   /* the journal file to roll, when it may be full */
     int     i;
 
     gs_slot_lock_publish(slot);
@@ -7987,7 +7989,7 @@ gs_publish_solo(DeltaSlot *slot, uint64 *ticket_out, bool *flush_out)
          * the base's position past csr_journal_keep_mb.  The tail is
          * then the new segment's start. */
         if (jend >= (off_t) plexaridb_csr_journal_segment_mb * 1024 * 1024)
-            gs_roll_if_full(slot, jseq, ticket, flush_here);
+            roll_seq = jseq;
     }
 
     /* Shmem append, inline rather than via delta_append_shared, because
@@ -8081,6 +8083,9 @@ gs_publish_solo(DeltaSlot *slot, uint64 *ticket_out, bool *flush_out)
             (void) pg_atomic_fetch_add_u64(&slot->add_seq, n);
     }
 
+    /* Last, so that nothing else runs while the roll holds checkpoints. */
+    if (roll_seq != 0)
+        gs_roll_if_full(slot, roll_seq, ticket, flush_here);
     LWLockRelease(slot->lock);
     gs_roll_finish(slot);
     *ticket_out = ticket;
@@ -31771,14 +31776,17 @@ static const char *const gs_store_tables[] = {
  * It empties the store's files at once, and nothing brings them back when
  * the transaction rolls back.  So it is refused wherever something after it
  * could still roll it back: in a transaction block, beside other statements
- * sent in one message, and in a function, a procedure or a DO block.
+ * sent in one message, and in a function, a procedure, a DO block or
+ * another table's trigger.
  * PostgreSQL refuses VACUUM and CREATE DATABASE there for the same reason,
  * and PreventInTransactionBlock also has a driver's pipeline commit right
  * after the statement.
  *
  * A trigger is not told whether its statement came from the client.  The
  * running portal's own statement says so: inside a function it is the
- * statement that called the function.
+ * statement that called the function.  That statement can itself be a
+ * TRUNCATE, of a table whose trigger truncates the graph, and then this
+ * trigger runs at a depth of more than one.
  */
 static void
 gs_truncate_refuse_in_transaction(void)
@@ -31791,7 +31799,8 @@ gs_truncate_refuse_in_transaction(void)
 
         top = stmt->utilityStmt != NULL && IsA(stmt->utilityStmt, TruncateStmt);
     }
-    if (!top || IsTransactionBlock() || IsSubTransaction())
+    if (!top || IsTransactionBlock() || IsSubTransaction() ||
+        DatumGetInt32(DirectFunctionCall1(pg_trigger_depth, (Datum) 0)) > 1)
         ereport(ERROR,
                 (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
                  errmsg("TRUNCATE of the graph cannot run inside a transaction block or a function"),
