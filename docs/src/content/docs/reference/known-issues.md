@@ -26,10 +26,15 @@ once, not when the transaction commits. If the transaction then rolls back, for 
 stays empty, with no error or warning. A standby is emptied as well. Ordinary tables truncated
 in the same transaction come back, so the two no longer agree.
 
-**Workaround:** to empty a graph in a transaction you may roll back, delete its nodes with
-Cypher, `MATCH (n) DETACH DELETE n`, in each graph you want to empty: that is undone as any
-other write is. Use `TRUNCATE` only when you mean to lose every graph in the database, and grant
-the `TRUNCATE` privilege on the graph's tables only to roles that need it.
+**Workaround:** use `TRUNCATE` only when you mean to lose every graph in the database, and grant
+the `TRUNCATE` privilege on the graph's tables only to roles that need it. What to use instead,
+in a transaction you may roll back, depends on the graph:
+
+- **A graph fed from your own tables** ([mapped](/concepts/mapped-graph/) or
+  [topology](/concepts/topology-mode/)): `pdb_mapped_graph_drop('my_graph')` removes the graph
+  and leaves your tables as they are. **Do not empty a topology graph with Cypher's `DELETE`: it
+  deletes the rows of your tables.** A mapped graph refuses to delete its synced nodes.
+- **Any other graph:** `MATCH (n) DETACH DELETE n` in Cypher, in each graph you want to empty.
 
 ### A crash while the store flusher is not running can leave the graph unreadable
 
