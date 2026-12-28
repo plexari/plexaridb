@@ -113,6 +113,64 @@ LANGUAGE C;
 -- DELETE, both for UPDATE).
 -- ----------------------------------------------------------------------------
 
+-- The statements that drop a graph's change-log triggers from one table, or
+-- NULL when it has none.  Each trigger is found by its function and its first
+-- argument, the graph's id, whatever the table is called now.
+CREATE OR REPLACE FUNCTION _pdb_vchange_drop_statements(p_graph_id INTEGER, p_relid OID)
+RETURNS TEXT
+LANGUAGE sql STABLE
+SET search_path = plexaridb, pg_catalog, pg_temp
+AS $$
+    SELECT string_agg(format('DROP TRIGGER %I ON %s;', t.tgname, p_relid::regclass), ' '
+                      ORDER BY t.tgname)
+      FROM pg_trigger t
+     WHERE t.tgrelid = p_relid
+       AND t.tgfoid IN ('_pdb_vchange_stmt_insert()'::regprocedure,
+                        '_pdb_vchange_stmt_update()'::regprocedure,
+                        '_pdb_vchange_stmt_delete()'::regprocedure)
+       AND split_part(encode(t.tgargs, 'escape'), E'\\000', 1) = p_graph_id::text;
+$$;
+
+-- Drops every change-log trigger a graph has, for pdb_mapped_graph_drop.  It
+-- looks for the triggers and not for the graph's registered tables, so one on
+-- a table no longer registered goes too.  Only a table's owner may drop its
+-- triggers; the owner of a graph needs no more than TRIGGER to install them.
+-- Those on another role's table stay, with a WARNING that says what drops
+-- them; _pdb_vchange_source says what a write does then.  An error, a lock timeout
+-- among them, ends the drop of the graph.
+-- Any role may call it, as pdb_mapped_graph_drop's caller does: it drops no
+-- trigger the caller could not drop by hand.
+CREATE OR REPLACE FUNCTION _pdb_vchange_drop_all(p_graph_id INTEGER)
+RETURNS VOID
+LANGUAGE plpgsql VOLATILE
+SET search_path = plexaridb, pg_catalog, pg_temp
+AS $$
+DECLARE
+    v_table RECORD;
+BEGIN
+    FOR v_table IN
+        SELECT c.oid,
+               pg_has_role(current_user, c.relowner, 'USAGE')
+               AND has_schema_privilege(c.relnamespace, 'USAGE') AS may_drop,
+               _pdb_vchange_drop_statements(p_graph_id, c.oid) AS drops
+          FROM pg_class c
+         WHERE c.oid IN (SELECT t.tgrelid FROM pg_trigger t
+                          WHERE t.tgfoid IN ('_pdb_vchange_stmt_insert()'::regprocedure,
+                                             '_pdb_vchange_stmt_update()'::regprocedure,
+                                             '_pdb_vchange_stmt_delete()'::regprocedure))
+         ORDER BY c.oid
+    LOOP
+        CONTINUE WHEN v_table.drops IS NULL;
+        IF v_table.may_drop THEN
+            EXECUTE v_table.drops;
+        ELSE
+            RAISE WARNING 'the change-log triggers on % stay: dropping them takes its owner, with USAGE on its schema',
+                v_table.oid::regclass
+                USING HINT = 'As the table''s owner: ' || v_table.drops;
+        END IF;
+    END LOOP;
+END $$;
+
 -- Whether a change-log trigger's change is logged.  A trigger whose graph no
 -- longer exists logs nothing and lets the write through, with a warning that
 -- names it and how to drop it: pg_dump carries the triggers with the user's
@@ -120,33 +178,37 @@ LANGUAGE C;
 -- graphs out, a partial restore) would otherwise make the table refuse every
 -- write.  Logging nothing is safe: a restore sets the graph id sequence past
 -- every graph id the dump's source held, so no graph made later takes the
--- id and inherits the trigger.  A trigger whose graph exists but whose
--- mapping is another table is refused, as before: a role must not log a
--- change for a graph from a table of its own.
+-- id and inherits the trigger.  A trigger whose graph exists but has no such
+-- table logs nothing either, with the same warning.  One that names a table
+-- the graph has, from another table, is refused: a role must not log a change
+-- for a graph from a table of its own.  So is one left on a table that was
+-- renamed since and registered again under its new name.
 CREATE OR REPLACE FUNCTION _pdb_vchange_source(p_graph_id INTEGER, p_schema TEXT, p_table TEXT,
                                                p_relid OID)
 RETURNS BOOLEAN
 LANGUAGE plpgsql STABLE
 SET search_path = plexaridb, pg_catalog, pg_temp
 AS $$
-DECLARE
-    v_drops TEXT;
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pdb_graphs g WHERE g.graph_id = p_graph_id) THEN
-        -- The change-log triggers on this table that name the graph, each
-        -- found by the table's OID and its first argument.
-        SELECT string_agg(format('DROP TRIGGER %I ON %s;', t.tgname, p_relid::regclass), ' '
-                          ORDER BY t.tgname)
-          INTO v_drops
-          FROM pg_trigger t
-         WHERE t.tgrelid = p_relid
-           AND t.tgfoid IN ('_pdb_vchange_stmt_insert()'::regprocedure,
-                            '_pdb_vchange_stmt_update()'::regprocedure,
-                            '_pdb_vchange_stmt_delete()'::regprocedure)
-           AND split_part(encode(t.tgargs, 'escape'), E'\\000', 1) = p_graph_id::text;
         RAISE WARNING 'a change-log trigger on % names graph %, which does not exist: the change is not logged',
             p_relid::regclass, p_graph_id
-            USING HINT = 'Drop the triggers the graph left behind: ' || COALESCE(v_drops, '(none found)');
+            USING HINT = 'Drop the triggers the graph left behind: '
+                         || COALESCE(_pdb_vchange_drop_statements(p_graph_id, p_relid), '(none found)');
+        RETURN false;
+    END IF;
+    -- The default graph outlives its registration, and may be registered
+    -- again over other tables.  A trigger the first one left behind names a
+    -- table the graph does not have: it logs nothing, and must not refuse the
+    -- table's writes.
+    IF NOT EXISTS (SELECT 1 FROM pdb_mapped_graph_mappings m
+                    WHERE m.graph_id = p_graph_id
+                      AND (m.source_oid = p_relid
+                           OR (m.source_schema = p_schema AND m.source_table = p_table))) THEN
+        RAISE WARNING 'a change-log trigger on % names graph %, which does not have the table: the change is not logged',
+            p_relid::regclass, p_graph_id
+            USING HINT = 'Drop the triggers the graph left behind: '
+                         || COALESCE(_pdb_vchange_drop_statements(p_graph_id, p_relid), '(none found)');
         RETURN false;
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pdb_mapped_graph_mappings m
@@ -155,7 +217,9 @@ BEGIN
         RAISE EXCEPTION 'a change-log trigger on % names %.% of graph %, which is another table',
             p_relid::regclass, p_schema, p_table, p_graph_id
             USING ERRCODE = 'object_not_in_prerequisite_state',
-                  HINT = 'Run pdb_mapped_graph_install_triggers() for the graph again.';
+                  HINT = 'In one transaction, so that no write goes unlogged: '
+                         || COALESCE(_pdb_vchange_drop_statements(p_graph_id, p_relid), '(none found)')
+                         || ' Then pdb_mapped_graph_install_triggers() for the graph.';
     END IF;
     RETURN true;
 END $$;

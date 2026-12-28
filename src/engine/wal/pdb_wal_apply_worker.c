@@ -36,7 +36,8 @@
  *     own transaction, before the loop.  It is not re-created inside the
  *     loop; a slot dropped while the worker runs makes the next drain
  *     raise, and the restarted worker creates it.
- *   - The slot holds back WAL because draining fails: the slot's
+ *   - The slot holds back WAL because draining fails, or waits for a
+ *     registration or a commit to be visible: the slot's
  *     confirmed_flush_lsn advances only on a successful drain.  Monitor it
  *     to detect stalls; an administrator can pg_drop_replication_slot() to
  *     release the WAL.
@@ -73,15 +74,20 @@
 #include "storage/proc.h"
 #include "storage/procsignal.h"
 #include "executor/spi.h"
+#include "tcop/tcopprot.h"
 #include "tcop/utility.h"
 #include "access/xact.h"
 #include "access/xlog.h"
 #include "access/xlogdefs.h"
+#include "catalog/namespace.h"
+#include "storage/lmgr.h"
 #include "utils/array.h"
 #include "utils/builtins.h"
 #include "utils/elog.h"
 #include "utils/guc.h"
+#include "utils/lsyscache.h"
 #include "utils/memutils.h"
+#include "utils/pg_lsn.h"
 #include "utils/snapmgr.h"
 
 #include "plexaridb.h"  /* graph_store_is_stale, graph_store_dropped_count */
@@ -110,17 +116,7 @@ char  *plexaridb_wal_apply_database = NULL;
  * Worker state
  * ============================================================================ */
 
-static volatile sig_atomic_t got_sigterm = false;
 static volatile sig_atomic_t got_sighup  = false;
-
-static void
-pdb_wal_apply_sigterm(SIGNAL_ARGS)
-{
-    int save_errno = errno;
-    got_sigterm = true;
-    SetLatch(MyLatch);
-    errno = save_errno;
-}
 
 static void
 pdb_wal_apply_sighup(SIGNAL_ARGS)
@@ -194,6 +190,51 @@ pdb_wal_apply_ensure_slot(const char *slot_name)
 }
 
 /* ============================================================================
+ * The snapshot that says which transactions the drain may take, as text (in
+ * the SPI connection's memory), or NULL while a table or a relationship is
+ * being registered by a transaction not yet finished.  The caller has begun a
+ * transaction, connected to SPI and taken no snapshot; this pushes one.
+ *
+ * A registering transaction reads the table into the graph, and a change
+ * committed after it has read is found only in the slot.  The worker does not
+ * see the registration, so it would pass over the change as one of no
+ * graph's.
+ *
+ * A registration inserts into pdb_mapped_graph_mappings before it reads the
+ * table, and holds that insert's lock until it ends; ShareLock conflicts with
+ * it.  The snapshot is taken under that lock.  A registration that ended
+ * before is seen by the drain, whose own snapshot is no older.  One that
+ * inserts later reads the table under a newer snapshot, and so sees every
+ * change the drain takes, unless its transaction had taken a snapshot before
+ * (REPEATABLE READ).
+ *
+ * Whatever else holds a conflicting lock on that table (another change to it,
+ * a VACUUM or ANALYZE of it) also gives NULL, and the worker looks again on
+ * its next pass.
+ * ============================================================================ */
+static char *
+pdb_wal_apply_visible(void)
+{
+    Oid nsp = get_namespace_oid("plexaridb", true);
+    Oid relid = OidIsValid(nsp) ? get_relname_relid("pdb_mapped_graph_mappings", nsp) : InvalidOid;
+    char *snapshot = NULL;
+
+    /* Without the extension there is nothing to lock: the drain reports it. */
+    if (OidIsValid(relid) && !ConditionalLockRelationOid(relid, ShareLock))
+        return NULL;
+    PushActiveSnapshot(GetTransactionSnapshot());
+    if (SPI_execute("SELECT pg_current_snapshot()", false, 1) == SPI_OK_SELECT &&
+        SPI_processed == 1)
+        snapshot = SPI_getvalue(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1);
+    PopActiveSnapshot();
+    if (OidIsValid(relid))
+        UnlockRelationOid(relid, ShareLock);
+    if (snapshot == NULL)
+        elog(ERROR, "pdb_wal_apply_worker: could not read the current snapshot");
+    return snapshot;
+}
+
+/* ============================================================================
  * Warn about tables whose changes arrived without their key.
  *
  * A change whose row carries no value for one of its mapping's key columns
@@ -257,8 +298,17 @@ pdb_wal_apply_warn_keyless(Datum keyless)
 }
 
 /* ============================================================================
- * Drain one batch from the slot. Calls pg_logical_slot_get_changes,
+ * Drain one batch from the slot, up to the given WAL position, without
+ * consuming it (pdb_wal_apply_consume). Calls pg_logical_slot_peek_changes,
  * parses each row's JSON, INSERTs the relevant changelog rows.
+ *
+ * *consume says whether the slot may move past what was read.  Decoding
+ * finds a transaction once its commit record is flushed, and other sessions
+ * see it only a little later, or much later when its commit waits for a
+ * synchronous standby.  A refresh that took such a change from the log would
+ * read the row as it was before and count the change as applied.  While
+ * visible, the snapshot from pdb_wal_apply_visible, does not see one of the
+ * transactions read, nothing is logged and the slot stays.
  *
  * Returns the number of change log rows inserted: 0 when the slot was
  * empty or none of its changes belong to a node mapping, -1 when the
@@ -281,20 +331,23 @@ pdb_wal_apply_warn_keyless(Datum keyless)
  * with no batch-size limit.
  * ============================================================================ */
 static long
-pdb_wal_apply_drain_once(const char *slot_name, int32 **gids, int *ngids)
+pdb_wal_apply_drain_once(const char *slot_name, XLogRecPtr upto, const char *visible, int32 **gids,
+                         int *ngids, bool *consume)
 {
     int   rc;
-    Datum vals[1];
-    Oid   argtypes[1] = { TEXTOID };
-    char  nulls[1] = { ' ' };
+    Datum vals[3];
+    Oid argtypes[3] = {TEXTOID, LSNOID, TEXTOID};
     long  rows_consumed = 0;
     bool  isnull;
 
     vals[0] = CStringGetTextDatum(slot_name);
+    vals[1] = LSNGetDatum(upto);
+    vals[2] = CStringGetTextDatum(visible);
+    *consume = false;
 
     /*
-     * Drain the slot AND insert into pdb_mapped_change_log in one
-     * statement, which also returns the count to SPI.  The CTE consumes
+     * Read the slot AND insert into pdb_mapped_change_log in one
+     * statement, which also returns the count to SPI.  The CTE reads
      * the slot, parses each event, and keeps only the change events,
      * skipping the begin and commit events the decoder also produces.
      *
@@ -309,19 +362,33 @@ pdb_wal_apply_drain_once(const char *slot_name, int32 **gids, int *ngids)
      * source_pk extraction: same logic as the row-level trigger uses —
      * COALESCE(id_columns, ARRAY[id_column]) gives the column list,
      * each one is looked up in the row JSONB and unit-separator-joined.
+     *
+     * unseen: the decoder gives a transaction's 32-bit id with its begin
+     * event.  The snapshot does not see the ids it lists as in progress, nor
+     * any from its xmax on, which wraps around as the ids do.
      */
     rc = SPI_execute_with_args(
         "WITH events AS ("
         "  SELECT (data::jsonb) AS j"
-        "  FROM pg_logical_slot_get_changes($1::text, NULL, NULL,"
+        "  FROM pg_logical_slot_peek_changes($1::text, $2, NULL,"
         "        'include-xids', 'false', 'skip-empty-xacts', 'true')"
         "  WHERE data IS NOT NULL"
+        "), unseen AS ("
+        "  SELECT 1 FROM events"
+        "   WHERE j->>'event' = 'begin'"
+        "     AND ((j->>'xid')::xid IN (SELECT x::xid FROM"
+        "            pg_snapshot_xip($3::pg_snapshot) x)"
+        "          OR ((j->>'xid')::bigint"
+        "              - (SELECT pg_snapshot_xmax($3::pg_snapshot)::xid::text::bigint)"
+        "              + 4294967296) % 4294967296 < 2147483648)"
+        "   LIMIT 1"
         "), changes AS ("
         "  SELECT (j->>'relid')::oid AS relid,"
         "         j->>'action'  AS act,"
         "         j->'row'      AS row"
         "    FROM events"
         "   WHERE j->>'event' = 'change'"
+        "     AND NOT EXISTS (SELECT 1 FROM unseen)"
         "), mapped AS ("
         "  SELECT m.graph_id, m.source_schema, m.source_table, c.act,"
         "         (SELECT CASE WHEN count(*) FILTER (WHERE c.row->>k.col IS NULL) = 0"
@@ -344,8 +411,9 @@ pdb_wal_apply_drain_once(const char *slot_name, int32 **gids, int *ngids)
         "SELECT (SELECT count(*) FROM inserted) AS row_count,"
         "       (SELECT array_agg(DISTINCT graph_id) FROM inserted) AS affected_graphs,"
         "       (SELECT array_agg(DISTINCT pg_catalog.format('%I.%I', source_schema, source_table))"
-        "          FROM mapped WHERE source_pk IS NULL) AS keyless_tables",
-        1, argtypes, vals, nulls, false, 0);
+        "          FROM mapped WHERE source_pk IS NULL) AS keyless_tables,"
+        "       NOT EXISTS (SELECT 1 FROM unseen) AS all_seen",
+        3, argtypes, vals, NULL, false, 0);
 
     if (rc != SPI_OK_SELECT)
     {
@@ -361,6 +429,8 @@ pdb_wal_apply_drain_once(const char *slot_name, int32 **gids, int *ngids)
                                       SPI_tuptable->tupdesc, 1, &isnull);
         if (!isnull)
             rows_consumed = (long) DatumGetInt64(count_d);
+        *consume =
+            DatumGetBool(SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 4, &isnull));
 
         /*
          * The graphs this drain logged changes for.  The caller refreshes
@@ -407,6 +477,43 @@ pdb_wal_apply_drain_once(const char *slot_name, int32 **gids, int *ngids)
 }
 
 /* ============================================================================
+ * Consume from the slot what pdb_wal_apply_drain_once read up to the same
+ * position.  The caller has committed that drain: PostgreSQL moves the slot
+ * at once and a rollback does not move it back, so a slot moved before the
+ * commit would lose the changes of a drain that failed or was terminated.
+ * Terminated between the two, the worker logs the same changes again when it
+ * next starts, and a refresh that syncs a row twice leaves it as once.
+ *
+ * Both calls stop at the first WAL record that ends at or after upto, so
+ * they read the same changes.
+ * ============================================================================ */
+static void
+pdb_wal_apply_consume(const char *slot_name, XLogRecPtr upto)
+{
+    Datum vals[2];
+    Oid argtypes[2] = {TEXTOID, LSNOID};
+    int rc;
+
+    vals[0] = CStringGetTextDatum(slot_name);
+    vals[1] = LSNGetDatum(upto);
+    rc =
+        SPI_execute_with_args("SELECT count(*) FROM pg_logical_slot_get_changes($1::text, $2, NULL,"
+                              "        'include-xids', 'false', 'skip-empty-xacts', 'true')",
+                              2, argtypes, vals, NULL, false, 0);
+    if (rc != SPI_OK_SELECT)
+        elog(ERROR, "pdb_wal_apply_worker: the slot was not consumed (rc=%d)", rc);
+}
+
+/* A store build cut off by the worker's exit leaves its unfinished files. */
+static void
+pdb_wal_apply_exit(int code, Datum arg)
+{
+    (void)code;
+    (void)arg;
+    graph_store_remove_build_tmp();
+}
+
+/* ============================================================================
  * Main worker loop
  * ============================================================================ */
 
@@ -421,7 +528,12 @@ pdb_wal_apply_worker_main(Datum main_arg)
     strncpy(db_name, MyBgworkerEntry->bgw_extra, NAMEDATALEN - 1);
     db_name[NAMEDATALEN - 1] = '\0';
 
-    pqsignal(SIGTERM, pdb_wal_apply_sigterm);
+    /* A shutdown or pg_terminate_backend() ends the worker at its next
+     * interrupt check, as it ends a session.  The checks matter most inside
+     * the decoding functions: they wait there for the rest of a WAL record
+     * that is flushed in part, and during a shutdown nothing may ever flush
+     * the rest. */
+    pqsignal(SIGTERM, die);
     pqsignal(SIGHUP,  pdb_wal_apply_sighup);
     BackgroundWorkerUnblockSignals();
 
@@ -444,6 +556,7 @@ pdb_wal_apply_worker_main(Datum main_arg)
 
     BackgroundWorkerInitializeConnection(db_name, NULL, 0);
     pdb_worker_pin_search_path();
+    before_shmem_exit(pdb_wal_apply_exit, (Datum)0);
 
     ereport(LOG,
             (errmsg("pdb_wal_apply_worker: started "
@@ -477,21 +590,27 @@ pdb_wal_apply_worker_main(Datum main_arg)
      *     waiting and the loop drains again right away.  This catches a
      *     source commit that lands during a drain, which would otherwise
      *     wait up to idle_interval_ms.  Any WAL the cluster flushes counts,
-     *     not only the source tables' changes.
+     *     not only the source tables' changes.  A pass that could not take
+     *     its changes yet (a registration or a commit not visible) skips
+     *     this rule and sleeps, from 1 ms up to the idle sleep: it would
+     *     read the same changes again.
      *
      *   Layer 3 (idle floor):
      *     When neither rule fires, the loop sleeps for
      *     plexaridb.wal_apply_idle_interval_ms, or for
      *     plexaridb.wal_apply_interval_ms when that is shorter.
      *
-     * Together they drain a busy system without pauses, keep an idle one
-     * mostly asleep, and bound the delay of a first write after an idle
-     * period by the sleep.
+     * Together they drain a busy system without pauses, except while a pass
+     * has to wait, keep an idle one mostly asleep, and bound the delay of a
+     * first write after an idle period by the sleep.
      */
     {
         XLogRecPtr last_seen_lsn = InvalidXLogRecPtr;
+        XLogRecPtr upto = InvalidXLogRecPtr;
+        bool caught_up = false; /* the changes logged before this start */
+        int waits = 0;          /* passes in a row that had to wait */
 
-        while (!got_sigterm)
+        for (;;)
         {
             long       drained = 0;
             int32     *gids = NULL;
@@ -499,40 +618,77 @@ pdb_wal_apply_worker_main(Datum main_arg)
             int        rc;
             int        sleep_ms;
             XLogRecPtr current_lsn;
+            char *visible;
+            bool consume = false;
+            bool catch_up;
 
+            CHECK_FOR_INTERRUPTS();
             if (got_sighup)
             {
                 got_sighup = false;
                 ProcessConfigFile(PGC_SIGHUP);
             }
 
-            /* Drain in its own transaction: consuming the slot and
-             * inserting the change log rows commit together, so a crash
-             * loses no events.  plexaridb.wal_apply_enabled takes effect
-             * only at server start, and the worker exits above when it is
-             * off, so a reload cannot switch the drain off here. */
-            StartTransactionCommand();
-            SPI_connect();
-            PushActiveSnapshot(GetTransactionSnapshot());
-
+            /* Drain in its own transaction, then consume the slot in the
+             * next, so that neither an error nor a termination loses an
+             * event.  plexaridb.wal_apply_enabled takes effect only at
+             * server start, and the worker exits above when it is off, so a
+             * reload cannot switch the drain off here.
+             *
+             * A drain that could not take its changes yet tries the same
+             * position again.  With a newer one, commits that keep arriving
+             * and wait for a synchronous standby could hold it off without
+             * end. */
+            if (XLogRecPtrIsInvalid(upto))
+                upto = PDB_GET_FLUSH_REC_PTR();
             gids = NULL;
             ngids = 0;
-            drained = pdb_wal_apply_drain_once(slot_name, &gids, &ngids);
-
-            PopActiveSnapshot();
+            StartTransactionCommand();
+            SPI_connect();
+            visible = pdb_wal_apply_visible();
+            if (visible != NULL)
+            {
+                PushActiveSnapshot(GetTransactionSnapshot());
+                drained =
+                    pdb_wal_apply_drain_once(slot_name, upto, visible, &gids, &ngids, &consume);
+                PopActiveSnapshot();
+            }
             SPI_finish();
             CommitTransactionCommand();
 
+            if (consume)
+            {
+                StartTransactionCommand();
+                SPI_connect();
+                PushActiveSnapshot(GetTransactionSnapshot());
+                pdb_wal_apply_consume(slot_name, upto);
+                PopActiveSnapshot();
+                SPI_finish();
+                CommitTransactionCommand();
+                upto = InvalidXLogRecPtr;
+                waits = 0;
+            }
+
             /* Refresh each graph as its owner, after the drain has
-             * committed. */
-            if (ngids > 0)
+             * committed.  The first pass that drains with
+             * plexaridb.wal_apply_auto_refresh on takes every graph with
+             * changes not yet applied: a worker that ended between a drain
+             * and its refresh left them in the log, and the slot is past
+             * them. */
+            catch_up = consume && !caught_up && plexaridb_wal_apply_auto_refresh;
+            if (ngids > 0 || catch_up)
             {
                 StartTransactionCommand();
                 PushActiveSnapshot(GetTransactionSnapshot());
-                (void) pdb_mapped_refresh_isolated(ngids, gids);
+                if (catch_up)
+                    (void)pdb_mapped_refresh_isolated(0, NULL);
+                else
+                    (void)pdb_mapped_refresh_isolated(ngids, gids);
                 PopActiveSnapshot();
                 CommitTransactionCommand();
             }
+            if (catch_up)
+                caught_up = true;
             if (gids != NULL)
                 pfree(gids);
 
@@ -599,9 +755,10 @@ pdb_wal_apply_worker_main(Datum main_arg)
             if (drained > 0)
                 continue;
 
-            /* Layer 2: LSN advanced since the last check → loop immediately */
+            /* Layer 2: LSN advanced since the last check → loop immediately,
+             * unless this pass had to wait: it would read the same again. */
             current_lsn = PDB_GET_FLUSH_REC_PTR();
-            if (current_lsn > last_seen_lsn)
+            if (consume && current_lsn > last_seen_lsn)
             {
                 last_seen_lsn = current_lsn;
                 continue;
@@ -611,6 +768,16 @@ pdb_wal_apply_worker_main(Datum main_arg)
             sleep_ms = plexaridb_wal_apply_idle_interval_ms;
             if (sleep_ms > plexaridb_wal_apply_interval_ms)
                 sleep_ms = plexaridb_wal_apply_interval_ms;
+
+            /* An ordinary commit is visible a moment after its WAL is
+             * flushed, so a pass that had to wait tries again after 1 ms,
+             * then after twice as long each time, up to the idle sleep. */
+            if (!consume)
+            {
+                sleep_ms = Min(sleep_ms, 1 << waits);
+                if (waits < 16)
+                    waits++;
+            }
 
             rc = WaitLatch(MyLatch,
                            WL_LATCH_SET | WL_TIMEOUT | WL_POSTMASTER_DEATH,
@@ -623,9 +790,6 @@ pdb_wal_apply_worker_main(Datum main_arg)
             ResetLatch(MyLatch);
         }
     }
-
-    ereport(LOG,
-            (errmsg("pdb_wal_apply_worker: shutting down on SIGTERM")));
 }
 
 /* ============================================================================
@@ -650,18 +814,15 @@ pdb_wal_apply_register_gucs(void)
         PGC_POSTMASTER,  /* must restart to enable; bgworker registers in _PG_init */
         0, NULL, NULL, NULL);
 
-    DefineCustomBoolVariable(
-        "plexaridb.wal_apply_auto_refresh",
-        "After draining the slot, auto-call refresh_incremental for each "
-        "affected graph in the same transaction.",
-        "When ON (default), drain + apply happen atomically and end-to-end "
-        "latency is bounded by one drain cycle.  When OFF, the "
-        "worker stops at the changelog and the customer must call "
-        "pdb_mapped_graph_refresh_incremental() themselves (cron, app, etc).",
-        &plexaridb_wal_apply_auto_refresh,
-        true,
-        PGC_SIGHUP,
-        0, NULL, NULL, NULL);
+    DefineCustomBoolVariable("plexaridb.wal_apply_auto_refresh",
+                             "Refresh each graph the WAL apply worker has logged changes for.",
+                             "When on (the default), the worker commits the changes to "
+                             "pdb_mapped_change_log, then refreshes those graphs in a second "
+                             "transaction; one whose refresh fails is left for a later one.  When "
+                             "off, the worker stops at the change log, and "
+                             "pdb_mapped_graph_refresh_incremental() applies it.",
+                             &plexaridb_wal_apply_auto_refresh, true, PGC_SIGHUP, 0, NULL, NULL,
+                             NULL);
 
     DefineCustomBoolVariable(
         "plexaridb.wal_apply_auto_rebuild_csr",

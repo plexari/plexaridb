@@ -235,6 +235,8 @@ _pdb_triple_counts_maintain_ins	trigger
 _pdb_triple_counts_maintain_upd	trigger
 _pdb_triple_counts_maintain_upd_rows	trigger
 _pdb_triple_counts_rows_ins	trigger
+_pdb_vchange_drop_all	void
+_pdb_vchange_drop_statements	text
 _pdb_vchange_key_columns	text[]
 _pdb_vchange_key_expr	text
 _pdb_vchange_source	boolean

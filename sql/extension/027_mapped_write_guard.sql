@@ -530,11 +530,13 @@ CREATE TRIGGER pdb_mapped_edge_payload_guard_del
 -- TRUNCATE is the one path that reaches these tables without passing the
 -- guards above.
 --
--- It is deliberately NOT blocked.  TRUNCATE on pdb_nodes/pdb_edges is an
--- administrative operation -- benchmark harnesses use it to reset between
--- runs -- and blocking it would buy no safety: TRUNCATE cannot silently
--- diverge the graph from its source the way a targeted UPDATE can, because
--- it removes everything and the next refresh rebuilds from source.
+-- The guard does not stop it.  TRUNCATE of the nodes or relationships is an
+-- administrative operation, and it cannot silently diverge the graph from its
+-- source the way a targeted UPDATE can: it removes everything, and the next
+-- refresh brings back what comes from the source tables.  Relationships the
+-- user made and graphs that are not mapped do not come back.  Apart from the
+-- guard, the store refuses a TRUNCATE where a rollback could follow it, since
+-- the store cannot take it back (graph_store_truncate_trigger).
 --
 -- This is one of the guard's stated limits.
 -- ---------------------------------------------------------------------------

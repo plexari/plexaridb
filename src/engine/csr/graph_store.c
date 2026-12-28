@@ -106,6 +106,7 @@
 #include "utils/lsyscache.h"
 #include "funcapi.h"
 #include "storage/ipc.h"
+#include "tcop/pquery.h"
 #include "storage/dsm.h"           /* the leader's staging, shipped to its workers */
 #include "access/parallel.h"        /* IsParallelWorker */
 #include "optimizer/cost.h"         /* max_parallel_workers_per_gather */
@@ -2877,6 +2878,12 @@ int     plexaridb_csr_group_publish_delay = 0;
 static char *gs_group_areas = NULL;
 static int   gs_group_nareas = 0;
 
+/* A roll of the journal this backend has made and not yet flushed: the flush to wait for
+ * (0: none), and whether checkpoints were held before it.  An error in
+ * between aborts the transaction, which clears both (gs_roll_if_full). */
+static uint64 gs_rolled_ticket = 0;
+static bool gs_rolled_held = false;
+
 static void gs_pub_close(void);
 static void gs_pub_end_xact(void);
 
@@ -2977,6 +2984,7 @@ gs_xact_callback(XactEvent event, void *arg)
              * not claim them; dropping the staging keeps a rolled-back edge
              * out of every reader. */
             gs_discard_staged();
+            gs_rolled_ticket = 0;
             gs_staged_marks_clear();
             gs_staged_mark_missing = false;
             gs_pin_depth = 0;
@@ -3121,11 +3129,13 @@ bool plexaridb_csr_build_carry_runs = true;   /* copy untouched runs from the ol
  *            caches (pdb_graph_catalog_refresh) and runs nothing yet: it
  *            holds its snapshot and no lightweight lock, and after the wait
  *            takes the invalidations queued meanwhile, a full cache reset
- *            among them when the queue overflowed.
+ *            among them when the queue overflowed;
+ *   flush    a commit has rolled the journal and not yet flushed it (it
+ *            holds checkpoints off and no lightweight lock).
  * Every point but consume waits for an advisory lock the test holds, one
  * key per point: pg_advisory_lock(x'5044425041555345'::bigint + n), n the
  * point's number below (publish 1, map 3, truncate 4, rename 5, pinned 6,
- * first_base 7, build_lock 8, delete_row 9, catalog_refreshed 10).
+ * first_base 7, build_lock 8, delete_row 9, catalog_refreshed 10, flush 11).
  */
 enum
 {
@@ -3139,7 +3149,8 @@ enum
     GS_DEBUG_PAUSE_FIRST_BASE,
     GS_DEBUG_PAUSE_BUILD_LOCK,
     GS_DEBUG_PAUSE_DELETE_ROW,
-    GS_DEBUG_PAUSE_CATALOG_REFRESHED
+    GS_DEBUG_PAUSE_CATALOG_REFRESHED,
+    GS_DEBUG_PAUSE_FLUSH
 };
 
 static const struct config_enum_entry gs_debug_pause_options[] = {
@@ -3154,8 +3165,8 @@ static const struct config_enum_entry gs_debug_pause_options[] = {
     {"build_lock", GS_DEBUG_PAUSE_BUILD_LOCK, false},
     {"delete_row", GS_DEBUG_PAUSE_DELETE_ROW, false},
     {"catalog_refreshed", GS_DEBUG_PAUSE_CATALOG_REFRESHED, false},
-    {NULL, 0, false}
-};
+    {"flush", GS_DEBUG_PAUSE_FLUSH, false},
+    {NULL, 0, false}};
 
 static int gs_debug_pause = GS_DEBUG_PAUSE_OFF;
 static bool gs_debug_lost_store_at_staging = false;
@@ -6190,6 +6201,83 @@ graph_store_flusher_disarm(void)
 }
 
 /*
+ * A roll of the journal holds checkpoints off until the durable point has
+ * reached the new segment.
+ *
+ * A server start cuts the journal back to its durable point, removing the
+ * segments after it, and redo makes them again from their roll records.  A
+ * checkpoint that starts after a roll's record puts that record behind the
+ * place redo starts from.  Were the durable point still in the segment
+ * before, a crash would lose the new segment for good; and if the journal
+ * had rolled once more by then, redo would make only the later segment, and
+ * no scan could pass the gap.
+ *
+ * PostgreSQL holds DELAY_CHKPT_START around its own commit record in the
+ * same way: a checkpoint that has chosen its redo point waits for each
+ * backend that held the flag then.  Between the roll and the flush this
+ * backend waits for nothing but the flush, and reads no table: a wait would
+ * stall every checkpoint, and PostgreSQL uses the same flag, and clears it,
+ * when a read sets a hint bit under checksums.  So the hold starts at the
+ * roll, which is the last thing a publish does under the slot's lock, and
+ * gs_roll_finish follows the lock's release at once.
+ *
+ * A commit that leaves its flush to the store flusher needs no hold, since
+ * the flusher holds checkpoints itself until it has flushed.
+ */
+static bool
+gs_checkpoints_hold(void)
+{
+    bool held = (MyProc->delayChkptFlags & DELAY_CHKPT_START) != 0;
+
+    MyProc->delayChkptFlags |= DELAY_CHKPT_START;
+    pg_memory_barrier();
+    return held; /* already, for gs_checkpoints_release */
+}
+
+static void
+gs_checkpoints_release(bool held)
+{
+    if (!held)
+        MyProc->delayChkptFlags &= ~DELAY_CHKPT_START;
+}
+
+/* The journal's active file `jseq` may be full: roll it, with the slot's
+ * lock held, for the publish that `ticket` names. */
+static void
+gs_roll_if_full(DeltaSlot *slot, uint32 jseq, uint64 ticket, bool flush_here)
+{
+    GsJournalPos bp;
+    bool held;
+
+    gs_retention_journal_pos(&bp);
+    held = gs_checkpoints_hold();
+    if (gs_journal_roll_if_needed(MyDatabaseId, PDB_STORE_ALL_EDGES_GID, &bp))
+    {
+        gs_slot_set_tail(slot, jseq + 1, 0);
+        if (flush_here)
+        {
+            gs_rolled_ticket = ticket;
+            gs_rolled_held = held;
+            return;
+        }
+    }
+    gs_checkpoints_release(held);
+}
+
+/* The slot's lock is released: flush a roll this backend made, for whichever
+ * transactions its publish was, and let checkpoints pass. */
+static void
+gs_roll_finish(DeltaSlot *slot)
+{
+    if (gs_rolled_ticket == 0)
+        return;
+    gs_debug_pause_at(GS_DEBUG_PAUSE_FLUSH, NULL);
+    gs_journal_make_durable(slot, gs_rolled_ticket);
+    gs_rolled_ticket = 0;
+    gs_checkpoints_release(gs_rolled_held);
+}
+
+/*
  * Make everything written to the journal so far durable, before a durable
  * record (a base, or a fold segment's cut) names a journal position.  A
  * position past the journal's durable end would outlive a crash that cut
@@ -7343,14 +7431,6 @@ gs_group_write(DeltaSlot *slot, const uint32 *members, int8 *dec, int n)
     slot->sync_journal_hi = jseq;
     slot->last_lsn = (uint64) lsn;
     ticket = ++slot->journal_written;
-    if (jend >= (off_t) plexaridb_csr_journal_segment_mb * 1024 * 1024)
-    {
-        GsJournalPos bp;
-
-        gs_retention_journal_pos(&bp);
-        if (gs_journal_roll_if_needed(MyDatabaseId, PDB_STORE_ALL_EDGES_GID, &bp))
-            gs_slot_set_tail(slot, jseq + 1, 0);
-    }
 
     /* The buffer, then the recent inserts, their count last. */
     for (a = 0; a < nacc; a++)
@@ -7423,6 +7503,9 @@ gs_group_write(DeltaSlot *slot, const uint32 *members, int8 *dec, int n)
         acc[a]->ticket = ticket;
         acc[a]->flush_here = flush_here;
     }
+    /* Last, so that nothing else runs while the roll holds checkpoints. */
+    if (jend >= (off_t)plexaridb_csr_journal_segment_mb * 1024 * 1024)
+        gs_roll_if_full(slot, jseq, ticket, flush_here);
 }
 
 /* Answer a member: its status, and the wake-up unless it is this backend. */
@@ -7482,6 +7565,9 @@ gs_group_lead(DeltaSlot *slot, uint32 me)
     gs_stat_group_led += n - 1;
     for (i = 0; i < n; i++)
         gs_group_answer(members[i], me, dec[i]);
+    /* After the members are answered, whether or not this backend's own
+     * entries were among those published. */
+    gs_roll_finish(slot);
 }
 
 /*
@@ -7623,6 +7709,7 @@ gs_publish_solo(DeltaSlot *slot, uint64 *ticket_out, bool *flush_out)
 {
     uint64  ticket = 0;
     bool    flush_here;
+    uint32 roll_seq = 0; /* the journal file to roll, when it may be full */
     int     i;
 
     gs_slot_lock_publish(slot);
@@ -7901,13 +7988,7 @@ gs_publish_solo(DeltaSlot *slot, uint64 *ticket_out, bool *flush_out)
          * the base's position past csr_journal_keep_mb.  The tail is
          * then the new segment's start. */
         if (jend >= (off_t) plexaridb_csr_journal_segment_mb * 1024 * 1024)
-        {
-            GsJournalPos bp;
-
-            gs_retention_journal_pos(&bp);
-            if (gs_journal_roll_if_needed(MyDatabaseId, PDB_STORE_ALL_EDGES_GID, &bp))
-                gs_slot_set_tail(slot, jseq + 1, 0);
-        }
+            roll_seq = jseq;
     }
 
     /* Shmem append, inline rather than via delta_append_shared, because
@@ -8001,7 +8082,11 @@ gs_publish_solo(DeltaSlot *slot, uint64 *ticket_out, bool *flush_out)
             (void) pg_atomic_fetch_add_u64(&slot->add_seq, n);
     }
 
+    /* Last, so that nothing else runs while the roll holds checkpoints. */
+    if (roll_seq != 0)
+        gs_roll_if_full(slot, roll_seq, ticket, flush_here);
     LWLockRelease(slot->lock);
+    gs_roll_finish(slot);
     *ticket_out = ticket;
     *flush_out = flush_here;
 }
@@ -31684,6 +31769,52 @@ static const char *const gs_store_tables[] = {
 };
 
 /*
+ * gs_truncate_refuse_in_transaction -- a TRUNCATE of the graph runs only as
+ * a statement of its own.
+ *
+ * It empties the store's files at once, and nothing brings them back when
+ * the transaction rolls back.  So it is refused wherever something after it
+ * could still roll it back: in a transaction block, beside other statements
+ * sent in one message, and in a function, a procedure, a DO block or
+ * another table's trigger.
+ * PostgreSQL refuses VACUUM and CREATE DATABASE there for the same reason,
+ * and PreventInTransactionBlock also has a driver's pipeline commit right
+ * after the statement.
+ *
+ * A trigger is not told whether its statement came from the client.  The
+ * running portal's own statement says so: inside a function it is the
+ * statement that called the function.  That statement can itself be a
+ * TRUNCATE, of a table whose trigger truncates the graph, and then this
+ * trigger runs at a depth of more than one.
+ */
+static void
+gs_truncate_refuse_in_transaction(void)
+{
+    bool top = false;
+
+    if (ActivePortal != NULL && list_length(ActivePortal->stmts) == 1)
+    {
+        PlannedStmt *stmt = linitial_node(PlannedStmt, ActivePortal->stmts);
+
+        top = stmt->utilityStmt != NULL && IsA(stmt->utilityStmt, TruncateStmt);
+    }
+    if (!top || IsTransactionBlock() || IsSubTransaction() ||
+        DatumGetInt32(DirectFunctionCall1(pg_trigger_depth, (Datum)0)) > 1)
+        ereport(
+            ERROR,
+            (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
+             errmsg("TRUNCATE of the graph cannot run inside a transaction block or a function"),
+             errdetail("It empties the graph store at once, and a rollback would not bring the "
+                       "graph back."),
+             errhint("Run the TRUNCATE as a statement of its own.  Deleting nodes and "
+                     "relationships can be rolled back, but in a graph fed from your own "
+                     "tables a Cypher DELETE can delete their rows: remove its triggers with "
+                     "pdb_mapped_graph_uninstall_triggers(), then the graph with "
+                     "pdb_mapped_graph_drop().")));
+    PreventInTransactionBlock(true, "TRUNCATE of the graph");
+}
+
+/*
  * graph_store_truncate_hold_tables -- called from the BEFORE TRUNCATE
  * trigger (pdb_scope_truncate_guard).  A TRUNCATE of pdb_nodes empties
  * the whole store, relationships included, though the relationship tables
@@ -31694,7 +31825,8 @@ static const char *const gs_store_tables[] = {
  * before the AFTER trigger of the tables holding per-node side data locks
  * those, in CASCADE's order, the named table first (a reader holding the
  * topology that then reads pdb_edge_scope waits rather than deadlocks).
- * The isolation spec store_truncate_readers.spec tests it.
+ * The isolation spec store_truncate_readers.spec tests it.  Before any of
+ * that, a TRUNCATE that could be rolled back is refused.
  */
 void
 graph_store_truncate_hold_tables(Relation rel)
@@ -31704,6 +31836,7 @@ graph_store_truncate_hold_tables(Relation rel)
 
     if (relid != pdb_relid("pdb_nodes") && relid != pdb_relid("pdb_edges_topology"))
         return;
+    gs_truncate_refuse_in_transaction();
     for (ti = 0; ti < (int) lengthof(gs_store_tables); ti++)
     {
         Oid     o = pdb_relid(gs_store_tables[ti]);
@@ -31941,6 +32074,10 @@ graph_store_truncate_trigger(PG_FUNCTION_ARGS)
                 (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
                  errmsg("pdb_graph_store_truncate fires only on pdb_nodes and pdb_edges_topology")));
 
+    /* Asked again here, with the store still whole: the BEFORE trigger that
+     * asks first can be disabled apart from this one. */
+    gs_truncate_refuse_in_transaction();
+
     /* The topology's TRUNCATE with pdb_nodes on the access method goes
      * ahead only when pdb_nodes is truncated in this transaction too: the
      * statement or an earlier one gave it a new relation file, which every
@@ -31997,8 +32134,10 @@ graph_store_truncate_trigger(PG_FUNCTION_ARGS)
      * the journal rolls to a new file, the base, its fold segments and the
      * shared delta go in one section (gs_truncate_store_files), and an
      * empty base is written at the roll point so the next load replays
-     * nothing from before it.  None of this is transactional: a ROLLBACK
-     * after the TRUNCATE does not bring the edges back. */
+     * nothing from before it.  None of this is transactional, so a TRUNCATE
+     * that a later statement could roll back was refused above.  One that is
+     * cancelled or fails from here on, or whose server stops, leaves the
+     * graph empty. */
     gs_staged_count = 0;
     gs_staged_edge_count = 0;
     gs_staged_ix_reset();
@@ -32008,6 +32147,7 @@ graph_store_truncate_trigger(PG_FUNCTION_ARGS)
         GsJournalPos floor;
         DeltaSlot  *slot = graph_store_get_my_slot();
         uint64      ticket = 0;
+        bool held = gs_checkpoints_hold();
 
         /* Under the slot lock, as every journal write is: the roll records
          * the closing journal file's last LSN as its watermark, which a
@@ -32026,8 +32166,10 @@ graph_store_truncate_trigger(PG_FUNCTION_ARGS)
              * floor names it: a server start cuts the journal back to its
              * durable point, and a point left in the file before the roll
              * would cut away the roll and every later entry. */
+            gs_debug_pause_at(GS_DEBUG_PAUSE_FLUSH, NULL);
             gs_journal_make_durable(slot, ticket);
         }
+        gs_checkpoints_release(held);
         /* The roll point is the floor, on disk before the base goes: a
          * build or a replay that finds no base starts there, not at the
          * journal's start, which would bring every truncated change back

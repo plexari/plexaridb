@@ -119,6 +119,76 @@ gives a new database (`test/tap/t/037_store_first_base.pl`).
 the same error (`test/tap/t/074_graph_dump_roundtrip.pl`); `pdb_graph_store_build()` cannot
 help, since the copy holds no rows to build from.
 
+### `TRUNCATE` of the graph's tables runs only on its own
+
+`TRUNCATE plexaridb.pdb_nodes` empties the graph store at once, and nothing brings it back. So it
+is refused where a rollback could follow it: in a transaction block, beside other statements in
+one message, and in a function, a procedure, a `DO` block or another table's trigger
+(`test/sql/plexaridb_store_subxact_state.sql`). Versions up to 0.2.0 do not refuse it, and a
+rollback there leaves the graph empty with no error. On its own it runs. If it is then cancelled or
+fails partway, or the server stops, the graph can be left empty.
+
+**Workaround:** what to use instead, where it can be rolled back, depends on the graph:
+
+- **A graph fed from your own tables** ([mapped](/concepts/mapped-graph/) or
+  [topology](/concepts/topology-mode/)): remove the graph, and register the tables again if you
+  want it back. Your tables keep their rows. A named graph goes with everything in it, what you
+  added yourself included; `default` stays, and loses only the nodes that came from your tables
+  and the relationships that touch them. Run both, in this order and in one transaction, and
+  write to no other mapped graph in it. The first returns how many sources it went through,
+  views and foreign tables among them: if that is fewer than the graph has, not counting tables
+  you have since dropped, one kept its triggers, so roll back and try again.
+
+  ```sql
+  SELECT pdb_mapped_graph_uninstall_triggers('my_graph');
+  SELECT pdb_mapped_graph_drop('my_graph');
+  ```
+
+  In 0.2.0 and earlier, a graph with change triggers that is dropped without the first step
+  leaves them on your tables. Writes to a table of the `default` graph then fail until you drop
+  the triggers named `_pdb_vchange_...` from it; for any other graph they raise a warning. The
+  release after 0.2.0 drops them with the graph (`test/sql/plexaridb_topology_default.sql`),
+  except on a table another role owns: those stay, and each write to that table raises a warning
+  until its owner drops them.
+
+  **Do not empty a topology graph with Cypher's `DELETE`: it deletes the rows of your tables.**
+  A mapped graph refuses to delete its synced nodes.
+- **Any other graph:** `MATCH (n) DETACH DELETE n` in Cypher, in each graph you want to empty.
+  It empties the session's current graph, so look at `SHOW plexaridb.current_graph` first
+  (empty means `default`), and be sure that graph is not one fed from your tables.
+
+**If a rolled-back `TRUNCATE` has already emptied the graph** in 0.2.0 or earlier, what to do
+depends on the graph. For a graph fed from your own tables, run `TRUNCATE plexaridb.pdb_nodes
+CASCADE` once more, on its own so that it commits, then `pdb_mapped_graph_refresh('my_graph')`
+for each such graph. The first step also deletes any node written to any graph since. It fails
+while a table of yours has a foreign key to one of the graph's tables: drop that key first.
+Without the `TRUNCATE`, the refresh can fail on a uniqueness constraint. Relationships you
+created yourself do not come back.
+
+For any other graph, restore a base backup from before it to a separate server, with a recovery
+target. Replaying all the WAL empties the graph again, and so does a `recovery_target_time`
+just before the `TRUNCATE`, because PostgreSQL stops only at the next commit or rollback.
+Choose a time before the last transaction that committed ahead of the `TRUNCATE`, or a
+`recovery_target_lsn` from before it, and check that the graph has its nodes. Later writes are
+not in that copy.
+
+### In 0.2.0 and earlier, a crash can leave the graph unreadable
+
+This is fixed for the release after 0.2.0 (`test/tap/t/088_journal_roll_checkpoint.pl`). While
+the background worker `plexaridb store flusher` is not running, a crash can lose a segment of
+the graph's journal if the journal starts two new segments, and a checkpoint starts between
+them and completes, before one commit has finished its flush. Reads then fail with the warning
+`CSR journal segment ... is missing`, and `pdb_graph_store_build()` fails too. We have seen it
+only in a test that forced that order.
+
+**Workaround:** update PlexariDB once that release is out. If it has happened, stop the server
+and copy the whole data directory somewhere safe before anything else, with what its links
+point to (`pg_wal` and tablespaces can be elsewhere) and the store's directory if
+`plexaridb.store_directory` moves it. Then restore a base backup taken before the crash that
+includes the store, and replay the archived WAL and the newer WAL files from the `pg_wal` you
+saved ([Backups](/operations/backups/)). Writes whose WAL is in neither place are lost, in
+ordinary tables too.
+
 ### Two writers of new relationship types under REPEATABLE READ or SERIALIZABLE
 
 Node and relationship writers at `REPEATABLE READ` or `SERIALIZABLE` both

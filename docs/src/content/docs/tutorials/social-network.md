@@ -5,7 +5,7 @@ description: Build a 10-person social network and explore it with Cypher pattern
 
 Build a small social network, then query it three ways: Cypher pattern matching via `pdb_cypher()`, direct SQL traversal functions, and path finding. Every statement below is copy-paste runnable with `psql`.
 
-If you haven't installed PlexariDB yet, start with the [Quickstart](/getting-started/quickstart/).
+If you haven't installed PlexariDB yet, start with [Installation](/getting-started/installation/).
 
 ## The Graph
 

@@ -1092,12 +1092,14 @@ SET LOCAL standard_conforming_strings = off;
 INSERT INTO ar."w677 Orphan" VALUES (3, 'd');
 COMMIT;
 -- A graph made later with the orphan's id does not inherit its triggers:
--- the graph maps no such table, so the write is refused as before.
+-- the graph maps no such table, so the write goes through with a warning and
+-- nothing is logged for that graph.
 BEGIN;
 INSERT INTO pdb_graphs (graph_id, graph_name) VALUES (9677001, 'w677_taken');
 \set VERBOSITY terse
 SAVEPOINT s;
 INSERT INTO ar."w677 Orphan" VALUES (4, 'e');
+SELECT count(*) AS logged FROM pdb_mapped_change_log WHERE graph_id = 9677001;
 ROLLBACK TO SAVEPOINT s;
 \set VERBOSITY default
 ROLLBACK;

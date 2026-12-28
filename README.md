@@ -7,6 +7,7 @@
 
 **A full graph database, inside Postgres.**
 
+[![CI](https://github.com/plexari/plexaridb/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/plexari/plexaridb/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](./LICENSE)
 [![PostgreSQL 15–18](https://img.shields.io/badge/PostgreSQL-15–18-336791.svg)](#install)
 

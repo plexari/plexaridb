@@ -972,8 +972,8 @@ MUTATIONS = [
      "a fold segment that names no base",
      "gs_segment_name_base does not record the base's build id"),
     ("scripts/check-file-trailers.sh", "src/engine/csr/graph_store.c",
-     "        gs_retention_journal_pos(&bp);\n        if (gs_journal_roll_if_needed(",
-     "        gs_base_journal_pos(&bp);\n        if (gs_journal_roll_if_needed(",
+     "    gs_retention_journal_pos(&bp);\n    held = gs_checkpoints_hold();\n",
+     "    gs_base_journal_pos(&bp);\n    held = gs_checkpoints_hold();\n",
      "a journal roll pruning up to the last fold",
      "rolls the journal and prunes from a position"),
     ("scripts/check-file-trailers.sh", "src/engine/csr/projection_store.c",
@@ -3574,6 +3574,9 @@ MUTATIONS = [
     ("scripts/check-public-tree.sh", "LICENSE-BOUNDARY.md",
      "(.github/pull_request_template.md)", "(.github/PULL_REQUEST_TEMPLATE.md)",
      "a Markdown link to a file the copy does not carry", "[broken-link]"),
+    ("scripts/check-public-tree.sh", "docs/security/playbook.md",
+     "(https://docs.plexari.com/plexaridb/concepts/graph-model/#", "(/concepts/graph-model/#",
+     "a link from the site's root in a document read on GitHub", "[broken-link]"),
     ("scripts/check-public-tree.sh", "CONTRIBUTING.md",
      "`src/query/cypher/cypher_parser.c`", "`src/cypher/cypher_parser.c`",
      "a document naming a source file from an old layout", "[stale-source]"),
@@ -3722,10 +3725,11 @@ MUTATIONS = [
      ".simple passes a statement that is not"),
     # check-settings-read.sh: a registered setting nothing reads
     ("scripts/check-settings-read.sh", "src/engine/wal/pdb_wal_apply_worker.c",
-     "if (rows_consumed > 0 && plexaridb_wal_apply_auto_refresh)",
-     "if (rows_consumed > 0)",
+     "            if (plexaridb_wal_apply_auto_rebuild_csr &&\n"
+     "                graph_store_is_stale())",
+     "            if (graph_store_is_stale())",
      "a setting registered and read by nothing",
-     "plexaridb.wal_apply_auto_refresh is registered and read by nothing"),
+     "plexaridb.wal_apply_auto_rebuild_csr is registered and read by nothing"),
     # check-procedure-shown-name.sh: a CALL's message names the folded function
     ("scripts/check-procedure-shown-name.sh", "src/query/cypher/cypher_exec.c",
      "                            \"procedure '%s' is not registered, or is not \"\n"

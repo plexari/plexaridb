@@ -77,7 +77,7 @@ SELECT _pdb_wal_apply_slot_name();   -- pdb_apply_<current database>
 | `wal_apply_slot_name` | `pdb_apply` | — | **restart** | slot-name prefix |
 | `wal_apply_idle_interval_ms` | `100` | 10–60000 | SIGHUP | sleep between empty drains |
 | `wal_apply_interval_ms` | `1000` | 50–60000 | SIGHUP | upper bound on idle sleep |
-| `wal_apply_auto_refresh` | `on` | — | SIGHUP | fold `refresh_incremental` into the drain txn |
+| `wal_apply_auto_refresh` | `on` | — | SIGHUP | refresh each graph once its logged changes are committed |
 | `wal_apply_auto_rebuild_csr` | `on` | — | SIGHUP | rebuild the graph store when its delta fills |
 
 **`wal_apply_idle_interval_ms`** is how long the worker sleeps after finding
@@ -108,6 +108,8 @@ needs", so `pg_wal/` grows until the filesystem fills — at which point the
 server stops accepting writes. This is not hypothetical and it is not
 PlexariDB-specific; it is the standard hazard of any replication slot.
 
+While the worker runs it moves the slot past changes no graph needs, also in a
+database with no graph registered (`test/tap/t/090_wal_apply_registration.pl`).
 Three ways the consumer stops while the slot lives:
 
 1. `plexaridb.wal_apply_enabled` set to `off` and the server restarted —
@@ -117,6 +119,11 @@ Three ways the consumer stops while the slot lives:
    old database's slot is orphaned and nothing consumes it again.
 
 **Case 3 is the easiest to do by accident and the least obvious.**
+
+A running worker holds the slot too while it waits for a transaction that
+registers a table and has not ended, or for a commit that is not yet visible
+([what it waits for](#the-slot-exists-but-nothing-is-flowing)). Then
+`slot_lag_bytes` grows while `worker_running` is true.
 
 ### What to do about it
 
@@ -163,7 +170,9 @@ SELECT * FROM pdb_wal_apply_recent_events();  -- sliding window of activity
 
 The alert condition worth wiring up, in the function's own words: *non-zero
 `slot_lag_bytes` growing while `worker_running` is false*. That is a stopped
-consumer with a live slot — the disk-filling case above.
+consumer with a live slot — the disk-filling case above. Alert on
+`slot_lag_bytes` alone as well, at a higher bound: it also grows while a
+running worker has to wait.
 
 If you would rather alert straight off the catalog than through the wrapper:
 
@@ -224,6 +233,18 @@ creating it.
   not applied. The decoder emits every change; the consumer joins against
   `pdb_mapped_graph_mappings` and discards the rest. If your table is not
   registered, ignoring its changes is the intended behavior.
+- The worker waits while a table or relationship is being registered in a
+  transaction that has not ended, and while a commit it has read is not yet
+  visible, as when it waits for a synchronous standby. It keeps the changes in
+  the slot and applies them once the wait is over
+  (`test/tap/t/090_wal_apply_registration.pl`). Every graph in the database
+  waits meanwhile, and the slot retains WAL. So end such a transaction
+  promptly, and likewise one that drops a graph or a table a graph reads, or
+  runs `ALTER TABLE` on a table a topology graph reads.
+- Register tables at the default isolation level, `READ COMMITTED`. Under
+  `REPEATABLE READ` or `SERIALIZABLE` the registration reads the table as it
+  was when its transaction began, and a change committed between then and the
+  registration can be missed until a full refresh.
 
 ### Recovering after the slot was dropped
 

@@ -233,7 +233,11 @@ class Session:
         statement's own text must not span the sentinel."""
         self.n += 1
         sent = f"@@fp{self.n}@@"
-        payload = "".join(s.rstrip().rstrip(";") + ";\n" for s in statements)
+        # A statement timeout that fires just as its statement ends is raised
+        # when the next one arrives, and that one is dropped.  The last line
+        # here is for it to take, or it would take the next batch's BEGIN.
+        payload = "".join(s.rstrip().rstrip(";") + ";\n"
+                          for s in [*statements, "SET client_min_messages = warning"])
         payload += f"\\echo {sent}\n\\warn {sent}\n"
         try:
             self.proc.stdin.write(payload)
@@ -264,6 +268,12 @@ class Session:
                 break
             if LOST_RE.search(e):
                 return out, e, True
+        # When the one dropped was the ROLLBACK, the transaction stays open and
+        # failed for the next batch.
+        if err and err.startswith("57014") and statements[-1].startswith(("ROLLBACK", "COMMIT")):
+            last = statements[-1] if statements[-1].startswith("ROLLBACK TO") else "ROLLBACK"
+            if self.batch([last, "SELECT 1"])[2]:
+                return out, "connection lost", True
         return out, err, False
 
 
