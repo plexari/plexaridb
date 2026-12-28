@@ -135,9 +135,9 @@ fails partway, or the server stops, the graph can be left empty.
   want it back. Your tables keep their rows. A named graph goes with everything in it, what you
   added yourself included; `default` stays, and loses only the nodes that came from your tables
   and the relationships that touch them. Run both, in this order and in one transaction, and
-  write to no other mapped graph in it. The first returns how many tables it cleared: if one of
-  your tables is missing from that count, roll back and try again. A table you have since
-  dropped, a view and a foreign table have no triggers to clear.
+  write to no other mapped graph in it. The first returns how many sources it went through,
+  views and foreign tables among them: if that is fewer than the graph has, not counting tables
+  you have since dropped, one kept its triggers, so roll back and try again.
 
   ```sql
   SELECT pdb_mapped_graph_uninstall_triggers('my_graph');
@@ -158,10 +158,10 @@ fails partway, or the server stops, the graph can be left empty.
 **If a rolled-back `TRUNCATE` has already emptied the graph** in 0.2.0 or earlier, what to do
 depends on the graph. For a graph fed from your own tables, run `TRUNCATE plexaridb.pdb_nodes
 CASCADE` once more, on its own so that it commits, then `pdb_mapped_graph_refresh('my_graph')`
-for each such graph. The first step also deletes any node written to any graph since, and
-empties any table of yours that has a foreign key to the graph's tables; without it, the
-refresh can fail on a uniqueness constraint. Relationships you created yourself do not come
-back.
+for each such graph. The first step also deletes any node written to any graph since. It fails
+while a table of yours has a foreign key to one of the graph's tables: drop that key first.
+Without the `TRUNCATE`, the refresh can fail on a uniqueness constraint. Relationships you
+created yourself do not come back.
 
 For any other graph, restore a base backup from before it to a separate server, with a recovery
 target. Replaying all the WAL empties the graph again, and so does a `recovery_target_time`
