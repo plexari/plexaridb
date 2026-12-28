@@ -32,8 +32,9 @@ in a transaction you may roll back, depends on the graph:
 
 - **A graph fed from your own tables** ([mapped](/concepts/mapped-graph/) or
   [topology](/concepts/topology-mode/)): remove the graph, and register the tables again if you
-  want it back. Your tables keep their rows; nodes and relationships you added to the graph
-  yourself go with it. Run both, in this order and in one transaction, and write to no other
+  want it back. Your tables keep their rows. A named graph goes with everything in it, what you
+  added yourself included; `default` stays, and loses only the nodes that came from your tables
+  and the relationships that touch them. Run both, in this order and in one transaction, and write to no other
   mapped graph in it:
 
   ```sql
@@ -65,9 +66,11 @@ rebuild: `pdb_graph_store_build()` fails too. We have seen this only in a test t
 flusher and held a commit still. A segment is 64 MB unless `plexaridb.csr_journal_segment_mb`
 says otherwise, so other sessions must write about that much while one commit is flushing.
 
-**Workaround:** copy the store's directory somewhere safe (`pdb_csr` in the data directory, or
-where `plexaridb.store_directory` points), then restore a base backup that includes it and
-replay the archived WAL ([Backups](/operations/backups/)). Without archived WAL, writes since the backup are lost.
+**Workaround:** stop the server and copy the whole data directory somewhere safe before anything
+else, with the store's directory if `plexaridb.store_directory` puts it elsewhere. Then restore a
+base backup that includes the store, and replay the archived WAL and the newer WAL files from the
+`pg_wal` you saved ([Backups](/operations/backups/)). Writes whose WAL is in neither place are
+lost, in ordinary tables too.
 
 ## Slower paths
 
