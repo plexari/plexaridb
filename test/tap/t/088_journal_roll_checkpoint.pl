@@ -41,6 +41,7 @@ max_worker_processes = 0
 log_checkpoints = on
 autovacuum = off
 plexaridb.csr_wal_enabled = on
+plexaridb.csr_janitor_enabled = off
 plexaridb.csr_journal_segment_mb = 1
 });
 $node->start;

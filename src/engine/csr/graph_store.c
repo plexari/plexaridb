@@ -53,7 +53,6 @@
 #include "nodes/plannodes.h"
 #include "parser/parsetree.h"     /* get_tle_by_resno */
 #include "utils/memutils.h"
-#include "utils/portal.h"
 #include "common/hashfn.h"   /* hash_bytes_extended: the value maps */
 #include "utils/jsonb.h"     /* hot-property capture */
 #include "utils/numeric.h"   /* numeric_normalize */
@@ -107,6 +106,7 @@
 #include "utils/lsyscache.h"
 #include "funcapi.h"
 #include "storage/ipc.h"
+#include "tcop/pquery.h"
 #include "storage/dsm.h"           /* the leader's staging, shipped to its workers */
 #include "access/parallel.h"        /* IsParallelWorker */
 #include "optimizer/cost.h"         /* max_parallel_workers_per_gather */
@@ -31797,9 +31797,9 @@ gs_truncate_refuse_in_transaction(void)
                  errmsg("TRUNCATE of the graph cannot run inside a transaction block or a function"),
                  errdetail("It empties the graph store at once, and a rollback would not bring the "
                            "graph back."),
-                 errhint("Run the TRUNCATE as a statement of its own, or delete the rows, which can "
-                         "be rolled back: DELETE FROM plexaridb.pdb_edges, then DELETE FROM "
-                         "plexaridb.pdb_nodes.")));
+                 errhint("Run the TRUNCATE as a statement of its own, or delete the graph, which can "
+                         "be rolled back: MATCH (n) DETACH DELETE n in Cypher, or a DELETE of "
+                         "every row of pdb_edges and then of pdb_nodes.")));
     PreventInTransactionBlock(true, "TRUNCATE of the graph");
 }
 

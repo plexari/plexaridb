@@ -1,6 +1,6 @@
 ---
 title: "Known Issues"
-description: "Data loss, slower paths, wrong or changed results, refusals and limits known in this release, with a workaround where one exists."
+description: "Slower paths, wrong or changed results, refusals and limits known in this release, with a workaround where one exists."
 sidebar:
   order: 0
 draft: false
@@ -15,41 +15,6 @@ say where one role, tenant or client can affect others. Report any other
 security problem privately: the
 [security policy](https://github.com/plexari/plexaridb/blob/main/SECURITY.md)
 says how to report one.
-
-## Data loss
-
-### `TRUNCATE` of the graph's tables is not undone by `ROLLBACK`
-
-`TRUNCATE plexaridb.pdb_nodes`, with or without `CASCADE`, empties the whole graph store at
-once, not when the transaction commits. If the transaction then rolls back, for an error or a
-`ROLLBACK TO SAVEPOINT` too, or the server stops before it commits, every graph in the database
-stays empty, with no error or warning. A standby is emptied as well. Ordinary tables truncated
-in the same transaction come back, so the two no longer agree.
-
-**Workaround:** to empty a graph in a transaction you may roll back, delete its nodes with
-Cypher, `MATCH (n) DETACH DELETE n`, in each graph you want to empty: that is undone as any
-other write is. Use `TRUNCATE` only when you mean to lose every graph in the database, and grant
-the `TRUNCATE` privilege on the graph's tables only to roles that need it.
-
-### A crash while the store flusher is not running can leave the graph unreadable
-
-The store flusher is the background worker that makes the graph's journal durable. When it has
-exited or has not started yet (`pg_stat_activity` shows no `plexaridb store flusher`), each
-commit does that for itself, and a crash can leave a gap in the journal if all of this happens
-before one such commit has finished its flush:
-
-- the journal starts a new segment file, and later a second one;
-- a checkpoint starts between the two, and completes before the crash.
-
-No committed change was in the missing segment, but the graph cannot be read past the gap: reads
-fail after the restart, with the warning `CSR journal segment ... is missing`. Ignore its hint to
-rebuild: `pdb_graph_store_build()` fails too. We have seen this only in a test that ended the
-flusher and held a commit still. A segment is 64 MB unless `plexaridb.csr_journal_segment_mb`
-says otherwise, so other sessions must write about that much while one commit is flushing.
-
-**Workaround:** copy the store's directory somewhere safe (`pdb_csr` in the data directory, or
-where `plexaridb.store_directory` points), then restore a base backup that includes it and
-replay the archived WAL ([Backups](/operations/backups/)). Without archived WAL, writes since the backup are lost.
 
 ## Slower paths
 
@@ -153,6 +118,19 @@ gives a new database (`test/tap/t/037_store_first_base.pl`).
 ([Backups](/operations/backups/#logical-backups-pg_dump)).  A `pg_dump` of the copy fails with
 the same error (`test/tap/t/074_graph_dump_roundtrip.pl`); `pdb_graph_store_build()` cannot
 help, since the copy holds no rows to build from.
+
+### `TRUNCATE` of the graph's tables runs only on its own
+
+`TRUNCATE plexaridb.pdb_nodes` empties the graph store at once, and nothing brings it back. So it
+is refused where a rollback could follow it: in a transaction block, beside other statements in
+one message, and in a function, a procedure or a `DO` block
+(`test/sql/plexaridb_store_subxact_state.sql`). Versions up to 0.2.0 do not refuse it, and a
+rollback there leaves the graph empty with no error. On its own it runs. If it is then cancelled or
+fails partway, or the server stops, the graph can be left empty.
+
+**Workaround:** delete the rows instead, which can be rolled back: `MATCH (n) DETACH DELETE n` in
+Cypher empties one graph; `DELETE FROM plexaridb.pdb_edges` and then
+`DELETE FROM plexaridb.pdb_nodes` empties them all.
 
 ### Two writers of new relationship types under REPEATABLE READ or SERIALIZABLE
 

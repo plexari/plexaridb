@@ -669,8 +669,8 @@ journal behind it, and before any checkpoint completes: it holds
 PostgreSQL's checkpoint delay flags, so recovery always starts below
 every entry it has not flushed, and redo refills them. Until the
 flusher has flushed a database's store once, and whenever it is not
-running, each commit flushes the journal itself. A crash in that time can, in one rare order of
-events, leave the graph unreadable ([Known Issues](/reference/known-issues/#data-loss)).
+running, each commit flushes the journal itself. A commit that starts a new
+segment then holds checkpoints off until its flush is done (`test/tap/t/088_journal_roll_checkpoint.pl`).
 
 | Setting | Default | Meaning |
 |---|---|---|
