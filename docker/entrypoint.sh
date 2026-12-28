@@ -38,7 +38,9 @@ case "${1:-}" in
     *) exec docker-entrypoint.sh "$@" ;;
 esac
 
-docker-entrypoint.sh "$@" &
+# In a session of its own, so that Ctrl-C in a terminal reaches this script
+# only, and not the setup's programs or PostgreSQL.
+setsid docker-entrypoint.sh "$@" &
 server=$!
 bolt=
 stopping=
