@@ -224,8 +224,7 @@ pdb_decoder_startup(LogicalDecodingContext *ctx,
     opt->output_type   = OUTPUT_PLUGIN_TEXTUAL_OUTPUT;
     opt->receive_rewrites = false;
 
-    elog(DEBUG1, "pdb_logical_decoder: startup (is_init=%s)",
-         is_init ? "true" : "false");
+    elog(DEBUG1, "pdb_logical_decoder: startup (is_init=%s)", is_init ? "true" : "false");
 }
 
 static void
