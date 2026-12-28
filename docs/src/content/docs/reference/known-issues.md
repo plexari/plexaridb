@@ -144,9 +144,12 @@ fails partway, or the server stops, the graph can be left empty.
   SELECT pdb_mapped_graph_drop('my_graph');
   ```
 
-  If the graph has change triggers and is dropped without the first step, they stay on your
-  tables. Writes to a table of the `default` graph then fail until you drop the triggers named
-  `_pdb_vchange_...` from it; for any other graph they raise a warning.
+  In 0.2.0 and earlier, a graph with change triggers that is dropped without the first step
+  leaves them on your tables. Writes to a table of the `default` graph then fail until you drop
+  the triggers named `_pdb_vchange_...` from it; for any other graph they raise a warning. The
+  release after 0.2.0 drops them with the graph (`test/sql/plexaridb_topology_default.sql`),
+  except on a table another role owns: those stay, and each write to that table raises a warning
+  until its owner drops them.
 
   **Do not empty a topology graph with Cypher's `DELETE`: it deletes the rows of your tables.**
   A mapped graph refuses to delete its synced nodes.

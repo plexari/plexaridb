@@ -1993,13 +1993,20 @@ WARNING:  a change-log trigger on ar."w677 Orphan" names graph 9677001, which do
 HINT:  Drop the triggers the graph left behind: DROP TRIGGER _pdb_vchange_9677001_ar_w677_orphan_del ON ar."w677 Orphan"; DROP TRIGGER _pdb_vchange_9677001_ar_w677_orphan_ins ON ar."w677 Orphan"; DROP TRIGGER _pdb_vchange_9677001_ar_w677_orphan_upd ON ar."w677 Orphan";
 COMMIT;
 -- A graph made later with the orphan's id does not inherit its triggers:
--- the graph maps no such table, so the write is refused as before.
+-- the graph maps no such table, so the write goes through with a warning and
+-- nothing is logged for that graph.
 BEGIN;
 INSERT INTO pdb_graphs (graph_id, graph_name) VALUES (9677001, 'w677_taken');
 \set VERBOSITY terse
 SAVEPOINT s;
 INSERT INTO ar."w677 Orphan" VALUES (4, 'e');
-ERROR:  a change-log trigger on ar."w677 Orphan" names ar.w677_orphan of graph 9677001, which is another table
+WARNING:  a change-log trigger on ar."w677 Orphan" names graph 9677001, which does not have the table: the change is not logged
+SELECT count(*) AS logged FROM pdb_mapped_change_log WHERE graph_id = 9677001;
+ logged 
+--------
+      0
+(1 row)
+
 ROLLBACK TO SAVEPOINT s;
 \set VERBOSITY default
 ROLLBACK;

@@ -3725,10 +3725,11 @@ MUTATIONS = [
      ".simple passes a statement that is not"),
     # check-settings-read.sh: a registered setting nothing reads
     ("scripts/check-settings-read.sh", "src/engine/wal/pdb_wal_apply_worker.c",
-     "if (rows_consumed > 0 && plexaridb_wal_apply_auto_refresh)",
-     "if (rows_consumed > 0)",
+     "            if (plexaridb_wal_apply_auto_rebuild_csr &&\n"
+     "                graph_store_is_stale())",
+     "            if (graph_store_is_stale())",
      "a setting registered and read by nothing",
-     "plexaridb.wal_apply_auto_refresh is registered and read by nothing"),
+     "plexaridb.wal_apply_auto_rebuild_csr is registered and read by nothing"),
     # check-procedure-shown-name.sh: a CALL's message names the folded function
     ("scripts/check-procedure-shown-name.sh", "src/query/cypher/cypher_exec.c",
      "                            \"procedure '%s' is not registered, or is not \"\n"

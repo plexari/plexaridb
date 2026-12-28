@@ -175,7 +175,7 @@ DO $$ BEGIN
 END $$;
 ERROR:  the view dropped is the anchor of td.pet, a source of topology graph "default"
 HINT:  Release it with pdb_mapped_source_release() around a change to the table, or remove the source with pdb_mapped_source_unregister().
-CONTEXT:  PL/pgSQL function _pdb_mapped_forget_dropped() line 52 at RAISE
+CONTEXT:  PL/pgSQL function _pdb_mapped_forget_dropped() line 58 at RAISE
 SQL statement "DROP VIEW plexaridb_sources.a3"
 PL/pgSQL function inline_code_block line 2 at EXECUTE
 -- ddl: rename-column

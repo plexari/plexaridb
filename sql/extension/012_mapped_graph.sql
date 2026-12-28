@@ -1456,6 +1456,7 @@ BEGIN
         DELETE FROM pdb_mapped_node_map WHERE graph_id = 1;
         DELETE FROM pdb_mapped_graph_mappings WHERE graph_name = p_graph_name;
         PERFORM _pdb_mapped_release_owner(1);
+        PERFORM _pdb_vchange_drop_all(1);
         RETURN;
     END IF;
 
@@ -1474,6 +1475,11 @@ BEGIN
     DELETE FROM pdb_mapped_graph_mappings WHERE graph_name = p_graph_name;
     PERFORM _pdb_mapped_release_owner(v_graph_id);
     PERFORM pdb_drop_graph(p_graph_name);
+    -- The change-log triggers go with the graph: left behind, they would warn
+    -- at every write to the user's tables.  Last, because dropping one keeps
+    -- everyone from the table until the transaction ends, and the deletes
+    -- above can take long.
+    PERFORM _pdb_vchange_drop_all(v_graph_id);
 END $$;
 
 -- ============================================================================
@@ -2466,9 +2472,15 @@ BEGIN
       FROM pg_event_trigger_dropped_objects() d
      WHERE d.classid = 'pg_class'::regclass AND d.objsubid = 0;
 
-    UPDATE pdb_mapped_graph_mappings m SET source_oid = NULL
-     WHERE NOT _pdb_mapped_is_topology(m.graph_id)
-       AND m.source_oid = ANY (v_rels);
+    -- Only where there is one: an UPDATE of no row still locks the table until
+    -- the transaction ends, and the WAL apply worker waits for that lock.
+    IF EXISTS (SELECT 1 FROM pdb_mapped_graph_mappings m
+                WHERE NOT _pdb_mapped_is_topology(m.graph_id)
+                  AND m.source_oid = ANY (v_rels)) THEN
+        UPDATE pdb_mapped_graph_mappings m SET source_oid = NULL
+         WHERE NOT _pdb_mapped_is_topology(m.graph_id)
+           AND m.source_oid = ANY (v_rels);
+    END IF;
 
     FOR v_src IN
         SELECT DISTINCT m.graph_id, m.graph_name, m.source_schema, m.source_table,
