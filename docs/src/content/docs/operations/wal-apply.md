@@ -77,7 +77,7 @@ SELECT _pdb_wal_apply_slot_name();   -- pdb_apply_<current database>
 | `wal_apply_slot_name` | `pdb_apply` | — | **restart** | slot-name prefix |
 | `wal_apply_idle_interval_ms` | `100` | 10–60000 | SIGHUP | sleep between empty drains |
 | `wal_apply_interval_ms` | `1000` | 50–60000 | SIGHUP | upper bound on idle sleep |
-| `wal_apply_auto_refresh` | `on` | — | SIGHUP | fold `refresh_incremental` into the drain txn |
+| `wal_apply_auto_refresh` | `on` | — | SIGHUP | refresh each graph once its logged changes are committed |
 | `wal_apply_auto_rebuild_csr` | `on` | — | SIGHUP | rebuild the graph store when its delta fills |
 
 **`wal_apply_idle_interval_ms`** is how long the worker sleeps after finding

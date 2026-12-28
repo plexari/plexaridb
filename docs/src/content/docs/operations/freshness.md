@@ -78,8 +78,9 @@ replication slot whose consumer stops keeps WAL without limit on a default insta
 - **How stale:** from a committed `INSERT` to the row in `pdb_nodes`, a median of
   %%freshness.mode3_p50%% ms, p95 %%freshness.mode3_p95%% ms and p99
   %%freshness.mode3_p99%% ms at the default settings (see
-  [the measurements](#the-measurements)). The worker applies each batch in the same
-  transaction that drains it (`plexaridb.wal_apply_auto_refresh`, on by default).
+  [the measurements](#the-measurements)). The worker logs each batch, then
+  refreshes the graphs in a transaction of its own (`plexaridb.wal_apply_auto_refresh`,
+  on by default).
 - **`plexaridb.wal_apply_idle_interval_ms` (100 by default)** is how long the worker
   sleeps when it finds nothing to apply. Lowering it tightened the slowest 1% in the
   measurement but did not lower the median.

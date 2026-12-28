@@ -24,7 +24,8 @@ Each entry under Added, Changed and Fixed names the test that proves it.
   `default` graph's registration every write to its tables then failed; for a
   named graph each write raised a warning.  Triggers on a table another role
   owns stay, with a warning that says how to drop them, and no longer refuse a
-  write.
+  write, unless the table was renamed and registered again since, or another
+  registered table has its old name.
   - **Test:** `test/sql/plexaridb_topology_default.sql`,
     `test/sql/plexaridb_mapped_graph_incremental.sql`.
 - **A crash no longer leaves a gap in the graph's journal.**  With the store
