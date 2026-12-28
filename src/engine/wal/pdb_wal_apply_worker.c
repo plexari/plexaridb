@@ -78,10 +78,13 @@
 #include "access/xact.h"
 #include "access/xlog.h"
 #include "access/xlogdefs.h"
+#include "catalog/namespace.h"
+#include "storage/lmgr.h"
 #include "utils/array.h"
 #include "utils/builtins.h"
 #include "utils/elog.h"
 #include "utils/guc.h"
+#include "utils/lsyscache.h"
 #include "utils/memutils.h"
 #include "utils/pg_lsn.h"
 #include "utils/snapmgr.h"
@@ -186,6 +189,36 @@ pdb_wal_apply_ensure_slot(const char *slot_name)
 }
 
 /* ============================================================================
+ * Whether a table or a relationship is being registered by a transaction not
+ * yet finished.
+ *
+ * That transaction reads the table into the graph, and a change committed
+ * after it has read is found only in the slot.  The worker does not see the
+ * registration, so it would pass over the change as one of no graph's.
+ *
+ * A registration inserts into pdb_mapped_graph_mappings before it reads the
+ * table, and holds that insert's lock until it ends; ShareLock conflicts with
+ * it.  Other writes to that table answer true as well, and the worker then
+ * looks again on its next pass.  It asks before it takes the snapshot it reads
+ * the mappings under: a registration that has just ended is in that snapshot,
+ * and one that starts later sees every change this drain takes, unless its
+ * transaction had taken a snapshot before (REPEATABLE READ).
+ * ============================================================================ */
+static bool
+pdb_wal_apply_registration_open(void)
+{
+    Oid nsp = get_namespace_oid("plexaridb", true);
+    Oid relid = OidIsValid(nsp) ? get_relname_relid("pdb_mapped_graph_mappings", nsp) : InvalidOid;
+
+    if (!OidIsValid(relid))
+        return false; /* no extension here: the drain reports it */
+    if (!ConditionalLockRelationOid(relid, ShareLock))
+        return true;
+    UnlockRelationOid(relid, ShareLock);
+    return false;
+}
+
+/* ============================================================================
  * Warn about tables whose changes arrived without their key.
  *
  * A change whose row carries no value for one of its mapping's key columns
@@ -253,10 +286,16 @@ pdb_wal_apply_warn_keyless(Datum keyless)
  * consuming it (pdb_wal_apply_consume). Calls pg_logical_slot_peek_changes,
  * parses each row's JSON, INSERTs the relevant changelog rows.
  *
- * *consume says whether the slot may move past what was read.  It may not
- * while the statement's snapshot holds no registered node source: a first
- * registration may be reading its tables in a transaction not yet committed,
- * and the changes made to them meanwhile are found only in the slot.
+ * The caller has made sure that no registration is under way
+ * (pdb_wal_apply_registration_open) before it took its snapshot.
+ *
+ * *consume says whether the slot may move past what was read.  Decoding
+ * finds a transaction once its commit record is flushed, and other sessions
+ * see it only a little later, or much later when its commit waits for a
+ * synchronous standby.  A refresh that took such a change from the log would
+ * read the row as it was before and count the change as applied.  While the
+ * statement's snapshot does not see one of the transactions read, nothing is
+ * logged and the slot stays.
  *
  * Returns the number of change log rows inserted: 0 when the slot was
  * empty or none of its changes belong to a node mapping, -1 when the
@@ -309,6 +348,10 @@ pdb_wal_apply_drain_once(const char *slot_name, XLogRecPtr upto, int32 **gids, i
      * source_pk extraction: same logic as the row-level trigger uses —
      * COALESCE(id_columns, ARRAY[id_column]) gives the column list,
      * each one is looked up in the row JSONB and unit-separator-joined.
+     *
+     * unseen: the decoder gives a transaction's 32-bit id with its begin
+     * event.  The snapshot does not see the ids it lists as in progress, nor
+     * any from its xmax on, which wraps around as the ids do.
      */
     rc = SPI_execute_with_args(
         "WITH events AS ("
@@ -316,12 +359,22 @@ pdb_wal_apply_drain_once(const char *slot_name, XLogRecPtr upto, int32 **gids, i
         "  FROM pg_logical_slot_peek_changes($1::text, $2, NULL,"
         "        'include-xids', 'false', 'skip-empty-xacts', 'true')"
         "  WHERE data IS NOT NULL"
+        "), unseen AS ("
+        "  SELECT 1 FROM events"
+        "   WHERE j->>'event' = 'begin'"
+        "     AND ((j->>'xid')::xid IN (SELECT x::xid FROM"
+        "            pg_snapshot_xip(pg_current_snapshot()) x)"
+        "          OR ((j->>'xid')::bigint"
+        "              - (SELECT pg_snapshot_xmax(pg_current_snapshot())::xid::text::bigint)"
+        "              + 4294967296) % 4294967296 < 2147483648)"
+        "   LIMIT 1"
         "), changes AS ("
         "  SELECT (j->>'relid')::oid AS relid,"
         "         j->>'action'  AS act,"
         "         j->'row'      AS row"
         "    FROM events"
         "   WHERE j->>'event' = 'change'"
+        "     AND NOT EXISTS (SELECT 1 FROM unseen)"
         "), mapped AS ("
         "  SELECT m.graph_id, m.source_schema, m.source_table, c.act,"
         "         (SELECT CASE WHEN count(*) FILTER (WHERE c.row->>k.col IS NULL) = 0"
@@ -345,8 +398,7 @@ pdb_wal_apply_drain_once(const char *slot_name, XLogRecPtr upto, int32 **gids, i
         "       (SELECT array_agg(DISTINCT graph_id) FROM inserted) AS affected_graphs,"
         "       (SELECT array_agg(DISTINCT pg_catalog.format('%I.%I', source_schema, source_table))"
         "          FROM mapped WHERE source_pk IS NULL) AS keyless_tables,"
-        "       EXISTS (SELECT 1 FROM plexaridb.pdb_mapped_graph_mappings"
-        "                WHERE mapping_type = 'node') AS any_source",
+        "       NOT EXISTS (SELECT 1 FROM unseen) AS all_seen",
         2, argtypes, vals, NULL, false, 0);
 
     if (rc != SPI_OK_SELECT)
@@ -562,16 +614,17 @@ pdb_wal_apply_worker_main(Datum main_arg)
              * server start, and the worker exits above when it is off, so a
              * reload cannot switch the drain off here. */
             upto = PDB_GET_FLUSH_REC_PTR();
-            StartTransactionCommand();
-            SPI_connect();
-            PushActiveSnapshot(GetTransactionSnapshot());
-
             gids = NULL;
             ngids = 0;
-            drained = pdb_wal_apply_drain_once(slot_name, upto, &gids, &ngids, &consume);
-
-            PopActiveSnapshot();
-            SPI_finish();
+            StartTransactionCommand();
+            if (!pdb_wal_apply_registration_open())
+            {
+                SPI_connect();
+                PushActiveSnapshot(GetTransactionSnapshot());
+                drained = pdb_wal_apply_drain_once(slot_name, upto, &gids, &ngids, &consume);
+                PopActiveSnapshot();
+                SPI_finish();
+            }
             CommitTransactionCommand();
 
             if (consume)

@@ -224,6 +224,16 @@ creating it.
   not applied. The decoder emits every change; the consumer joins against
   `pdb_mapped_graph_mappings` and discards the rest. If your table is not
   registered, ignoring its changes is the intended behavior.
+- The worker waits while a table or relationship is being registered in a
+  transaction that has not ended, and while a commit it has read is not yet
+  visible, as when it waits for a synchronous standby. It keeps the changes in
+  the slot and applies them afterwards
+  (`test/tap/t/090_wal_apply_registration.pl`). End a transaction that
+  registers a table promptly: every graph in the database waits for it.
+- Register tables at the default isolation level, `READ COMMITTED`. Under
+  `REPEATABLE READ` or `SERIALIZABLE` the registration reads the table as it
+  was when its transaction began, and a change committed between then and the
+  registration can be missed until a full refresh.
 
 ### Recovering after the slot was dropped
 

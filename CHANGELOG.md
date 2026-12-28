@@ -43,6 +43,16 @@ Each entry under Added, Changed and Fixed names the test that proves it.
   between the two dropped those changes, and the graph missed them until a full
   refresh.  It now moves the slot after the commit.
   - **Test:** `test/tap/t/089_wal_apply_worker_stops.pl`.
+- **The WAL apply worker misses no change made while a table is registered.**
+  With a graph already in the database, a change committed to a further table
+  while its registration was running could stay out of the graph until a full
+  refresh.  The worker now waits for the registration to end.
+  - **Test:** `test/tap/t/090_wal_apply_registration.pl`.
+- **The WAL apply worker waits for a commit to be visible.**  It could take a
+  change from the WAL while its transaction still waited for a synchronous
+  standby.  The refresh then read the old row, and the graph kept it until the
+  row changed again or a full refresh.
+  - **Test:** `test/tap/t/090_wal_apply_registration.pl`.
 - **The installer runs only once it has arrived whole.**  Piped from `curl`, it
   ran line by line as it was downloaded, so a connection that broke off could
   leave an install half done, and a run that ended early, as `--update` does,
