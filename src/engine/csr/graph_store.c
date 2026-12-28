@@ -3166,8 +3166,7 @@ static const struct config_enum_entry gs_debug_pause_options[] = {
     {"delete_row", GS_DEBUG_PAUSE_DELETE_ROW, false},
     {"catalog_refreshed", GS_DEBUG_PAUSE_CATALOG_REFRESHED, false},
     {"flush", GS_DEBUG_PAUSE_FLUSH, false},
-    {NULL, 0, false}
-};
+    {NULL, 0, false}};
 
 static int gs_debug_pause = GS_DEBUG_PAUSE_OFF;
 static bool gs_debug_lost_store_at_staging = false;
@@ -6228,11 +6227,11 @@ graph_store_flusher_disarm(void)
 static bool
 gs_checkpoints_hold(void)
 {
-    bool    held = (MyProc->delayChkptFlags & DELAY_CHKPT_START) != 0;
+    bool held = (MyProc->delayChkptFlags & DELAY_CHKPT_START) != 0;
 
     MyProc->delayChkptFlags |= DELAY_CHKPT_START;
     pg_memory_barrier();
-    return held;                /* already, for gs_checkpoints_release */
+    return held; /* already, for gs_checkpoints_release */
 }
 
 static void
@@ -6248,7 +6247,7 @@ static void
 gs_roll_if_full(DeltaSlot *slot, uint32 jseq, uint64 ticket, bool flush_here)
 {
     GsJournalPos bp;
-    bool    held;
+    bool held;
 
     gs_retention_journal_pos(&bp);
     held = gs_checkpoints_hold();
@@ -7505,7 +7504,7 @@ gs_group_write(DeltaSlot *slot, const uint32 *members, int8 *dec, int n)
         acc[a]->flush_here = flush_here;
     }
     /* Last, so that nothing else runs while the roll holds checkpoints. */
-    if (jend >= (off_t) plexaridb_csr_journal_segment_mb * 1024 * 1024)
+    if (jend >= (off_t)plexaridb_csr_journal_segment_mb * 1024 * 1024)
         gs_roll_if_full(slot, jseq, ticket, flush_here);
 }
 
@@ -7710,7 +7709,7 @@ gs_publish_solo(DeltaSlot *slot, uint64 *ticket_out, bool *flush_out)
 {
     uint64  ticket = 0;
     bool    flush_here;
-    uint32  roll_seq = 0;   /* the journal file to roll, when it may be full */
+    uint32 roll_seq = 0; /* the journal file to roll, when it may be full */
     int     i;
 
     gs_slot_lock_publish(slot);
@@ -31791,7 +31790,7 @@ static const char *const gs_store_tables[] = {
 static void
 gs_truncate_refuse_in_transaction(void)
 {
-    bool    top = false;
+    bool top = false;
 
     if (ActivePortal != NULL && list_length(ActivePortal->stmts) == 1)
     {
@@ -31800,17 +31799,18 @@ gs_truncate_refuse_in_transaction(void)
         top = stmt->utilityStmt != NULL && IsA(stmt->utilityStmt, TruncateStmt);
     }
     if (!top || IsTransactionBlock() || IsSubTransaction() ||
-        DatumGetInt32(DirectFunctionCall1(pg_trigger_depth, (Datum) 0)) > 1)
-        ereport(ERROR,
-                (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
-                 errmsg("TRUNCATE of the graph cannot run inside a transaction block or a function"),
-                 errdetail("It empties the graph store at once, and a rollback would not bring the "
-                           "graph back."),
-                 errhint("Run the TRUNCATE as a statement of its own.  Deleting nodes and "
-                         "relationships can be rolled back, but in a graph fed from your own "
-                         "tables a Cypher DELETE can delete their rows: remove its triggers with "
-                         "pdb_mapped_graph_uninstall_triggers(), then the graph with "
-                         "pdb_mapped_graph_drop().")));
+        DatumGetInt32(DirectFunctionCall1(pg_trigger_depth, (Datum)0)) > 1)
+        ereport(
+            ERROR,
+            (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
+             errmsg("TRUNCATE of the graph cannot run inside a transaction block or a function"),
+             errdetail("It empties the graph store at once, and a rollback would not bring the "
+                       "graph back."),
+             errhint("Run the TRUNCATE as a statement of its own.  Deleting nodes and "
+                     "relationships can be rolled back, but in a graph fed from your own "
+                     "tables a Cypher DELETE can delete their rows: remove its triggers with "
+                     "pdb_mapped_graph_uninstall_triggers(), then the graph with "
+                     "pdb_mapped_graph_drop().")));
     PreventInTransactionBlock(true, "TRUNCATE of the graph");
 }
 
@@ -32147,7 +32147,7 @@ graph_store_truncate_trigger(PG_FUNCTION_ARGS)
         GsJournalPos floor;
         DeltaSlot  *slot = graph_store_get_my_slot();
         uint64      ticket = 0;
-        bool        held = gs_checkpoints_hold();
+        bool held = gs_checkpoints_hold();
 
         /* Under the slot lock, as every journal write is: the roll records
          * the closing journal file's last LSN as its watermark, which a
