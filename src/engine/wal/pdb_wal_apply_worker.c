@@ -73,6 +73,7 @@
 #include "storage/proc.h"
 #include "storage/procsignal.h"
 #include "executor/spi.h"
+#include "tcop/tcopprot.h"
 #include "tcop/utility.h"
 #include "access/xact.h"
 #include "access/xlog.h"
@@ -82,6 +83,7 @@
 #include "utils/elog.h"
 #include "utils/guc.h"
 #include "utils/memutils.h"
+#include "utils/pg_lsn.h"
 #include "utils/snapmgr.h"
 
 #include "plexaridb.h"  /* graph_store_is_stale, graph_store_dropped_count */
@@ -110,17 +112,7 @@ char  *plexaridb_wal_apply_database = NULL;
  * Worker state
  * ============================================================================ */
 
-static volatile sig_atomic_t got_sigterm = false;
 static volatile sig_atomic_t got_sighup  = false;
-
-static void
-pdb_wal_apply_sigterm(SIGNAL_ARGS)
-{
-    int save_errno = errno;
-    got_sigterm = true;
-    SetLatch(MyLatch);
-    errno = save_errno;
-}
 
 static void
 pdb_wal_apply_sighup(SIGNAL_ARGS)
@@ -257,7 +249,8 @@ pdb_wal_apply_warn_keyless(Datum keyless)
 }
 
 /* ============================================================================
- * Drain one batch from the slot. Calls pg_logical_slot_get_changes,
+ * Drain one batch from the slot, up to the given WAL position, without
+ * consuming it (pdb_wal_apply_consume). Calls pg_logical_slot_peek_changes,
  * parses each row's JSON, INSERTs the relevant changelog rows.
  *
  * Returns the number of change log rows inserted: 0 when the slot was
@@ -281,20 +274,20 @@ pdb_wal_apply_warn_keyless(Datum keyless)
  * with no batch-size limit.
  * ============================================================================ */
 static long
-pdb_wal_apply_drain_once(const char *slot_name, int32 **gids, int *ngids)
+pdb_wal_apply_drain_once(const char *slot_name, XLogRecPtr upto, int32 **gids, int *ngids)
 {
     int   rc;
-    Datum vals[1];
-    Oid   argtypes[1] = { TEXTOID };
-    char  nulls[1] = { ' ' };
+    Datum vals[2];
+    Oid   argtypes[2] = { TEXTOID, LSNOID };
     long  rows_consumed = 0;
     bool  isnull;
 
     vals[0] = CStringGetTextDatum(slot_name);
+    vals[1] = LSNGetDatum(upto);
 
     /*
-     * Drain the slot AND insert into pdb_mapped_change_log in one
-     * statement, which also returns the count to SPI.  The CTE consumes
+     * Read the slot AND insert into pdb_mapped_change_log in one
+     * statement, which also returns the count to SPI.  The CTE reads
      * the slot, parses each event, and keeps only the change events,
      * skipping the begin and commit events the decoder also produces.
      *
@@ -313,7 +306,7 @@ pdb_wal_apply_drain_once(const char *slot_name, int32 **gids, int *ngids)
     rc = SPI_execute_with_args(
         "WITH events AS ("
         "  SELECT (data::jsonb) AS j"
-        "  FROM pg_logical_slot_get_changes($1::text, NULL, NULL,"
+        "  FROM pg_logical_slot_peek_changes($1::text, $2, NULL,"
         "        'include-xids', 'false', 'skip-empty-xacts', 'true')"
         "  WHERE data IS NOT NULL"
         "), changes AS ("
@@ -345,7 +338,7 @@ pdb_wal_apply_drain_once(const char *slot_name, int32 **gids, int *ngids)
         "       (SELECT array_agg(DISTINCT graph_id) FROM inserted) AS affected_graphs,"
         "       (SELECT array_agg(DISTINCT pg_catalog.format('%I.%I', source_schema, source_table))"
         "          FROM mapped WHERE source_pk IS NULL) AS keyless_tables",
-        1, argtypes, vals, nulls, false, 0);
+        2, argtypes, vals, NULL, false, 0);
 
     if (rc != SPI_OK_SELECT)
     {
@@ -407,6 +400,44 @@ pdb_wal_apply_drain_once(const char *slot_name, int32 **gids, int *ngids)
 }
 
 /* ============================================================================
+ * Consume from the slot what pdb_wal_apply_drain_once read up to the same
+ * position.  The caller has committed that drain: PostgreSQL moves the slot
+ * at once and a rollback does not move it back, so a slot moved before the
+ * commit would lose the changes of a drain that failed or was terminated.
+ * Terminated between the two, the worker logs the same changes again when it
+ * next starts, and a refresh that syncs a row twice leaves it as once.
+ *
+ * Both calls stop at the first WAL record that ends at or after upto, so
+ * they read the same changes.  With no graph registered the drain's join
+ * reads nothing from the slot, and this call is what releases its WAL.
+ * ============================================================================ */
+static void
+pdb_wal_apply_consume(const char *slot_name, XLogRecPtr upto)
+{
+    Datum vals[2];
+    Oid   argtypes[2] = { TEXTOID, LSNOID };
+    int   rc;
+
+    vals[0] = CStringGetTextDatum(slot_name);
+    vals[1] = LSNGetDatum(upto);
+    rc = SPI_execute_with_args(
+        "SELECT count(*) FROM pg_logical_slot_get_changes($1::text, $2, NULL,"
+        "        'include-xids', 'false', 'skip-empty-xacts', 'true')",
+        2, argtypes, vals, NULL, false, 0);
+    if (rc != SPI_OK_SELECT)
+        elog(ERROR, "pdb_wal_apply_worker: the slot was not consumed (rc=%d)", rc);
+}
+
+/* A store build cut off by the worker's exit leaves its unfinished files. */
+static void
+pdb_wal_apply_exit(int code, Datum arg)
+{
+    (void) code;
+    (void) arg;
+    graph_store_remove_build_tmp();
+}
+
+/* ============================================================================
  * Main worker loop
  * ============================================================================ */
 
@@ -421,7 +452,12 @@ pdb_wal_apply_worker_main(Datum main_arg)
     strncpy(db_name, MyBgworkerEntry->bgw_extra, NAMEDATALEN - 1);
     db_name[NAMEDATALEN - 1] = '\0';
 
-    pqsignal(SIGTERM, pdb_wal_apply_sigterm);
+    /* A shutdown or pg_terminate_backend() ends the worker at its next
+     * interrupt check, as it ends a session.  The checks matter most inside
+     * the decoding functions: they wait there for the rest of a WAL record
+     * that is flushed in part, and during a shutdown nothing may ever flush
+     * the rest. */
+    pqsignal(SIGTERM, die);
     pqsignal(SIGHUP,  pdb_wal_apply_sighup);
     BackgroundWorkerUnblockSignals();
 
@@ -444,6 +480,7 @@ pdb_wal_apply_worker_main(Datum main_arg)
 
     BackgroundWorkerInitializeConnection(db_name, NULL, 0);
     pdb_worker_pin_search_path();
+    before_shmem_exit(pdb_wal_apply_exit, (Datum) 0);
 
     ereport(LOG,
             (errmsg("pdb_wal_apply_worker: started "
@@ -491,7 +528,7 @@ pdb_wal_apply_worker_main(Datum main_arg)
     {
         XLogRecPtr last_seen_lsn = InvalidXLogRecPtr;
 
-        while (!got_sigterm)
+        for (;;)
         {
             long       drained = 0;
             int32     *gids = NULL;
@@ -499,29 +536,43 @@ pdb_wal_apply_worker_main(Datum main_arg)
             int        rc;
             int        sleep_ms;
             XLogRecPtr current_lsn;
+            XLogRecPtr upto;
 
+            CHECK_FOR_INTERRUPTS();
             if (got_sighup)
             {
                 got_sighup = false;
                 ProcessConfigFile(PGC_SIGHUP);
             }
 
-            /* Drain in its own transaction: consuming the slot and
-             * inserting the change log rows commit together, so a crash
-             * loses no events.  plexaridb.wal_apply_enabled takes effect
-             * only at server start, and the worker exits above when it is
-             * off, so a reload cannot switch the drain off here. */
+            /* Drain in its own transaction, then consume the slot in the
+             * next, so that neither an error nor a termination loses an
+             * event.  plexaridb.wal_apply_enabled takes effect only at
+             * server start, and the worker exits above when it is off, so a
+             * reload cannot switch the drain off here. */
+            upto = PDB_GET_FLUSH_REC_PTR();
             StartTransactionCommand();
             SPI_connect();
             PushActiveSnapshot(GetTransactionSnapshot());
 
             gids = NULL;
             ngids = 0;
-            drained = pdb_wal_apply_drain_once(slot_name, &gids, &ngids);
+            drained = pdb_wal_apply_drain_once(slot_name, upto, &gids, &ngids);
 
             PopActiveSnapshot();
             SPI_finish();
             CommitTransactionCommand();
+
+            if (drained >= 0)
+            {
+                StartTransactionCommand();
+                SPI_connect();
+                PushActiveSnapshot(GetTransactionSnapshot());
+                pdb_wal_apply_consume(slot_name, upto);
+                PopActiveSnapshot();
+                SPI_finish();
+                CommitTransactionCommand();
+            }
 
             /* Refresh each graph as its owner, after the drain has
              * committed. */
@@ -623,9 +674,6 @@ pdb_wal_apply_worker_main(Datum main_arg)
             ResetLatch(MyLatch);
         }
     }
-
-    ereport(LOG,
-            (errmsg("pdb_wal_apply_worker: shutting down on SIGTERM")));
 }
 
 /* ============================================================================
