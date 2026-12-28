@@ -53,7 +53,9 @@ DECLARE
     v_table RECORD;
 BEGIN
     FOR v_table IN
-        SELECT c.oid, pg_has_role(current_user, c.relowner, 'USAGE') AS may_drop,
+        SELECT c.oid,
+               pg_has_role(current_user, c.relowner, 'USAGE')
+               AND has_schema_privilege(c.relnamespace, 'USAGE') AS may_drop,
                _pdb_vchange_drop_statements(p_graph_id, c.oid) AS drops
           FROM pg_class c
          WHERE c.oid IN (SELECT t.tgrelid FROM pg_trigger t
@@ -80,9 +82,10 @@ END $$;
 -- graphs out, a partial restore) would otherwise make the table refuse every
 -- write.  Logging nothing is safe: a restore sets the graph id sequence past
 -- every graph id the dump's source held, so no graph made later takes the
--- id and inherits the trigger.  A trigger whose graph exists but whose
--- mapping is another table is refused, as before: a role must not log a
--- change for a graph from a table of its own.
+-- id and inherits the trigger.  So does a trigger whose graph exists but has
+-- no such table.  One that names a table the graph has, from another table,
+-- is refused: a role must not log a change for a graph from a table of its
+-- own.
 CREATE OR REPLACE FUNCTION _pdb_vchange_source(p_graph_id INTEGER, p_schema TEXT, p_table TEXT,
                                                p_relid OID)
 RETURNS BOOLEAN
@@ -97,10 +100,15 @@ BEGIN
                          || COALESCE(_pdb_vchange_drop_statements(p_graph_id, p_relid), '(none found)');
         RETURN false;
     END IF;
-    -- The default graph outlives its registration.  A trigger left by one
-    -- that was dropped logs nothing and must not refuse the table's writes.
-    IF NOT EXISTS (SELECT 1 FROM pdb_mapped_graph_mappings m WHERE m.graph_id = p_graph_id) THEN
-        RAISE WARNING 'a change-log trigger on % names graph %, which has no registered table: the change is not logged',
+    -- The default graph outlives its registration, and may be registered
+    -- again over other tables.  A trigger the first one left behind names a
+    -- table the graph does not have: it logs nothing, and must not refuse the
+    -- table's writes.
+    IF NOT EXISTS (SELECT 1 FROM pdb_mapped_graph_mappings m
+                    WHERE m.graph_id = p_graph_id
+                      AND (m.source_oid = p_relid
+                           OR (m.source_schema = p_schema AND m.source_table = p_table))) THEN
+        RAISE WARNING 'a change-log trigger on % names graph %, which does not have the table: the change is not logged',
             p_relid::regclass, p_graph_id
             USING HINT = 'Drop the triggers the graph left behind: '
                          || COALESCE(_pdb_vchange_drop_statements(p_graph_id, p_relid), '(none found)');
@@ -145,11 +153,7 @@ BEGIN
         PERFORM _pdb_mapped_owner_check(v_graph_id);
     END IF;
 
-    -- The change-log triggers go with the graph: left behind, they would warn
-    -- at every write to the user's tables.
-    PERFORM _pdb_vchange_drop_all(v_graph_id);
-
-    -- A topology graph's anchors go before its nodes, so the tables are free again.
+    -- A topology graph's anchors go first, so the tables are free again.
     PERFORM _pdb_mapped_anchor_drop(v_graph_id, a.anchor_oid, NULL)
        FROM (SELECT DISTINCT m.anchor_oid FROM pdb_mapped_graph_mappings m
               WHERE m.graph_id = v_graph_id AND m.anchor_oid IS NOT NULL) a;
@@ -166,6 +170,7 @@ BEGIN
         DELETE FROM pdb_mapped_node_map WHERE graph_id = 1;
         DELETE FROM pdb_mapped_graph_mappings WHERE graph_name = p_graph_name;
         PERFORM _pdb_mapped_release_owner(1);
+        PERFORM _pdb_vchange_drop_all(1);
         RETURN;
     END IF;
 
@@ -184,4 +189,9 @@ BEGIN
     DELETE FROM pdb_mapped_graph_mappings WHERE graph_name = p_graph_name;
     PERFORM _pdb_mapped_release_owner(v_graph_id);
     PERFORM pdb_drop_graph(p_graph_name);
+    -- The change-log triggers go with the graph: left behind, they would warn
+    -- at every write to the user's tables.  Last, because dropping one keeps
+    -- everyone from the table until the transaction ends, and the deletes
+    -- above can take long.
+    PERFORM _pdb_vchange_drop_all(v_graph_id);
 END $$;

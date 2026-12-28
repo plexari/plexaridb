@@ -1439,11 +1439,7 @@ BEGIN
         PERFORM _pdb_mapped_owner_check(v_graph_id);
     END IF;
 
-    -- The change-log triggers go with the graph: left behind, they would warn
-    -- at every write to the user's tables.
-    PERFORM _pdb_vchange_drop_all(v_graph_id);
-
-    -- A topology graph's anchors go before its nodes, so the tables are free again.
+    -- A topology graph's anchors go first, so the tables are free again.
     PERFORM _pdb_mapped_anchor_drop(v_graph_id, a.anchor_oid, NULL)
        FROM (SELECT DISTINCT m.anchor_oid FROM pdb_mapped_graph_mappings m
               WHERE m.graph_id = v_graph_id AND m.anchor_oid IS NOT NULL) a;
@@ -1460,6 +1456,7 @@ BEGIN
         DELETE FROM pdb_mapped_node_map WHERE graph_id = 1;
         DELETE FROM pdb_mapped_graph_mappings WHERE graph_name = p_graph_name;
         PERFORM _pdb_mapped_release_owner(1);
+        PERFORM _pdb_vchange_drop_all(1);
         RETURN;
     END IF;
 
@@ -1478,6 +1475,11 @@ BEGIN
     DELETE FROM pdb_mapped_graph_mappings WHERE graph_name = p_graph_name;
     PERFORM _pdb_mapped_release_owner(v_graph_id);
     PERFORM pdb_drop_graph(p_graph_name);
+    -- The change-log triggers go with the graph: left behind, they would warn
+    -- at every write to the user's tables.  Last, because dropping one keeps
+    -- everyone from the table until the transaction ends, and the deletes
+    -- above can take long.
+    PERFORM _pdb_vchange_drop_all(v_graph_id);
 END $$;
 
 -- ============================================================================

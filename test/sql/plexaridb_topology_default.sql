@@ -162,6 +162,22 @@ INSERT INTO tgd.customers VALUES (91, 'Yan');
 SELECT count(*) AS written FROM tgd.customers WHERE id = 91;
 SELECT count(*) AS logged FROM pdb_mapped_change_log WHERE source_pk = '91';
 ROLLBACK;
+-- The same once the default graph is registered again over another table: the
+-- trigger names a table that graph does not have.
+BEGIN;
+SELECT nodes_synced FROM pdb_mapped_graph_create_topology('default', 'tgd.orders', ARRAY['id'], 'Order', ARRAY['id', 'total']);
+INSERT INTO tgd.customers VALUES (92, 'Xan');
+SELECT count(*) AS written FROM tgd.customers WHERE id = 92;
+SELECT count(*) AS logged FROM pdb_mapped_change_log WHERE source_pk = '92';
+-- A trigger that names a table the graph does have, from another one, is
+-- still refused.
+CREATE TRIGGER forged AFTER INSERT ON tgd.customers
+    REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT
+    EXECUTE FUNCTION plexaridb._pdb_vchange_stmt_insert('1', 'tgd', 'id', 'orders');
+\set VERBOSITY terse
+INSERT INTO tgd.customers VALUES (93, 'Wim');
+\set VERBOSITY default
+ROLLBACK;
 DROP TRIGGER _pdb_vchange_1_tgd_customers_ins ON tgd.customers;
 SELECT count(*) AS nodes_left, (SELECT count(*) FROM pdb_edges) AS edges_left, (SELECT count(*) FROM pdb_mapped_node_map) AS map_left FROM pdb_nodes;
 SELECT graph_id, graph_name FROM pdb_graphs ORDER BY 1;

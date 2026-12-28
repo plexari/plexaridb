@@ -373,7 +373,7 @@ ALTER TABLE vgi_drop.mine OWNER TO vgi_keeper;
 ALTER TABLE vgi_drop.theirs OWNER TO vgi_other;
 SELECT total_tables FROM pdb_mapped_graph_auto_register('vgi_drop', ARRAY['vgi_drop']);
 SELECT pdb_mapped_graph_install_triggers('vgi_drop') AS sources_with_triggers;
--- What a dropped graph's owner may do to its triggers, asked as that role.
+-- The drop's last step, run as a role that owns one of the two tables.
 SELECT graph_id AS vgi_drop_id FROM pdb_graphs WHERE graph_name = 'vgi_drop' \gset
 SET ROLE vgi_keeper;
 \set VERBOSITY terse
