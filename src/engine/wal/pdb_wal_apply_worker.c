@@ -36,7 +36,8 @@
  *     own transaction, before the loop.  It is not re-created inside the
  *     loop; a slot dropped while the worker runs makes the next drain
  *     raise, and the restarted worker creates it.
- *   - The slot holds back WAL because draining fails: the slot's
+ *   - The slot holds back WAL because draining fails, or waits for a
+ *     registration or a commit to be visible: the slot's
  *     confirmed_flush_lsn advances only on a successful drain.  Monitor it
  *     to detect stalls; an administrator can pg_drop_replication_slot() to
  *     release the WAL.
@@ -599,9 +600,8 @@ pdb_wal_apply_worker_main(Datum main_arg)
      *     plexaridb.wal_apply_interval_ms when that is shorter.
      *
      * Together they drain a busy system without pauses, except while a pass
-     * has to wait, keep an idle one
-     * mostly asleep, and bound the delay of a first write after an idle
-     * period by the sleep.
+     * has to wait, keep an idle one mostly asleep, and bound the delay of a
+     * first write after an idle period by the sleep.
      */
     {
         XLogRecPtr last_seen_lsn = InvalidXLogRecPtr;

@@ -178,8 +178,8 @@ END $$;
 -- graphs out, a partial restore) would otherwise make the table refuse every
 -- write.  Logging nothing is safe: a restore sets the graph id sequence past
 -- every graph id the dump's source held, so no graph made later takes the
--- id and inherits the trigger.  So does a trigger whose graph exists but has
--- no such table.  One that names a table the graph has, from another table,
+-- id and inherits the trigger.  A trigger whose graph exists but has no such
+-- table logs nothing either, with the same warning.  One that names a table the graph has, from another table,
 -- is refused: a role must not log a change for a graph from a table of its
 -- own.
 CREATE OR REPLACE FUNCTION _pdb_vchange_source(p_graph_id INTEGER, p_schema TEXT, p_table TEXT,

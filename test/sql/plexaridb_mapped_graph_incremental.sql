@@ -385,10 +385,21 @@ SELECT tgrelid::regclass AS on_table, count(*) AS triggers FROM pg_trigger
  WHERE tgrelid IN ('vgi_drop.mine'::regclass, 'vgi_drop.theirs'::regclass) AND NOT tgisinternal
  GROUP BY 1 ORDER BY 1;
 -- A superuser's drop takes the rest.
+SELECT pg_get_triggerdef(oid) AS kept_trigger FROM pg_trigger
+ WHERE tgrelid = 'vgi_drop.theirs'::regclass AND tgname LIKE '%_ins' \gset
 SELECT pdb_mapped_graph_drop('vgi_drop');
 SELECT count(*) AS triggers_left FROM pg_trigger
  WHERE tgrelid IN ('vgi_drop.mine'::regclass, 'vgi_drop.theirs'::regclass) AND NOT tgisinternal;
 INSERT INTO vgi_drop.theirs VALUES (1);
+-- A trigger that stayed, its graph now gone: put back as it was.  The write
+-- goes through and logs nothing.
+:kept_trigger;
+SET client_min_messages TO error;   -- the warning names the graph by its id
+INSERT INTO vgi_drop.theirs VALUES (2);
+SET client_min_messages TO warning;
+SELECT count(*) AS rows_written,
+       (SELECT count(*) FROM pdb_mapped_change_log WHERE source_schema = 'vgi_drop') AS logged
+  FROM vgi_drop.theirs;
 DROP SCHEMA vgi_drop CASCADE;
 REVOKE USAGE ON SCHEMA plexaridb FROM vgi_keeper;
 DROP ROLE vgi_keeper;

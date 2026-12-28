@@ -108,6 +108,8 @@ needs", so `pg_wal/` grows until the filesystem fills — at which point the
 server stops accepting writes. This is not hypothetical and it is not
 PlexariDB-specific; it is the standard hazard of any replication slot.
 
+While the worker runs it moves the slot past changes no graph needs, also in a
+database with no graph registered (`test/tap/t/090_wal_apply_registration.pl`).
 Three ways the consumer stops while the slot lives:
 
 1. `plexaridb.wal_apply_enabled` set to `off` and the server restarted —

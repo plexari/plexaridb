@@ -57,7 +57,6 @@ $node->safe_psql('postgres', q{
     CREATE TABLE public.player (id int PRIMARY KEY, name text, team_id int);
     INSERT INTO public.team VALUES (1, 'red'), (2, 'blue');
     INSERT INTO public.player VALUES (1, 'a', 1), (2, 'b', 1);
-    SELECT * FROM pdb_mapped_graph_create('g', 'public.team', ARRAY['id']);
 });
 $node->append_conf('postgresql.conf', q{
 plexaridb.wal_apply_enabled = on
@@ -69,6 +68,16 @@ $node->restart;
 $node->poll_query_until('postgres', q{SELECT count(*) = 1 FROM pg_replication_slots
      WHERE slot_name = 'pdb_apply_postgres' AND confirmed_flush_lsn IS NOT NULL})
   or die 'the worker did not create its slot';
+
+# 0. With no graph registered the worker needs nothing from the slot, and a
+# slot that stayed would retain the server's WAL without limit.
+$node->safe_psql('postgres', "INSERT INTO public.team VALUES (3, 'green')");
+my $lsn = $node->safe_psql('postgres', 'SELECT pg_current_wal_lsn()');
+ok($node->poll_query_until('postgres', "SELECT confirmed_flush_lsn >= '$lsn'
+     FROM pg_replication_slots WHERE slot_name = 'pdb_apply_postgres'"),
+   'the slot moves on while no graph is registered');
+$node->safe_psql('postgres',
+    q{SELECT * FROM pdb_mapped_graph_create('g', 'public.team', ARRAY['id'])});
 
 # Commits a change to a registered table and waits until the graph has it, so
 # that the worker has also passed every change committed before.
