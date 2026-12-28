@@ -26,7 +26,8 @@ use Time::HiRes qw(usleep);
 #     because it waits for a synchronous standby.  A refresh that takes its
 #     change from the log reads the row as it was before.
 #
-# In both the worker must leave the changes in the slot for later.
+# In both the worker must leave the changes in the slot for later, and take
+# them when it can, also while further commits wait.
 #
 # This runs in TAP because the worker needs wal_level = logical and
 # plexaridb.wal_apply_enabled at server start.
@@ -113,6 +114,12 @@ $reg->query_safe('COMMIT');
 ok(worker_caught_up(), 'the worker goes on after the relationship');
 is($node->safe_psql('postgres', $teams), "red,mark$marks",
    'a foreign key changed while its relationship is being registered reaches the graph');
+
+# A transaction that has dropped a table of no graph's holds nothing up.
+$reg->query_safe('BEGIN');
+$reg->query_safe('CREATE TEMP TABLE other (a int); DROP TABLE other');
+ok(worker_caught_up(), 'the worker does not wait for a drop that concerns no graph');
+$reg->query_safe('COMMIT');
 $reg->quit;
 
 # 3. A commit that waits for a synchronous standby.  The worker's own commits
@@ -122,25 +129,36 @@ $node->append_conf('postgresql.conf', "synchronous_standby_names = 'absent'");
 $node->reload;
 $node->poll_query_until('postgres',
     q{SELECT current_setting('synchronous_standby_names') = 'absent'}) or die 'no reload';
-my $waiter = $node->background_psql('postgres', on_error_stop => 0);
-$waiter->query_safe('SET synchronous_commit = on');
-my $pid = $waiter->query_safe('SELECT pg_backend_pid()');
-$waiter->query_until(qr/sent/,
-    "\\echo sent\nUPDATE public.player SET name = 'c2' WHERE id = 3;\n");
-$node->poll_query_until('postgres',
-    "SELECT wait_event = 'SyncRep' FROM pg_stat_activity WHERE pid = $pid")
-  or die 'the commit does not wait for the standby';
+# A session whose UPDATE has committed in the WAL and waits.
+sub waiting_update
+{
+    my ($sql) = @_;
+    my $w = $node->background_psql('postgres', on_error_stop => 0);
+    $w->query_safe('SET synchronous_commit = on');
+    my $pid = $w->query_safe('SELECT pg_backend_pid()');
+    $w->query_until(qr/sent/, "\\echo sent\n$sql;\n");
+    $node->poll_query_until('postgres',
+        "SELECT wait_event = 'SyncRep' FROM pg_stat_activity WHERE pid = $pid")
+      or die 'the commit does not wait for the standby';
+    return ($w, $pid);
+}
+my ($first, $first_pid) =
+  waiting_update("UPDATE public.player SET name = 'c2' WHERE id = 3");
 sleep 1;
 is($node->safe_psql('postgres', 'SELECT name FROM public.player WHERE id = 3'), 'c',
    'other sessions do not see the waiting commit');
-# A cancel ends the wait and the transaction stays committed.
-$node->safe_psql('postgres', "SELECT pg_cancel_backend($pid)");
-$node->poll_query_until('postgres',
-    "SELECT name = 'c2' FROM public.player WHERE id = 3") or die 'the commit was lost';
-ok(worker_caught_up(), 'the worker goes on after the wait');
-is($node->safe_psql('postgres', $players), 'a2,c2',
-   'the change of a commit that waited for a standby reaches the graph');
-$waiter->quit;
+# A second commit waits when the first is let go.  A cancel ends the wait, and
+# the transaction stays committed.
+my ($second, $second_pid) =
+  waiting_update("UPDATE public.player SET name = 'a3' WHERE id = 1");
+sleep 1;
+$node->safe_psql('postgres', "SELECT pg_cancel_backend($first_pid)");
+ok($node->poll_query_until('postgres', "SELECT ($players) = 'a2,c2'"),
+   'the change of a commit that waited reaches the graph while another waits');
+$node->safe_psql('postgres', "SELECT pg_cancel_backend($second_pid)");
+ok(worker_caught_up(), 'the worker goes on after the waits');
+is($node->safe_psql('postgres', $players), 'a3,c2', 'and so does the other');
+$_->quit for $first, $second;
 
 $node->stop;
 done_testing();

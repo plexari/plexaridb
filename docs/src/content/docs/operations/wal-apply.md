@@ -227,9 +227,11 @@ creating it.
 - The worker waits while a table or relationship is being registered in a
   transaction that has not ended, and while a commit it has read is not yet
   visible, as when it waits for a synchronous standby. It keeps the changes in
-  the slot and applies them afterwards
-  (`test/tap/t/090_wal_apply_registration.pl`). End a transaction that
-  registers a table promptly: every graph in the database waits for it.
+  the slot and applies them once the wait is over
+  (`test/tap/t/090_wal_apply_registration.pl`). Every graph in the database
+  waits meanwhile, and the slot retains WAL. So end such a transaction
+  promptly, and likewise one that drops a table a graph reads, drops a graph
+  or changes its owner.
 - Register tables at the default isolation level, `READ COMMITTED`. Under
   `REPEATABLE READ` or `SERIALIZABLE` the registration reads the table as it
   was when its transaction began, and a change committed between then and the

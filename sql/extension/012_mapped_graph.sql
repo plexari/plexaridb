@@ -2472,9 +2472,15 @@ BEGIN
       FROM pg_event_trigger_dropped_objects() d
      WHERE d.classid = 'pg_class'::regclass AND d.objsubid = 0;
 
-    UPDATE pdb_mapped_graph_mappings m SET source_oid = NULL
-     WHERE NOT _pdb_mapped_is_topology(m.graph_id)
-       AND m.source_oid = ANY (v_rels);
+    -- Only where there is one: an UPDATE of no row still locks the table until
+    -- the transaction ends, and the WAL apply worker waits for that lock.
+    IF EXISTS (SELECT 1 FROM pdb_mapped_graph_mappings m
+                WHERE NOT _pdb_mapped_is_topology(m.graph_id)
+                  AND m.source_oid = ANY (v_rels)) THEN
+        UPDATE pdb_mapped_graph_mappings m SET source_oid = NULL
+         WHERE NOT _pdb_mapped_is_topology(m.graph_id)
+           AND m.source_oid = ANY (v_rels);
+    END IF;
 
     FOR v_src IN
         SELECT DISTINCT m.graph_id, m.graph_name, m.source_schema, m.source_table,

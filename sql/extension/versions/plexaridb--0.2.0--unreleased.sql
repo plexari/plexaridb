@@ -195,3 +195,137 @@ BEGIN
     -- above can take long.
     PERFORM _pdb_vchange_drop_all(v_graph_id);
 END $$;
+
+-- ============================================================================
+-- Dropping a table no graph is registered on takes no lock on the mappings.
+-- ============================================================================
+
+CREATE OR REPLACE FUNCTION _pdb_mapped_forget_dropped()
+RETURNS event_trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = plexaridb, pg_catalog, pg_temp
+AS $$
+DECLARE
+    v_src   RECORD;
+    v_cols  TEXT[];
+    v_ids   INTEGER[];
+    v_props TEXT[];
+    v_m     RECORD;
+    v_rels  OID[];      -- the relations dropped whole
+BEGIN
+    IF to_regclass('pdb_mapped_graph_mappings') IS NULL THEN
+        RETURN;     -- the extension itself is being dropped
+    END IF;
+    IF _pdb_mapped_anchor_internal() THEN
+        RETURN;     -- an anchor function replacing or removing an anchor
+    END IF;
+    SELECT COALESCE(array_agg(d.objid), '{}') INTO v_rels
+      FROM pg_event_trigger_dropped_objects() d
+     WHERE d.classid = 'pg_class'::regclass AND d.objsubid = 0;
+
+    -- Only where there is one: an UPDATE of no row still locks the table until
+    -- the transaction ends, and the WAL apply worker waits for that lock.
+    IF EXISTS (SELECT 1 FROM pdb_mapped_graph_mappings m
+                WHERE NOT _pdb_mapped_is_topology(m.graph_id)
+                  AND m.source_oid = ANY (v_rels)) THEN
+        UPDATE pdb_mapped_graph_mappings m SET source_oid = NULL
+         WHERE NOT _pdb_mapped_is_topology(m.graph_id)
+           AND m.source_oid = ANY (v_rels);
+    END IF;
+
+    FOR v_src IN
+        SELECT DISTINCT m.graph_id, m.graph_name, m.source_schema, m.source_table,
+               m.source_oid, m.anchor_oid
+          FROM pdb_mapped_graph_mappings m
+         WHERE _pdb_mapped_is_topology(m.graph_id)
+           AND (m.source_oid = ANY (v_rels)
+                OR m.anchor_oid = ANY (v_rels))
+         ORDER BY m.graph_id, m.source_schema, m.source_table
+    LOOP
+        -- Removed already with an earlier source of this statement.
+        CONTINUE WHEN NOT EXISTS (
+            SELECT 1 FROM pdb_mapped_graph_mappings m
+             WHERE m.graph_id = v_src.graph_id AND m.source_schema = v_src.source_schema
+               AND m.source_table = v_src.source_table);
+        v_ids := NULL;
+        IF v_src.source_oid = ANY (v_rels) THEN
+            v_ids := _pdb_mapped_source_mappings(v_src.graph_id, v_src.source_schema,
+                                                   v_src.source_table);
+            RAISE NOTICE '%.% was dropped, and its nodes and relationships left graph "%"',
+                v_src.source_schema, v_src.source_table, v_src.graph_name;
+            PERFORM _pdb_mapped_mappings_forget(v_src.graph_id, v_ids);
+            CONTINUE;
+        END IF;
+
+        SELECT array_agg(d.address_names[3]) INTO v_cols
+          FROM pg_event_trigger_dropped_objects() d
+         WHERE d.classid = 'pg_class'::regclass AND d.objid = v_src.source_oid AND d.objsubid > 0;
+        IF v_cols IS NULL THEN
+            RAISE EXCEPTION 'the view dropped is the anchor of %.%, a source of topology graph "%"',
+                v_src.source_schema, v_src.source_table, v_src.graph_name
+                USING ERRCODE = 'dependent_objects_still_exist',
+                      HINT = 'Release it with pdb_mapped_source_release() around a change to the table, or remove the source with pdb_mapped_source_unregister().';
+        END IF;
+
+        -- A key column, or a join table's column: the source goes.
+        IF EXISTS (SELECT 1 FROM pdb_mapped_graph_mappings m
+                    WHERE m.graph_id = v_src.graph_id AND m.source_schema = v_src.source_schema
+                      AND m.source_table = v_src.source_table
+                      AND (m.mapping_type = 'node' OR m.from_table IS NOT NULL)
+                      AND COALESCE(m.id_columns, '{}') || COALESCE(m.fk_columns, '{}') && v_cols) THEN
+            v_ids := _pdb_mapped_source_mappings(v_src.graph_id, v_src.source_schema,
+                                                   v_src.source_table);
+            RAISE NOTICE 'a key column of %.% was dropped, and its nodes and relationships left graph "%"',
+                v_src.source_schema, v_src.source_table, v_src.graph_name;
+            PERFORM _pdb_mapped_mappings_forget(v_src.graph_id, v_ids);
+            CONTINUE;
+        END IF;
+
+        -- A foreign-key column: the relations that read it go.
+        SELECT array_agg(m.mapping_id) INTO v_ids FROM pdb_mapped_graph_mappings m
+         WHERE m.graph_id = v_src.graph_id AND m.source_schema = v_src.source_schema
+           AND m.source_table = v_src.source_table AND m.mapping_type = 'edge'
+           AND m.from_table IS NULL AND COALESCE(m.fk_columns, '{}') && v_cols;
+        IF v_ids IS NOT NULL THEN
+            RAISE NOTICE 'a foreign-key column of %.% was dropped, and the % relationships left graph "%"',
+                v_src.source_schema, v_src.source_table,
+                (SELECT string_agg(m.edge_type, ', ' ORDER BY m.edge_type)
+                   FROM pdb_mapped_graph_mappings m WHERE m.mapping_id = ANY (v_ids)),
+                v_src.graph_name;
+            PERFORM _pdb_mapped_mappings_forget(v_src.graph_id, v_ids);
+        END IF;
+
+        -- Listed property columns: the properties go.
+        FOR v_m IN SELECT m.mapping_id,
+                          (SELECT array_agg(p.name ORDER BY p.ord)
+                             FROM unnest(m.properties_columns,
+                                         COALESCE(m.properties_sources, m.properties_columns))
+                                  WITH ORDINALITY AS p(name, col, ord)
+                            WHERE p.col = ANY (v_cols)) AS gone
+                     FROM pdb_mapped_graph_mappings m
+                    WHERE m.graph_id = v_src.graph_id AND m.source_schema = v_src.source_schema
+                      AND m.source_table = v_src.source_table AND m.mapping_type = 'node'
+                      AND m.properties_columns IS NOT NULL LOOP
+            IF v_m.gone IS NOT NULL THEN
+                PERFORM _pdb_mapped_drop_properties(v_m.mapping_id, v_m.gone);
+            END IF;
+        END LOOP;
+        -- The anchor went with the column; make it again over what is left.
+        IF NOT EXISTS (SELECT 1 FROM pdb_mapped_graph_mappings m
+                         JOIN pg_class c ON c.oid = m.anchor_oid
+                        WHERE m.graph_id = v_src.graph_id AND m.source_schema = v_src.source_schema
+                          AND m.source_table = v_src.source_table) THEN
+            PERFORM _pdb_mapped_anchor_set(v_src.graph_id, v_src.source_schema, v_src.source_table);
+        END IF;
+    END LOOP;
+EXCEPTION
+    -- A privilege refusal, a cancel, a serialization failure and its own
+    -- refusal go as they are.
+    WHEN insufficient_privilege OR query_canceled OR transaction_rollback THEN RAISE;
+    WHEN dependent_objects_still_exist THEN RAISE;
+    WHEN others THEN
+        RAISE EXCEPTION 'a topology graph could not follow the drop: %', SQLERRM
+            USING ERRCODE = SQLSTATE,
+                  HINT = 'Remove the source first with pdb_mapped_source_unregister(), or drop the graph with pdb_mapped_graph_drop().';
+END $$;

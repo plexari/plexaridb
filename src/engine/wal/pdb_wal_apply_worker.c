@@ -189,33 +189,48 @@ pdb_wal_apply_ensure_slot(const char *slot_name)
 }
 
 /* ============================================================================
- * Whether a table or a relationship is being registered by a transaction not
- * yet finished.
+ * The snapshot that says which transactions the drain may take, as text (in
+ * the SPI connection's memory), or NULL while a table or a relationship is
+ * being registered by a transaction not yet finished.  The caller has begun a
+ * transaction, connected to SPI and taken no snapshot; this pushes one.
  *
- * That transaction reads the table into the graph, and a change committed
- * after it has read is found only in the slot.  The worker does not see the
- * registration, so it would pass over the change as one of no graph's.
+ * A registering transaction reads the table into the graph, and a change
+ * committed after it has read is found only in the slot.  The worker does not
+ * see the registration, so it would pass over the change as one of no
+ * graph's.
  *
  * A registration inserts into pdb_mapped_graph_mappings before it reads the
  * table, and holds that insert's lock until it ends; ShareLock conflicts with
- * it.  Other writes to that table answer true as well, and the worker then
- * looks again on its next pass.  It asks before it takes the snapshot it reads
- * the mappings under: a registration that has just ended is in that snapshot,
- * and one that starts later sees every change this drain takes, unless its
- * transaction had taken a snapshot before (REPEATABLE READ).
+ * it.  The snapshot is taken under that lock.  A registration that ended
+ * before is seen by the drain, whose own snapshot is no older.  One that
+ * inserts later reads the table under a newer snapshot, and so sees every
+ * change the drain takes, unless its transaction had taken a snapshot before
+ * (REPEATABLE READ).
+ *
+ * Whatever else holds a conflicting lock on that table (another change to it,
+ * a VACUUM or ANALYZE of it) also gives NULL, and the worker looks again on
+ * its next pass.
  * ============================================================================ */
-static bool
-pdb_wal_apply_registration_open(void)
+static char *
+pdb_wal_apply_visible(void)
 {
     Oid nsp = get_namespace_oid("plexaridb", true);
     Oid relid = OidIsValid(nsp) ? get_relname_relid("pdb_mapped_graph_mappings", nsp) : InvalidOid;
+    char *snapshot = NULL;
 
-    if (!OidIsValid(relid))
-        return false; /* no extension here: the drain reports it */
-    if (!ConditionalLockRelationOid(relid, ShareLock))
-        return true;
-    UnlockRelationOid(relid, ShareLock);
-    return false;
+    /* Without the extension there is nothing to lock: the drain reports it. */
+    if (OidIsValid(relid) && !ConditionalLockRelationOid(relid, ShareLock))
+        return NULL;
+    PushActiveSnapshot(GetTransactionSnapshot());
+    if (SPI_execute("SELECT pg_current_snapshot()", false, 1) == SPI_OK_SELECT &&
+        SPI_processed == 1)
+        snapshot = SPI_getvalue(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1);
+    PopActiveSnapshot();
+    if (OidIsValid(relid))
+        UnlockRelationOid(relid, ShareLock);
+    if (snapshot == NULL)
+        elog(ERROR, "pdb_wal_apply_worker: could not read the current snapshot");
+    return snapshot;
 }
 
 /* ============================================================================
@@ -286,16 +301,13 @@ pdb_wal_apply_warn_keyless(Datum keyless)
  * consuming it (pdb_wal_apply_consume). Calls pg_logical_slot_peek_changes,
  * parses each row's JSON, INSERTs the relevant changelog rows.
  *
- * The caller has made sure that no registration is under way
- * (pdb_wal_apply_registration_open) before it took its snapshot.
- *
  * *consume says whether the slot may move past what was read.  Decoding
  * finds a transaction once its commit record is flushed, and other sessions
  * see it only a little later, or much later when its commit waits for a
  * synchronous standby.  A refresh that took such a change from the log would
- * read the row as it was before and count the change as applied.  While the
- * statement's snapshot does not see one of the transactions read, nothing is
- * logged and the slot stays.
+ * read the row as it was before and count the change as applied.  While
+ * visible, the snapshot from pdb_wal_apply_visible, does not see one of the
+ * transactions read, nothing is logged and the slot stays.
  *
  * Returns the number of change log rows inserted: 0 when the slot was
  * empty or none of its changes belong to a node mapping, -1 when the
@@ -318,17 +330,18 @@ pdb_wal_apply_warn_keyless(Datum keyless)
  * with no batch-size limit.
  * ============================================================================ */
 static long
-pdb_wal_apply_drain_once(const char *slot_name, XLogRecPtr upto, int32 **gids, int *ngids,
-                         bool *consume)
+pdb_wal_apply_drain_once(const char *slot_name, XLogRecPtr upto, const char *visible, int32 **gids,
+                         int *ngids, bool *consume)
 {
     int   rc;
-    Datum vals[2];
-    Oid argtypes[2] = {TEXTOID, LSNOID};
+    Datum vals[3];
+    Oid argtypes[3] = {TEXTOID, LSNOID, TEXTOID};
     long  rows_consumed = 0;
     bool  isnull;
 
     vals[0] = CStringGetTextDatum(slot_name);
     vals[1] = LSNGetDatum(upto);
+    vals[2] = CStringGetTextDatum(visible);
     *consume = false;
 
     /*
@@ -363,9 +376,9 @@ pdb_wal_apply_drain_once(const char *slot_name, XLogRecPtr upto, int32 **gids, i
         "  SELECT 1 FROM events"
         "   WHERE j->>'event' = 'begin'"
         "     AND ((j->>'xid')::xid IN (SELECT x::xid FROM"
-        "            pg_snapshot_xip(pg_current_snapshot()) x)"
+        "            pg_snapshot_xip($3::pg_snapshot) x)"
         "          OR ((j->>'xid')::bigint"
-        "              - (SELECT pg_snapshot_xmax(pg_current_snapshot())::xid::text::bigint)"
+        "              - (SELECT pg_snapshot_xmax($3::pg_snapshot)::xid::text::bigint)"
         "              + 4294967296) % 4294967296 < 2147483648)"
         "   LIMIT 1"
         "), changes AS ("
@@ -399,7 +412,7 @@ pdb_wal_apply_drain_once(const char *slot_name, XLogRecPtr upto, int32 **gids, i
         "       (SELECT array_agg(DISTINCT pg_catalog.format('%I.%I', source_schema, source_table))"
         "          FROM mapped WHERE source_pk IS NULL) AS keyless_tables,"
         "       NOT EXISTS (SELECT 1 FROM unseen) AS all_seen",
-        2, argtypes, vals, NULL, false, 0);
+        3, argtypes, vals, NULL, false, 0);
 
     if (rc != SPI_OK_SELECT)
     {
@@ -589,6 +602,7 @@ pdb_wal_apply_worker_main(Datum main_arg)
      */
     {
         XLogRecPtr last_seen_lsn = InvalidXLogRecPtr;
+        XLogRecPtr upto = InvalidXLogRecPtr;
 
         for (;;)
         {
@@ -598,7 +612,7 @@ pdb_wal_apply_worker_main(Datum main_arg)
             int        rc;
             int        sleep_ms;
             XLogRecPtr current_lsn;
-            XLogRecPtr upto;
+            char *visible;
             bool consume = false;
 
             CHECK_FOR_INTERRUPTS();
@@ -612,19 +626,27 @@ pdb_wal_apply_worker_main(Datum main_arg)
              * next, so that neither an error nor a termination loses an
              * event.  plexaridb.wal_apply_enabled takes effect only at
              * server start, and the worker exits above when it is off, so a
-             * reload cannot switch the drain off here. */
-            upto = PDB_GET_FLUSH_REC_PTR();
+             * reload cannot switch the drain off here.
+             *
+             * A drain that could not take its changes yet tries the same
+             * position again.  With a newer one, commits that keep arriving
+             * and wait for a synchronous standby could hold it off without
+             * end. */
+            if (XLogRecPtrIsInvalid(upto))
+                upto = PDB_GET_FLUSH_REC_PTR();
             gids = NULL;
             ngids = 0;
             StartTransactionCommand();
-            if (!pdb_wal_apply_registration_open())
+            SPI_connect();
+            visible = pdb_wal_apply_visible();
+            if (visible != NULL)
             {
-                SPI_connect();
                 PushActiveSnapshot(GetTransactionSnapshot());
-                drained = pdb_wal_apply_drain_once(slot_name, upto, &gids, &ngids, &consume);
+                drained =
+                    pdb_wal_apply_drain_once(slot_name, upto, visible, &gids, &ngids, &consume);
                 PopActiveSnapshot();
-                SPI_finish();
             }
+            SPI_finish();
             CommitTransactionCommand();
 
             if (consume)
@@ -636,6 +658,7 @@ pdb_wal_apply_worker_main(Datum main_arg)
                 PopActiveSnapshot();
                 SPI_finish();
                 CommitTransactionCommand();
+                upto = InvalidXLogRecPtr;
             }
 
             /* Refresh each graph as its owner, after the drain has
@@ -714,9 +737,10 @@ pdb_wal_apply_worker_main(Datum main_arg)
             if (drained > 0)
                 continue;
 
-            /* Layer 2: LSN advanced since the last check → loop immediately */
+            /* Layer 2: LSN advanced since the last check → loop immediately,
+             * unless this pass had to wait: it would read the same again. */
             current_lsn = PDB_GET_FLUSH_REC_PTR();
-            if (current_lsn > last_seen_lsn)
+            if (consume && current_lsn > last_seen_lsn)
             {
                 last_seen_lsn = current_lsn;
                 continue;
