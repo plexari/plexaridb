@@ -32,7 +32,7 @@ changes since the last one, under the last one's version, and the
 ```
 
 The sources are `sql/extension/[0-9]*.sql`; the script concatenates them in
-lexical order into `plexaridb--0.2.0.sql` here.  The repo-root copy, which
+lexical order into `plexaridb--0.3.0.sql` here.  The repo-root copy, which
 PGXS's `DATA =` installs, is made by the Makefile whenever a source changes.
 
 ## Creating a new version

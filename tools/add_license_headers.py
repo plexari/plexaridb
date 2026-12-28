@@ -87,8 +87,8 @@ def is_generated(relpath: str) -> bool:
     neither headered nor flagged by --check."""
     name = relpath.rsplit("/", 1)[-1]
     return name in {
-        "plexaridb--0.2.0.sql",
-        "plexaridb_enterprise--0.2.0.sql",
+        "plexaridb--0.3.0.sql",
+        "plexaridb_enterprise--0.3.0.sql",
     }
 
 

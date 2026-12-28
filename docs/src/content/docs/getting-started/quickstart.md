@@ -25,7 +25,7 @@ SELECT pdb_version();
 ```
  pdb_version
 -------------
- 0.2.0
+ 0.3.0
 ```
 
 If this says `function pdb_version() does not exist`, the database's `search_path` does not include the `plexaridb` schema: see [Set up a database](/getting-started/installation/#set-up-a-database).

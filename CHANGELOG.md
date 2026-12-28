@@ -8,6 +8,8 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-28
+
 This release fixes two ways to lose the graph.  A rolled-back `TRUNCATE` of
 the graph's tables left the graph empty with no error; such a `TRUNCATE` is
 now refused.  With the store flusher not running, a crash at one particular
