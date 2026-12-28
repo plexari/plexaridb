@@ -10,11 +10,11 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 
 ### Changed
 
-- **Breaking: `TRUNCATE` of the graph's tables is refused where a rollback
-  could follow it.**  In a transaction block, a function or beside other
-  statements in one message, a rollback left the graph empty with no error.
-  Run the `TRUNCATE` on its own.  Known Issues says what to use where it must
-  be able to roll back.
+- **`TRUNCATE` of the graph's tables is refused where a rollback could follow
+  it.**  In a transaction block, a function or beside other statements in one
+  message, a rollback left the graph empty with no error.
+  - **Breaking:** run such a `TRUNCATE` on its own.  Known Issues says what to
+    use where it must be able to roll back.
   - **Test:** `test/sql/plexaridb_store_subxact_state.sql`.
 
 ### Fixed
