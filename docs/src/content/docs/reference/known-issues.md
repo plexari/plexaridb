@@ -35,8 +35,9 @@ in a transaction you may roll back, depends on the graph:
   want it back. Your tables keep their rows. A named graph goes with everything in it, what you
   added yourself included; `default` stays, and loses only the nodes that came from your tables
   and the relationships that touch them. Run both, in this order and in one transaction, and
-  write to no other mapped graph in it. The first returns how many tables it cleared: if a
-  table is missing from that count, roll back and try again.
+  write to no other mapped graph in it. The first returns how many tables it cleared: if one of
+  your tables is missing from that count, roll back and try again. A table you have since
+  dropped, a view and a foreign table have no triggers to clear.
 
   ```sql
   SELECT pdb_mapped_graph_uninstall_triggers('my_graph');
@@ -53,12 +54,18 @@ in a transaction you may roll back, depends on the graph:
   It empties the session's current graph, so look at `SHOW plexaridb.current_graph` first
   (empty means `default`), and be sure that graph is not one fed from your tables.
 
-**If a rolled-back `TRUNCATE` has already emptied the graph**, restore a base backup from
-before it to a separate server, with a recovery target. Replaying all the WAL empties the graph
-again, and so does a `recovery_target_time` just before the `TRUNCATE`, because PostgreSQL
-stops only at the next commit or rollback. Choose a time before the last transaction that
-committed ahead of the `TRUNCATE`, or a `recovery_target_lsn` from before it, and check that
-the graph has its nodes. Later writes are not in that copy.
+**If a rolled-back `TRUNCATE` has already emptied the graph**, what to do depends on the graph.
+For a graph fed from your own tables, run `TRUNCATE plexaridb.pdb_nodes CASCADE` once more, on
+its own so that it commits, then `pdb_mapped_graph_refresh('my_graph')` for each such graph.
+The first step also deletes any node written to any graph since; without it, the refresh can
+fail on a uniqueness constraint. Relationships you created yourself do not come back.
+
+For any other graph, restore a base backup from before it to a separate server, with a recovery
+target. Replaying all the WAL empties the graph again, and so does a `recovery_target_time`
+just before the `TRUNCATE`, because PostgreSQL stops only at the next commit or rollback.
+Choose a time before the last transaction that committed ahead of the `TRUNCATE`, or a
+`recovery_target_lsn` from before it, and check that the graph has its nodes. Later writes are
+not in that copy.
 
 ### A crash while the store flusher is not running can leave the graph unreadable
 
