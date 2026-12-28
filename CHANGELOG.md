@@ -27,7 +27,6 @@ Each entry under Added, Changed and Fixed names the test that proves it.
   write.
   - **Test:** `test/sql/plexaridb_topology_default.sql`,
     `test/sql/plexaridb_mapped_graph_incremental.sql`.
-
 - **A crash no longer leaves a gap in the graph's journal.**  With the store
   flusher not running, a checkpoint could pass the start of a new journal
   segment before that segment was recorded as durable.  A crash after the next
@@ -35,6 +34,15 @@ Each entry under Added, Changed and Fixed names the test that proves it.
   be read.  The commit that starts a segment now holds checkpoints off until it
   is flushed.
   - **Test:** `test/tap/t/088_journal_roll_checkpoint.pl`.
+- **The WAL apply worker stops when the server does.**  It could wait without
+  end for the rest of a WAL record flushed in part, and a fast shutdown then
+  never finished.
+  - **Test:** `test/tap/t/089_wal_apply_worker_stops.pl`.
+- **The WAL apply worker loses no change when it fails.**  It moved its
+  replication slot before the change log rows were committed, so an error
+  between the two dropped those changes, and the graph missed them until a full
+  refresh.  It now moves the slot after the commit.
+  - **Test:** `test/tap/t/089_wal_apply_worker_stops.pl`.
 - **The installer runs only once it has arrived whole.**  Piped from `curl`, it
   ran line by line as it was downloaded, so a connection that broke off could
   leave an install half done, and a run that ended early, as `--update` does,
