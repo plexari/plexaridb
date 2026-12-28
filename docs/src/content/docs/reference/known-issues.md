@@ -157,9 +157,10 @@ fails partway, or the server stops, the graph can be left empty.
 **If a rolled-back `TRUNCATE` has already emptied the graph** in 0.2.0 or earlier, what to do
 depends on the graph. For a graph fed from your own tables, run `TRUNCATE plexaridb.pdb_nodes
 CASCADE` once more, on its own so that it commits, then `pdb_mapped_graph_refresh('my_graph')`
-for each such graph. The first step also deletes any node written to any graph since; without
-it, the refresh can fail on a uniqueness constraint. Relationships you created yourself do not
-come back.
+for each such graph. The first step also deletes any node written to any graph since, and
+empties any table of yours that has a foreign key to the graph's tables; without it, the
+refresh can fail on a uniqueness constraint. Relationships you created yourself do not come
+back.
 
 For any other graph, restore a base backup from before it to a separate server, with a recovery
 target. Replaying all the WAL empties the graph again, and so does a `recovery_target_time`
