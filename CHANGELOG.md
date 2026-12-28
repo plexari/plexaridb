@@ -17,8 +17,7 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 - **The WAL apply worker loses no change when it fails.**  It moved its
   replication slot before the change log rows were committed, so an error
   between the two dropped those changes, and the graph missed them until a full
-  refresh.  It now moves the slot after the commit.  The slot also moves while
-  no graph is registered, so it no longer holds back WAL then.
+  refresh.  It now moves the slot after the commit.
   - **Test:** `test/tap/t/089_wal_apply_worker_stops.pl`.
 - **The installer runs only once it has arrived whole.**  Piped from `curl`, it
   ran line by line as it was downloaded, so a connection that broke off could

@@ -253,6 +253,11 @@ pdb_wal_apply_warn_keyless(Datum keyless)
  * consuming it (pdb_wal_apply_consume). Calls pg_logical_slot_peek_changes,
  * parses each row's JSON, INSERTs the relevant changelog rows.
  *
+ * *consume says whether the slot may move past what was read.  It may not
+ * while the statement's snapshot holds no registered node source: a first
+ * registration may be reading its tables in a transaction not yet committed,
+ * and the changes made to them meanwhile are found only in the slot.
+ *
  * Returns the number of change log rows inserted: 0 when the slot was
  * empty or none of its changes belong to a node mapping, -1 when the
  * statement returns an unexpected result code (an ERROR propagates).  The
@@ -274,7 +279,8 @@ pdb_wal_apply_warn_keyless(Datum keyless)
  * with no batch-size limit.
  * ============================================================================ */
 static long
-pdb_wal_apply_drain_once(const char *slot_name, XLogRecPtr upto, int32 **gids, int *ngids)
+pdb_wal_apply_drain_once(const char *slot_name, XLogRecPtr upto, int32 **gids, int *ngids,
+                         bool *consume)
 {
     int   rc;
     Datum vals[2];
@@ -284,6 +290,7 @@ pdb_wal_apply_drain_once(const char *slot_name, XLogRecPtr upto, int32 **gids, i
 
     vals[0] = CStringGetTextDatum(slot_name);
     vals[1] = LSNGetDatum(upto);
+    *consume = false;
 
     /*
      * Read the slot AND insert into pdb_mapped_change_log in one
@@ -337,7 +344,9 @@ pdb_wal_apply_drain_once(const char *slot_name, XLogRecPtr upto, int32 **gids, i
         "SELECT (SELECT count(*) FROM inserted) AS row_count,"
         "       (SELECT array_agg(DISTINCT graph_id) FROM inserted) AS affected_graphs,"
         "       (SELECT array_agg(DISTINCT pg_catalog.format('%I.%I', source_schema, source_table))"
-        "          FROM mapped WHERE source_pk IS NULL) AS keyless_tables",
+        "          FROM mapped WHERE source_pk IS NULL) AS keyless_tables,"
+        "       EXISTS (SELECT 1 FROM plexaridb.pdb_mapped_graph_mappings"
+        "                WHERE mapping_type = 'node') AS any_source",
         2, argtypes, vals, NULL, false, 0);
 
     if (rc != SPI_OK_SELECT)
@@ -354,6 +363,8 @@ pdb_wal_apply_drain_once(const char *slot_name, XLogRecPtr upto, int32 **gids, i
                                       SPI_tuptable->tupdesc, 1, &isnull);
         if (!isnull)
             rows_consumed = (long) DatumGetInt64(count_d);
+        *consume = DatumGetBool(SPI_getbinval(SPI_tuptable->vals[0],
+                                              SPI_tuptable->tupdesc, 4, &isnull));
 
         /*
          * The graphs this drain logged changes for.  The caller refreshes
@@ -408,8 +419,7 @@ pdb_wal_apply_drain_once(const char *slot_name, XLogRecPtr upto, int32 **gids, i
  * next starts, and a refresh that syncs a row twice leaves it as once.
  *
  * Both calls stop at the first WAL record that ends at or after upto, so
- * they read the same changes.  With no graph registered the drain's join
- * reads nothing from the slot, and this call is what releases its WAL.
+ * they read the same changes.
  * ============================================================================ */
 static void
 pdb_wal_apply_consume(const char *slot_name, XLogRecPtr upto)
@@ -537,6 +547,7 @@ pdb_wal_apply_worker_main(Datum main_arg)
             int        sleep_ms;
             XLogRecPtr current_lsn;
             XLogRecPtr upto;
+            bool       consume = false;
 
             CHECK_FOR_INTERRUPTS();
             if (got_sighup)
@@ -557,13 +568,13 @@ pdb_wal_apply_worker_main(Datum main_arg)
 
             gids = NULL;
             ngids = 0;
-            drained = pdb_wal_apply_drain_once(slot_name, upto, &gids, &ngids);
+            drained = pdb_wal_apply_drain_once(slot_name, upto, &gids, &ngids, &consume);
 
             PopActiveSnapshot();
             SPI_finish();
             CommitTransactionCommand();
 
-            if (drained >= 0)
+            if (consume)
             {
                 StartTransactionCommand();
                 SPI_connect();
