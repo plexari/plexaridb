@@ -718,7 +718,7 @@ SELECT graph_id AS vgi_drop_id FROM pdb_graphs WHERE graph_name = 'vgi_drop' \gs
 SET ROLE vgi_keeper;
 \set VERBOSITY terse
 SELECT _pdb_vchange_drop_all(:vgi_drop_id);
-WARNING:  the change-log triggers on vgi_drop.theirs stay: only its owner may drop them
+WARNING:  the change-log triggers on vgi_drop.theirs stay: dropping them takes its owner, with USAGE on its schema
  _pdb_vchange_drop_all 
 -----------------------
  

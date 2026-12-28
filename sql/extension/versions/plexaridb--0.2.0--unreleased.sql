@@ -14,7 +14,8 @@
 -- ============================================================================
 -- Dropping a mapped or topology graph takes its change-log triggers with it.
 -- One left behind by an earlier drop of the default graph's registration no
--- longer refuses writes to its table.
+-- longer refuses writes to its table, unless the table was renamed and
+-- registered again since, or another registered table has its old name.
 -- ============================================================================
 
 -- The statements that drop a graph's change-log triggers from one table, or
@@ -68,7 +69,7 @@ BEGIN
         IF v_table.may_drop THEN
             EXECUTE v_table.drops;
         ELSE
-            RAISE WARNING 'the change-log triggers on % stay: only its owner may drop them',
+            RAISE WARNING 'the change-log triggers on % stay: dropping them takes its owner, with USAGE on its schema',
                 v_table.oid::regclass
                 USING HINT = 'As the table''s owner: ' || v_table.drops;
         END IF;
@@ -83,9 +84,10 @@ END $$;
 -- write.  Logging nothing is safe: a restore sets the graph id sequence past
 -- every graph id the dump's source held, so no graph made later takes the
 -- id and inherits the trigger.  A trigger whose graph exists but has no such
--- table logs nothing either, with the same warning.  One that names a table the graph has, from another table,
--- is refused: a role must not log a change for a graph from a table of its
--- own.
+-- table logs nothing either, with the same warning.  One that names a table
+-- the graph has, from another table, is refused: a role must not log a change
+-- for a graph from a table of its own.  So is one left on a table that was
+-- renamed since and registered again under its new name.
 CREATE OR REPLACE FUNCTION _pdb_vchange_source(p_graph_id INTEGER, p_schema TEXT, p_table TEXT,
                                                p_relid OID)
 RETURNS BOOLEAN
@@ -120,7 +122,9 @@ BEGIN
         RAISE EXCEPTION 'a change-log trigger on % names %.% of graph %, which is another table',
             p_relid::regclass, p_schema, p_table, p_graph_id
             USING ERRCODE = 'object_not_in_prerequisite_state',
-                  HINT = 'Run pdb_mapped_graph_install_triggers() for the graph again.';
+                  HINT = 'As the table''s owner: '
+                         || COALESCE(_pdb_vchange_drop_statements(p_graph_id, p_relid), '(none found)')
+                         || ' Then run pdb_mapped_graph_install_triggers() for the graph again.';
     END IF;
     RETURN true;
 END $$;

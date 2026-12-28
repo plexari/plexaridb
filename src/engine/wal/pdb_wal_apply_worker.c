@@ -816,12 +816,12 @@ pdb_wal_apply_register_gucs(void)
 
     DefineCustomBoolVariable(
         "plexaridb.wal_apply_auto_refresh",
-        "After draining the slot, auto-call refresh_incremental for each "
-        "affected graph in the same transaction.",
-        "When ON (default), drain + apply happen atomically and end-to-end "
-        "latency is bounded by one drain cycle.  When OFF, the "
-        "worker stops at the changelog and the customer must call "
-        "pdb_mapped_graph_refresh_incremental() themselves (cron, app, etc).",
+        "Refresh each graph the WAL apply worker has logged changes for.",
+        "When on (the default), the worker commits the changes to "
+        "pdb_mapped_change_log, then refreshes each graph in a transaction "
+        "after it; changes logged and not yet applied when the worker ends "
+        "are applied when it starts again.  When off, the worker stops at the "
+        "change log, and pdb_mapped_graph_refresh_incremental() applies it.",
         &plexaridb_wal_apply_auto_refresh,
         true,
         PGC_SIGHUP,
