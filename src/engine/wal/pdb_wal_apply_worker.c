@@ -284,7 +284,7 @@ pdb_wal_apply_drain_once(const char *slot_name, XLogRecPtr upto, int32 **gids, i
 {
     int   rc;
     Datum vals[2];
-    Oid   argtypes[2] = { TEXTOID, LSNOID };
+    Oid argtypes[2] = {TEXTOID, LSNOID};
     long  rows_consumed = 0;
     bool  isnull;
 
@@ -363,8 +363,8 @@ pdb_wal_apply_drain_once(const char *slot_name, XLogRecPtr upto, int32 **gids, i
                                       SPI_tuptable->tupdesc, 1, &isnull);
         if (!isnull)
             rows_consumed = (long) DatumGetInt64(count_d);
-        *consume = DatumGetBool(SPI_getbinval(SPI_tuptable->vals[0],
-                                              SPI_tuptable->tupdesc, 4, &isnull));
+        *consume =
+            DatumGetBool(SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 4, &isnull));
 
         /*
          * The graphs this drain logged changes for.  The caller refreshes
@@ -425,15 +425,15 @@ static void
 pdb_wal_apply_consume(const char *slot_name, XLogRecPtr upto)
 {
     Datum vals[2];
-    Oid   argtypes[2] = { TEXTOID, LSNOID };
-    int   rc;
+    Oid argtypes[2] = {TEXTOID, LSNOID};
+    int rc;
 
     vals[0] = CStringGetTextDatum(slot_name);
     vals[1] = LSNGetDatum(upto);
-    rc = SPI_execute_with_args(
-        "SELECT count(*) FROM pg_logical_slot_get_changes($1::text, $2, NULL,"
-        "        'include-xids', 'false', 'skip-empty-xacts', 'true')",
-        2, argtypes, vals, NULL, false, 0);
+    rc =
+        SPI_execute_with_args("SELECT count(*) FROM pg_logical_slot_get_changes($1::text, $2, NULL,"
+                              "        'include-xids', 'false', 'skip-empty-xacts', 'true')",
+                              2, argtypes, vals, NULL, false, 0);
     if (rc != SPI_OK_SELECT)
         elog(ERROR, "pdb_wal_apply_worker: the slot was not consumed (rc=%d)", rc);
 }
@@ -442,8 +442,8 @@ pdb_wal_apply_consume(const char *slot_name, XLogRecPtr upto)
 static void
 pdb_wal_apply_exit(int code, Datum arg)
 {
-    (void) code;
-    (void) arg;
+    (void)code;
+    (void)arg;
     graph_store_remove_build_tmp();
 }
 
@@ -490,7 +490,7 @@ pdb_wal_apply_worker_main(Datum main_arg)
 
     BackgroundWorkerInitializeConnection(db_name, NULL, 0);
     pdb_worker_pin_search_path();
-    before_shmem_exit(pdb_wal_apply_exit, (Datum) 0);
+    before_shmem_exit(pdb_wal_apply_exit, (Datum)0);
 
     ereport(LOG,
             (errmsg("pdb_wal_apply_worker: started "
@@ -547,7 +547,7 @@ pdb_wal_apply_worker_main(Datum main_arg)
             int        sleep_ms;
             XLogRecPtr current_lsn;
             XLogRecPtr upto;
-            bool       consume = false;
+            bool consume = false;
 
             CHECK_FOR_INTERRUPTS();
             if (got_sighup)
