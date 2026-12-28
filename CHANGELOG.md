@@ -8,6 +8,22 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 
 ## [Unreleased]
 
+This release fixes two ways to lose the graph.  A rolled-back `TRUNCATE` of
+the graph's tables left the graph empty with no error; such a `TRUNCATE` is
+now refused.  With the store flusher not running, a crash at one particular
+moment could leave the graph unreadable.  The WAL apply worker, which is off
+by default, no longer loses changes in the cases listed below, and no longer
+holds up a shutdown.  Dropping a mapped graph takes its triggers with it.
+There is also a container image, to try PlexariDB without building it.
+
+Read the line marked **Breaking** before you update.  The steps are to install
+the new files, restart PostgreSQL and run `ALTER EXTENSION plexaridb UPDATE`
+in each database; the graph store needs no rebuild.  The update does not bring
+back a graph that was already lost: see
+[Known Issues](https://docs.plexari.com/plexaridb/reference/known-issues/).
+[Updating PlexariDB](https://docs.plexari.com/plexaridb/operations/updating/)
+has the steps in full.
+
 ### Added
 
 - **A container image with each release.**  `ghcr.io/plexari/plexaridb` holds
