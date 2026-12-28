@@ -10,6 +10,12 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 
 ### Fixed
 
+- **A crash no longer leaves a gap in the graph's journal.**  With the store
+  flusher not running, a checkpoint could pass the start of a new journal
+  segment before that segment was recorded as durable.  A crash after the next
+  segment had started then lost the one in the middle, and the graph could not
+  be read.  A commit now holds checkpoints off until its flush is done.
+  - **Test:** `test/tap/t/088_journal_roll_checkpoint.pl`.
 - **The installer runs only once it has arrived whole.**  Piped from `curl`, it
   ran line by line as it was downloaded, so a connection that broke off could
   leave an install half done, and a run that ended early, as `--update` does,

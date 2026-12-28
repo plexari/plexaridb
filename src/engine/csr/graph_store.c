@@ -2878,6 +2878,12 @@ int     plexaridb_csr_group_publish_delay = 0;
 static char *gs_group_areas = NULL;
 static int   gs_group_nareas = 0;
 
+/* A roll of the journal this backend has made and not yet flushed: the flush to wait for
+ * (0: none), and whether checkpoints were held before it.  An error in
+ * between aborts the transaction, which clears both (gs_roll_if_full). */
+static uint64 gs_rolled_ticket = 0;
+static bool gs_rolled_held = false;
+
 static void gs_pub_close(void);
 static void gs_pub_end_xact(void);
 
@@ -2978,6 +2984,7 @@ gs_xact_callback(XactEvent event, void *arg)
              * not claim them; dropping the staging keeps a rolled-back edge
              * out of every reader. */
             gs_discard_staged();
+            gs_rolled_ticket = 0;
             gs_staged_marks_clear();
             gs_staged_mark_missing = false;
             gs_pin_depth = 0;
@@ -3122,11 +3129,13 @@ bool plexaridb_csr_build_carry_runs = true;   /* copy untouched runs from the ol
  *            caches (pdb_graph_catalog_refresh) and runs nothing yet: it
  *            holds its snapshot and no lightweight lock, and after the wait
  *            takes the invalidations queued meanwhile, a full cache reset
- *            among them when the queue overflowed.
+ *            among them when the queue overflowed;
+ *   flush    a commit has rolled the journal and not yet flushed it (it
+ *            holds checkpoints off and no lightweight lock).
  * Every point but consume waits for an advisory lock the test holds, one
  * key per point: pg_advisory_lock(x'5044425041555345'::bigint + n), n the
  * point's number below (publish 1, map 3, truncate 4, rename 5, pinned 6,
- * first_base 7, build_lock 8, delete_row 9, catalog_refreshed 10).
+ * first_base 7, build_lock 8, delete_row 9, catalog_refreshed 10, flush 11).
  */
 enum
 {
@@ -3140,7 +3149,8 @@ enum
     GS_DEBUG_PAUSE_FIRST_BASE,
     GS_DEBUG_PAUSE_BUILD_LOCK,
     GS_DEBUG_PAUSE_DELETE_ROW,
-    GS_DEBUG_PAUSE_CATALOG_REFRESHED
+    GS_DEBUG_PAUSE_CATALOG_REFRESHED,
+    GS_DEBUG_PAUSE_FLUSH
 };
 
 static const struct config_enum_entry gs_debug_pause_options[] = {
@@ -3155,6 +3165,7 @@ static const struct config_enum_entry gs_debug_pause_options[] = {
     {"build_lock", GS_DEBUG_PAUSE_BUILD_LOCK, false},
     {"delete_row", GS_DEBUG_PAUSE_DELETE_ROW, false},
     {"catalog_refreshed", GS_DEBUG_PAUSE_CATALOG_REFRESHED, false},
+    {"flush", GS_DEBUG_PAUSE_FLUSH, false},
     {NULL, 0, false}
 };
 
@@ -6191,6 +6202,83 @@ graph_store_flusher_disarm(void)
 }
 
 /*
+ * A roll of the journal holds checkpoints off until the durable point has
+ * reached the new segment.
+ *
+ * A server start cuts the journal back to its durable point, removing the
+ * segments after it, and redo makes them again from their roll records.  A
+ * checkpoint that starts after a roll's record puts that record behind the
+ * place redo starts from.  Were the durable point still in the segment
+ * before, a crash would lose the new segment for good; and if the journal
+ * had rolled once more by then, redo would make only the later segment, and
+ * no scan could pass the gap.
+ *
+ * PostgreSQL holds DELAY_CHKPT_START around its own commit record in the
+ * same way: a checkpoint that has chosen its redo point waits for each
+ * backend that held the flag then.  Between the roll and the flush this
+ * backend waits for nothing but the flush, and reads no table: a wait would
+ * stall every checkpoint, and PostgreSQL uses the same flag, and clears it,
+ * when a read sets a hint bit under checksums.  So the hold starts at the
+ * roll, after the publish's checks, and gs_roll_finish follows the release
+ * of the slot's lock at once.
+ *
+ * A commit that leaves its flush to the store flusher needs no hold, since
+ * the flusher holds checkpoints itself until it has flushed.
+ */
+static bool
+gs_checkpoints_hold(void)
+{
+    bool    held = (MyProc->delayChkptFlags & DELAY_CHKPT_START) != 0;
+
+    MyProc->delayChkptFlags |= DELAY_CHKPT_START;
+    pg_memory_barrier();
+    return held;                /* already, for gs_checkpoints_release */
+}
+
+static void
+gs_checkpoints_release(bool held)
+{
+    if (!held)
+        MyProc->delayChkptFlags &= ~DELAY_CHKPT_START;
+}
+
+/* The journal's active file `jseq` may be full: roll it, with the slot's
+ * lock held, for the publish that `ticket` names. */
+static void
+gs_roll_if_full(DeltaSlot *slot, uint32 jseq, uint64 ticket, bool flush_here)
+{
+    GsJournalPos bp;
+    bool    held;
+
+    gs_retention_journal_pos(&bp);
+    held = gs_checkpoints_hold();
+    if (gs_journal_roll_if_needed(MyDatabaseId, PDB_STORE_ALL_EDGES_GID, &bp))
+    {
+        gs_slot_set_tail(slot, jseq + 1, 0);
+        if (flush_here)
+        {
+            gs_rolled_ticket = ticket;
+            gs_rolled_held = held;
+            return;
+        }
+    }
+    gs_checkpoints_release(held);
+}
+
+/* The slot's lock is released: flush a roll this backend made, for whichever
+ * transactions its publish was, and let checkpoints pass. */
+static void
+gs_roll_finish(DeltaSlot *slot)
+{
+    if (gs_rolled_ticket == 0)
+        return;
+    gs_debug_pause_at(GS_DEBUG_PAUSE_FLUSH, NULL);
+    gs_journal_make_durable(slot, gs_rolled_ticket);
+    gs_rolled_ticket = 0;
+    gs_checkpoints_release(gs_rolled_held);
+}
+
+/*
  * Make everything written to the journal so far durable, before a durable
  * record (a base, or a fold segment's cut) names a journal position.  A
  * position past the journal's durable end would outlive a crash that cut
@@ -7345,13 +7433,7 @@ gs_group_write(DeltaSlot *slot, const uint32 *members, int8 *dec, int n)
     slot->last_lsn = (uint64) lsn;
     ticket = ++slot->journal_written;
     if (jend >= (off_t) plexaridb_csr_journal_segment_mb * 1024 * 1024)
-    {
-        GsJournalPos bp;
-
-        gs_retention_journal_pos(&bp);
-        if (gs_journal_roll_if_needed(MyDatabaseId, PDB_STORE_ALL_EDGES_GID, &bp))
-            gs_slot_set_tail(slot, jseq + 1, 0);
-    }
+        gs_roll_if_full(slot, jseq, ticket, flush_here);
 
     /* The buffer, then the recent inserts, their count last. */
     for (a = 0; a < nacc; a++)
@@ -7483,6 +7565,9 @@ gs_group_lead(DeltaSlot *slot, uint32 me)
     gs_stat_group_led += n - 1;
     for (i = 0; i < n; i++)
         gs_group_answer(members[i], me, dec[i]);
+    /* After the members are answered, whether or not this backend's own
+     * entries were among those published. */
+    gs_roll_finish(slot);
 }
 
 /*
@@ -7902,13 +7987,7 @@ gs_publish_solo(DeltaSlot *slot, uint64 *ticket_out, bool *flush_out)
          * the base's position past csr_journal_keep_mb.  The tail is
          * then the new segment's start. */
         if (jend >= (off_t) plexaridb_csr_journal_segment_mb * 1024 * 1024)
-        {
-            GsJournalPos bp;
-
-            gs_retention_journal_pos(&bp);
-            if (gs_journal_roll_if_needed(MyDatabaseId, PDB_STORE_ALL_EDGES_GID, &bp))
-                gs_slot_set_tail(slot, jseq + 1, 0);
-        }
+            gs_roll_if_full(slot, jseq, ticket, flush_here);
     }
 
     /* Shmem append, inline rather than via delta_append_shared, because
@@ -8003,6 +8082,7 @@ gs_publish_solo(DeltaSlot *slot, uint64 *ticket_out, bool *flush_out)
     }
 
     LWLockRelease(slot->lock);
+    gs_roll_finish(slot);
     *ticket_out = ticket;
     *flush_out = flush_here;
 }
@@ -32056,6 +32136,7 @@ graph_store_truncate_trigger(PG_FUNCTION_ARGS)
         GsJournalPos floor;
         DeltaSlot  *slot = graph_store_get_my_slot();
         uint64      ticket = 0;
+        bool        held = gs_checkpoints_hold();
 
         /* Under the slot lock, as every journal write is: the roll records
          * the closing journal file's last LSN as its watermark, which a
@@ -32076,6 +32157,7 @@ graph_store_truncate_trigger(PG_FUNCTION_ARGS)
              * would cut away the roll and every later entry. */
             gs_journal_make_durable(slot, ticket);
         }
+        gs_checkpoints_release(held);
         /* The roll point is the floor, on disk before the base goes: a
          * build or a replay that finds no base starts there, not at the
          * journal's start, which would bring every truncated change back
