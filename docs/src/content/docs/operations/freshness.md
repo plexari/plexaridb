@@ -192,7 +192,9 @@ creates and deletes its rows, with the graph following in the same transaction
 - The sync lets its own writes through with a session setting,
   `plexaridb.mapped_sync_in_progress`, that **any session can set**.
 - `TRUNCATE` fires no row triggers, so it empties `pdb_nodes` and `pdb_edges` without
-  being refused. It cannot leave the graph quietly different from its source the way an
-  `UPDATE` would, because the next refresh rebuilds it.
+  being refused, and a rollback does not bring them back
+  ([Known Issues](/reference/known-issues/#data-loss) says what to do first). After one that
+  committed, run `pdb_mapped_graph_refresh()` for each mapped graph: that brings back what
+  comes from your tables, not relationships you created yourself or graphs that are not mapped.
 
 To keep roles from writing the graph's tables, grant and revoke privileges on them.

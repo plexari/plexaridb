@@ -1,6 +1,6 @@
 ---
 title: "Known Issues"
-description: "Slower paths, wrong or changed results, refusals and limits known in this release, with a workaround where one exists."
+description: "Data loss, slower paths, wrong or changed results, refusals and limits known in this release, with a workaround where one exists."
 sidebar:
   order: 0
 draft: false
@@ -15,6 +15,81 @@ say where one role, tenant or client can affect others. Report any other
 security problem privately: the
 [security policy](https://github.com/plexari/plexaridb/blob/main/SECURITY.md)
 says how to report one.
+
+## Data loss
+
+### `TRUNCATE` of the graph's tables is not undone by `ROLLBACK`
+
+`TRUNCATE plexaridb.pdb_nodes`, with or without `CASCADE`, empties the whole graph store at
+once, not when the transaction commits. If the transaction then rolls back, for an error or a
+`ROLLBACK TO SAVEPOINT` too, or the server stops before it commits, every graph in the database
+stays empty, with no error or warning. A standby is emptied as well. Ordinary tables truncated
+in the same transaction come back, so the two no longer agree.
+
+**Workaround:** use `TRUNCATE` only when you mean to lose every graph in the database, and grant
+the `TRUNCATE` privilege on the graph's tables only to roles that need it. What to use instead,
+in a transaction you may roll back, depends on the graph:
+
+- **A graph fed from your own tables** ([mapped](/concepts/mapped-graph/) or
+  [topology](/concepts/topology-mode/)): remove the graph, and register the tables again if you
+  want it back. Your tables keep their rows. A named graph goes with everything in it, what you
+  added yourself included; `default` stays, and loses only the nodes that came from your tables
+  and the relationships that touch them. Run both, in this order and in one transaction, and
+  write to no other mapped graph in it. The first returns how many tables it cleared: if one of
+  your tables is missing from that count, roll back and try again. A table you have since
+  dropped, a view and a foreign table have no triggers to clear.
+
+  ```sql
+  SELECT pdb_mapped_graph_uninstall_triggers('my_graph');
+  SELECT pdb_mapped_graph_drop('my_graph');
+  ```
+
+  If the graph has change triggers and is dropped without the first step, they stay on your
+  tables. Writes to a table of the `default` graph then fail until you drop the triggers named
+  `_pdb_vchange_...` from it; for any other graph they raise a warning.
+
+  **Do not empty a topology graph with Cypher's `DELETE`: it deletes the rows of your tables.**
+  A mapped graph refuses to delete its synced nodes.
+- **Any other graph:** `MATCH (n) DETACH DELETE n` in Cypher, in each graph you want to empty.
+  It empties the session's current graph, so look at `SHOW plexaridb.current_graph` first
+  (empty means `default`), and be sure that graph is not one fed from your tables.
+
+**If a rolled-back `TRUNCATE` has already emptied the graph**, what to do depends on the graph.
+For a graph fed from your own tables, run `TRUNCATE plexaridb.pdb_nodes CASCADE` once more, on
+its own so that it commits, then `pdb_mapped_graph_refresh('my_graph')` for each such graph.
+The first step also deletes any node written to any graph since, and empties any table of yours
+that has a foreign key to the graph's tables; without it, the refresh can fail on a uniqueness
+constraint. Relationships you created yourself do not come back.
+
+For any other graph, restore a base backup from before it to a separate server, with a recovery
+target. Replaying all the WAL empties the graph again, and so does a `recovery_target_time`
+just before the `TRUNCATE`, because PostgreSQL stops only at the next commit or rollback.
+Choose a time before the last transaction that committed ahead of the `TRUNCATE`, or a
+`recovery_target_lsn` from before it, and check that the graph has its nodes. Later writes are
+not in that copy.
+
+### A crash while the store flusher is not running can leave the graph unreadable
+
+The store flusher is the background worker that makes the graph's journal durable. When it has
+exited or has not started yet (`pg_stat_activity` shows no `plexaridb store flusher`), each
+commit does that for itself, and a crash can leave a gap in the journal if all of this happens
+before one such commit has finished its flush:
+
+- the journal starts a new segment file, and later a second one;
+- a checkpoint starts between the two, and completes before the crash.
+
+No committed change was in the missing segment, but the graph cannot be read past the gap: reads
+fail after the restart, with the warning `CSR journal segment ... is missing`. Ignore its hint to
+rebuild: `pdb_graph_store_build()` fails too. We have seen this only in a test that ended the
+flusher and held a commit still. A segment is 64 MB unless `plexaridb.csr_journal_segment_mb`
+says otherwise, so other sessions must write about that much while one commit is flushing.
+
+**Workaround:** stop the server and copy the whole data directory somewhere safe before
+anything else, with what its links point to (`pg_wal` and tablespaces can be elsewhere) and the
+store's directory if `plexaridb.store_directory` moves it. Then restore a base backup taken
+before the crash that includes the store, and replay the archived WAL and the newer WAL files
+from the `pg_wal` you saved ([Backups](/operations/backups/)). Writes whose WAL is in neither
+place are lost, in ordinary tables too.
 
 ## Slower paths
 
