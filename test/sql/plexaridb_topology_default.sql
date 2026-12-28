@@ -175,7 +175,22 @@ CREATE TRIGGER forged AFTER INSERT ON tgd.customers
     REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT
     EXECUTE FUNCTION plexaridb._pdb_vchange_stmt_insert('1', 'tgd', 'id', 'orders');
 \set VERBOSITY terse
+SAVEPOINT refused;
 INSERT INTO tgd.customers VALUES (93, 'Wim');
+ROLLBACK TO SAVEPOINT refused;
+-- What the hint says to run lets the table's writes through.
+SET LOCAL client_min_messages TO error;
+DO $$
+DECLARE
+    v_hint TEXT;
+BEGIN
+    INSERT INTO tgd.customers VALUES (93, 'Wim');
+EXCEPTION WHEN object_not_in_prerequisite_state THEN
+    GET STACKED DIAGNOSTICS v_hint = PG_EXCEPTION_HINT;
+    EXECUTE substring(v_hint FROM 'DROP TRIGGER.*;');
+END $$;
+INSERT INTO tgd.customers VALUES (93, 'Wim');
+SELECT name FROM tgd.customers WHERE id = 93;
 \set VERBOSITY default
 ROLLBACK;
 DROP TRIGGER _pdb_vchange_1_tgd_customers_ins ON tgd.customers;
