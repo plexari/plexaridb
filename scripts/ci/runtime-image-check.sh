@@ -104,7 +104,10 @@ for t in "${targets[@]}"; do
     docker rm -fv "$name" >/dev/null 2>&1
     # A stop while the first start sets the volume up.
     docker run -d --name "$name" -e POSTGRES_PASSWORD=check -e PLEXARIDB_BOLT=open "$img" >/dev/null
-    until docker exec "$name" sh -c 'test -s "$PGDATA/PG_VERSION"' 2>/dev/null; do sleep 0.1; done
+    for _ in $(seq 1 300); do
+        docker exec "$name" sh -c 'test -s "$PGDATA/PG_VERSION"' 2>/dev/null && break
+        sleep 0.1
+    done
     docker stop -t 60 "$name" >/dev/null
     docker start "$name" >/dev/null
     for _ in $(seq 1 60); do

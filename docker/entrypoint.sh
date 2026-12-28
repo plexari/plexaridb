@@ -51,7 +51,8 @@ setting_up() { running "$server" && [ "$(cat "/proc/$server/comm" 2>/dev/null)" 
 
 # SIGINT asks PostgreSQL for a fast shutdown.  A stop that comes while the
 # volume is being set up waits for that to end: cut short, it would leave a
-# volume that the next start takes for a finished one.
+# volume that the next start takes for a finished one.  Docker kills the
+# container when its stop timeout, 10 seconds by default, runs out first.
 stop_server() {
     stopping=1
     setting_up || kill -INT "$server" 2>/dev/null || true
@@ -61,7 +62,7 @@ trap stop_server INT TERM
 # Over TCP: the temporary server of the first init listens on the socket
 # only, and a socket check passes while that server is about to stop.
 until pg_isready -h 127.0.0.1 -p "${PGPORT:-5432}" -q || ! running "$server"; do
-    sleep 0.5
+    sleep 0.5 || true   # Ctrl-C in a terminal ends the sleep too
     [ -z "$stopping" ] || stop_server
 done
 

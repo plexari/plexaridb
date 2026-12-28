@@ -42,19 +42,29 @@ version. Run step 4 straight after the restart.
 
 ## With the container image
 
-The image holds the new files, so steps 2 and 3 are a new container on the same data volume:
-stop the old container, and start the image of the new version with the same options and the same
-volume. A container started without `-v`, as in [Installation](/getting-started/installation/),
-keeps its data in a volume that Docker named, and a new container would start with an empty one. This prints the volume's name:
+The image holds the new files, so steps 2 and 3 are a new container on the same data volume.
+An image keeps to one major version of PostgreSQL.
 
-```bash
-docker inspect -f '{{range .Mounts}}{{.Name}}{{end}}' plexaridb
-```
+1. Find the volume. A container started without `-v`, as in
+   [Installation](/getting-started/installation/), keeps its data in a volume that Docker named,
+   and a new container would start with an empty one. This prints each volume's name and where
+   it is mounted:
 
-Give it to the new container as `-v <that name>:/var/lib/postgresql/data`. Remove the old
-container with `docker rm plexaridb`, without `-v`, which would delete the data too. An image keeps to one
-major version of PostgreSQL. Then do step 4 by hand, in each database: the container does not
-update the extension by itself.
+   ```bash
+   docker inspect -f '{{range .Mounts}}{{println .Name .Destination}}{{end}}' plexaridb
+   ```
+
+2. Stop the old container and remove it. Do not add `-v` to `docker rm`: it deletes a volume
+   that Docker named. Until the new container uses it, `docker volume prune` deletes it too.
+
+   ```bash
+   docker stop -t 60 plexaridb
+   docker rm plexaridb
+   ```
+
+3. Start the image of the new version with the options you used before, and the volume mounted
+   at `/var/lib/postgresql/data`: `-v <volume name>:/var/lib/postgresql/data`.
+4. Do step 4 by hand, in each database. The container does not update the extension by itself.
 
 ## Doing step 4 by hand
 

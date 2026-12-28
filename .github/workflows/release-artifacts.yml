@@ -154,6 +154,7 @@ jobs:
           name: image-${{ matrix.arch }}
           path: ${{ runner.temp }}/image-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
+          overwrite: true   # a re-run after the next step failed
           retention-days: 7
 
       - name: Run the README's examples on it
