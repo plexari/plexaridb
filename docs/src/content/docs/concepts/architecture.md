@@ -99,7 +99,7 @@ SELECT * FROM pdb_cypher_explain(
 
 The `[id-in-sql]` annotation shows the SQL subquery was pushed down into the node scan itself — one PostgreSQL plan, not two engines glued together. The mechanics are covered in [Snapshot consistency](/concepts/snapshot-consistency/).
 
-Because the graph is PostgreSQL tables read under PostgreSQL snapshots, what PostgreSQL gives you applies to the graph: ACID transactions, point-in-time recovery, streaming replication, row-level security, and SQL access to the [tables themselves](/concepts/graph-model/). One exception: a `TRUNCATE` of the graph's tables [is not undone by `ROLLBACK`](/reference/known-issues/#data-loss).
+Because the graph is PostgreSQL tables read under PostgreSQL snapshots, what PostgreSQL gives you applies to the graph: ACID transactions, point-in-time recovery, streaming replication, row-level security, and SQL access to the [tables themselves](/concepts/graph-model/).
 
 ## Two extensions, one versioned C ABI
 

@@ -8,8 +8,24 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 
 ## [Unreleased]
 
+### Changed
+
+- **`TRUNCATE` of the graph's tables is refused where a rollback could follow
+  it.**  In a transaction block, a function or beside other statements in one
+  message, a rollback left the graph empty with no error.
+  - **Breaking:** run such a `TRUNCATE` on its own.  Known Issues says what to
+    use where it must be able to roll back.
+  - **Test:** `test/sql/plexaridb_store_subxact_state.sql`.
+
 ### Fixed
 
+- **A crash no longer leaves a gap in the graph's journal.**  With the store
+  flusher not running, a checkpoint could pass the start of a new journal
+  segment before that segment was recorded as durable.  A crash after the next
+  segment had started then lost the one in the middle, and the graph could not
+  be read.  The commit that starts a segment now holds checkpoints off until it
+  is flushed.
+  - **Test:** `test/tap/t/088_journal_roll_checkpoint.pl`.
 - **The installer runs only once it has arrived whole.**  Piped from `curl`, it
   ran line by line as it was downloaded, so a connection that broke off could
   leave an install half done, and a run that ended early, as `--update` does,
