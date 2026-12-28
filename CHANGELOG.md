@@ -41,12 +41,15 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 - **The WAL apply worker loses no change when it fails.**  It moved its
   replication slot before the change log rows were committed, so an error
   between the two dropped those changes, and the graph missed them until a full
-  refresh.  It now moves the slot after the commit.
+  refresh.  It now moves the slot after the commit, and when it starts it
+  applies the logged changes an earlier run did not.
   - **Test:** `test/tap/t/089_wal_apply_worker_stops.pl`.
-- **The WAL apply worker misses no change made while a table is registered.**
+- **The WAL apply worker waits for a table to be registered.**
   With a graph already in the database, a change committed to a further table
   while its registration was running could stay out of the graph until a full
-  refresh.  The worker now waits for the registration to end.
+  refresh.  The worker now waits for the registration to end.  This holds at
+  `READ COMMITTED`, PostgreSQL's default isolation level; in a `REPEATABLE READ`
+  or `SERIALIZABLE` transaction a registration can still miss a change.
   - **Test:** `test/tap/t/090_wal_apply_registration.pl`.
 - **The WAL apply worker waits for a commit to be visible.**  It could take a
   change from the WAL while its transaction still waited for a synchronous

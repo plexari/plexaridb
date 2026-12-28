@@ -264,6 +264,13 @@ class Session:
                 break
             if LOST_RE.search(e):
                 return out, e, True
+        # A statement timeout that fires just as its statement ends is raised
+        # when the next one arrives, and that one is dropped: when it was the
+        # ROLLBACK, the transaction stays open and failed for the next batch.
+        if err and err.startswith("57014") and statements[-1].startswith(("ROLLBACK", "COMMIT")):
+            last = statements[-1] if statements[-1].startswith("ROLLBACK TO") else "ROLLBACK"
+            if self.batch([last, "SELECT 1"])[2]:
+                return out, "connection lost", True
         return out, err, False
 
 

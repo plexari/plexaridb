@@ -592,7 +592,8 @@ pdb_wal_apply_worker_main(Datum main_arg)
      *     wait up to idle_interval_ms.  Any WAL the cluster flushes counts,
      *     not only the source tables' changes.  A pass that could not take
      *     its changes yet (a registration or a commit not visible) skips
-     *     this rule and sleeps: it would read the same changes again.
+     *     this rule and sleeps, from 1 ms up to the idle sleep: it would
+     *     read the same changes again.
      *
      *   Layer 3 (idle floor):
      *     When neither rule fires, the loop sleeps for
@@ -606,6 +607,8 @@ pdb_wal_apply_worker_main(Datum main_arg)
     {
         XLogRecPtr last_seen_lsn = InvalidXLogRecPtr;
         XLogRecPtr upto = InvalidXLogRecPtr;
+        bool caught_up = false; /* the changes logged before this start */
+        int waits = 0;          /* passes in a row that had to wait */
 
         for (;;)
         {
@@ -665,15 +668,21 @@ pdb_wal_apply_worker_main(Datum main_arg)
             }
 
             /* Refresh each graph as its owner, after the drain has
-             * committed. */
-            if (ngids > 0)
+             * committed.  The first pass takes every graph with changes not
+             * yet applied: a worker that ended between a drain and its
+             * refresh left them in the log, and the slot is past them. */
+            if (ngids > 0 || (!caught_up && plexaridb_wal_apply_auto_refresh))
             {
                 StartTransactionCommand();
                 PushActiveSnapshot(GetTransactionSnapshot());
-                (void) pdb_mapped_refresh_isolated(ngids, gids);
+                if (caught_up)
+                    (void)pdb_mapped_refresh_isolated(ngids, gids);
+                else
+                    (void)pdb_mapped_refresh_isolated(0, NULL);
                 PopActiveSnapshot();
                 CommitTransactionCommand();
             }
+            caught_up = true;
             if (gids != NULL)
                 pfree(gids);
 
@@ -753,6 +762,18 @@ pdb_wal_apply_worker_main(Datum main_arg)
             sleep_ms = plexaridb_wal_apply_idle_interval_ms;
             if (sleep_ms > plexaridb_wal_apply_interval_ms)
                 sleep_ms = plexaridb_wal_apply_interval_ms;
+
+            /* An ordinary commit is visible a moment after its WAL is
+             * flushed, so a pass that had to wait tries again after 1 ms,
+             * then after twice as long each time, up to the idle sleep. */
+            if (consume)
+                waits = 0;
+            else
+            {
+                sleep_ms = Min(sleep_ms, 1 << waits);
+                if (waits < 16)
+                    waits++;
+            }
 
             rc = WaitLatch(MyLatch,
                            WL_LATCH_SET | WL_TIMEOUT | WL_POSTMASTER_DEATH,

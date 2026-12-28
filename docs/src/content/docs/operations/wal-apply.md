@@ -120,6 +120,11 @@ Three ways the consumer stops while the slot lives:
 
 **Case 3 is the easiest to do by accident and the least obvious.**
 
+A running worker holds the slot too while it waits for a transaction that
+registers a table and has not ended, or for a commit that is not yet visible
+([what it waits for](#the-slot-exists-but-nothing-is-flowing)). Then
+`slot_lag_bytes` grows while `worker_running` is true.
+
 ### What to do about it
 
 Pick one, deliberately:
@@ -165,7 +170,9 @@ SELECT * FROM pdb_wal_apply_recent_events();  -- sliding window of activity
 
 The alert condition worth wiring up, in the function's own words: *non-zero
 `slot_lag_bytes` growing while `worker_running` is false*. That is a stopped
-consumer with a live slot — the disk-filling case above.
+consumer with a live slot — the disk-filling case above. Alert on
+`slot_lag_bytes` alone as well, at a higher bound: it also grows while a
+running worker has to wait.
 
 If you would rather alert straight off the catalog than through the wrapper:
 

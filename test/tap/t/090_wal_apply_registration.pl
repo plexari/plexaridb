@@ -131,6 +131,26 @@ ok(worker_caught_up(), 'the worker does not wait for a drop that concerns no gra
 $reg->query_safe('COMMIT');
 $reg->quit;
 
+# A worker ended between a drain and its refresh: the change is in the log and
+# the slot is past it, and no further change comes to that graph.
+my $hold = $node->background_psql('postgres');
+$hold->query_safe('BEGIN');
+$hold->query_safe('SELECT 1 FROM pdb_mapped_refresh_state FOR UPDATE');
+my $worker = q{SELECT pid FROM pg_stat_activity WHERE backend_type LIKE 'pdb_wal_apply%'};
+my $worker_pid = $node->safe_psql('postgres', $worker);
+$node->safe_psql('postgres', "UPDATE public.team SET name = 'late' WHERE id = 3");
+$node->poll_query_until('postgres',
+    "SELECT wait_event_type = 'Lock' FROM pg_stat_activity WHERE pid = $worker_pid")
+  or die 'the refresh does not wait';
+$node->safe_psql('postgres', "SELECT pg_terminate_backend($worker_pid)");
+$node->poll_query_until('postgres',
+    "SELECT count(*) = 0 FROM pg_stat_activity WHERE pid = $worker_pid") or die 'still there';
+$hold->query_safe('COMMIT');
+$hold->quit;
+ok($node->poll_query_until('postgres',
+       "SELECT count(*) = 1 FROM pdb_nodes WHERE properties->>'name' = 'late'"),
+   'a change whose refresh was cut off reaches the graph when the worker starts again');
+
 # 3. A commit that waits for a synchronous standby.  The worker's own commits
 # do not wait (synchronous_commit = local), so it reads the change while no
 # other session sees it.
