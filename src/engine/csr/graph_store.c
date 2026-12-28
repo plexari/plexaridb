@@ -53,6 +53,7 @@
 #include "nodes/plannodes.h"
 #include "parser/parsetree.h"     /* get_tle_by_resno */
 #include "utils/memutils.h"
+#include "utils/portal.h"
 #include "common/hashfn.h"   /* hash_bytes_extended: the value maps */
 #include "utils/jsonb.h"     /* hot-property capture */
 #include "utils/numeric.h"   /* numeric_normalize */
@@ -31684,6 +31685,45 @@ static const char *const gs_store_tables[] = {
 };
 
 /*
+ * gs_truncate_refuse_in_transaction -- a TRUNCATE of the graph runs only as
+ * a statement of its own.
+ *
+ * It empties the store's files at once, and nothing brings them back when
+ * the transaction rolls back.  So it is refused wherever something after it
+ * could still roll it back: in a transaction block, beside other statements
+ * sent in one message, and in a function, a procedure or a DO block.
+ * PostgreSQL refuses VACUUM and CREATE DATABASE there for the same reason,
+ * and PreventInTransactionBlock also has a driver's pipeline commit right
+ * after the statement.
+ *
+ * A trigger is not told whether its statement came from the client.  The
+ * running portal's own statement says so: inside a function it is the
+ * statement that called the function.
+ */
+static void
+gs_truncate_refuse_in_transaction(void)
+{
+    bool    top = false;
+
+    if (ActivePortal != NULL && list_length(ActivePortal->stmts) == 1)
+    {
+        PlannedStmt *stmt = linitial_node(PlannedStmt, ActivePortal->stmts);
+
+        top = stmt->utilityStmt != NULL && IsA(stmt->utilityStmt, TruncateStmt);
+    }
+    if (!top || IsTransactionBlock() || IsSubTransaction())
+        ereport(ERROR,
+                (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
+                 errmsg("TRUNCATE of the graph cannot run inside a transaction block or a function"),
+                 errdetail("It empties the graph store at once, and a rollback would not bring the "
+                           "graph back."),
+                 errhint("Run the TRUNCATE as a statement of its own, or delete the rows, which can "
+                         "be rolled back: DELETE FROM plexaridb.pdb_edges, then DELETE FROM "
+                         "plexaridb.pdb_nodes.")));
+    PreventInTransactionBlock(true, "TRUNCATE of the graph");
+}
+
+/*
  * graph_store_truncate_hold_tables -- called from the BEFORE TRUNCATE
  * trigger (pdb_scope_truncate_guard).  A TRUNCATE of pdb_nodes empties
  * the whole store, relationships included, though the relationship tables
@@ -31694,7 +31734,8 @@ static const char *const gs_store_tables[] = {
  * before the AFTER trigger of the tables holding per-node side data locks
  * those, in CASCADE's order, the named table first (a reader holding the
  * topology that then reads pdb_edge_scope waits rather than deadlocks).
- * The isolation spec store_truncate_readers.spec tests it.
+ * The isolation spec store_truncate_readers.spec tests it.  Before any of
+ * that, a TRUNCATE that could be rolled back is refused.
  */
 void
 graph_store_truncate_hold_tables(Relation rel)
@@ -31704,6 +31745,7 @@ graph_store_truncate_hold_tables(Relation rel)
 
     if (relid != pdb_relid("pdb_nodes") && relid != pdb_relid("pdb_edges_topology"))
         return;
+    gs_truncate_refuse_in_transaction();
     for (ti = 0; ti < (int) lengthof(gs_store_tables); ti++)
     {
         Oid     o = pdb_relid(gs_store_tables[ti]);
@@ -31941,6 +31983,10 @@ graph_store_truncate_trigger(PG_FUNCTION_ARGS)
                 (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
                  errmsg("pdb_graph_store_truncate fires only on pdb_nodes and pdb_edges_topology")));
 
+    /* Asked again here, with the store still whole: the BEFORE trigger that
+     * asks first can be disabled apart from this one. */
+    gs_truncate_refuse_in_transaction();
+
     /* The topology's TRUNCATE with pdb_nodes on the access method goes
      * ahead only when pdb_nodes is truncated in this transaction too: the
      * statement or an earlier one gave it a new relation file, which every
@@ -31997,8 +32043,10 @@ graph_store_truncate_trigger(PG_FUNCTION_ARGS)
      * the journal rolls to a new file, the base, its fold segments and the
      * shared delta go in one section (gs_truncate_store_files), and an
      * empty base is written at the roll point so the next load replays
-     * nothing from before it.  None of this is transactional: a ROLLBACK
-     * after the TRUNCATE does not bring the edges back. */
+     * nothing from before it.  None of this is transactional, so a TRUNCATE
+     * that a later statement could roll back was refused above.  One that is
+     * cancelled or fails from here on, or whose server stops, leaves the
+     * graph empty. */
     gs_staged_count = 0;
     gs_staged_edge_count = 0;
     gs_staged_ix_reset();
