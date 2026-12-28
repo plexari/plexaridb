@@ -620,6 +620,7 @@ pdb_wal_apply_worker_main(Datum main_arg)
             XLogRecPtr current_lsn;
             char *visible;
             bool consume = false;
+            bool catch_up;
 
             CHECK_FOR_INTERRUPTS();
             if (got_sighup)
@@ -665,24 +666,29 @@ pdb_wal_apply_worker_main(Datum main_arg)
                 SPI_finish();
                 CommitTransactionCommand();
                 upto = InvalidXLogRecPtr;
+                waits = 0;
             }
 
             /* Refresh each graph as its owner, after the drain has
-             * committed.  The first pass takes every graph with changes not
-             * yet applied: a worker that ended between a drain and its
-             * refresh left them in the log, and the slot is past them. */
-            if (ngids > 0 || (!caught_up && plexaridb_wal_apply_auto_refresh))
+             * committed.  The first pass that drains with
+             * plexaridb.wal_apply_auto_refresh on takes every graph with
+             * changes not yet applied: a worker that ended between a drain
+             * and its refresh left them in the log, and the slot is past
+             * them. */
+            catch_up = consume && !caught_up && plexaridb_wal_apply_auto_refresh;
+            if (ngids > 0 || catch_up)
             {
                 StartTransactionCommand();
                 PushActiveSnapshot(GetTransactionSnapshot());
-                if (caught_up)
-                    (void)pdb_mapped_refresh_isolated(ngids, gids);
-                else
+                if (catch_up)
                     (void)pdb_mapped_refresh_isolated(0, NULL);
+                else
+                    (void)pdb_mapped_refresh_isolated(ngids, gids);
                 PopActiveSnapshot();
                 CommitTransactionCommand();
             }
-            caught_up = true;
+            if (catch_up)
+                caught_up = true;
             if (gids != NULL)
                 pfree(gids);
 
@@ -766,9 +772,7 @@ pdb_wal_apply_worker_main(Datum main_arg)
             /* An ordinary commit is visible a moment after its WAL is
              * flushed, so a pass that had to wait tries again after 1 ms,
              * then after twice as long each time, up to the idle sleep. */
-            if (consume)
-                waits = 0;
-            else
+            if (!consume)
             {
                 sleep_ms = Min(sleep_ms, 1 << waits);
                 if (waits < 16)
