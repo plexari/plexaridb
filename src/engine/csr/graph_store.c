@@ -31808,8 +31808,9 @@ gs_truncate_refuse_in_transaction(void)
                            "graph back."),
                  errhint("Run the TRUNCATE as a statement of its own.  Deleting nodes and "
                          "relationships can be rolled back, but in a graph fed from your own "
-                         "tables a Cypher DELETE can delete their rows: drop that graph with "
-                         "pdb_mapped_graph_drop() instead.")));
+                         "tables a Cypher DELETE can delete their rows: remove its triggers with "
+                         "pdb_mapped_graph_uninstall_triggers(), then the graph with "
+                         "pdb_mapped_graph_drop().")));
     PreventInTransactionBlock(true, "TRUNCATE of the graph");
 }
 

@@ -131,9 +131,22 @@ fails partway, or the server stops, the graph can be left empty.
 **Workaround:** what to use instead, where it can be rolled back, depends on the graph:
 
 - **A graph fed from your own tables** ([mapped](/concepts/mapped-graph/) or
-  [topology](/concepts/topology-mode/)): `pdb_mapped_graph_drop('my_graph')` removes the graph
-  and leaves your tables as they are. **Do not empty a topology graph with Cypher's `DELETE`: it
-  deletes the rows of your tables.** A mapped graph refuses to delete its synced nodes.
+  [topology](/concepts/topology-mode/)): remove the graph, and register the tables again if you
+  want it back. Your tables keep their rows; nodes and relationships you added to the graph
+  yourself go with it. Run both, in this order and in one transaction, and write to no other
+  mapped graph in it:
+
+  ```sql
+  SELECT pdb_mapped_graph_uninstall_triggers('my_graph');
+  SELECT pdb_mapped_graph_drop('my_graph');
+  ```
+
+  If the graph has change triggers and is dropped without the first step, they stay on your
+  tables. Writes to a table of the `default` graph then fail until you drop the triggers named
+  `_pdb_vchange_...` from it; for any other graph they raise a warning.
+
+  **Do not empty a topology graph with Cypher's `DELETE`: it deletes the rows of your tables.**
+  A mapped graph refuses to delete its synced nodes.
 - **Any other graph:** `MATCH (n) DETACH DELETE n` in Cypher, in each graph you want to empty.
 
 ### In 0.2.0 and earlier, a crash can leave the graph unreadable
