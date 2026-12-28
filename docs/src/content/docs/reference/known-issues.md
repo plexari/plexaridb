@@ -128,9 +128,13 @@ one message, and in a function, a procedure, a `DO` block or another table's tri
 rollback there leaves the graph empty with no error. On its own it runs. If it is then cancelled or
 fails partway, or the server stops, the graph can be left empty.
 
-**Workaround:** delete the rows instead, which can be rolled back: `MATCH (n) DETACH DELETE n` in
-Cypher empties one graph; `DELETE FROM plexaridb.pdb_edges` and then
-`DELETE FROM plexaridb.pdb_nodes` empties them all.
+**Workaround:** what to use instead, where it can be rolled back, depends on the graph:
+
+- **A graph fed from your own tables** ([mapped](/concepts/mapped-graph/) or
+  [topology](/concepts/topology-mode/)): `pdb_mapped_graph_drop('my_graph')` removes the graph
+  and leaves your tables as they are. **Do not empty a topology graph with Cypher's `DELETE`: it
+  deletes the rows of your tables.** A mapped graph refuses to delete its synced nodes.
+- **Any other graph:** `MATCH (n) DETACH DELETE n` in Cypher, in each graph you want to empty.
 
 ### In 0.2.0 and earlier, a crash can leave the graph unreadable
 

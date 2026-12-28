@@ -103,7 +103,7 @@ BEGIN;
 TRUNCATE pdb_nodes CASCADE;
 ERROR:  TRUNCATE of the graph cannot run inside a transaction block or a function
 DETAIL:  It empties the graph store at once, and a rollback would not bring the graph back.
-HINT:  Run the TRUNCATE as a statement of its own, or delete the graph, which can be rolled back: MATCH (n) DETACH DELETE n in Cypher, or a DELETE of every row of pdb_edges and then of pdb_nodes.
+HINT:  Run the TRUNCATE as a statement of its own.  Deleting nodes and relationships can be rolled back, but in a graph fed from your own tables a Cypher DELETE can delete their rows: drop that graph with pdb_mapped_graph_drop() instead.
 ROLLBACK;
 SELECT * FROM v347_graph;
  nodes | edges 
@@ -117,7 +117,7 @@ SAVEPOINT s;
 TRUNCATE pdb_edges_topology, pdb_edge_payload, pdb_nodes CASCADE;
 ERROR:  TRUNCATE of the graph cannot run inside a transaction block or a function
 DETAIL:  It empties the graph store at once, and a rollback would not bring the graph back.
-HINT:  Run the TRUNCATE as a statement of its own, or delete the graph, which can be rolled back: MATCH (n) DETACH DELETE n in Cypher, or a DELETE of every row of pdb_edges and then of pdb_nodes.
+HINT:  Run the TRUNCATE as a statement of its own.  Deleting nodes and relationships can be rolled back, but in a graph fed from your own tables a Cypher DELETE can delete their rows: drop that graph with pdb_mapped_graph_drop() instead.
 ROLLBACK TO s;
 COMMIT;
 SELECT * FROM v347_graph;
@@ -129,7 +129,7 @@ SELECT * FROM v347_graph;
 TRUNCATE pdb_nodes\; SELECT 1/0 AS fails;
 ERROR:  TRUNCATE of the graph cannot run inside a transaction block or a function
 DETAIL:  It empties the graph store at once, and a rollback would not bring the graph back.
-HINT:  Run the TRUNCATE as a statement of its own, or delete the graph, which can be rolled back: MATCH (n) DETACH DELETE n in Cypher, or a DELETE of every row of pdb_edges and then of pdb_nodes.
+HINT:  Run the TRUNCATE as a statement of its own.  Deleting nodes and relationships can be rolled back, but in a graph fed from your own tables a Cypher DELETE can delete their rows: drop that graph with pdb_mapped_graph_drop() instead.
 SELECT 1 AS first\; TRUNCATE pdb_nodes;
  first 
 -------
@@ -138,25 +138,25 @@ SELECT 1 AS first\; TRUNCATE pdb_nodes;
 
 ERROR:  TRUNCATE of the graph cannot run inside a transaction block or a function
 DETAIL:  It empties the graph store at once, and a rollback would not bring the graph back.
-HINT:  Run the TRUNCATE as a statement of its own, or delete the graph, which can be rolled back: MATCH (n) DETACH DELETE n in Cypher, or a DELETE of every row of pdb_edges and then of pdb_nodes.
+HINT:  Run the TRUNCATE as a statement of its own.  Deleting nodes and relationships can be rolled back, but in a graph fed from your own tables a Cypher DELETE can delete their rows: drop that graph with pdb_mapped_graph_drop() instead.
 CREATE FUNCTION v347_truncate() RETURNS void LANGUAGE plpgsql AS $$ BEGIN TRUNCATE pdb_nodes; END $$;
 CREATE PROCEDURE v347_truncate_proc() LANGUAGE plpgsql AS $$ BEGIN TRUNCATE pdb_nodes; END $$;
 SELECT v347_truncate();
 ERROR:  TRUNCATE of the graph cannot run inside a transaction block or a function
 DETAIL:  It empties the graph store at once, and a rollback would not bring the graph back.
-HINT:  Run the TRUNCATE as a statement of its own, or delete the graph, which can be rolled back: MATCH (n) DETACH DELETE n in Cypher, or a DELETE of every row of pdb_edges and then of pdb_nodes.
+HINT:  Run the TRUNCATE as a statement of its own.  Deleting nodes and relationships can be rolled back, but in a graph fed from your own tables a Cypher DELETE can delete their rows: drop that graph with pdb_mapped_graph_drop() instead.
 CONTEXT:  SQL statement "TRUNCATE pdb_nodes"
 PL/pgSQL function v347_truncate() line 1 at SQL statement
 CALL v347_truncate_proc();
 ERROR:  TRUNCATE of the graph cannot run inside a transaction block or a function
 DETAIL:  It empties the graph store at once, and a rollback would not bring the graph back.
-HINT:  Run the TRUNCATE as a statement of its own, or delete the graph, which can be rolled back: MATCH (n) DETACH DELETE n in Cypher, or a DELETE of every row of pdb_edges and then of pdb_nodes.
+HINT:  Run the TRUNCATE as a statement of its own.  Deleting nodes and relationships can be rolled back, but in a graph fed from your own tables a Cypher DELETE can delete their rows: drop that graph with pdb_mapped_graph_drop() instead.
 CONTEXT:  SQL statement "TRUNCATE pdb_nodes"
 PL/pgSQL function v347_truncate_proc() line 1 at SQL statement
 DO $$ BEGIN TRUNCATE pdb_nodes; END $$;
 ERROR:  TRUNCATE of the graph cannot run inside a transaction block or a function
 DETAIL:  It empties the graph store at once, and a rollback would not bring the graph back.
-HINT:  Run the TRUNCATE as a statement of its own, or delete the graph, which can be rolled back: MATCH (n) DETACH DELETE n in Cypher, or a DELETE of every row of pdb_edges and then of pdb_nodes.
+HINT:  Run the TRUNCATE as a statement of its own.  Deleting nodes and relationships can be rolled back, but in a graph fed from your own tables a Cypher DELETE can delete their rows: drop that graph with pdb_mapped_graph_drop() instead.
 CONTEXT:  SQL statement "TRUNCATE pdb_nodes"
 PL/pgSQL function inline_code_block line 1 at SQL statement
 CREATE TABLE v347_other (i int);
@@ -167,7 +167,7 @@ CREATE TRIGGER v347_other_truncate AFTER TRUNCATE ON v347_other
 TRUNCATE v347_other;
 ERROR:  TRUNCATE of the graph cannot run inside a transaction block or a function
 DETAIL:  It empties the graph store at once, and a rollback would not bring the graph back.
-HINT:  Run the TRUNCATE as a statement of its own, or delete the graph, which can be rolled back: MATCH (n) DETACH DELETE n in Cypher, or a DELETE of every row of pdb_edges and then of pdb_nodes.
+HINT:  Run the TRUNCATE as a statement of its own.  Deleting nodes and relationships can be rolled back, but in a graph fed from your own tables a Cypher DELETE can delete their rows: drop that graph with pdb_mapped_graph_drop() instead.
 CONTEXT:  SQL statement "TRUNCATE plexaridb.pdb_nodes"
 PL/pgSQL function v347_other_trigger() line 2 at SQL statement
 \connect -
@@ -177,7 +177,7 @@ SELECT * FROM v347_graph;
      3 |     1
 (1 row)
 
--- What the refusal's hint offers does roll back.
+-- Deleting the rows, unlike the TRUNCATE, does roll back.
 BEGIN;
 DELETE FROM plexaridb.pdb_edges;
 DELETE FROM plexaridb.pdb_nodes;
@@ -343,7 +343,7 @@ SAVEPOINT c;
 TRUNCATE pdb_nodes CASCADE;
 ERROR:  TRUNCATE of the graph cannot run inside a transaction block or a function
 DETAIL:  It empties the graph store at once, and a rollback would not bring the graph back.
-HINT:  Run the TRUNCATE as a statement of its own, or delete the graph, which can be rolled back: MATCH (n) DETACH DELETE n in Cypher, or a DELETE of every row of pdb_edges and then of pdb_nodes.
+HINT:  Run the TRUNCATE as a statement of its own.  Deleting nodes and relationships can be rolled back, but in a graph fed from your own tables a Cypher DELETE can delete their rows: drop that graph with pdb_mapped_graph_drop() instead.
 ROLLBACK TO c;
 FETCH 1 FROM c347;
  from_node 

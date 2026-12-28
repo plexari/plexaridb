@@ -78,7 +78,7 @@ CREATE TRIGGER v347_other_truncate AFTER TRUNCATE ON v347_other
 TRUNCATE v347_other;
 \connect -
 SELECT * FROM v347_graph;
--- What the refusal's hint offers does roll back.
+-- Deleting the rows, unlike the TRUNCATE, does roll back.
 BEGIN;
 DELETE FROM plexaridb.pdb_edges;
 DELETE FROM plexaridb.pdb_nodes;

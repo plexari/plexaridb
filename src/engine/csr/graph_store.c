@@ -31806,9 +31806,10 @@ gs_truncate_refuse_in_transaction(void)
                  errmsg("TRUNCATE of the graph cannot run inside a transaction block or a function"),
                  errdetail("It empties the graph store at once, and a rollback would not bring the "
                            "graph back."),
-                 errhint("Run the TRUNCATE as a statement of its own, or delete the graph, which can "
-                         "be rolled back: MATCH (n) DETACH DELETE n in Cypher, or a DELETE of "
-                         "every row of pdb_edges and then of pdb_nodes.")));
+                 errhint("Run the TRUNCATE as a statement of its own.  Deleting nodes and "
+                         "relationships can be rolled back, but in a graph fed from your own "
+                         "tables a Cypher DELETE can delete their rows: drop that graph with "
+                         "pdb_mapped_graph_drop() instead.")));
     PreventInTransactionBlock(true, "TRUNCATE of the graph");
 }
 
