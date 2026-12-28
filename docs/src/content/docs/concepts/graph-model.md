@@ -183,7 +183,7 @@ This scoping gives consistent answers, not confidentiality. A caller's own condi
 Because the graph is PostgreSQL tables written through the WAL:
 
 - Physical backups, point-in-time recovery and streaming replication cover the graph with no extra tooling. A `pg_dump` carries the graph's nodes, relationships and named graphs, not yet every table the graph uses: see [Backups](/operations/backups/#logical-backups-pg_dump).
-- ACID applies. A transaction that writes three edges and a relational row commits or rolls back atomically. `TRUNCATE` of the graph's own tables cannot be rolled back, so it is refused inside a transaction ([Known Issues](/reference/known-issues/#errors-and-refusals)).
+- ACID applies. A transaction that writes three edges and a relational row commits or rolls back atomically. `TRUNCATE` of the graph's nodes or relationships cannot be rolled back, so it is refused inside a transaction ([Known Issues](/reference/known-issues/#errors-and-refusals)).
 - Plain `INSERT ... SELECT` loads rows from your other tables; for millions of rows, `pdb_graph_bulk_load()` loads faster ([Migrating from Neo4j](/getting-started/neo4j-migration/#roll-your-own-bulk-load)).
 
 ## Next

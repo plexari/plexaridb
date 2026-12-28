@@ -32166,6 +32166,7 @@ graph_store_truncate_trigger(PG_FUNCTION_ARGS)
              * floor names it: a server start cuts the journal back to its
              * durable point, and a point left in the file before the roll
              * would cut away the roll and every later entry. */
+            gs_debug_pause_at(GS_DEBUG_PAUSE_FLUSH, NULL);
             gs_journal_make_durable(slot, ticket);
         }
         gs_checkpoints_release(held);
