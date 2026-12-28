@@ -37,13 +37,15 @@ For a new major version of PostgreSQL itself, see
    any database was not updated. A database without the extension is left alone. It installs
    no files and restarts nothing.
 
-   The command may end with a line that starts `curl: (23)`. The installer of release 0.2.0 can
-   exit before `curl` has sent all of the script. If the output includes
-   `Every database with PlexariDB is at` and your new version, the update is complete and you can
-   ignore the message.
-
 Between steps 3 and 4 the server runs the new library over a catalog that still records the old
 version. Run step 4 straight after the restart.
+
+## With the container image
+
+The image holds the new files, so steps 2 and 3 are a new container on the same data volume:
+remove the old container, keep its volume, and start the image of the new version with the
+same options. An image keeps to one major version of PostgreSQL. Then do step 4 by hand, in
+each database: the container does not update the extension by itself.
 
 ## Doing step 4 by hand
 

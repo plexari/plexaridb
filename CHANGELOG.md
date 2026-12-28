@@ -43,6 +43,10 @@ has the steps in full.
   - **Breaking:** run such a `TRUNCATE` on its own.  Known Issues says what to
     use where it must be able to roll back.
   - **Test:** `test/sql/plexaridb_store_subxact_state.sql`.
+- **The WAL decoder is quieter.**  `pdb_logical_decoder` writes its start and
+  stop messages at `DEBUG1`; at `LOG`, each pass of the WAL apply worker added
+  two lines to the server's log.
+  - **Test:** `test/tap/t/090_wal_apply_registration.pl`.
 
 ### Fixed
 

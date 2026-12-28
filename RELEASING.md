@@ -96,8 +96,11 @@ carries `install-remote.sh` as `install.sh`, and `https://plexari.com/plexaridb/
 redirects to the latest release's copy, so an installer change reaches users
 with the next release.  The same run builds the container image, checks it with
 the README's examples, and after the release pushes it to
-`ghcr.io/plexari/plexaridb` under the version and, unless it is a pre-release,
-`latest`.  A version with a hyphen (`0.2.0-rc.1`) is published as a
+`ghcr.io/plexari/plexaridb` under the version and, when GitHub calls the
+release the latest, `latest`.  An image that fails its check stops the whole
+release.  If only the push of the image fails, the release is out without it:
+re-run the failed job within 7 days, while the run still has the image.  A
+version with a hyphen (`0.2.0-rc.1`) is published as a
 pre-release, which the installer takes only when `--version` names it.
 
 ```bash

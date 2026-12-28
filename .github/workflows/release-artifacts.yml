@@ -204,8 +204,9 @@ jobs:
             "${prerelease[@]}" "$RUNNER_TEMP"/release/*
 
   # The images go out after the release, each under a tag of its own
-  # architecture, then under the version, which names both.  Only a release
-  # that is not a pre-release moves `latest`.
+  # architecture, then under the version, which names both.  Only the
+  # release GitHub calls the latest moves `latest`: not a pre-release, and
+  # not a later fix to an older version.
   publish-image:
     name: publish the image
     needs: publish
@@ -230,5 +231,6 @@ jobs:
             docker push "$IMAGE:$version-$arch"
           done
           tags=(-t "$IMAGE:$version")
-          case "$version" in *-*) ;; *) tags+=(-t "$IMAGE:latest") ;; esac
+          latest=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          [ "$latest" != "$GITHUB_REF_NAME" ] || tags+=(-t "$IMAGE:latest")
           docker buildx imagetools create "${tags[@]}" "$IMAGE:$version-amd64" "$IMAGE:$version-arm64"

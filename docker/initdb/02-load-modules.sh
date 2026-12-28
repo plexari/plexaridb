@@ -19,9 +19,13 @@
 #     environment: `docker run -e PDB_OPTIONAL_MODULES=cdc` adds change
 #     capture.  With the variable unset nothing is loaded.
 set -e
-db="${POSTGRES_DB:-postgres}"
-psql -U postgres -d "$db" -v ON_ERROR_STOP=1 -q \
+# The PostgreSQL image's entrypoint names the superuser and the database: the
+# database is called after the user when only the user was chosen.
+user="${POSTGRES_USER:-postgres}"
+db="${POSTGRES_DB:-$user}"
+psql -U "$user" -d "$db" -v ON_ERROR_STOP=1 -q \
     -c "SELECT plexaridb.pdb_audit_log_create();" >/dev/null
 if [ -n "${PDB_OPTIONAL_MODULES:-}" ]; then
+    export PDB_PGUSER="$user"
     /opt/plexaridb/scripts/load_runtime_modules.sh local "$db" /opt/plexaridb/sql/modules
 fi

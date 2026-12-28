@@ -88,7 +88,7 @@ for t in "${targets[@]}"; do
     out=$(docker run --rm -e POSTGRES_PASSWORD=check -e PLEXARIDB_BOLT=yes "$img" 2>&1) && out="it started"
     check "an unknown value is refused" "$out" 'plexaridb: PLEXARIDB_BOLT is "yes"; it takes "open" or "off"'
     start_bolt() {
-        docker run -d --name "$name" -e POSTGRES_PASSWORD=check -e POSTGRES_DB=check -e PLEXARIDB_BOLT=open "$img" >/dev/null
+        docker run -d --name "$name" -e POSTGRES_PASSWORD=check -e PLEXARIDB_BOLT=open "$@" "$img" >/dev/null
         got=no
         for _ in $(seq 1 120); do
             sleep 1
@@ -97,12 +97,18 @@ for t in "${targets[@]}"; do
         done
         check "the Bolt server listens" "$got" "yes"
     }
-    start_bolt
+    start_bolt -e POSTGRES_DB=check
     docker stop -t 30 "$name" >/dev/null
     check "a stop is clean" \
         "$(docker inspect -f '{{.State.ExitCode}}' "$name")|$(docker logs "$name" 2>&1 | grep -c 'database system is shut down' | sed 's/^[1-9][0-9]*$/shut down/')" "0|shut down"
     docker rm -fv "$name" >/dev/null 2>&1
-    start_bolt
+    # A superuser of another name, and the database that is then called
+    # after it.
+    start_bolt -e POSTGRES_USER=app -e PDB_OPTIONAL_MODULES=cdc
+    check "another superuser gets the extension, the audit log and the optional module" \
+        "$(docker exec "$name" psql -U app -d app -X -At -c "SELECT to_regproc('plexaridb.pdb_cypher') IS NOT NULL, to_regclass('plexaridb.pdb_audit_log') IS NOT NULL, to_regproc('plexaridb.pdb_cdc_poll') IS NOT NULL" 2>&1)" "t|t|t"
+    check "the Bolt server connects as that superuser" \
+        "$(docker exec "$name" sh -c 'for p in /proc/[0-9]*; do [ "$(cat "$p/comm" 2>/dev/null)" != plexaridb-bolt ] || tr "\0" "\n" < "$p/cmdline"; done' | grep -o 'dbname=.*')" "dbname=app host=/var/run/postgresql port=5432 user=app"
     docker exec "$name" sh -c 'for p in /proc/[0-9]*; do [ "$(cat "$p/comm" 2>/dev/null)" != plexaridb-bolt ] || kill -9 "${p#/proc/}"; done'
     check "the container ends with its Bolt server" "$(timeout 30 docker wait "$name")" "1"
     docker rm -fv "$name" >/dev/null 2>&1

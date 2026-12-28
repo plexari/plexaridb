@@ -12,8 +12,8 @@
 #
 #   PLEXARIDB_BOLT unset, empty or "off"   PostgreSQL alone.
 #   PLEXARIDB_BOLT=open                    PostgreSQL and a Bolt server that
-#     accepts any credentials and runs every client as the postgres
-#     superuser.  This is for trying PlexariDB out with its port published
+#     accepts any credentials and runs every client as the superuser
+#     POSTGRES_USER names, postgres by default.  This is for trying PlexariDB out with its port published
 #     on 127.0.0.1, never for real data.
 #
 # A Bolt server that checks credentials runs in a container of its own, as
@@ -65,9 +65,10 @@ done
 if running "$server" && [ -z "$stopping" ]; then
     as_postgres=()
     [ "$(id -u)" != 0 ] || as_postgres=(gosu postgres)
+    user=${POSTGRES_USER:-postgres}
     "${as_postgres[@]}" /usr/local/bin/plexaridb-bolt --port 7687 \
         --metrics-port 8080 --metrics-bind-address 0.0.0.0 \
-        --pg-connstr "dbname=${POSTGRES_DB:-postgres} host=/var/run/postgresql port=${PGPORT:-5432} user=postgres" \
+        --pg-connstr "dbname=${POSTGRES_DB:-$user} host=/var/run/postgresql port=${PGPORT:-5432} user=$user" \
         --insecure-open-access &
     bolt=$!
     # A signal ends the wait early, so what ended it is looked at each time.

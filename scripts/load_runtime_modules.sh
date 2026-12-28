@@ -65,7 +65,7 @@ MODULES_DIR="${3:-$ROOT/sql/modules}"
 PDB_PGOPTIONS="-csearch_path=plexaridb,pg_catalog,public"
 run_psql() {
     if [ "$CONTAINER" = "local" ]; then
-        PGOPTIONS="$PDB_PGOPTIONS" psql -U postgres -d "$DB" -v ON_ERROR_STOP=1 -q -f -
+        PGOPTIONS="$PDB_PGOPTIONS" psql -U "${PDB_PGUSER:-postgres}" -d "$DB" -v ON_ERROR_STOP=1 -q -f -
     else
         docker exec -i -e PGOPTIONS="$PDB_PGOPTIONS" "$CONTAINER" psql -U postgres -d "$DB" \
             -v ON_ERROR_STOP=1 -q -f -
