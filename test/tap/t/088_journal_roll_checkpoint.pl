@@ -22,6 +22,10 @@
 #   1. a checkpoint waits while they are held, and after a crash in that
 #      state the graph reads, with every commit from before;
 #   2. let go, they commit and the checkpoint completes.
+#
+# A commit of a few rows is published through its slot's group and a larger one
+# by itself, so the crash is tried with each.  A TRUNCATE of the graph starts a
+# segment too, and a checkpoint waits for its flush as well (3).
 
 use strict;
 use warnings;
@@ -92,13 +96,23 @@ sub said
     return $session->{stdout} =~ /\Q$word\E/;
 }
 
+# The statement that inserts nodes numbered on from an SQL expression.
+sub nodes
+{
+    my ($from, $count, $label) = @_;
+    return "INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties) "
+         . "SELECT $from + g, '$label', ARRAY['$label'], '{}' FROM generate_series(1, $count) g";
+}
+
 my @writers;     # the process ids of the two sessions held last
 
-# Two commits of 23,000 nodes, each past the 1 MB segment, held between the
-# roll and the flush; the first one's roll, a checkpoint, the second's roll.
+# Two sessions, each held in a commit that rolled the journal, between the roll
+# and the flush; the first one's roll, a checkpoint, the second's roll.  The
+# commit is one of 23,000 nodes, past the 1 MB segment by itself, or with $small
+# one of ten nodes, the first to pass it after 20,000 nodes that do not.
 sub hold_two_rolls
 {
-    my ($base) = @_;
+    my ($base, $small) = @_;
     my %s = map { $_ => $node->background_psql('postgres') } qw(gate one two ckpt);
     my @before = segments();
     @writers = ();
@@ -110,12 +124,24 @@ sub hold_two_rolls
         my $from = $base + $n * 100_000;
         $w->query_safe("SET plexaridb.debug_store_pause = 'flush'");
         push @writers, $w->query_safe('SELECT pg_backend_pid()');
+        next if $small;
         $w->query_safe('BEGIN');
-        $w->query_safe(qq{
-            INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
-            SELECT $from + g, 'Held', ARRAY['Held'], '{}' FROM generate_series(1, 23000) g});
+        $w->query_safe(nodes($from, 23_000, 'Held'));
     }
-    $s{one}->query_until(qr/sent/, "\\echo sent\nCOMMIT;\nSELECT 'one' || 'done';\n");
+    my $go = sub {
+        my ($name, $n) = @_;
+        my $from = $base + $n * 100_000;
+        my $commit = 'COMMIT';
+        if ($small)
+        {
+            $s{$name}->query_safe(nodes($from, 20_000, 'Small'));
+            $commit = 'DO $$ BEGIN FOR i IN 0 .. 999 LOOP '
+                . nodes("$from + 20000 + i * 10", 10, 'Small') . '; COMMIT; END LOOP; END $$';
+        }
+        $s{$name}->query_until(qr/sent/,
+            "\\echo sent\n$commit;\nSELECT '$name' || 'done';\n");
+    };
+    $go->('one', 1);
     ok(wait_for(sub { scalar(segments()) == @before + 1 }, 'the first roll'),
        'a commit rolled the journal and is held before its flush');
     # PostgreSQL logs a checkpoint's start once it has chosen where redo
@@ -126,7 +152,7 @@ sub hold_two_rolls
        'a checkpoint starts after the roll');
     usleep(1_000_000);
     ok(!said($s{ckpt}, 'ckptdone'), 'and waits for the commit');
-    $s{two}->query_until(qr/sent/, "\\echo sent\nCOMMIT;\nSELECT 'two' || 'done';\n");
+    $go->('two', 2);
     ok(wait_for(sub { scalar(segments()) == @before + 2 }, 'the second roll'),
        'a second commit rolled the journal again');
     return %s;
@@ -136,24 +162,29 @@ sub hold_two_rolls
 # kill9 stops the postmaster alone, and the held sessions then leave by
 # themselves, which would let the waiting checkpoint finish on its own, or a
 # commit go on.  A crash of the machine stops them all at once.
-my $checkpointer = $node->safe_psql('postgres',
-    "SELECT pid FROM pg_stat_activity WHERE backend_type = 'checkpointer'");
-my %s = hold_two_rolls(1_000_000);
-kill 'STOP', $checkpointer, @writers;
-$node->kill9;
-kill 'KILL', $checkpointer, @writers;
-start_after_crash($node);
-eval { $_->quit } for values %s;
-my ($rc, $out, $err) = $node->psql('postgres', $kept);
-is($out, '10|40|10', 'after the crash the graph reads, with every commit from before')
-    or diag($err);
-is($node->safe_psql('postgres', "SELECT count(*) FROM pdb_nodes WHERE node_type = 'Held'"),
-   '0', 'and nothing of the two commits it cut short');
-my @segs = segments();
-is_deeply(\@segs, [ $segs[0] .. $segs[-1] ], 'the journal has no gap');
+for my $small (0, 1)
+{
+    my $which = $small ? 'commits of ten nodes' : 'commits of 23,000 nodes';
+    note($which);
+    my $checkpointer = $node->safe_psql('postgres',
+        "SELECT pid FROM pg_stat_activity WHERE backend_type = 'checkpointer'");
+    my %s = hold_two_rolls($small ? 3_000_000 : 1_000_000, $small);
+    kill 'STOP', $checkpointer, @writers;
+    $node->kill9;
+    kill 'KILL', $checkpointer, @writers;
+    start_after_crash($node);
+    eval { $_->quit } for values %s;
+    my ($rc, $out, $err) = $node->psql('postgres', $kept);
+    is($out, '10|40|10', "$which: after the crash the graph reads, with every commit from before")
+        or diag($err);
+    is($node->safe_psql('postgres', "SELECT count(*) FROM pdb_nodes WHERE node_type = 'Held'"),
+       '0', 'and nothing of the large commits it cut short');
+    my @segs = segments();
+    is_deeply(\@segs, [ $segs[0] .. $segs[-1] ], 'the journal has no gap');
+}
 
 # 2. The release.
-%s = hold_two_rolls(2_000_000);
+my %s = hold_two_rolls(2_000_000, 0);
 $s{gate}->query_safe("SELECT pg_advisory_unlock(x'5044425041555345'::bigint + 11)");
 ok(wait_for(sub { said($s{one}, 'onedone') && said($s{two}, 'twodone') }, 'the commits'),
    'let go, both commits finish');
@@ -162,6 +193,27 @@ ok(wait_for(sub { said($s{ckpt}, 'ckptdone') }, 'the checkpoint'),
 $_->quit for values %s;
 is($node->safe_psql('postgres', "SELECT count(*) FROM pdb_nodes WHERE node_type = 'Held'"),
    '46000', 'and their nodes are there');
+
+# 3. TRUNCATE.
+%s = map { $_ => $node->background_psql('postgres') } qw(gate trunc ckpt);
+$s{gate}->query_safe("SELECT pg_advisory_lock(x'5044425041555345'::bigint + 11)");
+$s{trunc}->query_safe("SET plexaridb.debug_store_pause = 'flush'");
+my @before = segments();
+$s{trunc}->query_until(qr/sent/,
+    "\\echo sent\nTRUNCATE pdb_nodes CASCADE;\nSELECT 'trunc' || 'done';\n");
+ok(wait_for(sub { (segments())[-1] > $before[-1] }, 'the roll'),
+   'a TRUNCATE rolled the journal and is held before its flush');
+my $log_at = -s $node->logfile;
+$s{ckpt}->query_until(qr/sent/, "\\echo sent\nCHECKPOINT;\nSELECT 'ckpt' || 'done';\n");
+ok(wait_for(sub { $node->log_contains('checkpoint starting', $log_at) }, 'the checkpoint'),
+   'a checkpoint starts after the roll');
+usleep(1_000_000);
+ok(!said($s{ckpt}, 'ckptdone'), 'and waits for the TRUNCATE');
+$s{gate}->query_safe("SELECT pg_advisory_unlock(x'5044425041555345'::bigint + 11)");
+ok(wait_for(sub { said($s{trunc}, 'truncdone') && said($s{ckpt}, 'ckptdone') }, 'both'),
+   'let go, both finish');
+$_->quit for values %s;
+is($node->safe_psql('postgres', 'SELECT count(*) FROM pdb_nodes'), '0', 'and the graph is empty');
 
 $node->stop;
 done_testing();
