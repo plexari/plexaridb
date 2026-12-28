@@ -22,8 +22,8 @@
 #   3. Configurable idle floor — plexaridb.wal_apply_idle_interval_ms
 #
 # And auto-refresh: the bgworker calls refresh_incremental
-# in the same SPI transaction as the drain, so the row is queryable the
-# moment the worker commits.
+# in the transaction after the drain's, so the row is queryable once that
+# one commits.
 #
 # Reports: samples / min / p50 / p95 / p99 / max in milliseconds.
 #

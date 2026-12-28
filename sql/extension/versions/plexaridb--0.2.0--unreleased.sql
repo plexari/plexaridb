@@ -41,7 +41,7 @@ $$;
 -- a table no longer registered goes too.  Only a table's owner may drop its
 -- triggers; the owner of a graph needs no more than TRIGGER to install them.
 -- Those on another role's table stay, with a WARNING that says what drops
--- them, and log nothing (_pdb_vchange_source).  An error, a lock timeout
+-- them; _pdb_vchange_source says what a write does then.  An error, a lock timeout
 -- among them, ends the drop of the graph.
 -- Any role may call it, as pdb_mapped_graph_drop's caller does: it drops no
 -- trigger the caller could not drop by hand.
@@ -122,9 +122,9 @@ BEGIN
         RAISE EXCEPTION 'a change-log trigger on % names %.% of graph %, which is another table',
             p_relid::regclass, p_schema, p_table, p_graph_id
             USING ERRCODE = 'object_not_in_prerequisite_state',
-                  HINT = 'As the table''s owner: '
+                  HINT = 'In one transaction, so that no write goes unlogged: '
                          || COALESCE(_pdb_vchange_drop_statements(p_graph_id, p_relid), '(none found)')
-                         || ' Then run pdb_mapped_graph_install_triggers() for the graph again.';
+                         || ' Then pdb_mapped_graph_install_triggers() for the graph.';
     END IF;
     RETURN true;
 END $$;
