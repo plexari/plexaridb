@@ -101,7 +101,7 @@ each other although they touch different rows.
 - `alpine-runtime` — the same on `postgres:16-alpine`.
 
 On a fresh volume the runtime images create the extension and the audit log
-in the database they create (`POSTGRES_DB`, by default `postgres`), and load
+in the database they create (`POSTGRES_DB`, by default the name in `POSTGRES_USER`, or `postgres`), and load
 the optional modules `PDB_OPTIONAL_MODULES` names. Their `postgresql.conf` preloads
 `plexaridb`. `scripts/ci/runtime-image-check.sh` builds both and checks a
 fresh volume: the preload, a node written and read back, `pdb_hybrid_search`,

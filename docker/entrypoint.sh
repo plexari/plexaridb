@@ -43,23 +43,26 @@ server=$!
 bolt=
 stopping=
 
-# SIGINT asks PostgreSQL for a fast shutdown.  A background process of this
-# shell starts with SIGINT ignored, and the first init, which is a shell
-# script, keeps it so; SIGTERM ends that one.  PostgreSQL, sent both, does
-# the fast shutdown.
+running() { kill -0 "$1" 2>/dev/null; }
+
+# The PostgreSQL image's entrypoint is a shell script that becomes PostgreSQL
+# once the volume is set up.
+setting_up() { running "$server" && [ "$(cat "/proc/$server/comm" 2>/dev/null)" != postgres ]; }
+
+# SIGINT asks PostgreSQL for a fast shutdown.  A stop that comes while the
+# volume is being set up waits for that to end: cut short, it would leave a
+# volume that the next start takes for a finished one.
 stop_server() {
     stopping=1
-    kill -INT "$server" 2>/dev/null || true
-    kill -TERM "$server" 2>/dev/null || true
+    setting_up || kill -INT "$server" 2>/dev/null || true
 }
 trap stop_server INT TERM
-
-running() { kill -0 "$1" 2>/dev/null; }
 
 # Over TCP: the temporary server of the first init listens on the socket
 # only, and a socket check passes while that server is about to stop.
 until pg_isready -h 127.0.0.1 -p "${PGPORT:-5432}" -q || ! running "$server"; do
     sleep 0.5
+    [ -z "$stopping" ] || stop_server
 done
 
 if running "$server" && [ -z "$stopping" ]; then
@@ -79,6 +82,7 @@ fi
 
 # A container whose Bolt server has died must not look healthy.
 bolt_died=
+[ -z "$stopping" ] || stop_server
 if [ -n "$bolt" ] && [ -z "$stopping" ] && running "$server"; then
     echo "plexaridb: the Bolt server stopped; stopping PostgreSQL" >&2
     bolt_died=1

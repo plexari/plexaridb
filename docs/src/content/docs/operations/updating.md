@@ -43,9 +43,18 @@ version. Run step 4 straight after the restart.
 ## With the container image
 
 The image holds the new files, so steps 2 and 3 are a new container on the same data volume:
-remove the old container, keep its volume, and start the image of the new version with the
-same options. An image keeps to one major version of PostgreSQL. Then do step 4 by hand, in
-each database: the container does not update the extension by itself.
+stop the old container, and start the image of the new version with the same options and the same
+volume. A container started without `-v`, as in [Installation](/getting-started/installation/),
+keeps its data in a volume that Docker named, and a new container would start with an empty one. This prints the volume's name:
+
+```bash
+docker inspect -f '{{range .Mounts}}{{.Name}}{{end}}' plexaridb
+```
+
+Give it to the new container as `-v <that name>:/var/lib/postgresql/data`. Remove the old
+container with `docker rm plexaridb`, without `-v`, which would delete the data too. An image keeps to one
+major version of PostgreSQL. Then do step 4 by hand, in each database: the container does not
+update the extension by itself.
 
 ## Doing step 4 by hand
 
@@ -106,4 +115,11 @@ again after the update:
 
 ```bash
 PDB_OPTIONAL_MODULES=cdc "$(pg_config --sharedir)"/plexaridb/scripts/load_runtime_modules.sh local <database>
+```
+
+In the container image, with `PDB_PGUSER` naming the superuser if it is not `postgres`:
+
+```bash
+docker exec -e PDB_OPTIONAL_MODULES=cdc plexaridb \
+  /opt/plexaridb/scripts/load_runtime_modules.sh local <database> /opt/plexaridb/sql/modules
 ```

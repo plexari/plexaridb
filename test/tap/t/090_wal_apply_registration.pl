@@ -190,7 +190,7 @@ is($node->safe_psql('postgres', $players), 'a3,c2', 'and so does the other');
 $_->quit for $first, $second;
 
 # Every pass of the worker starts and stops the decoder.
-unlike(PostgreSQL::Test::Utils::slurp_file($node->logfile), qr/LOG:\s+pdb_logical_decoder: startup/,
+unlike(PostgreSQL::Test::Utils::slurp_file($node->logfile), qr/LOG:\s+pdb_logical_decoder: (?:startup|shutdown)/,
     'the passes add no lines to the server log');
 
 $node->stop;

@@ -145,12 +145,7 @@ jobs:
       - name: Check it on a fresh volume
         run: bash scripts/ci/runtime-image-check.sh --image "plexaridb-release:${{ matrix.arch }}"
 
-      - name: Run the README's examples on it
-        run: |
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install -q -r requirements-dev.txt
-          "$RUNNER_TEMP/venv/bin/python" test/readme/check_readme.py --image "plexaridb-release:${{ matrix.arch }}"
-
+      # Kept before the next step, which runs packages from PyPI beside it.
       - name: Keep the image
         run: docker save "plexaridb-release:${{ matrix.arch }}" | gzip > "$RUNNER_TEMP/image-${{ matrix.arch }}.tar.gz"
 
@@ -160,6 +155,12 @@ jobs:
           path: ${{ runner.temp }}/image-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
           retention-days: 7
+
+      - name: Run the README's examples on it
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q -r requirements-dev.txt
+          "$RUNNER_TEMP/venv/bin/python" test/readme/check_readme.py --image "plexaridb-release:${{ matrix.arch }}"
 
   # One job publishes, once every tarball is built and has been installed.  `gh release create` keeps
   # the release a draft until every file is uploaded, so the release that

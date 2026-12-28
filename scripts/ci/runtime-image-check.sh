@@ -100,7 +100,19 @@ for t in "${targets[@]}"; do
     start_bolt -e POSTGRES_DB=check
     docker stop -t 30 "$name" >/dev/null
     check "a stop is clean" \
-        "$(docker inspect -f '{{.State.ExitCode}}' "$name")|$(docker logs "$name" 2>&1 | grep -c 'database system is shut down' | sed 's/^[1-9][0-9]*$/shut down/')" "0|shut down"
+        "$(docker inspect -f '{{.State.ExitCode}}' "$name")|$(docker logs "$name" 2>&1 | tail -n 3 | grep -c 'database system is shut down' | sed 's/^[1-9][0-9]*$/shut down/')" "0|shut down"
+    docker rm -fv "$name" >/dev/null 2>&1
+    # A stop while the first start sets the volume up.
+    docker run -d --name "$name" -e POSTGRES_PASSWORD=check -e PLEXARIDB_BOLT=open "$img" >/dev/null
+    until docker exec "$name" sh -c 'test -s "$PGDATA/PG_VERSION"' 2>/dev/null; do sleep 0.1; done
+    docker stop -t 60 "$name" >/dev/null
+    docker start "$name" >/dev/null
+    for _ in $(seq 1 60); do
+        sleep 1
+        docker exec "$name" pg_isready -h 127.0.0.1 -q 2>/dev/null && break
+    done
+    check "a stop during the first start leaves a whole volume" \
+        "$(docker exec "$name" psql -U postgres -X -At -c "SELECT to_regproc('plexaridb.pdb_cypher') IS NOT NULL, to_regclass('plexaridb.pdb_audit_log') IS NOT NULL" 2>&1)" "t|t"
     docker rm -fv "$name" >/dev/null 2>&1
     # A superuser of another name, and the database that is then called
     # after it.
