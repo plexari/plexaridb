@@ -179,6 +179,10 @@ for my $small (0, 1)
         or diag($err);
     is($node->safe_psql('postgres', "SELECT count(*) FROM pdb_nodes WHERE node_type = 'Held'"),
        '0', 'and nothing of the large commits it cut short');
+    # Each session's 20,000 nodes had committed before its roll.
+    is($node->safe_psql('postgres',
+           "SELECT count(*) >= 40000 FROM pdb_nodes WHERE node_type = 'Small'"),
+       't', 'and every node the small commits had saved') if $small;
     my @segs = segments();
     is_deeply(\@segs, [ $segs[0] .. $segs[-1] ], 'the journal has no gap');
 }
