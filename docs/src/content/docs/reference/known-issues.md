@@ -134,8 +134,9 @@ fails partway, or the server stops, the graph can be left empty.
   [topology](/concepts/topology-mode/)): remove the graph, and register the tables again if you
   want it back. Your tables keep their rows. A named graph goes with everything in it, what you
   added yourself included; `default` stays, and loses only the nodes that came from your tables
-  and the relationships that touch them. Run both, in this order and in one transaction, and write to no other
-  mapped graph in it:
+  and the relationships that touch them. Run both, in this order and in one transaction, and
+  write to no other mapped graph in it. The first returns how many tables it cleared: if a
+  table is missing from that count, roll back and try again.
 
   ```sql
   SELECT pdb_mapped_graph_uninstall_triggers('my_graph');
@@ -149,21 +150,32 @@ fails partway, or the server stops, the graph can be left empty.
   **Do not empty a topology graph with Cypher's `DELETE`: it deletes the rows of your tables.**
   A mapped graph refuses to delete its synced nodes.
 - **Any other graph:** `MATCH (n) DETACH DELETE n` in Cypher, in each graph you want to empty.
+  It empties the session's current graph, so look at `SHOW plexaridb.current_graph` first
+  (empty means `default`), and be sure that graph is not one fed from your tables.
+
+**If a rolled-back `TRUNCATE` has already emptied the graph** in 0.2.0 or earlier, restore a
+base backup from before it to a separate server, with a recovery target. Replaying all the WAL
+empties the graph again, and so does a `recovery_target_time` just before the `TRUNCATE`,
+because PostgreSQL stops only at the next commit or rollback. Choose a time before the last
+transaction that committed ahead of the `TRUNCATE`, or a `recovery_target_lsn` from before it,
+and check that the graph has its nodes. Later writes are not in that copy.
 
 ### In 0.2.0 and earlier, a crash can leave the graph unreadable
 
-This is fixed for the release after 0.2.0 (`test/tap/t/088_journal_roll_checkpoint.pl`). While the background
-worker `plexaridb store flusher` is not running, a crash can lose a segment of the graph's
-journal if the journal starts two new segments, and a checkpoint starts between them and
-completes, before one commit has finished its flush. Reads then fail with the warning
+This is fixed for the release after 0.2.0 (`test/tap/t/088_journal_roll_checkpoint.pl`). While
+the background worker `plexaridb store flusher` is not running, a crash can lose a segment of
+the graph's journal if the journal starts two new segments, and a checkpoint starts between
+them and completes, before one commit has finished its flush. Reads then fail with the warning
 `CSR journal segment ... is missing`, and `pdb_graph_store_build()` fails too. We have seen it
 only in a test that forced that order.
 
-**Workaround:** update PlexariDB once that release is out. If it has happened, stop the server and copy the whole data directory somewhere safe before anything
-else, with the store's directory if `plexaridb.store_directory` puts it elsewhere. Then restore a
-base backup that includes the store, and replay the archived WAL and the newer WAL files from the
-`pg_wal` you saved ([Backups](/operations/backups/)). Writes whose WAL is in neither place are
-lost, in ordinary tables too.
+**Workaround:** update PlexariDB once that release is out. If it has happened, stop the server
+and copy the whole data directory somewhere safe before anything else, with what its links
+point to (`pg_wal` and tablespaces can be elsewhere) and the store's directory if
+`plexaridb.store_directory` moves it. Then restore a base backup taken before the crash that
+includes the store, and replay the archived WAL and the newer WAL files from the `pg_wal` you
+saved ([Backups](/operations/backups/)). Writes whose WAL is in neither place are lost, in
+ordinary tables too.
 
 ### Two writers of new relationship types under REPEATABLE READ or SERIALIZABLE
 
