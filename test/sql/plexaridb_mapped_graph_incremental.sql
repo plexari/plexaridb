@@ -355,6 +355,45 @@ DROP SCHEMA vgi_ari CASCADE;
 RESET client_min_messages;
 
 -- =============================================================================
+-- A drop takes the graph's change-log triggers with it
+--
+-- One on a table another role owns stays, since only the owner may drop it:
+-- the drop says so, and writes to that table go through with a warning.
+-- =============================================================================
+SET client_min_messages TO warning;
+DROP ROLE IF EXISTS vgi_keeper;
+DROP ROLE IF EXISTS vgi_other;
+CREATE ROLE vgi_keeper;
+CREATE ROLE vgi_other;
+CREATE SCHEMA vgi_drop;
+GRANT USAGE ON SCHEMA vgi_drop TO vgi_keeper, vgi_other;
+CREATE TABLE vgi_drop.mine (id int PRIMARY KEY);
+CREATE TABLE vgi_drop.theirs (id int PRIMARY KEY);
+ALTER TABLE vgi_drop.mine OWNER TO vgi_keeper;
+ALTER TABLE vgi_drop.theirs OWNER TO vgi_other;
+SELECT total_tables FROM pdb_mapped_graph_auto_register('vgi_drop', ARRAY['vgi_drop']);
+SELECT pdb_mapped_graph_install_triggers('vgi_drop') AS sources_with_triggers;
+-- What a dropped graph's owner may do to its triggers, asked as that role.
+SELECT graph_id AS vgi_drop_id FROM pdb_graphs WHERE graph_name = 'vgi_drop' \gset
+SET ROLE vgi_keeper;
+\set VERBOSITY terse
+SELECT _pdb_vchange_drop_all(:vgi_drop_id);
+\set VERBOSITY default
+RESET ROLE;
+SELECT tgrelid::regclass AS on_table, count(*) AS triggers FROM pg_trigger
+ WHERE tgrelid IN ('vgi_drop.mine'::regclass, 'vgi_drop.theirs'::regclass) AND NOT tgisinternal
+ GROUP BY 1 ORDER BY 1;
+-- A superuser's drop takes the rest.
+SELECT pdb_mapped_graph_drop('vgi_drop');
+SELECT count(*) AS triggers_left FROM pg_trigger
+ WHERE tgrelid IN ('vgi_drop.mine'::regclass, 'vgi_drop.theirs'::regclass) AND NOT tgisinternal;
+INSERT INTO vgi_drop.theirs VALUES (1);
+DROP SCHEMA vgi_drop CASCADE;
+DROP ROLE vgi_keeper;
+DROP ROLE vgi_other;
+RESET client_min_messages;
+
+-- =============================================================================
 -- Cleanup
 -- =============================================================================
 SET client_min_messages TO warning;

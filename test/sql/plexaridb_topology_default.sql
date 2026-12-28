@@ -135,8 +135,34 @@ SELECT * FROM pdb_cypher('MATCH (o:Order) RETURN id(o) IS NOT NULL AS identity_r
 SELECT * FROM pdb_cypher('MATCH (o:Order) RETURN count(o.total) AS totals');
 SELECT * FROM pdb_cypher('MATCH (o:Order) RETURN count(o) AS orders, count(o.total) AS totals');
 
--- A drop takes what the map names and leaves the default graph.
+-- A drop takes what the map names and leaves the default graph.  It takes the
+-- change-log triggers too: a write to the source then goes through in silence.
+SET client_min_messages = warning;
+SELECT pdb_mapped_graph_install_triggers('default') AS sources_with_triggers;
+BEGIN;
 SELECT pdb_mapped_graph_drop('default');
+SELECT count(*) AS triggers_in_the_drop FROM pg_trigger WHERE tgrelid::regclass::text LIKE 'tgd.%' AND tgname LIKE '\_pdb\_vchange%';
+ROLLBACK;
+SELECT count(*) AS triggers_after_a_rollback FROM pg_trigger WHERE tgrelid::regclass::text LIKE 'tgd.%' AND tgname LIKE '\_pdb\_vchange%';
+RESET client_min_messages;
+SELECT pdb_mapped_graph_drop('default');
+SELECT count(*) AS triggers_left FROM pg_trigger WHERE tgrelid::regclass::text LIKE 'tgd.%' AND tgname LIKE '\_pdb\_vchange%';
+BEGIN;
+INSERT INTO tgd.customers VALUES (90, 'Zoe');
+UPDATE tgd.customers SET name = 'Zed' WHERE id = 90;
+DELETE FROM tgd.customers WHERE id = 90;
+ROLLBACK;
+-- A trigger an earlier release's drop left behind warns, and no longer
+-- refuses the write.
+CREATE TRIGGER _pdb_vchange_1_tgd_customers_ins AFTER INSERT ON tgd.customers
+    REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT
+    EXECUTE FUNCTION plexaridb._pdb_vchange_stmt_insert('1', 'tgd', 'id', 'customers');
+BEGIN;
+INSERT INTO tgd.customers VALUES (91, 'Yan');
+SELECT count(*) AS written FROM tgd.customers WHERE id = 91;
+SELECT count(*) AS logged FROM pdb_mapped_change_log WHERE source_pk = '91';
+ROLLBACK;
+DROP TRIGGER _pdb_vchange_1_tgd_customers_ins ON tgd.customers;
 SELECT count(*) AS nodes_left, (SELECT count(*) FROM pdb_edges) AS edges_left, (SELECT count(*) FROM pdb_mapped_node_map) AS map_left FROM pdb_nodes;
 SELECT graph_id, graph_name FROM pdb_graphs ORDER BY 1;
 SELECT count(*) AS still_in_the_source FROM tgd.customers;

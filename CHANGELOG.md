@@ -19,6 +19,15 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 
 ### Fixed
 
+- **Dropping a mapped or topology graph takes its change triggers with it.**
+  `pdb_mapped_graph_drop()` left them on your tables.  After a drop of the
+  `default` graph's registration every write to its tables then failed; for a
+  named graph each write raised a warning.  Triggers on a table another role
+  owns stay, with a warning that says how to drop them, and no longer refuse a
+  write.
+  - **Test:** `test/sql/plexaridb_topology_default.sql`,
+    `test/sql/plexaridb_mapped_graph_incremental.sql`.
+
 - **A crash no longer leaves a gap in the graph's journal.**  With the store
   flusher not running, a checkpoint could pass the start of a new journal
   segment before that segment was recorded as durable.  A crash after the next
