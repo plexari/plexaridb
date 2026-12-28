@@ -134,14 +134,14 @@ Cypher empties one graph; `DELETE FROM plexaridb.pdb_edges` and then
 
 ### In 0.2.0 and earlier, a crash can leave the graph unreadable
 
-Later versions fix this (`test/tap/t/088_journal_roll_checkpoint.pl`). While the background
+This is fixed for the release after 0.2.0 (`test/tap/t/088_journal_roll_checkpoint.pl`). While the background
 worker `plexaridb store flusher` is not running, a crash can lose a segment of the graph's
-journal if the journal starts two new segments, and a checkpoint starts between them, before one
-commit has finished its flush. Reads then fail with the warning
+journal if the journal starts two new segments, and a checkpoint starts between them and
+completes, before one commit has finished its flush. Reads then fail with the warning
 `CSR journal segment ... is missing`, and `pdb_graph_store_build()` fails too. We have seen it
 only in a test that forced that order.
 
-**Workaround:** update PlexariDB. If it has happened, copy the store's directory somewhere safe
+**Workaround:** update PlexariDB once that release is out. If it has happened, copy the store's directory somewhere safe
 (`pdb_csr` in the data directory, or where `plexaridb.store_directory` points), then restore a
 base backup that includes it and replay the archived WAL ([Backups](/operations/backups/)).
 Without archived WAL, writes since the backup are lost.
