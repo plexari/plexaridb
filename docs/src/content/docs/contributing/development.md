@@ -179,10 +179,10 @@ The full bar is `docs/COMMENT_STYLE.md` in the repo; the short version:
 A pre-commit hook flags comment smells in staged `src/` files — install it
 once with `bash scripts/install-hooks.sh`.
 
-## Commit messages
+## Commit messages and pull request titles
 
-[Conventional Commits](https://www.conventionalcommits.org/):
-`feat(cypher): …`, `fix(leiden): …`, `test(bolt): …`, `docs(readme): …`.
+Both name the area of the code, then say what changes, starting in lowercase:
+`cypher: …`, `leiden: …`, `bolt: …`, `docs: …`.
 Branch names follow `feat/description`, `fix/description`, `test/description`,
 `docs/description`.
 

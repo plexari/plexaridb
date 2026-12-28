@@ -340,48 +340,38 @@ Follow this checklist when adding a new SQL-callable function:
    release stops working.  The entries decide the next version
    ([RELEASING.md](RELEASING.md)).
 6. **Run the full test suite**: `bash test/run_regress.sh all && bash scripts/ci/isolation.sh`
-7. **Commit** using conventional commit messages, signed off with
-   `git commit -s` (both described below)
-8. **Push** your branch and open a Pull Request against `main`
+7. **Commit** with a message in the format below, signed off with
+   `git commit -s`
+8. **Push** your branch and open a Pull Request against `main`.  Its title
+   takes the form of a commit's subject
 9. **Fill out the PR template** completely
 10. **Address review feedback** promptly
 
-### Commit Message Format
+### Commit Messages and Pull Request Titles
 
-We use [Conventional Commits](https://www.conventionalcommits.org/):
+A commit's subject and a pull request's title have the same form: the area of
+the code, a colon, and what changes, starting in lowercase unless the first
+word is a name (`TRUNCATE`, `PostgreSQL`).
 
 ```
-<type>(<scope>): <description>
-
-[optional body]
-
-[optional footer(s)]
+<area>: <description>
 ```
 
-**Types:**
-
-| Type | When to use |
-|------|-------------|
-| `feat` | A new feature or function |
-| `fix` | A bug fix |
-| `test` | Adding or updating tests |
-| `docs` | Documentation changes |
-| `refactor` | Code restructuring without behavior change |
-| `perf` | Performance improvements |
-| `ci` | CI/CD changes |
-| `chore` | Build system, dependency updates |
+The area is a part of the project, such as `cypher`, `store`, `bolt`,
+`installer`, `docs`, `ci` or `gate`.  Name more than one with commas between
+them when a change needs it.
 
 **Examples:**
 
 ```
-feat(cypher): add TRAIL path semantics for ISO GQL compliance
-fix(leiden): prevent crash on sparse graphs with no edges
-test(bolt): add connection timeout regression test
-docs(readme): update benchmark numbers for LDBC SF1
+store: a commit that starts a journal segment holds checkpoints
+leiden: no crash on a sparse graph with no edges
+bolt: a regression test for the connection timeout
+docs: benchmark numbers for LDBC SF1
 ```
 
-**Subject, body, trailers.**  The subject's scope names the area of the
-code, never a ticket.  The body says what changed and why, for a reader
+**Subject, body, trailers.**  The subject names the area, never a ticket.
+The body says what changed and why, for a reader
 who has only the diff: the defect or the need, what the change does
 about it, and how it was verified (the test that pins it, a measurement
 with its conditions).  A tracking reference, such as an issue number,
@@ -389,7 +379,7 @@ goes in a trailer at the end, where a copy of the
 history can drop it without losing the message:
 
 ```
-perf(cypher): a sort reads each row's keys once
+cypher: a sort reads each row's keys once
 
 The comparator extracted both rows' JSONB scalars on every comparison.
 Each row's keys are now read once into plain values; lists, maps and
