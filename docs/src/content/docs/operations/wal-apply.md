@@ -230,7 +230,8 @@ creating it.
   the slot and applies them once the wait is over
   (`test/tap/t/090_wal_apply_registration.pl`). Every graph in the database
   waits meanwhile, and the slot retains WAL. So end such a transaction
-  promptly, and likewise one that drops a graph or a table a graph reads.
+  promptly, and likewise one that drops a graph or a table a graph reads, or
+  runs `ALTER TABLE` on a table a topology graph reads.
 - Register tables at the default isolation level, `READ COMMITTED`. Under
   `REPEATABLE READ` or `SERIALIZABLE` the registration reads the table as it
   was when its transaction began, and a change committed between then and the

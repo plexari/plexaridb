@@ -589,14 +589,17 @@ pdb_wal_apply_worker_main(Datum main_arg)
      *     waiting and the loop drains again right away.  This catches a
      *     source commit that lands during a drain, which would otherwise
      *     wait up to idle_interval_ms.  Any WAL the cluster flushes counts,
-     *     not only the source tables' changes.
+     *     not only the source tables' changes.  A pass that could not take
+     *     its changes yet (a registration or a commit not visible) skips
+     *     this rule and sleeps: it would read the same changes again.
      *
      *   Layer 3 (idle floor):
      *     When neither rule fires, the loop sleeps for
      *     plexaridb.wal_apply_idle_interval_ms, or for
      *     plexaridb.wal_apply_interval_ms when that is shorter.
      *
-     * Together they drain a busy system without pauses, keep an idle one
+     * Together they drain a busy system without pauses, except while a pass
+     * has to wait, keep an idle one
      * mostly asleep, and bound the delay of a first write after an idle
      * period by the sleep.
      */
