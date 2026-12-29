@@ -38,6 +38,23 @@ case "${1:-}" in
     *) exec docker-entrypoint.sh "$@" ;;
 esac
 
+# A variable of the PostgreSQL image, given as NAME or as a file that
+# NAME_FILE names.
+setting() {
+    local file="$1_FILE"
+    if [ -n "${!file:-}" ]; then cat "${!file}"; else echo "${!1:-$2}"; fi
+}
+
+# A value in a connection string: quoted, so that a name may hold a space.
+quoted() {
+    local value=${1//\\/\\\\}
+    printf "'%s'" "${value//\'/\\\'}"
+}
+
+# Read before anything starts: a file that cannot be read ends the container.
+user=$(setting POSTGRES_USER postgres)
+db=$(setting POSTGRES_DB "$user")
+
 # In a session of its own, so that Ctrl-C in a terminal reaches this script
 # only, and not the setup's programs or PostgreSQL.
 setsid docker-entrypoint.sh "$@" &
@@ -61,19 +78,6 @@ stop_server() {
 }
 trap stop_server INT TERM
 
-# A variable of the PostgreSQL image, given as NAME or as a file that
-# NAME_FILE names.
-setting() {
-    local file="$1_FILE"
-    if [ -n "${!file:-}" ]; then cat "${!file}"; else echo "${!1:-$2}"; fi
-}
-
-# A value in a connection string: quoted, so that a name may hold a space.
-quoted() {
-    local value=${1//\\/\\\\}
-    printf "'%s'" "${value//\'/\\\'}"
-}
-
 # Whether the server takes connections, at the port and the socket directory
 # it wrote to postmaster.pid (lines 4 and 5), which its arguments or its
 # configuration can choose.  Setup has ended by then: the temporary server
@@ -94,8 +98,6 @@ done
 if running "$server" && [ -z "$stopping" ]; then
     as_postgres=()
     [ "$(id -u)" != 0 ] || as_postgres=(gosu postgres)
-    user=$(setting POSTGRES_USER postgres)
-    db=$(setting POSTGRES_DB "$user")
     "${as_postgres[@]}" /usr/local/bin/plexaridb-bolt --port 7687 \
         --metrics-port 8080 --metrics-bind-address 0.0.0.0 \
         --pg-connstr "dbname=$(quoted "$db") host=$(quoted "$host") port=$port user=$(quoted "$user")" \

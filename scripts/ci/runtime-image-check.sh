@@ -117,15 +117,15 @@ for t in "${targets[@]}"; do
     check "a stop during the first start leaves a whole volume" \
         "$(docker exec "$name" psql -U postgres -X -At -c "SELECT to_regproc('plexaridb.pdb_cypher') IS NOT NULL, to_regclass('plexaridb.pdb_audit_log') IS NOT NULL" 2>&1)" "t|t"
     docker rm -fv "$name" >/dev/null 2>&1
-    # A superuser of another name, given in a file; names with a space and a
+    # A superuser and a database named in files, with a space and a
     # quote; and a port of its own.
-    ufile=$(mktemp); echo "app two" > "$ufile"; chmod 644 "$ufile"
-    start_bolt -v "$ufile:/run/pguser:ro" -e POSTGRES_USER_FILE=/run/pguser -e POSTGRES_DB="app's graph" -e PDB_OPTIONAL_MODULES=cdc "$img" -c port=5433
+    names=$(mktemp -d); echo "app two" > "$names/user"; echo "app's graph" > "$names/db"; chmod -R a+rX "$names"
+    start_bolt -v "$names:/run/names:ro" -e POSTGRES_USER_FILE=/run/names/user -e POSTGRES_DB_FILE=/run/names/db -e PDB_OPTIONAL_MODULES=cdc "$img" -c port=5433
     check "another superuser gets the extension, the audit log and the optional module" \
         "$(docker exec "$name" psql -p 5433 -U "app two" -d "app's graph" -X -At -c "SELECT to_regproc('plexaridb.pdb_cypher') IS NOT NULL, to_regclass('plexaridb.pdb_audit_log') IS NOT NULL, to_regproc('plexaridb.pdb_cdc_poll') IS NOT NULL" 2>&1)" "t|t|t"
     check "the Bolt server connects as that superuser" \
         "$(docker exec "$name" sh -c 'for p in /proc/[0-9]*; do [ "$(cat "$p/comm" 2>/dev/null)" != plexaridb-bolt ] || tr "\0" "\n" < "$p/cmdline"; done' | grep -o 'dbname=.*')" "dbname='app\\'s graph' host='/var/run/postgresql' port=5433 user='app two'"
-    rm -f "$ufile"
+    rm -r "$names"
     docker exec "$name" sh -c 'for p in /proc/[0-9]*; do [ "$(cat "$p/comm" 2>/dev/null)" != plexaridb-bolt ] || kill -9 "${p#/proc/}"; done'
     check "the container ends with its Bolt server" "$(timeout 30 docker wait "$name")" "1"
     docker rm -fv "$name" >/dev/null 2>&1

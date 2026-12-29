@@ -116,7 +116,7 @@ for arch, march in (("amd64", "x86-64-v3"), ("arm64", "armv8-a")):
         bad.append(f"{W} no longer builds the {arch} image for {march}")
 if '--build-arg "MARCH=${{ matrix.march }}"' not in workflow:
     bad.append(f"{W} builds the image for the runner's own processor")
-if "pip" in workflow and "--require-hashes -r test/readme/requirements.txt" not in workflow:
+if any("--require-hashes" not in line for line in re.findall(r'^.*\bpip"? install.*$', workflow, re.M)):
     bad.append(f"{W} installs packages beside the image without their hashes")
 entry = open("docker/entrypoint.sh", encoding="utf-8").read()
 if not re.search(r'^case "\$\{PLEXARIDB_BOLT:-off\}" in\n    off\) exec docker-entrypoint\.sh "\$@" ;;', entry, re.M):
