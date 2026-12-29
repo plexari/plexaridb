@@ -1501,6 +1501,7 @@ extern bool   pdb_tam_props_reader_edge(PdbTamPropsReader *r, int64 edge_id,
                                         Jsonb **props);
 extern bool  graph_store_delta_needs_compaction(void);
 extern int32 graph_store_delta_count(void);
+extern int32 graph_store_delta_count_for_plan(void);
 extern void  graph_store_remove_build_tmp(void);   /* remove this process's unfinished base */
 extern int32 graph_store_delta_edge_count(void);   /* not node ops */
 /* Statement-trigger helpers (label_counts.c): a plan kept for the backend,
