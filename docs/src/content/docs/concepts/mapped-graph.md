@@ -9,7 +9,7 @@ Mapped Graph lets Cypher run over tables you already have, without migrating the
 
 Registration turns each table into a node label and each foreign key into a relationship type. The same engine then queries them as it does native graph data, %%code.algorithmsApprox%% [graph algorithms](/reference/core/) included.
 
-A graph is one of two kinds, by where its data lives. A **native** graph holds data written into PlexariDB: Cypher `CREATE` and `MERGE`, a bulk load, or an [import](/reference/io/) from Neo4j, CSV or JSON. A **mapped** graph holds data that is already in your PostgreSQL tables.
+A graph is one of two kinds, by where its data lives. A **native** graph holds data written into PlexariDB: Cypher `CREATE` and `MERGE`, a bulk load, or an [import](/reference/io/) from Neo4j, CSV or JSON. A **mapped** graph holds data that is already in your PostgreSQL tables. [Which graph to use](/concepts/graph-model/#which-graph-to-use) compares a native graph with the two ways to register.
 
 There are two ways to register:
 
@@ -75,7 +75,7 @@ COMMIT;
 
 The graph store builds behind the registration as it does behind any write: a background worker, the janitor, runs the build. After a large registration, run `SELECT pdb_graph_store_build();` to build it at once.
 
-Everything else in Cypher works over a registered graph too: variable-length patterns (`-[:TYPE*1..3]->`), the algorithms, and access over Bolt from Neo4j drivers.
+Cypher's other reads work over a registered graph too: variable-length patterns (`-[:TYPE*1..3]->`), the algorithms, and access over Bolt from Neo4j drivers. [Topology mode's limits](/concepts/topology-mode/#limits) list what differs there.
 
 ## What registration handles
 
@@ -171,10 +171,14 @@ runs the janitor over two graphs, one of whose owners was dropped.
 
 ## Writing to a registered graph
 
-A registered graph is for reading your tables, not a writable view of them. Write to
-the source tables; the graph follows at the next refresh.
+The rules differ between a copy and topology mode.
 
-Rows the registration owns are refused: `SET`, `REMOVE` and `DELETE` in Cypher, `apoc.*`
+A copy is for reading your tables, not a writable view of them. Write to the source
+tables; the copy follows at the next refresh. A topology graph takes property writes,
+`CREATE` and `DELETE` in Cypher and sends them to the source row: see
+[Writing through Cypher](/concepts/topology-mode/#writing-through-cypher).
+
+In a copy, writes to rows the registration owns are refused: `SET`, `REMOVE` and `DELETE` in Cypher, `apoc.*`
 procedures that write, and SQL `INSERT`, `UPDATE` and `DELETE` on `pdb_nodes` and
 `pdb_edges` all raise an error that names the source table:
 
@@ -188,9 +192,10 @@ HINT:   Write to the source table instead; the change appears in the
 A write there would land in the graph, never reach your table, and be undone by the
 next refresh, so it is refused rather than lost.
 
-What you create yourself stays writable:
+A topology graph holds no nodes or relationships of its own. In a copy's graph, what you
+create yourself stays writable:
 
-- **Nodes you create** in a registered graph are yours: refresh does not touch them,
+- **Nodes you create** in a copy's graph are yours: refresh does not touch them,
   and `SET` and `DELETE` work on them.
 - **Relationships of your own types** are yours too. The types registration generates
   (`ORDERS_CUSTOMER_ID_FKEY`, named after the foreign key) are refused; create
@@ -290,8 +295,8 @@ Use Mapped Graph when the data already lives in Postgres and must stay there: gr
 
 Don't use it when:
 
-- The graph *is* your data model from day one. Write directly to the native tables described in [Graph data model](/concepts/graph-model/) instead.
-- Every write must show in the graph at once. A registered graph answers as of its last refresh, topology mode's values excepted. Such a workload belongs in native tables, or in topology mode if values are what change.
+- The graph *is* your data model from day one. Write directly to a native graph, described in [Graph data model](/concepts/graph-model/) instead.
+- Every write must show in the graph at once. A registered graph answers as of its last refresh, topology mode's values excepted. Such a workload belongs in a native graph, or in topology mode if values are what change.
 
 ## Next
 

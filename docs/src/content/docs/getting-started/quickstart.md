@@ -5,6 +5,8 @@ description: Create a graph with Cypher, query it, and run graph algorithms, all
 
 This walkthrough builds a small social graph with Cypher, queries it, and runs two graph algorithms. Everything happens in `psql`: the graph is stored inside PostgreSQL, so there is no second server to run.
 
+The graph it builds is a **native graph**: its nodes and relationships are written into PlexariDB. If your data is already in PostgreSQL tables and should stay there, start with [Topology mode](/concepts/topology-mode/) instead. [Which graph to use](/concepts/graph-model/#which-graph-to-use) compares the three kinds.
+
 It assumes a server with PlexariDB installed, as in [Installation](/getting-started/installation/). Work in a database made for this page, so that nothing here touches a graph of yours and cleaning up is dropping it. In `psql`, as a superuser:
 
 ```text

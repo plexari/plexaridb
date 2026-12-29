@@ -56,6 +56,22 @@ To build it from source instead, clone this repository and run
 `docker compose up -d --build`
 ([Installation](https://docs.plexari.com/plexaridb/getting-started/installation/)).
 
+### Three ways to hold a graph
+
+Choose by where your data should live:
+
+- **Topology mode:** your tables keep the data. PlexariDB stores only the
+  connections and each row's key, and reads each value from your table. The example below uses it.
+- **A mapped copy:** PlexariDB keeps a copy of your tables or views, refreshed
+  when you ask or on a schedule.
+- **A native graph:** the data is written into PlexariDB, with Cypher
+  `CREATE`, a bulk load or an import from Neo4j. The
+  [quickstart](https://docs.plexari.com/plexaridb/getting-started/quickstart/)
+  builds one.
+
+[Which graph to use](https://docs.plexari.com/plexaridb/concepts/graph-model/#which-graph-to-use)
+compares them.
+
 ### Turn your tables into a graph
 
 Start with ordinary tables. Register `people` as nodes and each `follows`
@@ -193,7 +209,7 @@ in order against a fresh database and compares the results shown.
 - **Row security on the graph.** In topology mode, policies on a node's source
   table also decide which nodes a role sees; Cypher cannot write to a table that
   has row security on. A copied table's own policies do not carry over to the
-  copy. For graphs stored in PlexariDB, `pdb_enable_rls()` writes
+  copy. For a native graph, `pdb_enable_rls()` writes
   policies that filter by the labels, relationship types and tenant set for the
   session. By default, a session with none set sees everything: the
   [multi-tenant guide](./docs/security/multi-tenant.md) shows how to lock that
@@ -322,8 +338,8 @@ from LDBC SNB on SF100 (282.6M nodes, 1.76B edges), recorded **2026-12-19**:
   the other 23.
 - The host is an AMD EPYC 7302 (16 cores / 32 threads) with 251 GB of RAM and
   NVMe storage. One engine was measured at a time, Neo4j the day before.
-- Reads ran as a superuser, on a graph stored in PlexariDB rather than in
-  topology mode. For a role that row security restricts, single hops, variable-length paths,
+- Reads ran as a superuser, on a native graph (the data stored in PlexariDB),
+  not a mapped copy or topology mode. For a role that row security restricts, single hops, variable-length paths,
   PageRank and the other reads
   [known issues](https://docs.plexari.com/plexaridb/reference/known-issues/) lists can still use the graph
   store. Everything else goes through SQL and can be far slower, including, in

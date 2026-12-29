@@ -39,6 +39,6 @@ registered Mapped Graph is limited to your own nodes and your own
 relationship types.** To load over imported data, write to the source
 tables and refresh, or drop the registration first.
 
-Loading into an ordinary (non-mapped) graph is unaffected — both modes
+Loading into a native graph is unaffected — both modes
 work there as documented.
 :::

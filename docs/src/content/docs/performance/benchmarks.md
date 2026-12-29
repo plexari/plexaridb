@@ -27,6 +27,10 @@ mean (geomean) over the queries. Two paths are measured:
 - **Bolt** is PlexariDB queried in Cypher over its built-in Bolt server, the
   protocol and language Neo4j uses. It is the closest like-for-like pairing.
 
+Every dataset here is loaded into PlexariDB as a
+[native graph](/concepts/graph-model/#which-graph-to-use). None of these figures
+measures a mapped copy or topology mode.
+
 Each figure comes from the newest record for that dataset and path. A record
 that measured only one path leaves the other path's figure and date as they
 were.
