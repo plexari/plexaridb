@@ -209,9 +209,11 @@ in order against a fresh database and compares the results shown.
 - **Row security on the graph.** In topology mode, policies on a node's source
   table also decide which nodes a role sees; Cypher cannot write to a table that
   has row security on. A copied table's own policies do not carry over to the
-  copy. For a native graph, `pdb_enable_rls()` writes
+  copy. For a native graph or a copy, `pdb_enable_rls()` writes
   policies that filter by the labels, relationship types and tenant set for the
-  session. By default, a session with none set sees everything: the
+  session. A copy's nodes take their tenant from a `tenant_id` column copied as
+  a string property: not a number, and not a key column unless the property
+  list names it. By default, a session with none set sees everything: the
   [multi-tenant guide](./docs/security/multi-tenant.md) shows how to lock that
   down.
 - **Postgres operations.** [Physical backups, point-in-time recovery and
