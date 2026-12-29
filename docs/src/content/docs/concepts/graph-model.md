@@ -16,6 +16,30 @@ What is unusual is where the rows live. Both tables are served by PlexariDB's ow
 
 This page covers the storage model, the label system, multi-graph scoping, and the rule that makes the whole system composable: **anything SQL writes, Cypher sees, and vice versa — immediately, in the same transaction.**
 
+## Which graph to use
+
+There are three ways to hold a graph. Choose by where the data should live.
+
+| | Native graph | Mapped copy | Topology mode |
+|---|---|---|---|
+| **The values live** | in PlexariDB | in your tables, and in a copy PlexariDB keeps | in your tables only |
+| **Made by** | Cypher `CREATE` and `MERGE`, a bulk load, an [import](/reference/io/) | `pdb_mapped_graph_create` and the auto-register functions | `pdb_mapped_graph_create_topology` |
+| **A source is** | none | a table, a view or a materialized view | a table |
+| **A read shows** | every write its snapshot sees, its own transaction's included | the source as of the last refresh | values as of this statement, connections as of the last refresh, or of a Cypher write to the graph |
+| **Cypher writes** | not limited by the kind of graph | refused on registered rows: write to the source table | property writes, `CREATE` and `DELETE` go to the source row; `MERGE`, label changes and relationship writes are refused |
+| **Lives in** | the default graph or a named one | a named graph only | the default graph or a named one |
+
+- **Your data is in PostgreSQL tables and should stay there:** use [topology mode](/concepts/topology-mode/).
+- **The source is a view, or queries should read a point-in-time copy:** use a [mapped copy](/concepts/mapped-graph/).
+- **The graph is your data model, or you are moving from Neo4j:** use a native graph, which the rest of this page describes.
+
+Two rules decide what can share a database:
+
+- **The default graph holds one kind.** A topology graph registers into the default graph only while that graph holds no nodes of its own, and a copy cannot register into it at all.
+- **A named graph slows every graph in its database.** While one exists, even an empty one, graph queries on every graph answer through SQL rather than the graph store's fast paths. A mapped copy is always a named graph. See [The default graph or a named one](/concepts/topology-mode/#the-default-graph-or-a-named-one).
+
+The regress suites `plexaridb_topology_default` and `plexaridb_mapped_write_guard` test the first rule.
+
 ## The two tables
 
 ```
@@ -176,7 +200,7 @@ A row-security policy on `pdb_nodes` does not narrow what they read, because eac
 
 This scoping gives consistent answers, not confidentiality. A caller's own condition in a query can be evaluated on a relationship before the visibility check is, as with any row a policy filters. So keep secrets out of what a condition can observe, and rely on the policies on the tables themselves for confidentiality.
 
-[Mapped Graph](/concepts/mapped-graph/) builds on the same scoping — each registered graph of existing relational tables is another named graph in `pdb_graphs`.
+[Mapped Graph](/concepts/mapped-graph/) builds on the same scoping — a mapped copy is always a named graph in `pdb_graphs`, and a topology graph is one unless it is registered into the default graph.
 
 ## What PostgreSQL tables give you
 
