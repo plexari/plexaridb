@@ -199,21 +199,11 @@ jobs:
           mkdir "$RUNNER_TEMP/release"
           mv "$RUNNER_TEMP"/builds/*/* "$RUNNER_TEMP/release/"
           cp install-remote.sh "$RUNNER_TEMP/release/install.sh"
-          # A version with a hyphen, such as 0.2.0-rc.1, is a pre-release,
-          # which GitHub never serves as the latest release.
-          # A fix to an older version is not the latest either: installers
-          # and the image's `latest` tag stay with the highest version.
-          kind=()
-          case "$GITHUB_REF_NAME" in
-              *-*) kind=(--prerelease) ;;
-              *)
-                  released=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1000 --json tagName --jq '.[].tagName')
-                  newest=$(printf '%s\n' "$released" "$GITHUB_REF_NAME" | sort -V | tail -n 1)
-                  [ "$newest" = "$GITHUB_REF_NAME" ] && kind=(--latest) || kind=(--latest=false) ;;
-          esac
+          released=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1000 --json tagName --jq '.[].tagName')
+          kind=$(bash scripts/ci/release-kind.sh "$GITHUB_REF_NAME" <<< "$released")
           gh release create "$GITHUB_REF_NAME" --verify-tag \
             --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" \
-            "${kind[@]}" "$RUNNER_TEMP"/release/*
+            "$kind" "$RUNNER_TEMP"/release/*
 
   # The images go out after the release, each under a tag of its own
   # architecture, then under the version, which names both.  Only the

@@ -118,13 +118,14 @@ for t in "${targets[@]}"; do
         "$(docker exec "$name" psql -U postgres -X -At -c "SELECT to_regproc('plexaridb.pdb_cypher') IS NOT NULL, to_regclass('plexaridb.pdb_audit_log') IS NOT NULL" 2>&1)" "t|t"
     docker rm -fv "$name" >/dev/null 2>&1
     # A superuser and a database named in files, with a space and a
-    # quote; and a port of its own.
+    # quote; and a port of its own.  Alpine's socket directory is
+    # /run/postgresql, Debian's /var/run/postgresql.
     names=$(mktemp -d); echo "app two" > "$names/user"; echo "app's graph" > "$names/db"; chmod -R a+rX "$names"
     start_bolt -v "$names:/run/names:ro" -e POSTGRES_USER_FILE=/run/names/user -e POSTGRES_DB_FILE=/run/names/db -e PDB_OPTIONAL_MODULES=cdc "$img" -c port=5433
     check "another superuser gets the extension, the audit log and the optional module" \
         "$(docker exec "$name" psql -p 5433 -U "app two" -d "app's graph" -X -At -c "SELECT to_regproc('plexaridb.pdb_cypher') IS NOT NULL, to_regclass('plexaridb.pdb_audit_log') IS NOT NULL, to_regproc('plexaridb.pdb_cdc_poll') IS NOT NULL" 2>&1)" "t|t|t"
     check "the Bolt server connects as that superuser" \
-        "$(docker exec "$name" sh -c 'for p in /proc/[0-9]*; do [ "$(cat "$p/comm" 2>/dev/null)" != plexaridb-bolt ] || tr "\0" "\n" < "$p/cmdline"; done' | grep -o 'dbname=.*')" "dbname='app\\'s graph' host='/var/run/postgresql' port=5433 user='app two'"
+        "$(docker exec "$name" sh -c 'for p in /proc/[0-9]*; do [ "$(cat "$p/comm" 2>/dev/null)" != plexaridb-bolt ] || tr "\0" "\n" < "$p/cmdline"; done' | grep -o 'dbname=.*' | sed "s|'/run/|'/var/run/|")" "dbname='app\\'s graph' host='/var/run/postgresql' port=5433 user='app two'"
     rm -r "$names"
     docker exec "$name" sh -c 'for p in /proc/[0-9]*; do [ "$(cat "$p/comm" 2>/dev/null)" != plexaridb-bolt ] || kill -9 "${p#/proc/}"; done'
     check "the container ends with its Bolt server" "$(timeout 30 docker wait "$name")" "1"
