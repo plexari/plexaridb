@@ -52,7 +52,7 @@ import sys
 CSR = "src/engine/csr/"
 # (file, function that renames): the writer of its trailer, or why it has none
 PUBLISHERS = {
-    (CSR + "graph_store.c", "graph_store_build_pg"): "writer",
+    (CSR + "graph_store.c", "gs_build_place_base"): "graph_store_build_pg, its caller, writes and syncs the file",
     (CSR + "graph_store_segment.c", "gs_segment_write"): "writer",
     (CSR + "projection_store.c", "projection_store_build"): "writer",
     (CSR + "graph_store.c", "gs_floor_write_at"): "one small record, copied in one read",
@@ -61,6 +61,10 @@ PUBLISHERS = {
 # published by a link, not a rename: the empty first base
 WRITERS = [k for k, v in PUBLISHERS.items() if v == "writer"]
 WRITERS.append((CSR + "graph_store.c", "gs_write_empty_base_tmp"))
+# renames a file its caller has written: the caller writes the trailer and
+# syncs the file before the call
+PLACED = {(CSR + "graph_store.c", "gs_build_place_base"): "graph_store_build_pg"}
+WRITERS += [(path, caller) for (path, _), caller in PLACED.items()]
 READERS = [
     (CSR + "graph_store.c", "gs_trailer_invalid", "pdb_mapped_trailer_invalid("),
     (CSR + "graph_store.c", "graph_store_load", "gs_trailer_invalid("),
@@ -125,6 +129,11 @@ for key in PUBLISHERS:
 for path, name in PUBLISHERS:
     body = funcs.get(path, {}).get(name, "")
     first = re.search(r"(?<!durable_)\brename\s*\(", body)
+    if (path, name) in PLACED:
+        body = funcs.get(path, {}).get(PLACED[(path, name)], "")
+        first = re.search(r"\b%s\s*\(" % name, body)
+        if not first:
+            bad.append(f"{path}: {PLACED[(path, name)]} does not call {name}")
     if first and "pg_fsync(" not in body[:first.start()]:
         bad.append(f"{path}: {name} renames a file it has not synced")
 

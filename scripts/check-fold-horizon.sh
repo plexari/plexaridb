@@ -212,8 +212,8 @@ if b:
 b = need("gs_base_journal_pos_ex")
 if b and not re.search(r"if \(fd < 0\) \{ \(void\) gs_floor_read\(pos\); return; \}", b):
     bad.append(f"{GS}: gs_base_journal_pos_ex must read the floor when there is no base file")
-b = need("graph_store_build_pg")
-if b and "unlink(graph_store_floor_path())" not in b:
+b, p = need("graph_store_build_pg"), need("gs_build_place_base")
+if b and p and ("gs_build_place_base(" not in b or "unlink(graph_store_floor_path())" not in p):
     bad.append(f"{GS}: a build's publish must remove the floor its base supersedes")
 
 # 7. a TRUNCATE in the WAL

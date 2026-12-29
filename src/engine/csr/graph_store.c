@@ -1483,6 +1483,12 @@ typedef struct {
     uint64      truncations;      /* TRUNCATEs that emptied the store since the
                                    * slot was bound (under `lock`): a mapping
                                    * taken before one cannot be extended past it */
+    uint64 truncate_steps;        /* moved, under `lock`, when a TRUNCATE rolls the
+                                   * journal, again when it removes the base,
+                                   * and when the store is dropped or the slot
+                                   * changes hands: a build that began before
+                                   * any of these must not publish
+                                   * (gs_build_place_base) */
     /* The topology inserts published last, for the commit's identity check
      * (gs_claim): add_seq counts every one published since the slot was
      * bound and entry q sits at q modulo the ring's size.  Written under
@@ -3211,12 +3217,15 @@ bool plexaridb_csr_build_carry_runs = true;   /* copy untouched runs from the ol
  *            holds its snapshot and no lightweight lock, and after the wait
  *            takes the invalidations queued meanwhile, a full cache reset
  *            among them when the queue overflowed;
+ *   nodes_read  a build has read the store's nodes and holds no table's
+ *            lock (it holds the build lock);
  *   flush    a commit has rolled the journal and not yet flushed it (it
  *            holds checkpoints off and no lightweight lock).
  * Every point but consume waits for an advisory lock the test holds, one
  * key per point: pg_advisory_lock(x'5044425041555345'::bigint + n), n the
  * point's number below (publish 1, map 3, truncate 4, rename 5, pinned 6,
- * first_base 7, build_lock 8, delete_row 9, catalog_refreshed 10, flush 11).
+ * first_base 7, build_lock 8, delete_row 9, catalog_refreshed 10, flush 11,
+ * nodes_read 12).
  */
 enum
 {
@@ -3231,7 +3240,8 @@ enum
     GS_DEBUG_PAUSE_BUILD_LOCK,
     GS_DEBUG_PAUSE_DELETE_ROW,
     GS_DEBUG_PAUSE_CATALOG_REFRESHED,
-    GS_DEBUG_PAUSE_FLUSH
+    GS_DEBUG_PAUSE_FLUSH,
+    GS_DEBUG_PAUSE_NODES_READ
 };
 
 static const struct config_enum_entry gs_debug_pause_options[] = {
@@ -3247,6 +3257,7 @@ static const struct config_enum_entry gs_debug_pause_options[] = {
     {"delete_row", GS_DEBUG_PAUSE_DELETE_ROW, false},
     {"catalog_refreshed", GS_DEBUG_PAUSE_CATALOG_REFRESHED, false},
     {"flush", GS_DEBUG_PAUSE_FLUSH, false},
+    {"nodes_read", GS_DEBUG_PAUSE_NODES_READ, false},
     {NULL, 0, false}};
 
 static int gs_debug_pause = GS_DEBUG_PAUSE_OFF;
@@ -3977,6 +3988,7 @@ gs_drop_own_store(void)
         s->stale = false;
         s->dropped_count = 0;
         s->sidecar_loaded = true;
+        s->truncate_steps++; /* nor does a build publish into a dropped store */
         s->last_build_time = GetCurrentTimestamp();
         s->sync_journal_lo = s->sync_journal_hi = 0;
         s->sync_blob_lo = s->sync_blob_hi = 0;
@@ -4094,6 +4106,8 @@ gs_slot_clear(DeltaSlot *s)
     s->current_build_id = 0;
     s->pin_overflows   = 0;
     s->truncations     = 0;
+    s->truncate_steps++; /* a build begun under the last binding must
+                          * not publish, so it moves and never returns */
     pg_atomic_write_u64(&s->identity_tag, 0);
     pg_atomic_write_u64(&s->add_seq, 0);
     memset(&s->recent_adds, 0, sizeof(s->recent_adds));
@@ -5549,29 +5563,27 @@ graph_store_register_shmem_hooks(void)
         false,
         PGC_SUSET,
         0, NULL, NULL, NULL);
-    DefineCustomEnumVariable(
-        "plexaridb.debug_store_pause",
-        "Testing only: hold this backend at one point of a store publish.",
-        "publish stops a build after it renames its base into place and "
-        "before it consumes the delta; map stops a backend after it opens "
-        "the base it maps; truncate stops a TRUNCATE's trigger before it "
-        "removes the base; pinned stops a transaction after it pins its "
-        "base and registers its version; first_base stops a backend after it "
-        "writes an empty first base and before it puts it in place; "
-        "build_lock stops a build after it takes its build lock and before "
-        "it reads anything; delete_row stops a Cypher DELETE before each "
-        "node after its first; catalog_refreshed stops a Cypher statement "
-        "after it resolves the graph catalog and before it reads; each "
-        "waits for an advisory lock "
-        "the test holds.  "
-        "consume stops a build under the slot lock, after the buffer "
-        "changes and before the build time moves, until another backend "
-        "queues on the lock.",
-        &gs_debug_pause,
-        GS_DEBUG_PAUSE_OFF, gs_debug_pause_options,
-        PGC_SUSET,
-        GUC_NO_SHOW_ALL | GUC_NOT_IN_SAMPLE | GUC_DISALLOW_IN_FILE,
-        NULL, NULL, NULL);
+    DefineCustomEnumVariable("plexaridb.debug_store_pause",
+                             "Testing only: hold this backend at one point of a store publish.",
+                             "publish stops a build after it renames its base into place and "
+                             "before it consumes the delta; map stops a backend after it opens "
+                             "the base it maps; truncate stops a TRUNCATE's trigger before it "
+                             "removes the base; pinned stops a transaction after it pins its "
+                             "base and registers its version; first_base stops a backend after it "
+                             "writes an empty first base and before it puts it in place; "
+                             "build_lock stops a build after it takes its build lock and before "
+                             "it reads anything; nodes_read stops a build after it reads the "
+                             "nodes; delete_row stops a Cypher DELETE before each "
+                             "node after its first; catalog_refreshed stops a Cypher statement "
+                             "after it resolves the graph catalog and before it reads; each "
+                             "waits for an advisory lock "
+                             "the test holds.  "
+                             "consume stops a build under the slot lock, after the buffer "
+                             "changes and before the build time moves, until another backend "
+                             "queues on the lock.",
+                             &gs_debug_pause, GS_DEBUG_PAUSE_OFF, gs_debug_pause_options, PGC_SUSET,
+                             GUC_NO_SHOW_ALL | GUC_NOT_IN_SAMPLE | GUC_DISALLOW_IN_FILE, NULL, NULL,
+                             NULL);
     DefineCustomBoolVariable(
         "plexaridb.debug_lost_store_at_staging",
         "Testing only: judge a lost store when a write stages, not when a read maps.",
@@ -25793,6 +25805,80 @@ gs_note_foreign_labels(HTAB *set, Datum labels, const char *own_type)
     pfree(lns);
 }
 
+typedef enum GsPlaceResult
+{
+    GS_PLACE_DONE,
+    GS_PLACE_FAILED,   /* errno says why */
+    GS_PLACE_TRUNCATED /* a TRUNCATE came between; nothing changed */
+} GsPlaceResult;
+
+/*
+ * gs_build_place_base -- puts a build's new base file in place, unless a
+ * TRUNCATE emptied the store since the build began.
+ *
+ * A build holds no table lock for all of its run, so a TRUNCATE can end
+ * between the build's read of the graph and here; the new base would then
+ * bring every truncated change back.  The check, the rename and the removal
+ * of the floor (which the base supersedes) are one section under the slot
+ * lock, the lock a TRUNCATE moves its count of steps under: either the base
+ * is in place first and the TRUNCATE removes it, or the build sees the
+ * TRUNCATE and leaves its floor alone.
+ *
+ * rename(2) is atomic: a backend that maps the old file keeps reading it,
+ * and one that opens the path afterwards gets the new one.  A superseded
+ * version a reader registered stays openable for its workers: linked before
+ * the rename, under the pin lock a registration takes, so no reader
+ * registers the outgoing base between the link and the rename
+ * (gs_version_register).  The old file stays open across the rename, so
+ * that its blocks are freed at the close, after the locks; a failed link is
+ * logged then too.
+ */
+static GsPlaceResult
+gs_build_place_base(uint64 steps_at_start, uint32 build_id)
+{
+    DeltaSlot *s = graph_store_get_my_slot();
+    int keep = open(graph_store_path(), O_RDONLY | PG_BINARY);
+    uint32 old_id = 0;
+    int place_errno = 0;
+    GsPlaceResult res = GS_PLACE_DONE;
+    GsLinkFailure link_fail;
+
+    link_fail.failed = false;
+    if (s != NULL)
+        LWLockAcquire(s->lock, LW_EXCLUSIVE);
+    if (s != NULL && s->truncate_steps != steps_at_start)
+        res = GS_PLACE_TRUNCATED;
+    else
+    {
+        if (s != NULL)
+        {
+            LWLockAcquire(s->pin_lock, LW_EXCLUSIVE);
+            if (gs_file_build_id(graph_store_path(), &old_id))
+                gs_version_link_locked(s, old_id, &link_fail);
+        }
+        if (rename(graph_store_tmp_path(), graph_store_path()) != 0)
+        {
+            place_errno = errno;
+            res = GS_PLACE_FAILED;
+        }
+        else
+        {
+            if (s != NULL)
+                s->current_build_id = build_id;
+            (void)unlink(graph_store_floor_path());
+        }
+        if (s != NULL)
+            LWLockRelease(s->pin_lock);
+    }
+    if (s != NULL)
+        LWLockRelease(s->lock);
+    if (keep >= 0)
+        close(keep);
+    gs_version_link_report(&link_fail);
+    errno = place_errno;
+    return res;
+}
+
 PG_FUNCTION_INFO_V1(graph_store_build_pg);
 Datum
 graph_store_build_pg(PG_FUNCTION_ARGS)
@@ -25862,6 +25948,8 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
     char       *node_epoch_snapshot = NULL; /* the base's snapshot, as text */
     int64       node_epoch_build_no = 1;     /* the stamp's next build number */
     int64       pre_build_heap_updates = 0;
+    uint64 pre_build_truncate_steps = 0;
+    GsPlaceResult placed;
     int64       pre_build_sidecar_entries = -1;
     GsJournalPos pre_build_journal_pos = {0, 0};
     uint32      published_build_id = 0;   /* the build id this build writes */
@@ -26035,6 +26123,7 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
             LWLockAcquire(build_slot->lock, LW_SHARED);
             pre_build_delta_count = build_slot->count;
             pre_build_heap_updates = build_slot->heap_updates;
+            pre_build_truncate_steps = build_slot->truncate_steps;
 
             /*
              * Also snapshot the journal's entry count at the same instant:
@@ -26730,6 +26819,7 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
     }
 
     gs_build_phase_mark("node ids");
+    gs_debug_pause_at(GS_DEBUG_PAUSE_NODES_READ, NULL);
     if (node_count > 0)
         elog(LOG, "graph_store_build: %d nodes, id range [%lld..%lld]",
              node_count, (long long)node_ids[0], (long long)node_ids[node_count-1]);
@@ -31373,54 +31463,31 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
 
     gs_debug_pause_at(GS_DEBUG_PAUSE_RENAME, NULL);
 
-    /* Atomic publish: rename(2) over the live path. POSIX guarantees the
-     * rename is atomic on the same filesystem; any backend that holds an
-     * mmap on the old inode keeps reading consistent old data, while
-     * callers of graph_store_load() after this point pick up the new
-     * inode. If rename fails (different filesystem, EACCES, ENOSPC on
-     * the target dir's parent), unlink the tmp and surface the error. */
-    /* A superseded version a reader registered stays openable for its
-     * workers: linked before the rename, under the pin lock a registration
-     * takes, so no reader registers the outgoing base between the link and
-     * the rename (gs_version_register).  A failed link is logged after the
-     * lock is released. */
+    placed = gs_build_place_base(pre_build_truncate_steps, published_build_id);
+    if (placed != GS_PLACE_DONE)
     {
-        DeltaSlot  *ps = graph_store_get_my_slot();
-        uint32      old_id = 0;
-        int         rename_errno = 0;
-        GsLinkFailure link_fail;
+        int place_errno = errno;
 
-        link_fail.failed = false;
-        if (ps != NULL)
-        {
-            LWLockAcquire(ps->pin_lock, LW_EXCLUSIVE);
-            if (gs_file_build_id(graph_store_path(), &old_id))
-                gs_version_link_locked(ps, old_id, &link_fail);
-        }
-        if (rename(graph_store_tmp_path(), graph_store_path()) != 0)
-            rename_errno = errno;
-        else if (ps != NULL)
-            ps->current_build_id = published_build_id;
-        if (ps != NULL)
-            LWLockRelease(ps->pin_lock);
-        gs_version_link_report(&link_fail);
-        if (rename_errno != 0)
-        {
-            (void) unlink(graph_store_tmp_path());
-            hash_destroy(id_to_idx);
-            pfree(degrees);
-            pfree(node_ids);
-            SPI_finish();
-            errno = rename_errno;
-            elog(ERROR, "graph_store_build: rename(%s, %s) failed: %m",
-                 graph_store_tmp_path(), graph_store_path());
-        }
+        (void)unlink(graph_store_tmp_path());
+        hash_destroy(id_to_idx); /* not in a context an abort frees */
+        SPI_finish();
+        errno = place_errno;
+        if (placed == GS_PLACE_FAILED)
+            elog(ERROR, "graph_store_build: rename(%s, %s) failed: %m", graph_store_tmp_path(),
+                 graph_store_path());
+        /* An error, not a skipped build: this transaction has stamped the
+         * node epoch for the base it does not publish. */
+        ereport(ERROR, (errcode(ERRCODE_T_R_SERIALIZATION_FAILURE),
+                        errmsg("graph_store_build: a TRUNCATE emptied the graph store while this "
+                               "build ran"),
+                        errdetail("The build read the graph from before the TRUNCATE, so its "
+                                  "result was discarded."),
+                        errhint("Build again to take in what was written since the TRUNCATE.")));
     }
     /* A published base supersedes a journal redo could not complete: the
      * history it needs starts here.  Retention runs against the new
      * position as well, so a quiet database still sheds old history. */
     gs_journal_clear_broken(MyDatabaseId, PDB_STORE_ALL_EDGES_GID);
-    (void) unlink(graph_store_floor_path());   /* the base supersedes it */
     gs_journal_prune(MyDatabaseId, PDB_STORE_ALL_EDGES_GID, &pre_build_journal_pos);
 
     /* A build folds every fold segment in: the new base (whether built
@@ -32225,6 +32292,7 @@ gs_truncate_store_files(void)
          * floor, with no base -- and there are none. */
         s->sidecar_loaded = true;
         s->truncations++;
+        s->truncate_steps++;
         s->last_build_time = gs_own_build_time = GetCurrentTimestamp();
         gs_slot_change_end(s);
         LWLockRelease(s->lock);
@@ -32365,6 +32433,7 @@ graph_store_redo_truncate(Oid db, uint32 seq, const uint8 *id)
         s->dropped_count = 0;
         s->sidecar_loaded = false;
         s->truncations++;
+        s->truncate_steps++;
         s->last_build_time = GetCurrentTimestamp();
         gs_slot_change_end(s);
         LWLockRelease(s->lock);
@@ -32491,6 +32560,9 @@ graph_store_truncate_trigger(PG_FUNCTION_ARGS)
         {
             gs_slot_set_tail(slot, floor.seq, floor.offset);
             ticket = ++slot->journal_written;
+            /* From here no build that began earlier publishes: it would
+             * remove the floor written below. */
+            slot->truncate_steps++;
             LWLockRelease(slot->lock);
             /* The journal's durable point must reach the roll before the
              * floor names it: a server start cuts the journal back to its

@@ -54,6 +54,8 @@ NOT_THE_DATABASES = {
     "sync_lock": "the slot's own journal flush lock, set once at the shared-memory start",
     "capacity": "the slot's size, fixed at the shared-memory start",
     "entries": "count says how many are live",
+    "truncate_steps": "gs_slot_clear moves it and never sets it back: a build begun "
+                      "under the last binding must see it changed",
 }
 # function -> the functions that may call it (the COMMIT path).  Each caller
 # is itself listed, so the path stays the COMMIT path all the way down:
