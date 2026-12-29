@@ -532,12 +532,9 @@ pdb_idx_costestimate(PlannerInfo *root, IndexPath *path, double loop_count,
              * (adjust_rowcount_for_semijoins).  A backend that has never
              * mapped the store doesn't get this index until it does;
              * execution-time paths (amrescan) may still load. */
-            if (!graph_store_loaded_raw() ||
-                graph_store_neighbor_tids_base() == NULL ||
-                graph_store_heap_tid_relfilenumber() !=
-                    pdb_idx_rel_filenumber(rte->relid) ||
-                graph_store_delta_count() != 0 ||
-                graph_store_segments_pending() != 0 ||
+            if (!graph_store_loaded_raw() || graph_store_neighbor_tids_base() == NULL ||
+                graph_store_heap_tid_relfilenumber() != pdb_idx_rel_filenumber(rte->relid) ||
+                graph_store_delta_count_for_plan() != 0 || graph_store_segments_pending() != 0 ||
                 graph_store_heap_update_count() != 0)
             {
                 *indexStartupCost = disable_cost;

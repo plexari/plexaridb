@@ -26,13 +26,15 @@ use strict;
 use warnings;
 use PostgreSQL::Test::Cluster;
 use PostgreSQL::Test::Utils;
-use Test::More tests => 16;
+use Test::More tests => 43;
 
 my $node = PostgreSQL::Test::Cluster->new('publish_window');
 $node->init;
 $node->append_conf('postgresql.conf', "shared_preload_libraries = 'plexaridb'");
 # No janitor: the builds below are the test's own.
 $node->append_conf('postgresql.conf', "plexaridb.csr_janitor_enabled = off");
+# The smallest buffer, for the overflow at the end.
+$node->append_conf('postgresql.conf', "plexaridb.delta_capacity = 10000");
 $node->start;
 
 $node->safe_psql('postgres', 'CREATE DATABASE pw');
@@ -104,6 +106,122 @@ $fill->(3001, 3300);
 is("$out|$err", '300|', 'a REPEATABLE READ count across the consume counts every node');
 
 is($consumes->(), 3, 'each of those reads queued on the build\'s lock inside the window');
+
+# The consume window again, for a session whose last read found nothing
+# pending.  It then commits a relationship, and the build that folds it
+# stops with the buffer emptied: nothing pending again, under the build time
+# from before.  The session's next read must not take that for the state
+# it saw last.
+$node->safe_psql('pw', 'SELECT pdb_graph_store_build()');
+for my $isolation ('READ COMMITTED', 'REPEATABLE READ')
+{
+    my $a = $node->background_psql('pw', on_error_stop => 0);
+    my $count = 'SELECT count(*) FROM pdb_edges WHERE from_node = 201';
+    my $was = $a->query_safe($count);
+    $a->query_safe(q{SELECT pdb_create_edge(201, 202, 'own', '{}')});
+    my $b = $node->background_psql('pw');
+    my $bpid = $b->query_safe('SELECT pg_backend_pid()');
+    $b->query_safe(q{SET plexaridb.debug_store_pause = 'consume'});
+    $b->query_until(qr/building/, "\\echo building\nSELECT pdb_graph_store_build();\n");
+    $wait_for->($bpid, q{wait_event = 'PgSleep'}, 'the build pausing at the consume');
+    $a->query_safe("BEGIN ISOLATION LEVEL $isolation");
+    is($a->query($count), $was + 1,
+       "$isolation: a session reads the relationship it committed just before the consume");
+    is($a->query($count), $was + 1, "$isolation: and again in the same transaction");
+    $a->query_safe('COMMIT');
+    $a->quit;
+    $b->query('SELECT 1');
+    $b->quit;
+    $node->safe_psql('pw', 'SELECT pdb_graph_store_build()');
+}
+is($consumes->(), 5, 'both waited for the build');
+
+# A transaction that keeps the base it began with, across a build that
+# takes in what another session committed since.  Nothing is pending in the
+# buffer then, and the transaction's base does not hold the changes: every
+# path that reads the base alone when nothing is pending must see that this
+# base is not the one the buffer extends.  Each query is asked in the open
+# transaction and again after it.
+$node->safe_psql('pw', q{
+    SELECT count(pdb_create_node(i, 'kept', jsonb_build_object('u', i))) FROM generate_series(501, 540) i});
+$node->safe_psql('pw', q{
+    SELECT count(pdb_create_edge(i, i + 1, 'k', '{}')) FROM generate_series(501, 520) i});
+my @kept = (
+    ['rows of a hop', 'MATCH (a:kept {u: 501})-[:k]->(b) RETURN b.u AS x ORDER BY x'],
+    ['a typed count', 'MATCH ()-[r:k]->() RETURN count(r) AS x'],
+    ['two hops', 'MATCH (a:kept {u: 501})-[:k]->()-[:k]->(c) RETURN count(*) AS x'],
+    ['a variable length', 'MATCH (a:kept {u: 501})-[:k*1..3]->(b) RETURN count(DISTINCT b) AS x'],
+    ['a grouped count', 'MATCH (a:kept)-[:k]->(b:kept) RETURN a.u AS u, count(b) AS x ORDER BY x DESC, u LIMIT 2'],
+    ['a label count', 'MATCH (n:kept) RETURN count(n) AS x'],
+    ['a shortest path', 'MATCH p = shortestPath((a:kept {u: 501})-[:k*..5]->(b:kept {u: 535})) RETURN length(p) AS x'],
+    ["a node's run", undef, 'SELECT pdb_graph_store_segment_peek(501)::text'],
+    ['a deleted relationship', 'MATCH (a:kept {u: 510})-[:k]->(b) RETURN count(b) AS x'],
+);
+my $id = 600;
+for my $case (@kept)
+{
+    my ($what, $cypher, $plain) = @$case;
+    my $sql = $plain // "SELECT string_agg(j::text, ' ') FROM pdb_cypher(\$c\$$cypher\$c\$) j";
+    my $a = $node->background_psql('pw', on_error_stop => 0);
+
+    $node->safe_psql('pw', 'SELECT pdb_graph_store_build()');
+    $a->query_safe('BEGIN');
+    my $first = $a->query_safe($sql);
+    $id++;
+    $node->safe_psql('pw', qq{
+        SELECT pdb_create_node($id, 'kept', jsonb_build_object('u', $id));
+        SELECT pdb_create_edge(501, $id, 'k', '{}'), pdb_create_edge($id, 535, 'k', '{}');
+        DELETE FROM pdb_edges WHERE from_node = 510});
+    $node->safe_psql('pw', 'SELECT pdb_graph_store_build()');
+    my $open = $a->query($sql);
+    $a->query_safe('COMMIT');
+    $a->quit;
+    is($open, $node->safe_psql('pw', $sql),
+       "$what: an open transaction reads what was committed and built since its first read");
+    $node->safe_psql('pw', qq{
+        DELETE FROM pdb_edges WHERE from_node = $id;
+        SELECT pdb_create_edge(510, 511, 'k', '{}')});
+    isnt($open, $first, "$what: which differs from its first read");
+}
+$node->safe_psql('pw', q{
+    DELETE FROM pdb_edges WHERE from_node = 201 OR from_node BETWEEN 501 AND 700;
+    DELETE FROM pdb_nodes WHERE node_type = 'kept'});
+
+# A session's own commit, between two snapshots that look alike.  A view of
+# the pending changes is used again for a later snapshot when no other
+# transaction ended in between, which the snapshots' bounds and the number of
+# transactions running tell.  A session's own transaction is in neither: with
+# an older transaction open and a newer one ended, the snapshot before its
+# commit and the one after it have the same bounds and the same count.  The
+# command number must agree too, so each case bumps it by one more.
+$node->safe_psql('pw', 'CREATE TABLE bump (i int)');
+{
+    my $old = $node->background_psql('pw');
+    $old->query_safe('BEGIN');
+    $old->query_safe('SELECT pg_current_xact_id()');
+    my $a = $node->background_psql('pw', on_error_stop => 0);
+    my $count = 'SELECT count(*) FROM pdb_edges WHERE from_node = 203';
+    my @seen;
+    for my $bumps (0 .. 3)
+    {
+        $a->query_safe('BEGIN');
+        $a->query_safe('SELECT pg_current_xact_id()');
+        $node->safe_psql('pw', 'SELECT pg_current_xact_id()');
+        $a->query_safe($count);
+        $a->query_safe(q{SELECT pdb_create_edge(203, 204, 'own', '{}')});
+        $a->query_safe('COMMIT');
+        $a->query_safe('BEGIN');
+        $a->query_safe('INSERT INTO bump VALUES (1)') for (1 .. $bumps);
+        push @seen, scalar $a->query($count);
+        $a->query_safe('COMMIT');
+    }
+    is(join(',', @seen), '1,2,3,4',
+       'a session reads its own commit under a snapshot that looks like the one before it');
+    $a->quit;
+    $old->query_safe('COMMIT');
+    $old->quit;
+}
+$node->safe_psql('pw', 'DELETE FROM pdb_edges WHERE from_node = 203');
 
 # The map window.  A new session opens the base and stops before it reads
 # anything of it; a build publishes and finishes; the session goes on with
@@ -226,6 +344,33 @@ $node->safe_psql('pw', q{
     is($node->safe_psql('pw', q{
            SELECT count(*)::text || '/' || pdb_node_has_label(9186, 'pw')::text FROM pdb_nodes}),
        '0/false', 'and after it, nothing');
+}
+
+# The overflow.  An old snapshot holds back more changes than the buffer
+# takes, so the build that meets them leaves the buffer empty and marked:
+# the changes are in the journal, and an empty buffer is not "none".
+{
+    $node->safe_psql('pw', q{
+        SELECT count(pdb_create_node(i, 'over', jsonb_build_object('u', i))) FROM generate_series(1, 5) i});
+    $node->safe_psql('pw', q{SELECT pdb_create_edge(1, 2, 'o', '{}')});
+    $node->safe_psql('pw', 'SELECT pdb_graph_store_build()');
+    my $old = $node->background_psql('pw');
+    $old->query_safe('BEGIN ISOLATION LEVEL REPEATABLE READ');
+    $old->query_safe('SELECT count(*) FROM pdb_nodes');
+    $node->safe_psql('pw', q{SELECT pdb_create_edge(1, 3, 'o', '{}')});
+    $node->safe_psql('pw', q{
+        SELECT count(pdb_create_node(i, 'filler', '{}')) FROM generate_series(20001, 31000) i});
+    $node->safe_psql('pw', 'SELECT pdb_graph_store_build()');
+    like($node->safe_psql('pw', 'SELECT pdb_graph_store_info()'),
+         qr/delta_pending=0, .*stale=YES/, 'the build left more than the buffer holds');
+    is($node->safe_psql('pw', q{
+           SELECT string_agg(j::text, ' ') FROM
+           pdb_cypher('MATCH (a:over {u: 1})-[:o]->(b) RETURN b.u AS x ORDER BY x') j}),
+       '{"x": 2} {"x": 3}', 'a hop reads the changes from the journal');
+    is($node->safe_psql('pw', 'SELECT count(*) FROM pdb_edges WHERE from_node = 1'),
+       '2', 'and so does SQL');
+    $old->query_safe('COMMIT');
+    $old->quit;
 }
 
 $node->stop;

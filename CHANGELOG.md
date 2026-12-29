@@ -10,6 +10,30 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 
 ### Fixed
 
+- **A read could miss changes that were already committed.**  There was no
+  error, and a `SET` or `DELETE` that found its rows this way skipped the ones
+  it missed.  The missed changes themselves were safe.  It happened:
+  - in a transaction that had already read the graph, when another session
+    committed changes and the graph store was then rebuilt, which also happens
+    in the background.  Several Cypher queries answered without those changes
+    until the transaction ended;
+  - for a moment while a rebuild finished;
+  - in a session's reads after its own commit, while other transactions were
+    open: they could leave out what it had just committed.
+  - **Test:** `test/tap/t/038_store_publish_window.pl`.
+- **A hot standby, and the server it became, could miss replicated changes.**
+  On a standby, several Cypher queries answered without the changes made since
+  the standby's copy of the graph store was built.  After a promotion, a
+  database that had been read on the standby answered graph queries, in SQL
+  and in Cypher, without the changes replicated since its first read there,
+  until the store was rebuilt or the server restarted.  The changes were in
+  the store's files throughout, but a write made on the promoted server in
+  that time may have been decided without them.
+  - **Test:** `test/tap/t/091_standby_reads_changes.pl`.
+- **A Cypher query could stop with "graph adjacency is incomplete"** after a
+  rebuild beside a long-running transaction, when more changes were waiting
+  than `plexaridb.delta_capacity` holds.  It reads them from the store's files.
+  - **Test:** `test/tap/t/038_store_publish_window.pl`.
 - **The container image's trial Bolt server starts with more settings.**  With
   `PLEXARIDB_BOLT=open` it did not see a user or a database given with
   `POSTGRES_USER_FILE` or `POSTGRES_DB_FILE`, a port given as a server

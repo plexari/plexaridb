@@ -1372,6 +1372,12 @@ typedef struct {
     LWLock     *sync_lock;       /* the one backend flushing the journal
                                   * (gs_journal_make_durable); taken before
                                   * `lock`, never after */
+    /* Odd while a build, a fold, a TRUNCATE or a drop empties or refills
+     * the buffer, and moved on when it is done (gs_slot_change_begin):
+     * `count`, `edge_count` and `last_build_time` mean something only
+     * together, and a reader without `lock` takes them together through
+     * gs_slot_state. */
+    pg_atomic_uint32 change_seq;
     int32       count;
     int32       edge_count;      /* of them, ops on edges: topology and edge
                                   * property versions, not node ops */
@@ -1387,6 +1393,11 @@ typedef struct {
                                   * (re)loaded.  Guards the
                                   * once-per-startup replay in
                                   * graph_store_load. */
+    bool filled_in_recovery;     /* the buffer was filled while this server
+                                  * replayed another's WAL: redo appends to
+                                  * the journal only, so it lacks what came
+                                  * after, and is filled again when recovery
+                                  * has ended (gs_slot_refill_promoted) */
     int64       dropped_count;
     /*
      * Edge UPDATE statements since the heap TIDs were captured.  A
@@ -1490,6 +1501,76 @@ typedef struct {
 } DeltaSlot;
 
 #define GS_TAIL_OFFSET_BITS 40
+
+/*
+ * The buffer's counts and the build time they belong to.
+ *
+ * A build publishes its base, then, under the slot lock, drops from the
+ * buffer what the base took in and moves the build time.  Between the two a
+ * reader without the lock would find the buffer emptied and the old time:
+ * its old base would look current with nothing pending over it, and every
+ * row the build took in would be missing from the answer.  So whoever
+ * replaces the buffer's content marks the slot while it does
+ * (gs_slot_change_begin, gs_slot_change_end), and a reader that meets the
+ * mark waits for the lock.  An append needs no mark: it only adds.
+ */
+typedef struct GsSlotState
+{
+    int32 count;
+    int32 edge_count;
+    TimestampTz last_build_time;
+    bool stale; /* the buffer lacks entries the journal has */
+} GsSlotState;
+
+/* The caller holds the slot lock exclusively.  An error in between leaves
+ * the mark: readers then take the lock, until the next change ends it. */
+static void
+gs_slot_change_begin(DeltaSlot *s)
+{
+    (void)pg_atomic_fetch_or_u32(&s->change_seq, 1); /* a full barrier */
+}
+
+static void
+gs_slot_change_end(DeltaSlot *s)
+{
+    if (pg_atomic_read_u32(&s->change_seq) & 1)
+        (void)pg_atomic_fetch_add_u32(&s->change_seq, 1); /* a full barrier */
+}
+
+static void
+gs_slot_state(DeltaSlot *s, GsSlotState *st)
+{
+    bool locked;
+    uint32 seq = pg_atomic_read_u32(&s->change_seq);
+
+    if (likely((seq & 1) == 0))
+    {
+        pg_read_barrier();
+        st->count = *((volatile int32 *)&s->count);
+        st->edge_count = *((volatile int32 *)&s->edge_count);
+        st->last_build_time = *((volatile TimestampTz *)&s->last_build_time);
+        st->stale = *((volatile bool *)&s->stale);
+        pg_read_barrier();
+        if (likely(pg_atomic_read_u32(&s->change_seq) == seq))
+            return;
+    }
+    locked = LWLockHeldByMe(s->lock);
+    if (!locked)
+        LWLockAcquire(s->lock, LW_SHARED);
+    st->count = s->count;
+    st->edge_count = s->edge_count;
+    st->last_build_time = s->last_build_time;
+    st->stale = s->stale;
+    if (!locked)
+        LWLockRelease(s->lock);
+}
+
+/* The local id of the top-level transaction (as plexaridb.c reads it). */
+#if PG_VERSION_NUM >= 170000
+#define GS_MY_LXID (MyProc->vxid.lxid)
+#else
+#define GS_MY_LXID (MyProc->lxid)
+#endif
 
 /* Set the slot's journal end, under its lock (exclusive). */
 static void
@@ -3812,8 +3893,10 @@ gs_sidecar_replay_locked(DeltaSlot *slot)
     GsJournalPos from;
     DeltaEntry *ents = NULL;
     int64 n = 0, k;
+    volatile bool read = false;
 
     slot->sidecar_loaded = true;    /* one attempt per load, success or not */
+    slot->filled_in_recovery = RecoveryInProgress();
 
     /* A buffer that already holds entries IS the journal's tail: every
      * commit since the base wrote to both.  Replaying onto it would hold
@@ -3827,8 +3910,20 @@ gs_sidecar_replay_locked(DeltaSlot *slot)
      * one committing now, or a prepared one -- belongs in the buffer as
      * its PRE_COMMIT put it there, for each reader's snapshot to judge.
      * Passed over, it would be gone from the buffer when it commits. */
-    if (!gs_journal_collect(from, NULL, GS_COLLECT_LIVE,
-                            &ents, &n, NULL, NULL, NULL, NULL))
+    PG_TRY();
+    {
+        read = gs_journal_collect(from, NULL, GS_COLLECT_LIVE, &ents, &n, NULL, NULL, NULL, NULL);
+    }
+    PG_CATCH();
+    {
+        /* The attempt counts as made and the buffer has nothing: marked,
+         * so that readers take the journal until a build fills it. */
+        slot->stale = true;
+        gs_slot_change_end(slot);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    if (!read)
     {
         slot->stale = true;
         if (ents) pfree(ents);
@@ -3876,6 +3971,7 @@ gs_drop_own_store(void)
     {
         LWLockAcquire(s->sync_lock, LW_EXCLUSIVE);
         LWLockAcquire(s->lock, LW_EXCLUSIVE);
+        gs_slot_change_begin(s);
         s->count = 0;
         s->edge_count = 0;
         s->stale = false;
@@ -3887,6 +3983,7 @@ gs_drop_own_store(void)
         s->sync_dir = false;
         gs_slot_set_tail(s, 0, 0);
         s->last_lsn = 0;
+        gs_slot_change_end(s);
         LWLockRelease(s->lock);
     }
     graph_store_drop_database_stores(MyDatabaseId);
@@ -3964,11 +4061,13 @@ gs_slot_clear(DeltaSlot *s)
 {
     s->count           = 0;
     pg_atomic_write_u32(&s->group_head, GS_GROUP_NONE);
+    pg_atomic_write_u32(&s->change_seq, 0);
     s->edge_count      = 0;
     s->stale           = false;
     s->mapped_graph_pending = false;
     s->index_pending   = false;
     s->sidecar_loaded  = false;
+    s->filled_in_recovery = false;
     s->dropped_count   = 0;
     s->heap_updates    = 0;
     s->last_build_time = 0;
@@ -4053,7 +4152,39 @@ gs_slot_replay_if_needed(DeltaSlot *s)
         return;
     LWLockAcquire(s->lock, LW_EXCLUSIVE);
     if (!s->sidecar_loaded)
+    {
+        gs_slot_change_begin(s);
         gs_sidecar_replay_locked(s);
+        gs_slot_change_end(s);
+    }
+    LWLockRelease(s->lock);
+}
+
+/*
+ * A standby that was read from has a buffer from its first read, and every
+ * change replayed since is in the journal alone.  Its readers take the
+ * journal while it is a standby; promoted, they take the buffer, so the
+ * first use of the slot after recovery fills it again.  Every reader and
+ * writer resolves the slot first, so nothing is published before that.
+ */
+static void
+gs_slot_refill_promoted(DeltaSlot *s)
+{
+    if (RecoveryInProgress() || LWLockHeldByMe(s->lock) ||
+        pg_atomic_read_u64(&s->identity_tag) == 0)
+        return;
+    LWLockAcquire(s->lock, LW_EXCLUSIVE);
+    if (s->filled_in_recovery)
+    {
+        gs_slot_change_begin(s);
+        s->count = 0;
+        s->edge_count = 0;
+        s->dropped_count = 0;
+        s->stale = false;
+        gs_slot_set_tail(s, 0, 0); /* read from the files */
+        (void)gs_sidecar_replay_locked(s);
+        gs_slot_change_end(s);
+    }
     LWLockRelease(s->lock);
 }
 
@@ -5092,6 +5223,8 @@ graph_store_get_my_slot(void)
                          gs_identity_tag(gs_identity.id)) &&
                 gs_slot_identity_gate(shared_delta))
                 gs_slot_replay_if_needed(shared_delta);
+            if (unlikely(shared_delta->filled_in_recovery))
+                gs_slot_refill_promoted(shared_delta);
             return shared_delta;
         }
         /* Generation mismatch: the slot was reclaimed. Drop the cache
@@ -5116,6 +5249,8 @@ graph_store_get_my_slot(void)
             LWLockRelease(shared_pool->registry_lock);
             if (gs_slot_identity_gate(s))
                 gs_slot_replay_if_needed(s);
+            if (unlikely(s->filled_in_recovery))
+                gs_slot_refill_promoted(s);
             return s;
         }
         if (s->db_oid == InvalidOid && free_slot < 0)
@@ -5309,6 +5444,7 @@ graph_store_shmem_startup_hook(void)
             pg_atomic_init_u64(&s->base_entries, 0);
             pg_atomic_init_u64(&s->tail_packed, 0);
             pg_atomic_init_u32(&s->group_head, GS_GROUP_NONE);
+            pg_atomic_init_u32(&s->change_seq, 0);
             gs_slot_clear(s);
         }
     }
@@ -5469,6 +5605,7 @@ delta_clear(void)
 
     if (!s) return;
     LWLockAcquire(s->lock, LW_EXCLUSIVE);
+    gs_slot_change_begin(s);
     count_before_clear = s->count;
     s->count = 0;
     s->edge_count = 0;
@@ -5485,6 +5622,7 @@ delta_clear(void)
      * on disk records. */
     s->sidecar_loaded = false;
 
+    gs_slot_change_end(s);
     LWLockRelease(s->lock);
 }
 
@@ -5522,6 +5660,7 @@ delta_consume_prefix(int32 prefix_count)
     }
 
     LWLockAcquire(s->lock, LW_EXCLUSIVE);
+    gs_slot_change_begin(s);
 
     if (prefix_count > s->count)
         prefix_count = s->count;
@@ -5596,7 +5735,25 @@ delta_consume_prefix(int32 prefix_count)
             s->sidecar_loaded = true;
         }
         else
-            s->stale = !gs_sidecar_replay_locked(s);
+        {
+            PG_TRY();
+            {
+                s->stale = !gs_sidecar_replay_locked(s);
+            }
+            PG_CATCH();
+            {
+                /* The new base is in place and the buffer lost what it
+                 * held past it: every reader takes the journal instead,
+                 * until a build fills the buffer again. */
+                s->count = 0;
+                s->edge_count = 0;
+                s->stale = true;
+                s->last_build_time = gs_own_build_time = GetCurrentTimestamp();
+                gs_slot_change_end(s);
+                PG_RE_THROW();
+            }
+            PG_END_TRY();
+        }
     }
     else
     {
@@ -5607,6 +5764,7 @@ delta_consume_prefix(int32 prefix_count)
     gs_debug_pause_at(GS_DEBUG_PAUSE_CONSUME, s->lock);
 
     s->last_build_time = gs_own_build_time = GetCurrentTimestamp();
+    gs_slot_change_end(s);
 
     LWLockRelease(s->lock);
 }
@@ -8414,6 +8572,10 @@ gs_discard_staged(void)
  * Other backends' staged entries are invisible by design: they are
  * uncommitted, and showing them would show an edge that may roll back.
  */
+static DeltaEntry *gs_delta_snapshot_view(int32 *n);
+static void gs_staging_first_inval(void);
+static inline bool gs_buffer_extends_mapping_locked(const DeltaSlot *slot);
+
 static DeltaEntry *
 gs_delta_snapshot(DeltaSlot *slot, int32 *out_count)
 {
@@ -8423,6 +8585,7 @@ gs_delta_snapshot(DeltaSlot *slot, int32 *out_count)
     int32       i;
 
     int32       out = 0;
+    bool from_view = false;
 
     /* The topology's view of the delta: property versions (op PROPS) ride
      * the same buffer and staging and are filtered out here, at the one
@@ -8430,6 +8593,19 @@ gs_delta_snapshot(DeltaSlot *slot, int32 *out_count)
     if (slot)
     {
         LWLockAcquire(slot->lock, LW_SHARED);
+        if (gs.loaded && (RecoveryInProgress() || !gs_buffer_extends_mapping_locked(slot)))
+        {
+            LWLockRelease(slot->lock);
+            from_view = true;
+        }
+    }
+    if (from_view)
+    {
+        snap = gs_delta_snapshot_view(&out);
+        total = out + gs_staged_count;
+    }
+    else if (slot)
+    {
         shared_count = slot->count;
         total = shared_count + gs_staged_count;
         if (total > 0)
@@ -8536,8 +8712,7 @@ delta_append(int8 op, int64 from_node, int64 to_node, int16 edge_type,
      * the index, which would refuse it.  An invalidation at commit would
      * come too late for this transaction's own later statements, such as
      * the rest of a DETACH DELETE (gs_delta_transition_inval). */
-    if (gs_staged_count == 0 && graph_store_delta_count() == 0)
-        gs_delta_transition_inval(0, 1);
+    gs_staging_first_inval();
 
     if (gs_staged_count == 0)
         gs_staged_gen++;            /* positions restart: no old handle may match */
@@ -8838,8 +9013,7 @@ gs_staged_reserve(void)
         MemoryContextSwitchTo(old);
         gs_staged_cap = newcap;
     }
-    if (gs_staged_count == 0 && graph_store_delta_count() == 0)
-        gs_delta_transition_inval(0, 1);
+    gs_staging_first_inval();
 
     if (gs_staged_count == 0)
         gs_staged_gen++;            /* positions restart: no old handle may match */
@@ -9057,6 +9231,110 @@ graph_store_outgrown(void)
     return due;
 }
 
+/*
+ * Whether the journal holds an entry past the position of the base this
+ * backend has mapped.  The answer where the shared buffer cannot give one:
+ * a base older than the newest, which the buffer does not extend, and a
+ * standby, where redo appends to the journal only.  An entry whose writer
+ * aborted or has not committed counts: the reader's view then judges it.
+ */
+static bool
+gs_journal_past_mapped(DeltaSlot *s)
+{
+    static XLogRecPtr at_lsn = InvalidXLogRecPtr;
+    static uint64 at_map = 0;
+    static bool answer = false;
+    XLogRecPtr lsn = InvalidXLogRecPtr;
+    GsJournalPos base;
+    GsJournalPos tail;
+
+    if (!plexaridb_csr_wal_enabled && !RecoveryInProgress())
+        return true; /* no journal to ask */
+    if (RecoveryInProgress())
+    {
+        /* The files are asked once per replay position: a walk asks this
+         * per node.  A writer's entries are replayed before its commit
+         * record, so a commit a snapshot sees has moved the position.  The
+         * position is read first: what is replayed meanwhile is at most
+         * counted early. */
+        lsn = GetXLogReplayRecPtr(NULL);
+        if (at_map == gs_map_generation && at_lsn == lsn && !XLogRecPtrIsInvalid(lsn))
+            return answer;
+    }
+    gs_mapped_journal_pos(&base);
+    if (!gs_slot_tail(s, &tail))
+        gs_journal_tail_pos(MyDatabaseId, gs_gid_nospi(), &tail);
+    answer = gs_journal_pos_cmp(&tail, &base) > 0;
+    at_lsn = lsn;
+    at_map = gs_map_generation;
+    return answer;
+}
+
+/*
+ * The pending changes over the base this backend has mapped.  The shared
+ * buffer extends the newest base, on a primary.  A transaction that keeps
+ * an older one has the changes between the two bases pending as well, and
+ * on a standby every change since the base is: they are in the journal,
+ * not in the buffer.  An empty buffer says nothing about those, so the
+ * journal is asked, and the answer is 1 when it holds any.
+ */
+static int32
+gs_pending_shared(DeltaSlot *s, bool edges_only)
+{
+    GsSlotState st;
+    int32 n;
+
+    gs_slot_state(s, &st);
+    n = edges_only ? st.edge_count : st.count;
+    /* A buffer that dropped entries, or was not filled at all, is empty
+     * after a build that left more than it holds. */
+    if (n == 0 && st.stale)
+        return 1;
+    if (n == 0 && gs.loaded &&
+        (st.last_build_time != gs.loaded_build_time || RecoveryInProgress()) &&
+        gs_journal_past_mapped(s))
+        n = 1;
+    return n;
+}
+
+/*
+ * The same for the planner, which may not map a newer base while it plans:
+ * without a pin the scan maps the newest base before it reads, so the
+ * buffer alone answers for the base the scan will have.
+ */
+int32
+graph_store_delta_count_for_plan(void)
+{
+    DeltaSlot *s = graph_store_get_my_slot();
+    GsSlotState st;
+
+    if (s == NULL || gs_pin_depth > 0 || RecoveryInProgress())
+        return graph_store_delta_count();
+    gs_slot_state(s, &st);
+    return (st.stale ? Max(st.count, 1) : st.count) + gs_staged_count;
+}
+
+/* This transaction's first staged change: when the shared buffer is empty
+ * too, a plan cached while nothing was pending is made again.  The buffer
+ * itself is asked, whatever base is mapped: it is what plans were made
+ * against (graph_store_delta_count_for_plan). */
+static void
+gs_staging_first_inval(void)
+{
+    DeltaSlot *s = graph_store_get_my_slot();
+    GsSlotState st;
+
+    if (gs_staged_count != 0)
+        return;
+    if (s != NULL)
+    {
+        gs_slot_state(s, &st);
+        if (st.count != 0 || st.stale)
+            return;
+    }
+    gs_delta_transition_inval(0, 1);
+}
+
 int32
 graph_store_delta_count(void)
 {
@@ -9073,7 +9351,7 @@ graph_store_delta_count(void)
      * staged writes.
      */
     if (!s) return gs_staged_count;
-    return s->count + gs_staged_count;
+    return gs_pending_shared(s, false) + gs_staged_count;
 }
 
 /*
@@ -9090,7 +9368,7 @@ graph_store_delta_edge_count(void)
     DeltaSlot *s = graph_store_get_my_slot();
 
     if (!s) return gs_staged_edge_count;
-    return s->edge_count + gs_staged_edge_count;
+    return gs_pending_shared(s, true) + gs_staged_edge_count;
 }
 
 /*
@@ -10918,7 +11196,11 @@ graph_store_load(void)
         {
             LWLockAcquire(s->lock, LW_EXCLUSIVE);
             if (!s->sidecar_loaded)
+            {
+                gs_slot_change_begin(s);
                 gs_sidecar_replay_locked(s);
+                gs_slot_change_end(s);
+            }
             LWLockRelease(s->lock);
         }
     }
@@ -14167,9 +14449,13 @@ typedef struct GsDeltaIndex
      * snapshot with the same visibility: every entry published since the
      * build belongs to a transaction that committed after this snapshot
      * was taken, which the snapshot cannot see.  (xmin, xmax, xcnt, curcid)
-     * equal means no commit came between: a commit shrinks the in-progress
-     * set or, when another transaction took its place, raises xmax. */
+     * equal means no other transaction's commit came between: one shrinks the
+     * in-progress set or, when another transaction took its place, raises
+     * xmax.  This backend's own commit may do neither, since a snapshot does
+     * not list the transaction it is taken in, so the reuse ends with the
+     * transaction (snap_lxid, its local id). */
     bool          snap_valid;
+    LocalTransactionId snap_lxid;
     TransactionId snap_xmin, snap_xmax;
     uint32        snap_xcnt;
     CommandId     snap_curcid;
@@ -14999,6 +15285,7 @@ static void
 gs_view_key(uint64 *key, GsJournalPos *tail_out, bool *journal_out)
 {
     DeltaSlot *slot = graph_store_get_my_slot();
+    GsSlotState st;
 
     memset(key, 0, 6 * sizeof(uint64));
     if (tail_out)
@@ -15008,15 +15295,19 @@ gs_view_key(uint64 *key, GsJournalPos *tail_out, bool *journal_out)
     if (slot)
     {
         key[0] = pg_atomic_read_u64(&slot->generation);
-        key[1] = (uint64) slot->last_build_time;
-        key[2] = (uint64) slot->count;      /* racy as a key is fine: it only grows between clears */
+        /* Together: a count read while a build empties the buffer, under
+         * the time from before it, could equal the key of an index this
+         * backend kept, which would then be read without the changes made
+         * since.  Within one build time the count only grows. */
+        gs_slot_state(slot, &st);
+        key[1] = (uint64)st.last_build_time;
+        key[2] = (uint64)st.count;
         /* Before the tail the index then reads: a publish writes the journal
          * and its tail before the count, so an entry the key counts is
          * behind the tail the index reads up to. */
         pg_read_barrier();
-        if (slot->stale || RecoveryInProgress() ||
-            (gs.loaded && gs.header != NULL &&
-             gs.loaded_build_time != slot->last_build_time))
+        if (st.stale || RecoveryInProgress() ||
+            (gs.loaded && gs.header != NULL && gs.loaded_build_time != st.last_build_time))
         {
             /* The buffer dropped entries, or this backend's mapped base is
              * not the one the buffer extends: the journal is the delta, and
@@ -16846,6 +17137,7 @@ gs_view_note_snapshot(GsDeltaIndex *ix, Snapshot snapshot)
     ix->snap_valid = snapshot != NULL && IsMVCCSnapshot(snapshot);
     if (ix->snap_valid)
     {
+        ix->snap_lxid = GS_MY_LXID;
         ix->snap_xmin = snapshot->xmin;
         ix->snap_xmax = snapshot->xmax;
         ix->snap_xcnt = snapshot->xcnt;
@@ -16873,7 +17165,7 @@ graph_store_delta_view_open(Snapshot snapshot)
              gs_view_key_same_base(gs_view_cache->key, key) &&
              (journal ? gs_journal_pos_cmp(&gs_view_cache->tail, &tail) <= 0
                       : key[2] >= gs_view_cache->key[2]) &&
-             gs_view_cache->snap_xmin == snapshot->xmin &&
+             gs_view_cache->snap_lxid == GS_MY_LXID && gs_view_cache->snap_xmin == snapshot->xmin &&
              gs_view_cache->snap_xmax == snapshot->xmax &&
              gs_view_cache->snap_xcnt == snapshot->xcnt &&
              gs_view_cache->snap_curcid == snapshot->curcid)
@@ -16959,6 +17251,43 @@ graph_store_delta_view_open(Snapshot snapshot)
     v->snapshot = snapshot;
     memset(v->memo_vis, -1, sizeof(v->memo_vis));
     return v;
+}
+
+/*
+ * The changes over the mapped base for a reader that merges entries itself
+ * (gs_delta_snapshot), where the shared buffer does not extend that base:
+ * the topology entries of a view, which reads the journal, that its
+ * snapshot sees, in journal order, with room for the staging after them.
+ * The caller may already hold a pointer into the mapping, so the mapping
+ * is held in place while the view opens.
+ */
+static DeltaEntry *
+gs_delta_snapshot_view(int32 *n)
+{
+    int was = gs_pin_depth;
+    GsDeltaView *volatile v = NULL;
+    DeltaEntry *snap;
+    int32 i;
+    int32 m = 0;
+
+    gs_pin_depth = 1;
+    PG_TRY();
+    {
+        v = graph_store_delta_view_open(ActiveSnapshotSet() ? GetActiveSnapshot() : NULL);
+    }
+    PG_FINALLY();
+    {
+        gs_pin_depth = was;
+    }
+    PG_END_TRY();
+    snap = palloc_extended((size_t)Max(v->ix->count + gs_staged_count, 1) * sizeof(DeltaEntry),
+                           MCXT_ALLOC_HUGE);
+    for (i = 0; i < v->ix->count; i++)
+        if (GS_OP_IS_TOPOLOGY(v->ix->ents[i].e.op) && gs_view_vis(v, v->ix->ents[i].e.xid))
+            snap[m++] = v->ix->ents[i].e;
+    graph_store_delta_view_close(v);
+    *n = m;
+    return snap;
 }
 
 void
@@ -17911,8 +18240,7 @@ graph_store_bfs(int64 start_node, int32 max_depth, int32 *result_count)
 
     /* Snapshot delta count for BFS sizing */
     {
-        DeltaSlot *bfs_slot = graph_store_get_my_slot();
-        int32 delta_cnt = (bfs_slot ? bfs_slot->count : 0) + gs_staged_count;
+        int32 delta_cnt = graph_store_delta_count();
 
         /* Check start node exists */
         if (node_id_to_index(start_id) < 0 && delta_cnt == 0)
@@ -17955,13 +18283,11 @@ graph_store_bfs(int64 start_node, int32 max_depth, int32 *result_count)
             bool need_free = false;
 
             {
-                DeltaSlot *bfs_inner_slot = graph_store_get_my_slot();
                 /* The walk reads adjacency only, and a node op leaves the
                  * base's runs exact (a node with edges is deleted after
                  * them; a new node's edges are edge ops), so only ops on
                  * edges send it through the merged reader. */
-                bool delta_empty = (!bfs_inner_slot || bfs_inner_slot->edge_count == 0)
-                                   && gs_staged_edge_count == 0
+                bool delta_empty = graph_store_delta_edge_count() == 0
                                    /* Pending segments route every expansion
                                     * through the merged reader, same as
                                     * pending delta. */
@@ -31889,6 +32215,7 @@ gs_truncate_store_files(void)
     {
         int32   before = s->count;
 
+        gs_slot_change_begin(s);
         s->count = 0;
         s->edge_count = 0;
         gs_delta_transition_inval(before, 0);
@@ -31899,6 +32226,7 @@ gs_truncate_store_files(void)
         s->sidecar_loaded = true;
         s->truncations++;
         s->last_build_time = gs_own_build_time = GetCurrentTimestamp();
+        gs_slot_change_end(s);
         LWLockRelease(s->lock);
     }
     if (keep >= 0)
@@ -32030,6 +32358,7 @@ graph_store_redo_truncate(Oid db, uint32 seq, const uint8 *id)
     }
     if (s != NULL)
     {
+        gs_slot_change_begin(s);
         s->count = 0;
         s->edge_count = 0;
         s->stale = false;
@@ -32037,6 +32366,7 @@ graph_store_redo_truncate(Oid db, uint32 seq, const uint8 *id)
         s->sidecar_loaded = false;
         s->truncations++;
         s->last_build_time = GetCurrentTimestamp();
+        gs_slot_change_end(s);
         LWLockRelease(s->lock);
     }
     /* The base stays open across the unlink, as on the primary: its
@@ -39913,13 +40243,6 @@ gs_epoch_exact_query(bool *fresh)
     return ok;
 }
 
-/* The local id of the top-level transaction (as plexaridb.c reads it). */
-#if PG_VERSION_NUM >= 170000
-#define GS_MY_LXID (MyProc->vxid.lxid)
-#else
-#define GS_MY_LXID (MyProc->lxid)
-#endif
-
 /* The view's answer, cached for the statement (transaction, statement
  * start, command id): the fast paths ask several times a statement. */
 static bool
@@ -39930,17 +40253,31 @@ gs_epoch_exact_fresh(void)
     static LocalTransactionId cached_lxid = InvalidLocalTransactionId;
     static TimestampTz cached_stmt = 0;
     static CommandId   cached_cid = InvalidCommandId;
+    static TransactionId cached_xmin = InvalidTransactionId;
+    static TransactionId cached_xmax = InvalidTransactionId;
+    static uint32 cached_running = 0;
+    Snapshot snap = ActiveSnapshotSet() ? GetActiveSnapshot() : NULL;
+    bool mvcc = snap != NULL && IsMVCCSnapshot(snap);
+    TransactionId xmin = mvcc ? snap->xmin : InvalidTransactionId;
+    TransactionId xmax = mvcc ? snap->xmax : InvalidTransactionId;
+    uint32 running = mvcc ? snap->xcnt + (uint32)snap->subxcnt : 0;
     LocalTransactionId lxid = GS_MY_LXID;
     TimestampTz stmt = GetCurrentStatementStartTimestamp();
     CommandId   cid = GetCurrentCommandId(false);
     bool        fresh = false;
 
-    if (cached && cached_lxid == lxid && cached_stmt == stmt && cached_cid == cid)
+    /* The snapshot too: a function's statements each take their own, within
+     * one statement of the client's. */
+    if (cached && cached_lxid == lxid && cached_stmt == stmt && cached_cid == cid &&
+        cached_xmin == xmin && cached_xmax == xmax && cached_running == running)
         return cached_answer;
     if (!gs_epoch_exact_query(&fresh))
         fresh = false;
     cached = true;
     cached_answer = fresh;
+    cached_xmin = xmin;
+    cached_xmax = xmax;
+    cached_running = running;
     cached_lxid = lxid;
     cached_stmt = stmt;
     cached_cid = cid;
@@ -40202,6 +40539,15 @@ graph_store_node_groups_count_filtered(struct GsVisibility *vis, const char *lab
     return true;
 }
 
+/* Whether what the slot says of the newest base holds for the one this
+ * backend has mapped: not when a transaction keeps an older one.  With
+ * nothing mapped yet, the newest is the one it will map. */
+static bool
+gs_mapping_is_newest(DeltaSlot *s)
+{
+    return !gs.loaded || *((volatile TimestampTz *)&s->last_build_time) == gs.loaded_build_time;
+}
+
 static bool
 gs_node_epoch_fresh(void)
 {
@@ -40220,7 +40566,7 @@ gs_node_epoch_fresh(void)
     if (s == NULL)
         return false;
     if (*((volatile bool *) &s->epoch_exact))
-        return gs_epoch_exact_fresh();
+        return gs_epoch_exact_fresh() && gs_mapping_is_newest(s);
     /* Read without the slot lock.  The store readers check this several
      * times a statement, and a writer holds the lock exclusively while it
      * publishes, so under a write stream the waits would be a large share
@@ -40232,7 +40578,13 @@ gs_node_epoch_fresh(void)
     pg_read_barrier();
     live = *((volatile int64 *) &s->epoch_live);
     built = *((volatile int64 *) &s->epoch_built);
-    return live == built;
+    if (live != built)
+        return false;
+    /* The pair is the newest base's.  A build moves its time before it
+     * stamps the pair, so a pair that is the newer base's is read before a
+     * time that has moved. */
+    pg_read_barrier();
+    return gs_mapping_is_newest(s);
 }
 
 /* A committing node writer published its entries: advance the live
