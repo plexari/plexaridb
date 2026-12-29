@@ -55,7 +55,8 @@
 #    (truncate_steps), renames the new base and removes the floor in one
 #    section under the slot lock; the floor's path is unlinked nowhere
 #    else; the build records the steps in the section that records its
-#    journal position; and a TRUNCATE moves them both when it rolls the journal
+#    journal position; a TRUNCATE's redo moves them before it writes the
+#    floor; and a TRUNCATE moves them both when it rolls the journal
 #    and when it removes the base.
 set -euo pipefail
 cd "${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
@@ -198,6 +199,11 @@ else:
         if not pstart <= m.start() < pstart + len(place):
             bad.append(f"{GS}:{gs.count(chr(10), 0, m.start()) + 1}: a base put in place, or the floor "
                        "removed, outside gs_build_place_base")
+redo, _ = body(gs, "graph_store_redo_truncate")
+if redo is None or not re.search(r"truncate_steps\s*\+\+.*?gs_floor_write_at\s*\(.*?truncate_steps\s*\+\+",
+                                 redo, re.S):
+    bad.append(f"{GS}: graph_store_redo_truncate does not move truncate_steps before it writes the "
+               "floor and again when it removes the base")
 if not re.search(r"pre_build_truncate_steps\s*=\s*build_slot->truncate_steps\s*;"
                  r"(?:(?!LWLockRelease).)*?gs_journal_tail_pos\s*\([^;]*&pre_build_journal_pos", gs, re.S):
     bad.append(f"{GS}: the build does not record truncate_steps with its journal position")

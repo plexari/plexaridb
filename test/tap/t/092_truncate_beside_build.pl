@@ -25,10 +25,12 @@ use PostgreSQL::Test::Utils;
 use Test::More;
 
 my $node = PostgreSQL::Test::Cluster->new('truncate_beside_build');
-$node->init;
+$node->init(allows_streaming => 1);
 $node->append_conf('postgresql.conf', "shared_preload_libraries = 'plexaridb'");
 # No janitor: the builds below are the test's own.
 $node->append_conf('postgresql.conf', 'plexaridb.csr_janitor_enabled = off');
+# No vacuum either: its replay could wait for the standby's paused build.
+$node->append_conf('postgresql.conf', 'autovacuum = off');
 $node->start;
 $node->safe_psql('postgres', 'CREATE EXTENSION plexaridb');
 $node->safe_psql('postgres',
@@ -105,7 +107,7 @@ for (['nodes_read', 0, 'emptied the store'],
     $truncater->query_until(qr/ended/, '');
     unlike($truncater->{stderr}, qr/ERROR/, "a TRUNCATE that $case beside a build succeeds");
     $builder->query_until(qr/ended/, '');
-    like($builder->{stderr}, qr/a TRUNCATE emptied the graph store/, 'the build says why it gave up');
+    like($builder->{stderr}, qr/the graph store was emptied while this build ran/, 'the build says why it gave up');
     $_->quit for ($builder, $truncater);
 
     is($node->safe_psql('postgres', $graph), '0|0', 'the graph is empty');
@@ -118,6 +120,47 @@ for (['nodes_read', 0, 'emptied the store'],
     $node->safe_psql('postgres', 'SELECT pdb_graph_store_build()');
     is($node->safe_psql('postgres', $graph), '2|1', 'what is written afterwards is there');
     $node->safe_psql('postgres', 'TRUNCATE pdb_nodes CASCADE');
+}
+
+# A standby's own build, beside the replay of the primary's TRUNCATE.  The
+# replay is over when the build goes on.  That replay moves its count
+# before it writes the floor, for a build that ends in between, is
+# check-store-truncate-order.sh's to hold: no pause point stops the replay.
+{
+    $node->safe_psql('postgres', q{
+        SELECT count(pdb_create_node(i, 'T', '{}')) FROM generate_series(1, 50) i;
+        SELECT count(pdb_create_edge(i, i + 1, 'T', '{}')) FROM generate_series(1, 40) i;
+        SELECT pdb_graph_store_build()});
+    $node->backup('bkp');
+    my $standby = PostgreSQL::Test::Cluster->new('standby');
+    $standby->init_from_backup($node, 'bkp', has_streaming => 1);
+    # The build is refused by the store, not cancelled for the replay.
+    $standby->append_conf('postgresql.conf', 'max_standby_streaming_delay = -1');
+    $standby->start;
+    $node->wait_for_replay_catchup($standby);
+    is($standby->safe_psql('postgres', $graph), '50|40', 'the standby has the graph');
+
+    my $held = $standby->background_psql('postgres');
+    $held->query_safe("SELECT pg_advisory_lock(x'5044425041555345'::bigint + $point{nodes_read})");
+    my $builder = $standby->background_psql('postgres', on_error_stop => 0);
+    my $bpid = $builder->query_safe('SELECT pg_backend_pid()');
+    $builder->query_safe(q{SET plexaridb.debug_store_pause = 'nodes_read'});
+    $builder->query_until(qr/started/, "\\echo started\nSELECT pdb_graph_store_build();\n\\echo ended\n");
+    $standby->poll_query_until('postgres',
+        "SELECT wait_event = 'advisory' FROM pg_stat_activity WHERE pid = $bpid")
+      or die 'the build on the standby never reached its pause';
+
+    $node->safe_psql('postgres', 'TRUNCATE pdb_nodes CASCADE');
+    $node->wait_for_replay_catchup($standby);
+    $held->quit;
+    $builder->query_until(qr/ended/, '');
+    like($builder->{stderr}, qr/the graph store was emptied while this build ran/,
+        'a build on the standby gives up too');
+    $builder->quit;
+    is($standby->safe_psql('postgres', $graph), '0|0', 'the graph is empty there');
+    $standby->promote;
+    is($standby->safe_psql('postgres', $graph), '0|0', 'and after a promotion');
+    $standby->stop;
 }
 $node->stop;
 done_testing();

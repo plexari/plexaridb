@@ -3217,8 +3217,9 @@ bool plexaridb_csr_build_carry_runs = true;   /* copy untouched runs from the ol
  *            holds its snapshot and no lightweight lock, and after the wait
  *            takes the invalidations queued meanwhile, a full cache reset
  *            among them when the queue overflowed;
- *   nodes_read  a build has read the store's nodes and holds no table's
- *            lock (it holds the build lock);
+ *   nodes_read  a build has read the store's nodes and holds no lock
+ *            on pdb_nodes or the relationship tables (it holds the build
+ *            lock, and what it locked of the store's other tables);
  *   flush    a commit has rolled the journal and not yet flushed it (it
  *            holds checkpoints off and no lightweight lock).
  * Every point but consume waits for an advisory lock the test holds, one
@@ -25809,7 +25810,7 @@ typedef enum GsPlaceResult
 {
     GS_PLACE_DONE,
     GS_PLACE_FAILED,   /* errno says why */
-    GS_PLACE_TRUNCATED /* a TRUNCATE came between; nothing changed */
+    GS_PLACE_TRUNCATED /* a TRUNCATE or a drop came between; nothing changed */
 } GsPlaceResult;
 
 /*
@@ -31478,11 +31479,11 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
         /* An error, not a skipped build: this transaction has stamped the
          * node epoch for the base it does not publish. */
         ereport(ERROR, (errcode(ERRCODE_T_R_SERIALIZATION_FAILURE),
-                        errmsg("graph_store_build: a TRUNCATE emptied the graph store while this "
-                               "build ran"),
-                        errdetail("The build read the graph from before the TRUNCATE, so its "
-                                  "result was discarded."),
-                        errhint("Build again to take in what was written since the TRUNCATE.")));
+                        errmsg("graph_store_build: the graph store was emptied while this build "
+                               "ran, by a TRUNCATE or a drop"),
+                        errdetail("The build read the graph from before that, so its result was "
+                                  "discarded."),
+                        errhint("Build again to take in what was written since.")));
     }
     /* A published base supersedes a journal redo could not complete: the
      * history it needs starts here.  Retention runs against the new
@@ -32393,14 +32394,6 @@ graph_store_redo_truncate(Oid db, uint32 seq, const uint8 *id)
     else if (gs_floor_read_at(floor_path, &have) && gs_journal_pos_cmp(&have, &floor) >= 0)
         return;
 
-    if (!gs_floor_write_at(floor_path, &floor))
-        ereport(PANIC, (errcode_for_file_access(),
-                        errmsg("redo could not write the graph store's journal floor \"%s\": %m",
-                               floor_path),
-                        errdetail("A TRUNCATE emptied the store of database %u on the primary, and "
-                                  "this server's cannot be emptied without the floor.",
-                                  db)));
-
     if (shared_pool)
     {
         LWLockAcquire(shared_pool->registry_lock, LW_SHARED);
@@ -32416,6 +32409,26 @@ graph_store_redo_truncate(Oid db, uint32 seq, const uint8 *id)
             LWLockAcquire(s->lock, LW_EXCLUSIVE);
         LWLockRelease(shared_pool->registry_lock);
     }
+    /* As on the primary: from here no build of this server's own that began
+     * earlier publishes, and so none removes the floor written below.  The
+     * slot stays this database's: only the replay of its drop, which is this
+     * process's too, gives it to another while the server is in recovery. */
+    if (s != NULL)
+    {
+        s->truncate_steps++;
+        LWLockRelease(s->lock);
+    }
+
+    if (!gs_floor_write_at(floor_path, &floor))
+        ereport(PANIC, (errcode_for_file_access(),
+                        errmsg("redo could not write the graph store's journal floor \"%s\": %m",
+                               floor_path),
+                        errdetail("A TRUNCATE emptied the store of database %u on the primary, and "
+                                  "this server's cannot be emptied without the floor.",
+                                  db)));
+
+    if (s != NULL)
+        LWLockAcquire(s->lock, LW_EXCLUSIVE);
     (void)unlink(base);
     for (i = 1; i <= 4; i++)
     {

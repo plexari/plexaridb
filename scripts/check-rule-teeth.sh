@@ -961,6 +961,11 @@ MUTATIONS = [
      "            pre_build_truncate_steps = build_slot->truncate_steps;\n", "",
      "a build that does not note the TRUNCATEs before it",
      "does not record truncate_steps with its journal position"),
+    ("scripts/check-store-truncate-order.sh", "src/engine/csr/graph_store.c",
+     "        s->truncate_steps++;\n        LWLockRelease(s->lock);\n    }\n\n    if (!gs_floor",
+     "        LWLockRelease(s->lock);\n    }\n\n    if (!gs_floor",
+     "a standby's build taking away the floor redo wrote",
+     "graph_store_redo_truncate does not move truncate_steps before it writes"),
     # check-file-trailers.sh: a file published by a rename ends in a trailer its readers check
     ("scripts/check-file-trailers.sh", "src/engine/csr/graph_store_segment.c",
      "            {&trailer, sizeof(trailer)},\n", "",

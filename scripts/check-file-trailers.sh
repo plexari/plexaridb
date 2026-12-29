@@ -33,9 +33,10 @@
 # 5. A segment that is not read loses nothing: each journal roll prunes from
 #    gs_retention_journal_pos, the base's own position, so the journal the
 #    segments were written from stays until a build.
-# 6. Each publisher calls pg_fsync before its rename (durable_rename does so
-#    itself).  A crash of the operating system could otherwise keep the new
-#    name and lose pages behind it, which a trailer does not show.  The
+# 6. Each publisher, or the caller PLACED names for it, calls pg_fsync before
+#    its rename (durable_rename does so itself).  A crash of the operating
+#    system could otherwise keep the new name and lose pages behind it, which
+#    a trailer does not show.  The
 #    store's base skips the sync where plexaridb.csr_wal_enabled is off: it
 #    is then a cache the heap can rebuild.
 #
