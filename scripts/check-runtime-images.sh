@@ -34,9 +34,11 @@
 #  6. The images start through docker/entrypoint.sh, which starts the Bolt
 #     server that checks no credentials only when PLEXARIDB_BOLT asks for
 #     it, and carry LICENSE and NOTICE.
-#  7. The release workflow builds the published image for any processor of
-#     its architecture, not for the build machine's own (the Dockerfile's
-#     default, which crashes on an older processor).
+#  7. The release workflow builds the published image for x86-64-v3 and
+#     armv8-a, not for the build machine's own processor (the Dockerfile's
+#     default, which crashes on one that lacks an instruction it has).
+#  8. The packages the workflow installs beside the image it is about to
+#     publish are held to their hashes (test/readme/requirements.txt).
 #
 # scripts/ci/runtime-image-check.sh builds both and checks a fresh volume.
 # Pass a repository root to check another tree.  Exit 0 when clean, 1
@@ -114,6 +116,8 @@ for arch, march in (("amd64", "x86-64-v3"), ("arm64", "armv8-a")):
         bad.append(f"{W} no longer builds the {arch} image for {march}")
 if '--build-arg "MARCH=${{ matrix.march }}"' not in workflow:
     bad.append(f"{W} builds the image for the runner's own processor")
+if "pip" in workflow and "--require-hashes -r test/readme/requirements.txt" not in workflow:
+    bad.append(f"{W} installs packages beside the image without their hashes")
 entry = open("docker/entrypoint.sh", encoding="utf-8").read()
 if not re.search(r'^case "\$\{PLEXARIDB_BOLT:-off\}" in\n    off\) exec docker-entrypoint\.sh "\$@" ;;', entry, re.M):
     bad.append("docker/entrypoint.sh starts the open Bolt server unasked")

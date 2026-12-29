@@ -4683,6 +4683,11 @@ MUTATIONS = [
      "",
      "a published image built for the runner's own processor",
      "builds the image for the runner's own processor"),
+    ("scripts/check-runtime-images.sh", ".github/workflows/release-artifacts.yml",
+     " --require-hashes",
+     "",
+     "packages from PyPI run beside the image without their hashes",
+     "installs packages beside the image without their hashes"),
     # check-bolt-deps.sh (NOTICE), check-license-boundary.sh (bolt/), check-bolt-auth.sh (the wipe)
     ("scripts/check-bolt-deps.sh", "NOTICE",
      "  ring 0.17.14                  Apache-2.0 AND ISC\n",

@@ -46,9 +46,10 @@ allowlist (`.gitleaks.toml`).
 
 Images are not scanned for known vulnerabilities, in CI or by a Makefile
 target: an image scanner downloads its database on every run, as above.
-The base images are pinned by digest in `docker/Dockerfile`, and no
-workflow or release script publishes an image.  A vulnerability in a base
-image is answered by moving its pin to a newer digest.
+The base images are pinned by digest in `docker/Dockerfile`.  Each release
+publishes an image, `ghcr.io/plexari/plexaridb`, and a published image does
+not change: a vulnerability in its base image or packages is answered by
+moving the pin to a newer digest and making a new release.
 
 Anyone who scans an image built from this repository should expect one
 group of findings: Go standard library advisories against the `gosu`

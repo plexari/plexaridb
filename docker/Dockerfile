@@ -223,8 +223,9 @@ RUN postgres --version | awk -v min="$PG_MIN_MINOR" '{ split($3, v, "."); if (v[
 
 # The production image the deploy manifests run as plexaridb:latest:
 #   docker build -f docker/Dockerfile --target runtime -t plexaridb:latest .
-# A release publishes it as ghcr.io/plexari/plexaridb, built for any
-# processor of its architecture (.github/workflows/release-artifacts.yml).
+# A release publishes it as ghcr.io/plexari/plexaridb, built for amd64
+# processors with AVX2 (x86-64-v3) and for arm64
+# (.github/workflows/release-artifacts.yml).
 LABEL org.opencontainers.image.source="https://github.com/plexari/plexaridb" \
       org.opencontainers.image.description="PostgreSQL 16 with PlexariDB and pgvector" \
       org.opencontainers.image.licenses="Apache-2.0"

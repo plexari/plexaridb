@@ -19,7 +19,7 @@ docker run -d --name plexaridb --shm-size 1g \
 docker exec -it plexaridb psql -h 127.0.0.1 -U postgres plexaridb
 ```
 
-The first start creates the `plexaridb` database, ready to use. `PLEXARIDB_BOLT=open` starts a Bolt server that accepts any credentials and runs every client as the superuser, so keep its port on `127.0.0.1`; without the variable only PostgreSQL starts. `latest` is the newest release, and each release from 0.3.0 on has a tag of its own. To run the image with real data, see [Deployment](/operations/deployment/#docker).
+The first start creates the `plexaridb` database, ready to use. `PLEXARIDB_BOLT=open` starts a Bolt server that accepts any credentials and runs every client as the superuser, so keep its port on `127.0.0.1`. Other containers on Docker's default network can reach it whatever port is published. Without the variable only PostgreSQL starts. `latest` is the newest release, and each release from 0.3.0 on has a tag of its own. To run the image with real data, see [Deployment](/operations/deployment/#docker).
 
 ### From the repository
 

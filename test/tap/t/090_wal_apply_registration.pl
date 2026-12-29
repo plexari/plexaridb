@@ -191,7 +191,7 @@ $_->quit for $first, $second;
 
 # Every pass of the worker starts and stops the decoder.
 unlike(PostgreSQL::Test::Utils::slurp_file($node->logfile), qr/LOG:\s+pdb_logical_decoder: (?:startup|shutdown)/,
-    'the passes add no lines to the server log');
+    'the decoder adds no line to the server log');
 
 $node->stop;
 done_testing();
