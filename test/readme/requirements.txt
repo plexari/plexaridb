@@ -1,0 +1,17 @@
+# The packages test/readme/check_readme.py needs, each held to the hash of
+# its files.  The release workflow installs these on the machine that holds
+# the image it is about to publish (.github/workflows/release-artifacts.yml),
+# so a package changed on PyPI must not run there.  For the local gate's
+# packages see requirements-dev.txt.
+#
+# To move to a newer release, take one at least a week old and replace its
+# hashes with those PyPI lists for its wheels.
+neo4j==6.4.1 \
+    --hash=sha256:f56a281c74355522fc2642df8919bec450115431531b8f3f6fe1cc17acb57a27
+psycopg2-binary==2.9.13 \
+    --hash=sha256:d2fc9342aad969b9a28490a4c3eaba94b35beb2d26e9a39b31d1430378aa71b2 \
+    --hash=sha256:f124954a32640dfb5c000d33028f48053930d7ff226bc74cde5fb316f9c6fcb6 \
+    --hash=sha256:e3861eba31f8ea8663fd876166b032fd89179e42aa63764d6feb281f13f9eb60 \
+    --hash=sha256:3dc3372b3731b3ef23407fe06b94f640ef87a2bda242fa386033d5589c87514a
+pytz==2026.6 \
+    --hash=sha256:7fed3fee8fd6bd4a2b7b75a8d56021d0624127bf69bd5691f115db929ac570b3

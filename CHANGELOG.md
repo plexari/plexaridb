@@ -8,6 +8,15 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The container image's trial Bolt server starts with more settings.**  With
+  `PLEXARIDB_BOLT=open` it did not see a user or a database given with
+  `POSTGRES_USER_FILE` or `POSTGRES_DB_FILE`, a port given as a server
+  argument, or a name with a space, and the container stopped, served another
+  database, or ran without the Bolt server.
+  - **Test:** `scripts/ci/runtime-image-check.sh`.
+
 ## [0.3.0] - 2026-12-28
 
 This release fixes two ways to lose the graph.  A rolled-back `TRUNCATE` of

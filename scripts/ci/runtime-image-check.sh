@@ -88,7 +88,7 @@ for t in "${targets[@]}"; do
     out=$(docker run --rm -e POSTGRES_PASSWORD=check -e PLEXARIDB_BOLT=yes "$img" 2>&1) && out="it started"
     check "an unknown value is refused" "$out" 'plexaridb: PLEXARIDB_BOLT is "yes"; it takes "open" or "off"'
     start_bolt() {
-        docker run -d --name "$name" -e POSTGRES_PASSWORD=check -e PLEXARIDB_BOLT=open "$@" "$img" >/dev/null
+        docker run -d --name "$name" -e POSTGRES_PASSWORD=check -e PLEXARIDB_BOLT=open "$@" >/dev/null
         got=no
         for _ in $(seq 1 120); do
             sleep 1
@@ -97,7 +97,7 @@ for t in "${targets[@]}"; do
         done
         check "the Bolt server listens" "$got" "yes"
     }
-    start_bolt -e POSTGRES_DB=check
+    start_bolt -e POSTGRES_DB=check "$img"
     docker stop -t 30 "$name" >/dev/null
     check "a stop is clean" \
         "$(docker inspect -f '{{.State.ExitCode}}' "$name")|$(docker logs "$name" 2>&1 | tail -n 3 | grep -c 'database system is shut down' | sed 's/^[1-9][0-9]*$/shut down/')" "0|shut down"
@@ -117,13 +117,16 @@ for t in "${targets[@]}"; do
     check "a stop during the first start leaves a whole volume" \
         "$(docker exec "$name" psql -U postgres -X -At -c "SELECT to_regproc('plexaridb.pdb_cypher') IS NOT NULL, to_regclass('plexaridb.pdb_audit_log') IS NOT NULL" 2>&1)" "t|t"
     docker rm -fv "$name" >/dev/null 2>&1
-    # A superuser of another name, and the database that is then called
-    # after it.
-    start_bolt -e POSTGRES_USER=app -e PDB_OPTIONAL_MODULES=cdc
+    # A superuser and a database named in files, with a space and a
+    # quote; and a port of its own.  Alpine's socket directory is
+    # /run/postgresql, Debian's /var/run/postgresql.
+    names=$(mktemp -d); echo "app two" > "$names/user"; echo "app's graph" > "$names/db"; chmod -R a+rX "$names"
+    start_bolt -v "$names:/run/names:ro" -e POSTGRES_USER_FILE=/run/names/user -e POSTGRES_DB_FILE=/run/names/db -e PDB_OPTIONAL_MODULES=cdc "$img" -c port=5433
     check "another superuser gets the extension, the audit log and the optional module" \
-        "$(docker exec "$name" psql -U app -d app -X -At -c "SELECT to_regproc('plexaridb.pdb_cypher') IS NOT NULL, to_regclass('plexaridb.pdb_audit_log') IS NOT NULL, to_regproc('plexaridb.pdb_cdc_poll') IS NOT NULL" 2>&1)" "t|t|t"
+        "$(docker exec "$name" psql -p 5433 -U "app two" -d "app's graph" -X -At -c "SELECT to_regproc('plexaridb.pdb_cypher') IS NOT NULL, to_regclass('plexaridb.pdb_audit_log') IS NOT NULL, to_regproc('plexaridb.pdb_cdc_poll') IS NOT NULL" 2>&1)" "t|t|t"
     check "the Bolt server connects as that superuser" \
-        "$(docker exec "$name" sh -c 'for p in /proc/[0-9]*; do [ "$(cat "$p/comm" 2>/dev/null)" != plexaridb-bolt ] || tr "\0" "\n" < "$p/cmdline"; done' | grep -o 'dbname=.*')" "dbname=app host=/var/run/postgresql port=5432 user=app"
+        "$(docker exec "$name" sh -c 'for p in /proc/[0-9]*; do [ "$(cat "$p/comm" 2>/dev/null)" != plexaridb-bolt ] || tr "\0" "\n" < "$p/cmdline"; done' | grep -o 'dbname=.*' | sed "s|'/run/|'/var/run/|")" "dbname='app\\'s graph' host='/var/run/postgresql' port=5433 user='app two'"
+    rm -r "$names"
     docker exec "$name" sh -c 'for p in /proc/[0-9]*; do [ "$(cat "$p/comm" 2>/dev/null)" != plexaridb-bolt ] || kill -9 "${p#/proc/}"; done'
     check "the container ends with its Bolt server" "$(timeout 30 docker wait "$name")" "1"
     docker rm -fv "$name" >/dev/null 2>&1

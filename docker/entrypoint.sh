@@ -38,6 +38,23 @@ case "${1:-}" in
     *) exec docker-entrypoint.sh "$@" ;;
 esac
 
+# A variable of the PostgreSQL image, given as NAME or as a file that
+# NAME_FILE names.
+setting() {
+    local file="$1_FILE"
+    if [ -n "${!file:-}" ]; then cat "${!file}"; else echo "${!1:-$2}"; fi
+}
+
+# A value in a connection string: quoted, so that a name may hold a space.
+quoted() {
+    local value=${1//\\/\\\\}
+    printf "'%s'" "${value//\'/\\\'}"
+}
+
+# Read before anything starts: a file that cannot be read ends the container.
+user=$(setting POSTGRES_USER postgres)
+db=$(setting POSTGRES_DB "$user")
+
 # In a session of its own, so that Ctrl-C in a terminal reaches this script
 # only, and not the setup's programs or PostgreSQL.
 setsid docker-entrypoint.sh "$@" &
@@ -61,20 +78,32 @@ stop_server() {
 }
 trap stop_server INT TERM
 
-# Over TCP: the temporary server of the first init listens on the socket
-# only, and a socket check passes while that server is about to stop.
-until pg_isready -h 127.0.0.1 -p "${PGPORT:-5432}" -q || ! running "$server"; do
+# Whether the server takes connections, at the port and the socket directory
+# it wrote to postmaster.pid (lines 4 and 5), which its arguments or its
+# configuration can choose.  The file is in the data directory, which can be
+# chosen too and is where the server runs; only the server's own user may
+# look that up.  Setup has ended by then: the temporary server of the first
+# start would answer too.
+as_postgres=()
+[ "$(id -u)" != 0 ] || as_postgres=(gosu postgres)
+port= host=
+ready() {
+    ! setting_up || return 1
+    { read -r _; read -r _; read -r _; read -r port; read -r host; } \
+        < <("${as_postgres[@]}" cat "/proc/$server/cwd/postmaster.pid" 2>/dev/null) || return 1
+    host=${host:-127.0.0.1}
+    pg_isready -h "$host" -p "$port" -q
+}
+
+until ready || ! running "$server"; do
     sleep 0.5 || true   # Ctrl-C in a terminal ends the sleep too
     [ -z "$stopping" ] || stop_server
 done
 
 if running "$server" && [ -z "$stopping" ]; then
-    as_postgres=()
-    [ "$(id -u)" != 0 ] || as_postgres=(gosu postgres)
-    user=${POSTGRES_USER:-postgres}
     "${as_postgres[@]}" /usr/local/bin/plexaridb-bolt --port 7687 \
         --metrics-port 8080 --metrics-bind-address 0.0.0.0 \
-        --pg-connstr "dbname=${POSTGRES_DB:-$user} host=/var/run/postgresql port=${PGPORT:-5432} user=$user" \
+        --pg-connstr "dbname=$(quoted "$db") host=$(quoted "$host") port=$port user=$(quoted "$user")" \
         --insecure-open-access &
     bolt=$!
     # A signal ends the wait early, so what ended it is looked at each time.

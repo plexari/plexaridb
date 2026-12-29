@@ -27,7 +27,8 @@
 # Unreleased one, the control files and the install scripts name the new
 # version, and released_surface.txt records it.  One upgrade script leads
 # from the last release to it, none waits for a version, and the release's
-# install script is kept for the next upgrade's test.  After a commit, `release.sh
+# install script is kept for the next upgrade's test.  scripts/ci/release-kind.sh
+# names the highest version, and no other, the latest release.  After a commit, `release.sh
 # tag` makes the tag and the notes file.  The copy is a repository of its
 # own, removed at the end; this tree is not touched.
 set -euo pipefail
@@ -46,6 +47,20 @@ git -c user.name=release-check -c user.email=release-check@localhost add -A --fo
 git -c user.name=release-check -c user.email=release-check@localhost commit -qm base
 
 python3 -I tools/public_surface.py selftest || fail "the surface tool's own cases fail"
+
+# Which release GitHub calls the latest.
+kind() { local want=$1 tag=$2 got; shift 2; got=$(printf '%s\n' "$@" | bash scripts/ci/release-kind.sh "$tag") || got=refused
+    [ "$got" = "$want" ] || fail "release-kind.sh $tag after \"$*\" says $got, not $want"; }
+kind --latest v0.3.1 v0.3.0 v0.2.0
+kind --latest v0.10.0 v0.9.0 v0.3.0
+kind --latest v1.0.0 v0.10.0
+kind --latest v0.1.0 ""
+kind --latest=false v0.2.1 v0.3.0 v0.2.0
+kind --latest=false v0.9.1 v0.10.0 v0.9.0
+kind --prerelease v0.4.0-rc.1 v0.3.0
+kind refused main v0.3.0
+grep -q 'release-kind.sh "$GITHUB_REF_NAME"' .github/workflows/release-artifacts.yml \
+    || fail "the release workflow no longer asks scripts/ci/release-kind.sh"
 
 G=(git -c user.name=release-check -c user.email=release-check@localhost)
 ctl() { sed -n "s/^default_version = '\(.*\)'/\1/p" plexaridb.control; }

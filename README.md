@@ -46,7 +46,8 @@ docker exec -it plexaridb psql -h 127.0.0.1 -U postgres plexaridb
 
 It is for trying out, not for real data: the Postgres superuser's password is
 `postgres`, and `PLEXARIDB_BOLT=open` starts a Bolt server that accepts any
-credentials. Both ports are published on this machine only. With Docker Engine
+credentials. Both ports are published on this machine only. Other containers on
+Docker's default network can reach them too. With Docker Engine
 older than 28.0.0, other machines on the same local network can still reach
 them, so run it only on a network you trust. `docker rm -fv plexaridb` removes
 the container and its data.

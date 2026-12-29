@@ -71,15 +71,12 @@ fn escape_label(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n")
 }
 
-/// Returns the database a key=value connection string names, for the
-/// metrics' `database` label, or "unknown" when it names none.
+/// Returns the database a connection string names, as the client library
+/// reads it, for the metrics' `database` label, or "unknown" when it names
+/// none.
 pub fn database_label(connstr: &str) -> String {
-    for part in connstr.split_whitespace() {
-        if let Some(v) = part.strip_prefix("dbname=") {
-            return v.trim_matches('\'').to_string();
-        }
-    }
-    "unknown".into()
+    let config = crate::pgtls::split(connstr).rest.parse::<tokio_postgres::Config>();
+    config.ok().and_then(|c| c.get_dbname().map(String::from)).unwrap_or_else(|| "unknown".into())
 }
 
 impl Metrics {
@@ -420,5 +417,7 @@ mod tests {
         assert_eq!(escape_label("a\"b\\c\nd"), "a\\\"b\\\\c\\nd");
         assert_eq!(database_label("host=/x dbname=plexaridb user=y"), "plexaridb");
         assert_eq!(database_label("host=/x"), "unknown");
+        assert_eq!(database_label(r"dbname='app\'s graph' host='/x' sslmode=disable"), "app's graph");
+        assert_eq!(database_label("postgresql://u@h/graph?sslmode=disable"), "graph");
     }
 }

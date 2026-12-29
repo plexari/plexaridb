@@ -146,6 +146,8 @@ jobs:
         run: bash scripts/ci/runtime-image-check.sh --image "plexaridb-release:${{ matrix.arch }}"
 
       # Kept before the next step, which runs packages from PyPI beside it.
+      # Those are held to the hashes in test/readme/requirements.txt: this
+      # job's machine could change what the release publishes.
       - name: Keep the image
         run: docker save "plexaridb-release:${{ matrix.arch }}" | gzip > "$RUNNER_TEMP/image-${{ matrix.arch }}.tar.gz"
 
@@ -160,7 +162,7 @@ jobs:
       - name: Run the README's examples on it
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install -q -r requirements-dev.txt
+          "$RUNNER_TEMP/venv/bin/pip" install -q --only-binary :all: --require-hashes -r test/readme/requirements.txt
           "$RUNNER_TEMP/venv/bin/python" test/readme/check_readme.py --image "plexaridb-release:${{ matrix.arch }}"
 
   # One job publishes, once every tarball is built and has been installed.  `gh release create` keeps
@@ -197,13 +199,11 @@ jobs:
           mkdir "$RUNNER_TEMP/release"
           mv "$RUNNER_TEMP"/builds/*/* "$RUNNER_TEMP/release/"
           cp install-remote.sh "$RUNNER_TEMP/release/install.sh"
-          # A version with a hyphen, such as 0.2.0-rc.1, is a pre-release,
-          # which GitHub never serves as the latest release.
-          prerelease=()
-          case "$GITHUB_REF_NAME" in *-*) prerelease=(--prerelease) ;; esac
+          released=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1000 --json tagName --jq '.[].tagName')
+          kind=$(bash scripts/ci/release-kind.sh "$GITHUB_REF_NAME" <<< "$released")
           gh release create "$GITHUB_REF_NAME" --verify-tag \
             --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" \
-            "${prerelease[@]}" "$RUNNER_TEMP"/release/*
+            "$kind" "$RUNNER_TEMP"/release/*
 
   # The images go out after the release, each under a tag of its own
   # architecture, then under the version, which names both.  Only the
