@@ -180,7 +180,8 @@ the benchmark loader does. `pdb_graph_bulk_load` does not use that table.
 or the build fails after the new store is in place and before the build commits, the
 nodes are in the graph and still wait in the table. The same happens when something
 after the build undoes it: an error later in the same statement, in the function that
-called it, or in the same driver pipeline.
+called it, or in the same driver pipeline, or a `ROLLBACK` in the procedure or `DO` block
+that ran it.
 
 A waiting node with the id of an existing one has then already replaced it. Until a
 build finishes, label counts, full-text search and named-graph membership may not

@@ -177,7 +177,7 @@ if b:
         bad.append(f"{GS}: the staging must pass gs_fold_admits before the build reads and "
                    "empties it")
     if st < 0 or tr < 0 or not re.search(
-            r"if \(hz_rows > 0 && IsInTransactionBlock\(true\)\) \{.*?staging_oid = InvalidOid;",
+            r"if \(hz_rows > 0 && IsInTransactionBlock\(true\)\) \{[^{}]*staging_oid = InvalidOid;",
             b[st:tr], re.S):
         bad.append(f"{GS}: a build in a transaction block must leave the staging waiting: "
                    "a rollback does not take its rows out of the published base")

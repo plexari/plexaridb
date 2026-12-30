@@ -42,8 +42,9 @@ Each entry under Added, Changed and Fixed names the test that proves it.
   back, the nodes stayed in the graph, and one with the id of an existing node
   had replaced it.  A rebuild inside a transaction block now leaves
   them waiting and warns: run `SELECT pdb_graph_store_build()` as a statement of
-  its own to take them in.  A crash, or an error in the rebuild or later in
-  the same statement or function, can still do this; [Known Issues](docs/src/content/docs/reference/known-issues.md) says
+  its own to take them in.  A crash, an error in the rebuild or later in
+  the same statement or function, or a `ROLLBACK` in the procedure or `DO` block
+  that ran it can still do this; [Known Issues](docs/src/content/docs/reference/known-issues.md) says
   what to run then.
   - **Test:** `test/sql/plexaridb_graph_tam_skeleton.sql`.
 
