@@ -598,8 +598,8 @@ STORE_BUILD_FAILED=0
 # the list the LDBC harness reads too).  When the nodes loaded into pdb_nodes
 # they are declared in the build's own transaction: the one build captures them, and the janitor, told of a
 # declaration at commit, finds them built and builds nothing beside it.
-# Nodes waiting in pdb_nodes_staging are taken in only by a build outside a
-# transaction block, so there the declarations commit first.  The janitor may
+# While nodes wait in pdb_nodes_staging a build in a transaction block is
+# refused, so there the declarations commit first.  The janitor may
 # then be building already, and this build is skipped while it does, or an
 # older snapshot may hold the nodes back.  So the build is retried until one of
 # this loader's own ran, after the declarations, and the staging is empty.
@@ -620,7 +620,7 @@ build_store() {
         [ "$built" = "t" ] && [ "$left" = "f" ] && return 0
         echo "  try $try: another build was running, or the nodes still wait in pdb_nodes_staging"
     done
-    BUILD_WARNING="WARN: the staged nodes were not taken in; the graph lacks them until SELECT pdb_graph_store_build() returns t and pdb_nodes_staging is empty"
+    BUILD_WARNING="WARN: no build of this loader is known to have taken the staged nodes in; the graph may lack them, or the store its declared columns, until SELECT pdb_graph_store_build() returns t and pdb_nodes_staging is empty"
     return 1
 }
 build_store \

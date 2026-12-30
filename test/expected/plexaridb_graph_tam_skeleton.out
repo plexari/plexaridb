@@ -2624,20 +2624,20 @@ SELECT count(*) AS visible_before_build FROM pdb_nodes WHERE node_id IN (977502,
                     0
 (1 row)
 
--- A build in a transaction block leaves the staged rows waiting and warns:
--- a rollback could not take them out of the base again.  The graph is the
--- same after the rollback, and after a commit the rows still wait.
-SET client_min_messages = warning;
+-- A relationship loaded with them, past the foreign keys as the loader does.
+SET session_replication_role = replica;
+INSERT INTO pdb_edges_topology (edge_id, from_node, to_node, edge_type_id)
+VALUES (977590, 977502, 977503, pdb_edge_type_id('V95STAGED'));
+RESET session_replication_role;
+-- A build in a transaction block is refused while they wait: a rollback
+-- could not take them out of the base again.  Nothing changes, and the
+-- build below, on its own, takes in the nodes and the relationship.
 BEGIN;
-SELECT public.test_store_build() IS NOT NULL AS built_in_block;
-WARNING:  graph_store_build: 3 node(s) waiting in pdb_nodes_staging were not taken in, because the build runs inside a transaction block
-DETAIL:  A rollback could not take them out of the graph again.
+SELECT public.test_store_build();
+ERROR:  the graph store cannot be built inside a transaction block while nodes wait in pdb_nodes_staging
+DETAIL:  The build would put 3 waiting node(s) in the graph, and a rollback could not take them out again.
 HINT:  Run SELECT pdb_graph_store_build() as a statement of its own.
- built_in_block 
-----------------
- t
-(1 row)
-
+CONTEXT:  PL/pgSQL function test_store_build() line 12 at assignment
 ROLLBACK;
 SELECT node_id, properties ->> 'v' AS v FROM pdb_nodes WHERE node_id BETWEEN 977501 AND 977503 ORDER BY 1;
  node_id | v  
@@ -2645,36 +2645,12 @@ SELECT node_id, properties ->> 'v' AS v FROM pdb_nodes WHERE node_id BETWEEN 977
   977501 | am
 (1 row)
 
-SELECT count(*) AS staged_after_rollback FROM pdb_nodes_staging;
- staged_after_rollback 
------------------------
-                     3
+SELECT count(*) AS staged_after_refusal FROM pdb_nodes_staging;
+ staged_after_refusal 
+----------------------
+                    3
 (1 row)
 
-BEGIN;
-SELECT public.test_store_build() IS NOT NULL AS built_in_block;
-WARNING:  graph_store_build: 3 node(s) waiting in pdb_nodes_staging were not taken in, because the build runs inside a transaction block
-DETAIL:  A rollback could not take them out of the graph again.
-HINT:  Run SELECT pdb_graph_store_build() as a statement of its own.
- built_in_block 
-----------------
- t
-(1 row)
-
-COMMIT;
-SELECT node_id, properties ->> 'v' AS v FROM pdb_nodes WHERE node_id BETWEEN 977501 AND 977503 ORDER BY 1;
- node_id | v  
----------+----
-  977501 | am
-(1 row)
-
-SELECT count(*) AS staged_after_commit FROM pdb_nodes_staging;
- staged_after_commit 
----------------------
-                   3
-(1 row)
-
-SET client_min_messages = notice;
 SET client_min_messages = warning;
 DO $$ BEGIN PERFORM public.test_store_build(); END $$;
 SET client_min_messages = notice;
@@ -2693,6 +2669,14 @@ SELECT count(*) AS still_staged FROM pdb_nodes_staging;
  still_staged 
 --------------
             0
+(1 row)
+
+SELECT id_from, id_to FROM (
+  SELECT r->>'a' AS id_from, r->>'b' AS id_to
+  FROM pdb_cypher('MATCH (a)-[:V95STAGED]->(b) RETURN id(a) AS a, id(b) AS b') r) e;
+ id_from | id_to  
+---------+--------
+ 977502  | 977503
 (1 row)
 
 -- The staged rows passed no trigger of the node table, so the build
@@ -2775,6 +2759,7 @@ WHERE node_id IN (977505, 977506) ORDER BY 1;
 -- The V95 objects.  pdb_nodes is on the access method, so the staged nodes the
 -- build took in are the store's own, and a later build keeps them: they go by
 -- DELETE, as any node does.
+DELETE FROM pdb_edges WHERE edge_id = 977590;
 DELETE FROM pdb_nodes WHERE node_id BETWEEN 977501 AND 977506;
 SET client_min_messages = warning;
 DO $$ BEGIN PERFORM public.test_store_build(); END $$;

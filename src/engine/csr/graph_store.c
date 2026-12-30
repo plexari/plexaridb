@@ -2834,8 +2834,7 @@ static int64 gs_last_entries_unindexed = -1;
  * this file); the rest stay in the delta, behind the cut, the position
  * where the fold stopped.  Kept here: the bound the other backends' xmins
  * set, how many changes the build held back behind the cut (delta and
- * journal entries, and rows of pdb_nodes_staging when a snapshot or their
- * own open transaction made them wait), and
+ * journal entries, and rows of pdb_nodes_staging when those waited), and
  * the first held change's writer.  A transaction open since before that
  * writer committed holds the fold back, as it holds vacuum back.  -1 or 0
  * until a build runs here. */
@@ -26468,13 +26467,15 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
          * loaders off from here to the transaction's end, so the rows
          * judged are the rows the build reads.
          *
-         * It also waits when the build runs in a transaction block.  The
-         * base is published before the transaction commits and no rollback
-         * takes it back.  Changes from the delta were committed before the
-         * build, so they belong in the base either way; the staged rows
-         * become nodes only by this build, and after a rollback they would
-         * be in the graph and in the staging both.  These rows do not count
-         * as held back: the warning reports them.
+         * A build in a transaction block is refused while any row waits.
+         * The base is published before the transaction commits and no
+         * rollback takes it back.  Changes from the delta were committed
+         * before the build, so they belong in the base either way; the
+         * staged rows become nodes only by this build, and after a rollback
+         * they would be in the graph and in the staging both.  Leaving them
+         * waiting instead would lose relationships loaded with them: the
+         * build consumes those from the delta, and writes none whose nodes
+         * it does not have.
          */
         if (OidIsValid(staging_oid))
         {
@@ -26511,17 +26512,14 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
             table_close(hz_rel, AccessShareLock);
             UnregisterSnapshot(hz_snap);
             if (hz_rows > 0 && IsInTransactionBlock(true))
-            {
-                ereport(
-                    WARNING,
-                    (errmsg("graph_store_build: %lld node(s) waiting in pdb_nodes_staging were not "
-                            "taken in, because the build runs inside a transaction block",
-                            (long long)hz_rows),
-                     errdetail("A rollback could not take them out of the graph again."),
-                     errhint("Run SELECT pdb_graph_store_build() as a statement of its own.")));
-                hz_rows = 0;
-                staging_oid = InvalidOid;
-            }
+                ereport(ERROR,
+                        (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
+                         errmsg("the graph store cannot be built inside a transaction block while "
+                                "nodes wait in pdb_nodes_staging"),
+                         errdetail("The build would put %lld waiting node(s) in the graph, and a "
+                                   "rollback could not take them out again.",
+                                   (long long)hz_rows),
+                         errhint("Run SELECT pdb_graph_store_build() as a statement of its own.")));
             /* Every row's loader has ended or is this transaction; the
              * others' bound is read after that (gs_fold_trim's order). */
             if (hz_rows > 0)

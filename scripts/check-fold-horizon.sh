@@ -177,10 +177,10 @@ if b:
         bad.append(f"{GS}: the staging must pass gs_fold_admits before the build reads and "
                    "empties it")
     if st < 0 or tr < 0 or not re.search(
-            r"if \(hz_rows > 0 && IsInTransactionBlock\(true\)\) \{[^{}]*staging_oid = InvalidOid;",
-            b[st:tr], re.S):
-        bad.append(f"{GS}: a build in a transaction block must leave the staging waiting: "
-                   "a rollback does not take its rows out of the published base")
+            r"if \(hz_rows > 0 && IsInTransactionBlock\(true\)\) ereport\( ?ERROR",
+            re.sub(r"\s+", " ", b[st:tr])):
+        bad.append(f"{GS}: a build in a transaction block must be refused while nodes are staged: "
+                   "a rollback does not take them out of the published base")
     if not re.search(r"if \(fold_held_n > 0\) hot_emeta_loc\[hpf\]\.clean = 0;", b):
         bad.append(f"{GS}: a hot edge property captured through SQL must be left dirty when "
                    "the fold held changes back")

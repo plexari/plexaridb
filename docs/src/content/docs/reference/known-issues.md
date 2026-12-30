@@ -201,7 +201,7 @@ table yourself instead leaves the nodes in the graph, and
 the ones they replaced are lost.
 
 A build inside a transaction block, or sent in one message with other statements,
-leaves the nodes waiting and warns. In 0.3.1 and earlier it takes them in, and a
+is refused while nodes wait. In 0.3.1 and earlier it takes them in, and a
 rollback has the effect described above.
 
 ### In 0.3.0 and earlier, a rebuild can bring back a truncated graph

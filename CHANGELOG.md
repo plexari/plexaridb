@@ -40,9 +40,9 @@ Each entry under Added, Changed and Fixed names the test that proves it.
   concerned only nodes waiting in `pdb_nodes_staging`, the table the benchmark
   loader fills.  When the rebuild ran in a transaction that was then rolled
   back, the nodes stayed in the graph, and one with the id of an existing node
-  had replaced it.  A rebuild inside a transaction block now leaves
-  them waiting and warns: run `SELECT pdb_graph_store_build()` as a statement of
-  its own to take them in.  A crash, an error in the rebuild or later in
+  had replaced it.  A rebuild inside a transaction block is now
+  refused while nodes wait: run `SELECT pdb_graph_store_build()` as a statement
+  of its own to take them in.  A crash, an error in the rebuild or later in
   the same statement or function, or a `ROLLBACK` in the procedure or `DO` block
   that ran it can still do this; [Known Issues](docs/src/content/docs/reference/known-issues.md) says
   what to run then.

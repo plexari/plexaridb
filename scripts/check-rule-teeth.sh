@@ -1263,7 +1263,7 @@ MUTATIONS = [
     (FH, GS, "            if (hz_rows > 0 && IsInTransactionBlock(true))",
      "            if (hz_rows > 0 && false)",
      "a build in a transaction block taking the staged nodes in",
-     "a build in a transaction block must leave the staging waiting"),
+     "a build in a transaction block must be refused while nodes are staged"),
     (FH, GS, "        if (XidInMVCCSnapshot(xid, gs_live[i].snapshot))",
      "        if (false)",
      "the fold judge skipping the running queries' snapshots",
