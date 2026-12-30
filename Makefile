@@ -14,7 +14,7 @@ EXTENSION = plexaridb
 # here and below are held to it by scripts/check-version.sh), and the upgrade
 # scripts of the releases.  One that no release has given a version yet
 # (plexaridb--<previous>--unreleased.sql) is not installed.
-DATA = plexaridb--0.3.0.sql
+DATA = plexaridb--0.3.1.sql
 DATA += $(filter-out %--unreleased.sql,$(wildcard sql/extension/versions/plexaridb--*--*.sql))
 # pg_upgrade for a cluster that holds a graph: installed beside pg_upgrade
 # in the server's bin directory (operations/upgrades.md).
@@ -242,22 +242,22 @@ PG_MIN_VERSION = 15
 # Generate extension SQL from source files in sql/extension/.
 # Two-stage chain against a drift hazard:
 #
-#   sql/extension/*.sql  →  sql/extension/versions/plexaridb--0.3.0.sql
+#   sql/extension/*.sql  →  sql/extension/versions/plexaridb--0.3.1.sql
 #                                   (via build_extension_sql.sh)
 #                                   ↓
-#                              plexaridb--0.3.0.sql  (repo root, what DATA= ships)
+#                              plexaridb--0.3.1.sql  (repo root, what DATA= ships)
 #
 # With two rules, running build_extension_sql.sh by hand (it writes only
 # the versions/ file) leaves the root file out of date in a way make can
 # see: the next `make` finds the versions file newer than the root copy
 # and copies it again.  A single rule would let `make install` ship an
 # older root file, which then fails at CREATE EXTENSION.
-sql/extension/versions/plexaridb--0.3.0.sql: $(sort $(wildcard sql/extension/[0-9]*.sql)) \
+sql/extension/versions/plexaridb--0.3.1.sql: $(sort $(wildcard sql/extension/[0-9]*.sql)) \
 		$(sort $(wildcard sql/modules/core/*.sql sql/modules/utilities/*.sql sql/modules/extensions/*.sql sql/modules/advanced/*.sql)) \
 		sql/dump_manifest.toml
 	@./tools/build_extension_sql.sh
 
-plexaridb--0.3.0.sql: sql/extension/versions/plexaridb--0.3.0.sql
+plexaridb--0.3.1.sql: sql/extension/versions/plexaridb--0.3.1.sql
 	@cp $< $@
 
 # Ensure 'all' is the default goal (PGXS defines the all recipe via include below)
@@ -309,7 +309,7 @@ enterprise-install:
 
 enterprise-clean:
 	@$(MAKE) -C enterprise clean
-	@rm -f enterprise/plexaridb_enterprise--0.3.0.sql
+	@rm -f enterprise/plexaridb_enterprise--0.3.1.sql
 
 enterprise-check:
 	@./tools/build_enterprise_sql.sh --check
@@ -391,12 +391,12 @@ version-check:
 	fi
 
 # Pre-build setup
-# plexaridb--0.3.0.sql (root, gitignored, listed in DATA=) is generated from
+# plexaridb--0.3.1.sql (root, gitignored, listed in DATA=) is generated from
 # the committed sql/extension/versions/ copy. Without it as an `all`
 # prerequisite, a clean build never generates it and `make install` fails
-# with "cannot stat './/plexaridb--0.3.0.sql'". Existing trees only worked
+# with "cannot stat './/plexaridb--0.3.1.sql'". Existing trees only worked
 # because a prior build left the file behind.
-all: version-check plexaridb--0.3.0.sql
+all: version-check plexaridb--0.3.1.sql
 
 # Test targets
 check: installcheck

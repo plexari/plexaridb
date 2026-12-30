@@ -6,7 +6,7 @@
 # The upgrade scripts from earlier releases are in sql/extension/versions/
 # (RELEASING.md, "Upgrading an installed extension").
 comment = 'PlexariDB: unified graph, vector, and full-text search in PostgreSQL'
-default_version = '0.3.0'
+default_version = '0.3.1'
 module_pathname = '$libdir/plexaridb'
 relocatable = false
 schema = plexaridb
