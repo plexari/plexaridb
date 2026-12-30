@@ -1719,7 +1719,8 @@ SET plexaridb.allowed_edge_types = 'RLSC_OTHER';
 SET ROLE pdb_test_rlsc;
 SELECT r::text AS rlsc_type_denied_hop FROM pdb_cypher(
     'MATCH (t:Rlsc_notes)-[:RLSC_OF]->(a:Rlsc_accounts) RETURN count(*) AS notes') r;
-SELECT count(*) FILTER (WHERE node_type = 'Rlsc_notes') AS rlsc_type_denied_notes
+SELECT count(*) FILTER (WHERE node_type = 'Rlsc_accounts') AS rlsc_type_denied_accounts,
+       count(*) FILTER (WHERE node_type = 'Rlsc_notes')    AS rlsc_type_denied_notes
   FROM pdb_nodes WHERE node_type LIKE 'Rlsc\_%';
 SELECT count(*) AS rlsc_type_denied_relationships FROM pdb_edges WHERE edge_type = 'RLSC_OF';
 RESET ROLE;
@@ -1751,12 +1752,14 @@ SET ROLE pdb_test_rlsc;
 SELECT count(*) AS rlsc_numeric_tenant_tickets FROM pdb_nodes WHERE node_type = 'Rlsc_tickets';
 RESET ROLE;
 
--- A session with no tenant set reads none of the copy under default_deny.
+-- A session with no tenant set reads none of the copy under default_deny:
+-- no node and no relationship.
 RESET plexaridb.tenant_id;
 SET ROLE pdb_test_rlsc;
 SELECT r::text AS rlsc_no_tenant FROM pdb_cypher(
     'MATCH (n:Rlsc_accounts) RETURN count(n) AS accounts') r;
 SELECT count(*) AS rlsc_no_tenant_rows FROM pdb_nodes WHERE node_type LIKE 'Rlsc\_%';
+SELECT count(*) AS rlsc_no_tenant_relationships FROM pdb_edges WHERE edge_type = 'RLSC_OF';
 RESET ROLE;
 
 RESET plexaridb.allowed_labels;
