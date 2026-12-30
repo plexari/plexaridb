@@ -1270,16 +1270,59 @@ gs_journal_stamp(Oid db, int graph_id, uint32 near_seq, uint8 *out, uint64 *lsn)
 /* ---- writer side ------------------------------------------------------- */
 
 /*
- * gs_journal_open_append — open the active file for appending, writing its
- * header when the file is new.  A new file's seq is one past the newest
- * retained segment (or 1).  Returns the fd, or -1 with errno set.
+ * gs_journal_place_file -- make the journal file of seq with its header.
+ * The file is written and flushed under another name and then renamed, so
+ * no reader and no crash meets a journal file without its header: every
+ * read of the store would be refused over it.  A leftover of an earlier
+ * attempt is written over.  Returns 0, or -1 with errno set and nothing
+ * left behind.  The caller flushes the directory.
+ */
+static int
+gs_journal_place_file(Oid db, int graph_id, uint32 seq, const GsJournalHeader *h)
+{
+    char path[MAXPGPATH];
+    char tmp[MAXPGPATH];
+    int fd;
+
+    strlcpy(path, gs_journal_segment_path(db, graph_id, seq), sizeof(path));
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0)
+        return -1;
+    errno = 0;
+    if (write(fd, h, sizeof(*h)) != (ssize_t)sizeof(*h))
+    {
+        int e = errno ? errno : ENOSPC;
+
+        close(fd);
+        (void)unlink(tmp);
+        errno = e;
+        return -1;
+    }
+    if (pg_fsync(fd) != 0)
+        ereport(PANIC, (errcode_for_file_access(), errmsg("could not fsync \"%s\": %m", tmp)));
+    close(fd);
+    if (rename(tmp, path) != 0)
+    {
+        int e = errno;
+
+        (void)unlink(tmp);
+        errno = e;
+        return -1;
+    }
+    return 0;
+}
+
+/*
+ * gs_journal_open_append — open the active file for appending, or make the
+ * first one when there is none (*created_out).  Returns the fd, or -1 with
+ * errno set.
  */
 int
 gs_journal_open_append(Oid db, int graph_id, uint32 *seq_out, bool *created_out)
 {
     uint32 seq = gs_journal_active_seq(db, graph_id, NULL);
     int fd;
-    struct stat st;
 
     if (created_out)
         *created_out = false;
@@ -1287,16 +1330,10 @@ gs_journal_open_append(Oid db, int graph_id, uint32 *seq_out, bool *created_out)
         seq = 1;
     /* Read-write: the publish counts the entries through it (the header's
      * version sizes them). */
-    fd = open(gs_journal_segment_path(db, graph_id, seq),
-              O_RDWR | O_APPEND | O_CREAT, 0600);
+    fd = open(gs_journal_segment_path(db, graph_id, seq), O_RDWR | O_APPEND);
+    if (fd < 0 && errno != ENOENT)
+        return -1;
     if (fd < 0)
-        return -1;
-    if (fstat(fd, &st) < 0)
-    {
-        int e = errno; close(fd); errno = e;
-        return -1;
-    }
-    if (st.st_size == 0)
     {
         GsJournalHeader h;
 
@@ -1305,10 +1342,7 @@ gs_journal_open_append(Oid db, int graph_id, uint32 *seq_out, bool *created_out)
         h.version = GS_JOURNAL_VERSION;
         h.seq = seq;
         if (!gs_journal_stamp(db, graph_id, seq > 1 ? seq - 1 : 0, h.store_id, &h.identity_lsn))
-        {
-            int e = errno; close(fd); errno = e;
             return -1;
-        }
         /* A journal begun now continues none: WAL records already inserted
          * are another journal's (a store dropped and made again, or one
          * truncated away), and redo after a crash must not append them
@@ -1316,17 +1350,15 @@ gs_journal_open_append(Oid db, int graph_id, uint32 *seq_out, bool *created_out)
          * all come after.  In recovery nothing is skipped: redo creates
          * the file for the record it is about to append. */
         h.watermark = RecoveryInProgress() ? 0 : (uint64) GetXLogInsertRecPtr();
-        if (write(fd, &h, sizeof(h)) != (ssize_t) sizeof(h))
-        {
-            int e = errno; close(fd); errno = e;
+        if (gs_journal_place_file(db, graph_id, seq, &h) != 0)
             return -1;
-        }
-        if (seq_out)
-            *seq_out = seq;
+        fd = open(gs_journal_segment_path(db, graph_id, seq), O_RDWR | O_APPEND);
+        if (fd < 0)
+            return -1;
         if (created_out)
             *created_out = true;
     }
-    else if (seq_out)
+    if (seq_out)
         *seq_out = seq;
     return fd;
 }
@@ -1347,10 +1379,11 @@ gs_journal_fsync_dir(void)
 /*
  * gs_journal_create_segment -- create the journal file of seq, which
  * continues the file of closing_seq: its header carries the closing file's
- * last LSN as the watermark.  No rename: a base backup that listed the
- * directory before the roll copies every file it saw, whole.  The file is
- * created with its header and fsynced, and the directory fsynced, so a
- * crash cannot leave a nameless gap in the sequence.  Returns 1 when it
+ * last LSN as the watermark.  The closing file keeps its name: a base
+ * backup that listed the directory before the roll copies every file it
+ * saw, whole.  The new file appears with its header, fsynced
+ * (gs_journal_place_file), and the directory is fsynced, so a crash cannot
+ * leave a nameless gap in the sequence.  Returns 1 when it
  * created the file, 0 when the file was already there, and -1 with errno
  * set when it could not be created or written (nothing is left behind).
  * stamped is the header the caller began: the format's magic and version
@@ -1363,6 +1396,7 @@ gs_journal_create_segment(Oid db, int graph_id, uint32 closing_seq, uint32 seq,
 {
     GsJournalHeader h = *stamped;
     uint64  watermark = 0;
+    struct stat st;
     int fd;
 
     /* The closing segment's last LSN: the seal of a segment with no
@@ -1376,23 +1410,12 @@ gs_journal_create_segment(Oid db, int graph_id, uint32 closing_seq, uint32 seq,
     }
     h.seq = seq;
     h.watermark = watermark;
-    fd = open(gs_journal_segment_path(db, graph_id, seq), O_WRONLY | O_CREAT | O_EXCL, 0600);
-    if (fd < 0)
-        return errno == EEXIST ? 0 : -1;
-    if (write(fd, &h, sizeof(h)) != (ssize_t) sizeof(h))
-    {
-        int e = errno;
-
-        close(fd);
-        (void)unlink(gs_journal_segment_path(db, graph_id, seq));
-        errno = e;
+    /* No other process makes the file between the two: the caller is the
+     * journal's only writer. */
+    if (stat(gs_journal_segment_path(db, graph_id, seq), &st) == 0)
+        return 0;
+    if (gs_journal_place_file(db, graph_id, seq, &h) != 0)
         return -1;
-    }
-    if (pg_fsync(fd) != 0)
-        ereport(PANIC,
-                (errcode_for_file_access(),
-                 errmsg("could not fsync \"%s\": %m", gs_journal_segment_path(db, graph_id, seq))));
-    close(fd);
     gs_journal_fsync_dir();
     return 1;
 }
@@ -2306,6 +2329,115 @@ gs_journal_durable_read(Oid db, int graph_id, GsJournalPos *pos, uint64 *lsn)
     return 1;
 }
 
+/* Is the file one whose making never finished: shorter than the header, or
+ * nothing but zeros (a file system may keep a file's length and lose its
+ * bytes), and no header that reads? */
+static bool
+gs_journal_file_unfinished(const char *path)
+{
+    int fd = open(path, O_RDONLY);
+    GsJournalHeader hdr;
+    struct stat st;
+    bool unfinished = false;
+
+    if (fd < 0)
+        return false;
+    if (!gs_journal_read_header_format(fd, &hdr) && fstat(fd, &st) == 0)
+    {
+        unfinished = true;
+        if (st.st_size >= (off_t)sizeof(hdr))
+        {
+            char buf[8192];
+            off_t at = 0;
+            ssize_t n;
+            ssize_t i;
+
+            while (unfinished && (n = pread(fd, buf, sizeof(buf), at)) > 0)
+            {
+                for (i = 0; i < n && buf[i] == 0; i++)
+                    ;
+                unfinished = i == n;
+                at += n;
+            }
+            unfinished = unfinished && at == st.st_size;
+        }
+    }
+    close(fd);
+    return unfinished;
+}
+
+/*
+ * Removes what a crash left of a journal file that was being made: a name
+ * ending in .tmp (gs_journal_place_file), and a journal's newest file
+ * without a header, which versions up to 0.3.1 could leave.  Such a file
+ * holds no commit: a commit flushes the file it wrote to, header first.
+ * Redo makes it again when the WAL has records for it, and otherwise the
+ * next write does.  A durable point past the file's start says that entries
+ * were flushed to it, so a file that then has no header is damaged and is
+ * kept, for the reads that refuse it.  A point at its start says nothing of
+ * the kind: those versions wrote one for a file without a header at the end
+ * of the recovery after the crash.
+ */
+static void
+gs_journal_drop_unfinished(void)
+{
+    const char *dirpath = graph_store_dir_public();
+    DIR *dir;
+    struct dirent *ent;
+    bool removed = false;
+
+    dir = AllocateDir(dirpath);
+    if (dir == NULL)
+        return;
+    while ((ent = ReadDir(dir, dirpath)) != NULL)
+    {
+        unsigned int db, seq;
+        int graph_id, len = 0;
+        char path[MAXPGPATH];
+        bool tmp;
+
+        if (sscanf(ent->d_name, "plexaridb_graph_store_%u_%d.delta.%u%n", &db, &graph_id, &seq,
+                   &len) != 3 ||
+            len == 0)
+            continue;
+        tmp = strcmp(ent->d_name + len, ".tmp") == 0;
+        if (!tmp && ent->d_name[len] != '\0')
+            continue;
+        snprintf(path, sizeof(path), "%s/%s", dirpath, ent->d_name);
+        if (!tmp)
+        {
+            GsJournalPos at = {0, 0};
+            uint32 *seqs;
+            uint32 newest;
+            int n;
+
+            if (!gs_journal_file_unfinished(path))
+                continue;
+            seqs = gs_journal_retained_seqs((Oid)db, graph_id, &n);
+            if (seqs == NULL)
+                continue;
+            newest = seqs[n - 1];
+            pfree(seqs);
+            if (seq != newest)
+                continue;
+            if (gs_journal_durable_read((Oid)db, graph_id, &at, NULL) != 0 &&
+                (at.seq != seq || at.offset != 0))
+                continue;
+        }
+        if (unlink(path) != 0 && errno != ENOENT)
+            ereport(FATAL,
+                    (errcode_for_file_access(),
+                     errmsg("could not remove the unfinished CSR journal file \"%s\": %m", path)));
+        ereport(LOG, (errmsg("removed the unfinished CSR journal file \"%s\"", path),
+                      errdetail("The server stopped while the file was being made; "
+                                "no committed change was in it.")));
+        removed = true;
+    }
+    FreeDir(dir);
+    if (removed)
+        gs_journal_fsync_dir();
+}
+
 /*
  * Every start, in the postmaster before any other process exists (the
  * store's shared-memory hook, outside a child): each journal is cut back to
@@ -2394,6 +2526,8 @@ gs_journal_durable_cut_all(void)
     FreeDir(dir);
     if (stores > 0)
         gs_journal_fsync_dir();
+    /* After the cut, which removes every file past a durable point. */
+    gs_journal_drop_unfinished();
     /* The scans above are the postmaster's, and every backend it forks
      * would start with them on its own counter (pdb_journal_dir_scans()). */
     gs_journal_dir_scans = scans;

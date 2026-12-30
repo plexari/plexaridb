@@ -234,7 +234,9 @@ janitor_debug_pause_at(int point, Oid dboid)
  *
  * Runs SELECT pdb_graph_store_build() in its own transaction. PG_TRY/PG_CATCH
  * around the build so a transient failure (lock contention, OOM, transient
- * I/O error) doesn't crash the worker — log and retry next cycle.
+ * I/O error) doesn't crash the worker: it is logged, and the next pass
+ * builds if the store is still stale.  A TRUNCATE that stopped the build
+ * leaves a store that is not.
  * ============================================================================ */
 static void
 pdb_csr_janitor_run_rebuild(void)
@@ -266,9 +268,9 @@ pdb_csr_janitor_run_rebuild(void)
         EmitErrorReport();
         FlushErrorState();
         AbortCurrentTransaction();
-        ereport(WARNING,
-                (errmsg("pdb_csr_janitor: CSR rebuild failed; "
-                        "will retry next cycle")));
+        ereport(WARNING, (errmsg("pdb_csr_janitor: CSR rebuild failed; "
+                                 "it runs again when something next calls for one"),
+                          errhint("Run SELECT pdb_graph_store_build() to build the store now.")));
     }
     PG_END_TRY();
 }

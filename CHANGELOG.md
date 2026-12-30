@@ -8,6 +8,26 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A crash at the first write to a graph could leave the graph unusable.**
+  The server could stop between making the first file of the graph's journal
+  and writing its header.  After that every read and write of the graph was
+  refused, `pdb_graph_store_build()` failed too, and a restart did not help.
+  The file now appears only once it is complete, and a server left in this
+  state recovers at its first start with this version.  No committed change
+  was in such a file.
+  - **Test:** `test/tap/t/093_unfinished_journal_file.pl`.
+- **Cypher could miss the relationships of a new type.**  When adding a type
+  was rolled back while another role added one, it left a gap in the type
+  numbers.  After a rebuild of the graph store the next new type took the free
+  number, and until another rebuild `MATCH` with that type could find nothing
+  and `type(r)` could be empty.  The relationships were saved, and SQL showed them.
+  - **Test:** `test/tap/t/094_freed_type_number.pl`.
+- **The server log no longer promises that a failed background rebuild runs
+  again.**  It runs again when something next calls for one, and the message
+  says how to run it yourself.
+
 ## [0.3.1] - 2026-12-30
 
 This release fixes wrong answers with no error.  Some graph queries could leave

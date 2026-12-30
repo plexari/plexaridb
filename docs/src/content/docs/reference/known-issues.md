@@ -175,13 +175,13 @@ not in that copy.
 ### In 0.3.0 and earlier, a rebuild can bring back a truncated graph
 
 This is fixed in 0.3.1 (`test/tap/t/092_truncate_beside_build.pl`). If `TRUNCATE
-plexaridb.pdb_nodes` runs while the graph store is being rebuilt, by `pdb_graph_store_build()` or
-by the background janitor, it succeeds, but that rebuild or the next one can put back the graph
+plexaridb.pdb_nodes` runs while the graph store is being rebuilt, by `pdb_graph_store_build()`,
+`pdb_graph_store_rebuild()` or a background worker, it succeeds, but that rebuild or the next one can put back the graph
 from before it, with no error.
 
 **Workaround:** [update PlexariDB](/operations/updating/). Until then, run no
-`pdb_graph_store_build()` beside a `TRUNCATE`. The janitor can still start a rebuild at that moment,
-so count the graph's nodes after the next rebuild.
+`pdb_graph_store_build()` or `pdb_graph_store_rebuild()` beside a `TRUNCATE`. The background
+janitor and the WAL apply worker can still start a rebuild at that moment, so count the graph's nodes after the next rebuild.
 
 **If a graph has already come back,** the update does not remove it. What to do depends on what
 was written since the `TRUNCATE`:
