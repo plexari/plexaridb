@@ -8,6 +8,8 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-30
+
 This release fixes wrong answers with no error.  Some graph queries could leave
 out changes that were already committed, on a primary, on a hot standby and on
 a standby that was promoted.  A `TRUNCATE` of the graph's nodes while the graph

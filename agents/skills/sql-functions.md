@@ -11,7 +11,7 @@ It is declared in one of two places:
 
 - `sql/extension/NNN_*.sql`, the schema layer.  `tools/build_extension_sql.sh`
   concatenates these files in lexical order into the install script
-  `sql/extension/versions/plexaridb--0.3.0.sql` (committed), and the
+  `sql/extension/versions/plexaridb--0.3.1.sql` (committed), and the
   Makefile copies that to the repository root for `make install`.
 - a default module directory, `sql/modules/{core,utilities,extensions,advanced}/`,
   which the same script appends to the install script.  `sql/modules/optional/`
@@ -81,7 +81,7 @@ read a fresh `CREATE EXTENSION` in the dev container: run them after
 
 | File | Regenerate with |
 |---|---|
-| `sql/extension/versions/plexaridb--0.3.0.sql` | `./tools/build_extension_sql.sh` (`make` runs it; `--check` only compares; `scripts/check-extension-bundle.sh`) |
+| `sql/extension/versions/plexaridb--0.3.1.sql` | `./tools/build_extension_sql.sh` (`make` runs it; `--check` only compares; `scripts/check-extension-bundle.sh`) |
 | `sql/generated/extension_functions.txt`, `function_arguments.txt` (*installed*) | `bash scripts/check-extension-inventory.sh --regenerate` |
 | `sql/generated/installed_functions.tsv` (*installed*) | `bash scripts/check-reference-coverage.sh --regenerate` |
 | `docs/src/content/docs/reference/`, `docs/src/data/stats.json` | `bash scripts/ci/docs.sh` (pinned Node in a container) |

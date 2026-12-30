@@ -9,7 +9,7 @@
 """
 PlexariDB Smoke Test Generator
 
-Parses plexaridb--0.3.0.sql, auto-generates a smoke test for every exported
+Parses plexaridb--0.3.1.sql, auto-generates a smoke test for every exported
 SQL function, runs them via Docker, and reports results.
 
 Crash-resilient: each function runs in its own psql session so a C-level
@@ -100,13 +100,13 @@ PER_FUNC_TIMEOUT = 30
 
 def find_sql_file():
     candidates = [
-        os.path.join(PROJECT_DIR, "plexaridb--0.3.0.sql"),
+        os.path.join(PROJECT_DIR, "plexaridb--0.3.1.sql"),
     ]
     for c in candidates:
         if os.path.isfile(c):
             return c
     raise FileNotFoundError(
-        "Cannot find plexaridb--0.3.0.sql. Use --sql-file to specify path."
+        "Cannot find plexaridb--0.3.1.sql. Use --sql-file to specify path."
     )
 
 # ---------------------------------------------------------------------------
@@ -847,7 +847,7 @@ def main():
     )
     parser.add_argument(
         "--sql-file", default=None,
-        help="Path to plexaridb--0.3.0.sql (auto-detected if omitted)",
+        help="Path to plexaridb--0.3.1.sql (auto-detected if omitted)",
     )
     args = parser.parse_args()
 
