@@ -106,12 +106,14 @@ A transaction that uses the store holds the identity row's table until it ends, 
 
 ## Errors to retry
 
-Three errors can reach a client. A retry is the answer to each:
+These errors can reach a client, and a retry is the answer to each. Retry on the code, not on the
+message: the store raises `40001` in other cases too, such as a `TRUNCATE` of the graph by another
+session in the middle of your transaction.
 
 - **`40001` (serialization_failure), "a parallel worker mapped a different graph store base than its leader".** The parallel workers of a scan must read the base their leader reads. A transaction that read the graph before another session's rebuild stays on the older base. The rebuild keeps that base openable for its workers under a `pgsql_tmp_` link until the transaction ends. The scan refuses only when no link was kept, which happens when:
   - the transaction could not run a parallel plan when it first read the graph; or
   - 8 transactions in the database already hold older bases.
 
   The cases are listed in [known issues](/reference/known-issues/).
-- **`40001`, "the graph store was emptied while this build ran, by a TRUNCATE or a drop".** `pdb_graph_store_build()` read the graph before it was emptied, so it published nothing. Build again to take in what was written since. The background janitor retries by itself.
+- **`40001`, "the graph store was emptied while this build ran, by a TRUNCATE or a drop".** `pdb_graph_store_build()` read the graph before it was emptied, so it published nothing. Build again to take in what was written since. A build by the background janitor that fails this way is logged, and may not run again until something else calls for a rebuild. If you had just declared a node index, run the build yourself.
 - **`72000`, "graph store snapshot too old".** A transaction that has read the graph keeps its base. It extends the base from the journal, and retention (`plexaridb.csr_journal_keep_mb`) has pruned the part it needs. Raise the setting for longer transactions. (A transaction that may run a parallel plan holds the journal its base needs until it ends, past the setting if it must.)

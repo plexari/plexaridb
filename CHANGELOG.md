@@ -54,8 +54,10 @@ for that, and do not repeat the `TRUNCATE` before you have read it.
 - **A `TRUNCATE` of `pdb_nodes` during a rebuild of the graph store could be
   undone.**  The `TRUNCATE` succeeded, and that rebuild, or the next one, then
   put back the graph from before it.  Such a rebuild now fails with a
-  serialization error and publishes nothing.  A background rebuild tries again
-  by itself; run your own again.
+  serialization error and publishes nothing.  Run your own again.  A background
+  rebuild that fails this way logs it, and may not run again until something
+  else calls for a rebuild: if you had just declared an index, run
+  `pdb_graph_store_build()` yourself.
   - **Test:** `test/tap/t/092_truncate_beside_build.pl`.
 - **The container image's trial Bolt server starts with more settings.**  With
   `PLEXARIDB_BOLT=open` it did not see a user or a database given with

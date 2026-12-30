@@ -180,7 +180,8 @@ by the background janitor, it succeeds, but that rebuild or the next one can put
 from before it, with no error.
 
 **Workaround:** [update PlexariDB](/operations/updating/). Until then, run no
-`pdb_graph_store_build()` beside a `TRUNCATE`, and count the graph's nodes after the next rebuild.
+`pdb_graph_store_build()` beside a `TRUNCATE`. The janitor can still start a rebuild at that moment,
+so count the graph's nodes after the next rebuild.
 
 **If a graph has already come back,** the update does not remove it. What to do depends on what
 was written since the `TRUNCATE`:
