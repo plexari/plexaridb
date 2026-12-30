@@ -121,7 +121,7 @@ help, since the copy holds no rows to build from.
 
 ### `TRUNCATE` of the graph's tables runs only on its own
 
-`TRUNCATE plexaridb.pdb_nodes` empties the graph store at once, and nothing brings it back. So it
+`TRUNCATE plexaridb.pdb_nodes` empties the graph store at once, and you cannot undo it. So it
 is refused where a rollback could follow it: in a transaction block, beside other statements in
 one message, and in a function, a procedure, a `DO` block or another table's trigger
 (`test/sql/plexaridb_store_subxact_state.sql`). Versions up to 0.2.0 do not refuse it, and a
@@ -171,6 +171,29 @@ just before the `TRUNCATE`, because PostgreSQL stops only at the next commit or 
 Choose a time before the last transaction that committed ahead of the `TRUNCATE`, or a
 `recovery_target_lsn` from before it, and check that the graph has its nodes. Later writes are
 not in that copy.
+
+### In 0.3.0 and earlier, a rebuild can bring back a truncated graph
+
+This is fixed in 0.3.1 (`test/tap/t/092_truncate_beside_build.pl`). If `TRUNCATE
+plexaridb.pdb_nodes` runs while the graph store is being rebuilt, by `pdb_graph_store_build()` or
+by the background janitor, it succeeds, but that rebuild or the next one can put back the graph
+from before it, with no error.
+
+**Workaround:** [update PlexariDB](/operations/updating/). Until then, run no
+`pdb_graph_store_build()` beside a `TRUNCATE`, and count the graph's nodes after the next rebuild.
+
+**If a graph has already come back,** the update does not remove it. What to do depends on what
+was written since the `TRUNCATE`:
+
+- **Nothing you need:** run `TRUNCATE plexaridb.pdb_nodes CASCADE` again, on its own. It empties
+  every graph in the database, what was written since included, and cannot be undone. It fails
+  while a table of yours has a foreign key to one of the graph's tables: drop that key first. Then
+  run `pdb_mapped_graph_refresh('my_graph')` for each graph fed from your own tables.
+- **Something you want to keep:** do not repeat the `TRUNCATE`. Delete the old nodes with Cypher,
+  in each graph that has them, but not in a graph fed from your tables: `DELETE` there can delete
+  your rows. Remove such a graph and register its tables again, as described
+  [above](#truncate-of-the-graphs-tables-runs-only-on-its-own). What you added yourself to a named
+  graph goes with it.
 
 ### In 0.2.0 and earlier, a crash can leave the graph unreadable
 

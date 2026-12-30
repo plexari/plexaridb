@@ -37,6 +37,9 @@ For a new major version of PostgreSQL itself, see
    any database was not updated. A database without the extension is left alone. It installs
    no files and restarts nothing.
 
+**With standbys,** do steps 2 and 3 on each standby as well. Run step 4 on the primary only, once
+the standbys have restarted: a standby is read-only, and takes the update from the primary.
+
 Between steps 3 and 4 the server runs the new library over a catalog that still records the old
 version. Run step 4 straight after the restart.
 

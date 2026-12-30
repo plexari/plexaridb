@@ -8,11 +8,26 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 
 ## [Unreleased]
 
+This release fixes wrong answers with no error.  Some graph queries could leave
+out changes that were already committed, on a primary, on a hot standby and on
+a standby that was promoted.  A `TRUNCATE` of the graph's nodes while the graph
+store was being rebuilt could be undone.
+
+The steps to update are to install the new files, restart PostgreSQL and run
+`ALTER EXTENSION plexaridb UPDATE` in each database; the graph store needs no
+rebuild.  A standby needs the new files and a restart too, and takes the
+`ALTER EXTENSION` from its primary.
+[Updating PlexariDB](https://docs.plexari.com/plexaridb/operations/updating/)
+has the steps in full.  The update does not remove a graph that already came
+back after a `TRUNCATE`: see
+[Known Issues](https://docs.plexari.com/plexaridb/reference/known-issues/)
+for that, and do not repeat the `TRUNCATE` before you have read it.
+
 ### Fixed
 
 - **A read could miss changes that were already committed.**  There was no
-  error, and a `SET` or `DELETE` that found its rows this way skipped the ones
-  it missed.  The missed changes themselves were safe.  It happened:
+  error, and a write that found its rows this way was decided without the ones
+  it missed: a `SET` or `DELETE` skipped them.  The missed changes themselves were safe.  It happened:
   - in a transaction that had already read the graph, when another session
     committed changes and the graph store was then rebuilt, which also happens
     in the background.  Several Cypher queries answered without those changes
@@ -32,12 +47,13 @@ Each entry under Added, Changed and Fixed names the test that proves it.
   - **Test:** `test/tap/t/091_standby_reads_changes.pl`.
 - **A Cypher query could stop with "graph adjacency is incomplete"** after a
   rebuild beside a long-running transaction, when more changes were waiting
-  than `plexaridb.delta_capacity` holds.  It reads them from the store's files.
+  than `plexaridb.delta_capacity` holds.  Such a query now reads them from the store's files.
   - **Test:** `test/tap/t/038_store_publish_window.pl`.
 - **A `TRUNCATE` of `pdb_nodes` during a rebuild of the graph store could be
-  undone.**  The `TRUNCATE` succeeded, and that rebuild, or the next one,
-  then put back the graph from before it.  Such a rebuild now fails with a serialization error
-  and publishes nothing; run it again.
+  undone.**  The `TRUNCATE` succeeded, and that rebuild, or the next one, then
+  put back the graph from before it.  Such a rebuild now fails with a
+  serialization error and publishes nothing.  A background rebuild tries again
+  by itself; run your own again.
   - **Test:** `test/tap/t/092_truncate_beside_build.pl`.
 - **The container image's trial Bolt server starts with more settings.**  With
   `PLEXARIDB_BOLT=open` it did not see a user or a database given with
@@ -45,6 +61,10 @@ Each entry under Added, Changed and Fixed names the test that proves it.
   argument, or a name with a space, and the container stopped, served another
   database, or ran without the Bolt server.
   - **Test:** `scripts/ci/runtime-image-check.sh`.
+- **The Bolt server's metrics name the database for every form of connection
+  string.**  The `database` label was `unknown` for a URI and wrong for a
+  quoted name with a space, so a dashboard that selects on it may need a change.
+  - **Test:** the unit tests in `bolt/src/metrics.rs`.
 
 ## [0.3.0] - 2026-12-28
 
