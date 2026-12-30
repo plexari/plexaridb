@@ -152,5 +152,29 @@ is(state('e2'), 'ONLINE', 'a manual build brings it online');
 $node->safe_psql('postgres', q{ALTER SYSTEM RESET plexaridb.csr_janitor_build_indexes});
 $node->reload;
 
+# A build that fails: the store's directory takes no new file for a while.
+# The log says what starts the next build, and does not promise one.
+$node->safe_psql('postgres', q{
+    UPDATE plexaridb.pdb_nodes SET properties = properties || jsonb_build_object('e3', node_id)
+    WHERE node_type = 'J44'});
+my $store = $node->data_dir . '/pdb_csr';
+my $log_from = -s $node->logfile;
+chmod(0500, $store) or die "chmod $store: $!";
+$node->psql('postgres',
+    q{SELECT * FROM plexaridb.pdb_cypher('CREATE INDEX j44_id3 FOR (n:J44) ON (n.e3)')});
+$node->safe_psql('postgres', q{SELECT plexaridb._pdb_store_note_index_declared()});
+$waited = 0;
+while (slurp_file($node->logfile, $log_from) !~ /CSR rebuild failed/ && $waited++ < 300)
+{
+    $node->safe_psql('postgres', q{SELECT pg_sleep(0.1)});
+}
+chmod(0700, $store) or die "chmod $store: $!";
+my $failed = slurp_file($node->logfile, $log_from);
+like($failed, qr/pdb_csr_janitor: CSR rebuild failed; it runs again when something next calls for one/,
+    'a failed build is logged with what starts the next one');
+like($failed, qr/HINT:  Run SELECT pdb_graph_store_build\(\) to build the store now\./,
+    'and with how to run it');
+unlike($failed, qr/will retry/, 'and promises no retry');
+
 $node->stop;
 done_testing();

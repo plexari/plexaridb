@@ -177,11 +177,13 @@ if not lockfn or "edge_type_registrant(" not in lockfn.group(1) or \
         re.search(r"SET_LOCKTAG_ADVISORY\([^)]*,\s*0\s*,\s*0\s*,", lockfn.group(1)):
     bad.append(f"{LOCK}: pdb_edge_type_lock must lock the registrant (edge_type_registrant), "
                "not one key every registrant shares")
-reserve = re.search(r"\npdb_edge_type_reserve\([^)]*\)\s*\{(.*?)\n\}", lock, re.S)
-if not reserve or re.search(r"LockAcquire\([^;]*false\s*,\s*false\s*\)", reserve.group(1)) or \
-        not re.search(r"LockAcquire\([^;]*false\s*,\s*true\s*\)", reserve.group(1)):
-    bad.append(f"{LOCK}: _pdb_edge_type_reserve must take each id lock without waiting "
-               "(LockAcquire(..., dontWait = true))")
+for fn, ret in (("pdb_edge_type_reserve", "_pdb_edge_type_reserve"),
+                ("edge_type_lock_own_id", "edge_type_lock_own_id")):
+    m = re.search(r"\n" + fn + r"\([^)]*\)\s*\{(.*?)\n\}", lock, re.S)
+    if not m or re.search(r"LockAcquire\([^;]*false\s*,\s*false\s*\)", m.group(1)) or \
+            not re.search(r"LockAcquire\([^;]*false\s*,\s*true\s*\)", m.group(1)):
+        bad.append(f"{LOCK}: {ret} must take each id lock without waiting "
+                   "(LockAcquire(..., dontWait = true))")
 
 if bad:
     print("check-edge-type-quota: a relationship type could be registered uncharged, "

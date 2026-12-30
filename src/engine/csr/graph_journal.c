@@ -2371,8 +2371,11 @@ gs_journal_file_unfinished(const char *path)
  * ending in .tmp (gs_journal_place_file), and a journal's newest file
  * without a header, which versions up to 0.3.1 could leave.  Such a file
  * holds no commit: a commit flushes the file it wrote to, header first.
- * Redo makes it again when the WAL has records for it, and otherwise the
- * next write does.  A durable point past the file's start says that entries
+ * Redo makes it again when the WAL has records for it.  Otherwise the next
+ * write goes on in the file before it, or makes the first file again when
+ * there is none.  The file of a TRUNCATE is flushed before the floor that
+ * names it is written, so a crash leaves no floor that names a file removed
+ * here.  A durable point past the file's start says that entries
  * were flushed to it, so a file that then has no header is damaged and is
  * kept, for the reads that refuse it.  A point at its start says nothing of
  * the kind: those versions wrote one for a file without a header at the end

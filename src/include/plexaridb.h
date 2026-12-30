@@ -1021,6 +1021,7 @@ extern void pdb_tam_node_tid(ItemPointer tid, int64 node_id, int32 base_index);
 #define PDB_PAYLOAD_INSERT_LOCK_FIELD 12 /* a payload insert's mark on its exact edge id (graph_tam.c) */
 #define PDB_MERGE_GATE_LOCK_FIELD 13 /* a graph's gate for MERGE statements of many patterns */
 #define PDB_MERGE_TENANT_GATE_LOCK_FIELD 14 /* the same gate, one tenant's */
+#define PDB_EDGE_TYPE_NAME_LOCK_FIELD 15    /* a new edge type's name (edge_type_lock.c) */
 
 /*
  * The striped lock families' sizes.  A stripe a transaction locks is one
@@ -1163,6 +1164,11 @@ extern int    graph_store_edge_endpoint_type_names(const char *edge_type_name,
                                                    const char **names_out,
                                                    int max_names);
 extern const char *graph_store_get_edge_type_name(int16 id);
+/* The bytes of a relationship type's name that the store's base keeps. */
+#define GS_BASE_TYPE_NAME_BYTES 63
+extern char *graph_store_base_type_names(int *count);
+extern bool graph_store_base_type_is(const char *names, int id, const char *type_name);
+extern bool graph_store_base_type_named(const char *names, int id);
 extern bool graph_store_loaded_raw(void);
 extern bool graph_store_refresh_and_loaded_raw(void);
 extern const ItemPointerData *graph_store_neighbor_tids_base(void);

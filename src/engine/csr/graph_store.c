@@ -42482,6 +42482,72 @@ graph_store_header_counts(int64 *out_nodes, int64 *out_neighbors)
 }
 
 /*
+ * graph_store_base_type_names: the relationship type names the base file
+ * holds now, *count names of EDGE_TYPE_NAME_LEN bytes each, by type number;
+ * NULL when there is no base.  Read from the file and not from this
+ * backend's mapping, which can be of an older base while a scan pins it.
+ */
+char *
+graph_store_base_type_names(int *count)
+{
+    GraphStoreHeader hdr;
+    char *names = NULL;
+    size_t bytes;
+    int fd;
+    ssize_t got;
+
+    *count = 0;
+    /* A session that has not used the store yet does not know its identity,
+     * and would take the file for another store's. */
+    gs_identity_fetch();
+    fd = OpenTransientFile(graph_store_path(), O_RDONLY | PG_BINARY);
+    if (fd < 0)
+    {
+        if (errno == ENOENT)
+            return NULL;
+        ereport(ERROR,
+                (errcode_for_file_access(),
+                 errmsg("could not open the graph store base \"%s\": %m", graph_store_path())));
+    }
+    got = pg_pread(fd, &hdr, sizeof(hdr), 0);
+    if (got == (ssize_t)sizeof(hdr) && hdr.magic == GRAPH_STORE_MAGIC &&
+        GS_VERSION_MAPPED(hdr.version) && hdr.edge_type_count > 0 &&
+        hdr.edge_type_count <= MAX_EDGE_TYPES && gs_base_identity_ok(&hdr))
+    {
+        bytes = (size_t)hdr.edge_type_count * EDGE_TYPE_NAME_LEN;
+        names = palloc_extended(bytes, MCXT_ALLOC_HUGE);
+        errno = 0;
+        got = pg_pread(fd, names, bytes, (off_t)gs_header_size(hdr.version));
+        if (got != (ssize_t)bytes)
+            ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                            errmsg("could not read the relationship type names of the graph "
+                                   "store base \"%s\"",
+                                   graph_store_path())));
+        *count = hdr.edge_type_count;
+    }
+    CloseTransientFile(fd);
+    return names;
+}
+
+/* Whether a name of the table graph_store_base_type_names returns is this
+ * type's.  The table holds a name's first GS_BASE_TYPE_NAME_BYTES bytes. */
+bool
+graph_store_base_type_is(const char *names, int id, const char *type_name)
+{
+    StaticAssertStmt(GS_BASE_TYPE_NAME_BYTES == EDGE_TYPE_NAME_LEN - 1,
+                     "the bytes of a type name the base keeps");
+    return strncmp(names + (size_t)id * EDGE_TYPE_NAME_LEN, type_name, GS_BASE_TYPE_NAME_BYTES) ==
+           0;
+}
+
+/* Whether the base names this type number at all. */
+bool
+graph_store_base_type_named(const char *names, int id)
+{
+    return names[(size_t)id * EDGE_TYPE_NAME_LEN] != '\0';
+}
+
+/*
  * graph_store_loaded_raw / graph_store_refresh_and_loaded_raw — loaded
  * checks WITHOUT graph resolution.  graph_store_is_loaded() and
  * ensure_loaded() call get_current_graph_id(), which resolves named

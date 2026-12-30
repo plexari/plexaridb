@@ -799,10 +799,14 @@ MUTATIONS = [
 
 
     # check-edge-type-quota.sh: no lock every registrant shares
-    (ETQ, ETL, "        got = LockAcquire(&tag, ExclusiveLock, false, true);",
-     "        got = LockAcquire(&tag, ExclusiveLock, false, false);",
+    (ETQ, ETL, "        got = LockAcquire(&tag, ExclusiveLock, false, true);\n        if (got == LOCKACQUIRE_NOT_AVAIL)",
+     "        got = LockAcquire(&tag, ExclusiveLock, false, false);\n        if (got == LOCKACQUIRE_NOT_AVAIL)",
      "an id reservation that waits on another registration's id",
      "_pdb_edge_type_reserve must take each id lock without waiting"),
+    (ETQ, ETL, "        got = LockAcquire(&tag, ExclusiveLock, false, true);\n        if (got != LOCKACQUIRE_NOT_AVAIL)",
+     "        got = LockAcquire(&tag, ExclusiveLock, false, false);\n        if (got != LOCKACQUIRE_NOT_AVAIL)",
+     "a wait for the id the store's base has under the type's name",
+     "edge_type_lock_own_id must take each id lock without waiting"),
     (ETQ, ETL, "    SET_LOCKTAG_ADVISORY(tag, MyDatabaseId, (uint32) (h >> 32), (uint32) h,\n",
      "    SET_LOCKTAG_ADVISORY(tag, MyDatabaseId, 0, 0,\n",
      "one registration lock every registrant shares",

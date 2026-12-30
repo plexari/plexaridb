@@ -9,9 +9,14 @@
 #
 # A relationship type gets the lowest free number.  A registration that
 # rolls back frees its number while a type another role registered beside it
-# keeps a higher one (one role's registrations wait for each other), and a graph store built then has a number below its highest
-# that no type holds.  The next new type takes it.  The store cannot name
-# that type until its next build, and must not answer for it before.
+# keeps a higher one (one role's registrations wait for each other), and a
+# graph store built then has a number below its highest that no type holds.
+# The next new type takes it.  The store cannot name that type until its next
+# build, and must not answer for it before.
+#
+# A build in the transaction that registers a type puts the type's name in the
+# base, which stays when the transaction rolls back.  No other type then gets
+# that number until a build drops the name, and the same type gets it back.
 
 use strict;
 use warnings;
@@ -32,6 +37,7 @@ $node->safe_psql('postgres', q{
     SELECT pdb_create_edge(1, 2, 'FIRST', '{}')});
 
 $node->safe_psql('postgres', 'CREATE ROLE other SUPERUSER');
+$node->safe_psql('postgres', 'CREATE ROLE third SUPERUSER');
 my $rolled = $node->background_psql('postgres');
 $rolled->query_safe('SET ROLE other');
 $rolled->query_safe('BEGIN');
@@ -88,5 +94,103 @@ foreach my $k (sort keys %query)
     is($pending{$k}, $built{$k}, "$k: the same before the build as after it");
     is($folded{$k}, $built{$k}, "$k: and once the changes are folded");
 }
+
+# A build inside the transaction that registers a type.  %query asks for
+# LIKES; here the same shapes ask for the type each case ends with.
+sub names
+{
+    return $node->safe_psql('postgres',
+        q{SELECT string_agg(edge_type, ',' ORDER BY edge_type) FROM pdb_store_edge_type_counts()});
+}
+sub same_after_build
+{
+    my ($type, $case) = @_;
+    s/LIKES/$type/g foreach values %query;
+    my %before = answers();
+    $node->safe_psql('postgres', 'SELECT pdb_graph_store_build()');
+    my %after = answers();
+    foreach my $k (sort keys %query)
+    {
+        like($after{$k}, qr/^\{/, "$case, $k: there is an answer");
+        is($before{$k}, $after{$k}, "$case, $k: the same before the build as after it");
+    }
+    s/$type/LIKES/g foreach values %query;
+}
+my $edges = q{SELECT pdb_create_edge(1, 5, '%1$s', '{}'); SELECT pdb_create_edge(5, 6, '%1$s', '{}');};
+my $number = q{SELECT type_id FROM pdb_edge_types WHERE edge_type = '%s'};
+
+sub register_build_roll_back
+{
+    my ($type) = @_;
+    my $out = $node->safe_psql('postgres', 'BEGIN; ' . sprintf($edges, $type) .
+        'SELECT pdb_graph_store_build();' . sprintf($number, $type) . '; ROLLBACK');
+    $out =~ s/.*\n//s;
+    return $out;
+}
+
+my $undone = register_build_roll_back('UNDONE');
+like(names(), qr/\bUNDONE\b/, 'a build that rolled back leaves its type name in the store');
+$node->safe_psql('postgres', sprintf($edges, 'NEXT'));
+isnt($node->safe_psql('postgres', sprintf($number, 'NEXT')), $undone,
+    'another new type does not take its number');
+same_after_build('NEXT', 'another type');
+unlike(names(), qr/\bUNDONE\b/, 'the next build drops the name');
+
+my $again = register_build_roll_back('AGAIN');
+$node->safe_psql('postgres', sprintf($edges, 'BETWEEN'));
+$node->safe_psql('postgres', sprintf($edges, 'AGAIN'));
+is($node->safe_psql('postgres', sprintf($number, 'AGAIN')), $again,
+    'the same type gets the number the store has it under');
+same_after_build('AGAIN', 'the same type');
+
+# Two sessions register one name; the first also builds, and rolls back while
+# the second waits for the name.  A third role's new type waits for neither.
+my $first = $node->background_psql('postgres');
+$first->query_safe('SET ROLE other');
+$first->query_safe('BEGIN');
+$first->query_safe(sprintf($edges, 'TWICE'));
+my $first_number = $first->query_safe(sprintf($number, 'TWICE'));
+my $second = $node->background_psql('postgres');
+$second->query_until(qr/started/, "\\echo started\n" . sprintf($edges, 'TWICE') . "\n");
+$node->poll_query_until('postgres', q{
+    SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted)})
+    or die 'the second session never waited';
+$node->safe_psql('postgres', 'SET ROLE third; ' . sprintf($edges, 'MEANWHILE'));
+$first->query_safe('SELECT pdb_graph_store_build()');
+$first->query_safe('ROLLBACK');
+$first->quit;
+$second->quit;
+is($node->safe_psql('postgres', sprintf($number, 'TWICE')), $first_number,
+    'a session that waited for the name gets the number the store has it under');
+same_after_build('TWICE', 'two sessions');
+
+# Long names that share the bytes the store keeps are one name to it.  Their
+# registrations wait for each other on a lock PostgreSQL sees, so a timeout
+# or the deadlock detector can end the wait.
+my $long = 'L' x 63;
+$node->safe_psql('postgres', sprintf($edges, "${long}_A") . 'SELECT pdb_graph_store_build()');
+my $holder = $node->background_psql('postgres');
+$holder->query_safe('SET ROLE other');
+$holder->query_safe('BEGIN');
+$holder->query_safe(sprintf($edges, "${long}_B"));
+my ($ret, $out, $err) = $node->psql('postgres',
+    "SET lock_timeout = '500ms'; SET statement_timeout = '20s'; SET ROLE third; " .
+    sprintf($edges, "${long}_C"));
+like($err, qr/due to lock timeout/, 'a long name waits for its like on a lock');
+$holder->query_safe('COMMIT');
+$holder->quit;
+$node->safe_psql('postgres', 'SET ROLE third; ' . sprintf($edges, "${long}_C"));
+is($node->safe_psql('postgres',
+        "SELECT count(DISTINCT type_id) FROM pdb_edge_types WHERE edge_type LIKE '${long}%'"),
+    '3', 'and each gets a number of its own');
+
+# A transaction that commits after its build: the store knows the new type at
+# once, for the SQL walks as well, which refuse a type it cannot name.
+$node->safe_psql('postgres', 'BEGIN; ' . sprintf($edges, 'KEPT') .
+    'SELECT pdb_graph_store_build(); COMMIT');
+is($node->safe_psql('postgres', q{SELECT count(*) FROM pdb_friends_within(1, 2, 'KEPT')}), '2',
+    'a walk by the new type answers right after the commit');
+same_after_build('KEPT', 'committed');
+
 $node->stop;
 done_testing();
