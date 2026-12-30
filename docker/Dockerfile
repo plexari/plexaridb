@@ -264,7 +264,7 @@ CMD ["postgres"]
 COPY LICENSE NOTICE /usr/share/doc/plexaridb/
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD pg_isready -U postgres || exit 1
+    CMD PGDATABASE="${POSTGRES_DB:-${POSTGRES_USER:-postgres}}" pg_isready -U "${POSTGRES_USER:-postgres}" || exit 1
 
 EXPOSE 5432 7687 8080
 
@@ -335,7 +335,7 @@ CMD ["postgres"]
 COPY LICENSE NOTICE /usr/share/doc/plexaridb/
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD pg_isready -U postgres || exit 1
+    CMD PGDATABASE="${POSTGRES_DB:-${POSTGRES_USER:-postgres}}" pg_isready -U "${POSTGRES_USER:-postgres}" || exit 1
 
 EXPOSE 5432 7687 8080
 
@@ -389,7 +389,7 @@ RUN printf '%s\n' \
 COPY docker/initdb/02-load-modules.sh /docker-entrypoint-initdb.d/
 
 HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=5 \
-    CMD pg_isready -U postgres || exit 1
+    CMD PGDATABASE="${POSTGRES_DB:-${POSTGRES_USER:-postgres}}" pg_isready -U "${POSTGRES_USER:-postgres}" || exit 1
 
 EXPOSE 5432
 
