@@ -1614,6 +1614,168 @@ SELECT count(*) AS retired_functions
  WHERE proname IN ('pdb_mapped_graph_materialize', 'pdb_mapped_graph_drop_materialization');
 
 -- =============================================================================
+-- Row security over a copy
+-- =============================================================================
+-- pdb_enable_rls() writes its policies on the tables that hold a copy's rows,
+-- so they filter a copy as they filter a native graph: by label, by
+-- relationship type, and by a tenant_id property that holds a string.
+--
+-- Cypher applies the session's labels, types and tenant to its own scans, so
+-- a Cypher answer alone does not show that a policy acts.  Each case
+-- therefore also counts rows with plain SQL as the restricted role, which
+-- only the policies can narrow: in pdb_nodes, and in pdb_edges where
+-- relationships are in question.  Each tenant's rows
+-- are followed by the source tables filtered by hand, which is what
+-- PostgreSQL itself says that tenant owns.
+--
+-- One note of tenant a points at an account of tenant b.  A relationship has
+-- no tenant of its own: it shows only where both of its nodes do, so neither
+-- tenant reads that one.  rlsc_tickets keeps tenant_id as an integer, which
+-- no tenant matches.
+CREATE TABLE public.rlsc_accounts (
+    id        bigint PRIMARY KEY,
+    tenant_id text NOT NULL,
+    name      text NOT NULL
+);
+CREATE TABLE public.rlsc_notes (
+    id         bigint PRIMARY KEY,
+    tenant_id  text NOT NULL,
+    account_id bigint NOT NULL REFERENCES public.rlsc_accounts (id),
+    body       text NOT NULL
+);
+CREATE TABLE public.rlsc_tickets (
+    id        bigint PRIMARY KEY,
+    tenant_id integer NOT NULL
+);
+INSERT INTO public.rlsc_accounts VALUES
+    (1, 'rlsc_a', 'ada'), (2, 'rlsc_a', 'alan'), (3, 'rlsc_a', 'anita'),
+    (4, 'rlsc_b', 'barbara'), (5, 'rlsc_b', 'brian');
+INSERT INTO public.rlsc_notes VALUES
+    (11, 'rlsc_a', 1, 'a-first'), (12, 'rlsc_a', 2, 'a-second'),
+    (13, 'rlsc_b', 4, 'b-first'), (14, 'rlsc_a', 4, 'a-crossing');
+INSERT INTO public.rlsc_tickets VALUES (21, 7), (22, 7);
+SELECT nodes_synced FROM pdb_mapped_graph_create('rlsc_g', 'public.rlsc_accounts', 'id');
+SELECT nodes_synced FROM pdb_mapped_graph_create('rlsc_g', 'public.rlsc_notes', 'id');
+SELECT nodes_synced FROM pdb_mapped_graph_create('rlsc_g', 'public.rlsc_tickets', 'id');
+SELECT pdb_mapped_graph_add_relation('rlsc_g', 'public.rlsc_notes', 'account_id',
+                                     'public.rlsc_accounts', 'RLSC_OF') IS NOT NULL AS related;
+
+SET client_min_messages = warning;
+DROP ROLE IF EXISTS pdb_test_rlsc;
+RESET client_min_messages;
+CREATE ROLE pdb_test_rlsc;
+SELECT pdb_grant_tenant_access('pdb_test_rlsc') IS NOT NULL AS granted;
+SET client_min_messages = warning;
+SELECT pdb_enable_rls(enforce_labels := true, enforce_edge_types := true,
+                      enforce_tenant := true, enforce_operations := false,
+                      default_deny := true) IS NOT NULL AS rls_enabled;
+RESET client_min_messages;
+SET plexaridb.current_graph = 'rlsc_g';
+
+-- A superuser is not restricted and reads the whole copy.
+SELECT count(*) FILTER (WHERE node_type = 'Rlsc_accounts') AS rlsc_all_accounts,
+       count(*) FILTER (WHERE node_type = 'Rlsc_notes')    AS rlsc_all_notes,
+       count(*) FILTER (WHERE node_type = 'Rlsc_tickets')  AS rlsc_all_tickets
+  FROM pdb_nodes WHERE node_type LIKE 'Rlsc\_%';
+SELECT count(*) AS rlsc_all_relationships FROM pdb_edges WHERE edge_type = 'RLSC_OF';
+
+-- Tenant a, allowed every label and the type, reads its own rows only, and
+-- not the relationship that crosses to tenant b.
+SET plexaridb.tenant_id = 'rlsc_a';
+SET plexaridb.allowed_labels = 'Rlsc_accounts, Rlsc_notes, Rlsc_tickets';
+SET plexaridb.allowed_edge_types = 'RLSC_OF';
+SET ROLE pdb_test_rlsc;
+SELECT r::text AS rlsc_tenant_a FROM pdb_cypher(
+    'MATCH (n:Rlsc_accounts) RETURN n.name AS name ORDER BY n.name') r;
+SELECT r::text AS rlsc_tenant_a_notes FROM pdb_cypher(
+    'MATCH (t:Rlsc_notes)-[:RLSC_OF]->(a:Rlsc_accounts)
+     RETURN t.body AS body, a.name AS name ORDER BY t.body') r;
+SELECT count(*) FILTER (WHERE node_type = 'Rlsc_accounts') AS rlsc_a_accounts,
+       count(*) FILTER (WHERE node_type = 'Rlsc_notes')    AS rlsc_a_notes,
+       count(*) FILTER (WHERE node_type = 'Rlsc_tickets')  AS rlsc_a_tickets
+  FROM pdb_nodes WHERE node_type LIKE 'Rlsc\_%';
+SELECT count(*) AS rlsc_a_relationships FROM pdb_edges WHERE edge_type = 'RLSC_OF';
+RESET ROLE;
+SELECT name AS rlsc_source_a FROM public.rlsc_accounts WHERE tenant_id = 'rlsc_a' ORDER BY name;
+SELECT t.body, a.name AS rlsc_source_a_notes
+  FROM public.rlsc_notes t JOIN public.rlsc_accounts a ON a.id = t.account_id
+ WHERE t.tenant_id = 'rlsc_a' AND a.tenant_id = 'rlsc_a' ORDER BY t.body;
+
+-- Without the notes' label, tenant a reads no note, and no relationship,
+-- since each one starts at a note.
+SET plexaridb.allowed_labels = 'Rlsc_accounts';
+SET ROLE pdb_test_rlsc;
+SELECT r::text AS rlsc_label_denied FROM pdb_cypher(
+    'MATCH (t:Rlsc_notes) RETURN count(t) AS notes') r;
+SELECT count(*) FILTER (WHERE node_type = 'Rlsc_accounts') AS rlsc_label_denied_accounts,
+       count(*) FILTER (WHERE node_type = 'Rlsc_notes')    AS rlsc_label_denied_notes
+  FROM pdb_nodes WHERE node_type LIKE 'Rlsc\_%';
+SELECT count(*) AS rlsc_label_denied_relationships FROM pdb_edges WHERE edge_type = 'RLSC_OF';
+RESET ROLE;
+
+-- Without the relationship type, it reads both labels and no relationship.
+SET plexaridb.allowed_labels = 'Rlsc_accounts, Rlsc_notes';
+SET plexaridb.allowed_edge_types = 'RLSC_OTHER';
+SET ROLE pdb_test_rlsc;
+SELECT r::text AS rlsc_type_denied_hop FROM pdb_cypher(
+    'MATCH (t:Rlsc_notes)-[:RLSC_OF]->(a:Rlsc_accounts) RETURN count(*) AS notes') r;
+SELECT count(*) FILTER (WHERE node_type = 'Rlsc_accounts') AS rlsc_type_denied_accounts,
+       count(*) FILTER (WHERE node_type = 'Rlsc_notes')    AS rlsc_type_denied_notes
+  FROM pdb_nodes WHERE node_type LIKE 'Rlsc\_%';
+SELECT count(*) AS rlsc_type_denied_relationships FROM pdb_edges WHERE edge_type = 'RLSC_OF';
+RESET ROLE;
+
+-- Tenant b reads its two accounts, its one note and that note's relationship.
+SET plexaridb.tenant_id = 'rlsc_b';
+SET plexaridb.allowed_edge_types = 'RLSC_OF';
+SET ROLE pdb_test_rlsc;
+SELECT r::text AS rlsc_tenant_b FROM pdb_cypher(
+    'MATCH (n:Rlsc_accounts) RETURN n.name AS name ORDER BY n.name') r;
+SELECT r::text AS rlsc_tenant_b_notes FROM pdb_cypher(
+    'MATCH (t:Rlsc_notes)-[:RLSC_OF]->(a:Rlsc_accounts)
+     RETURN t.body AS body, a.name AS name ORDER BY t.body') r;
+SELECT count(*) FILTER (WHERE node_type = 'Rlsc_accounts') AS rlsc_b_accounts,
+       count(*) FILTER (WHERE node_type = 'Rlsc_notes')    AS rlsc_b_notes
+  FROM pdb_nodes WHERE node_type LIKE 'Rlsc\_%';
+SELECT count(*) AS rlsc_b_relationships FROM pdb_edges WHERE edge_type = 'RLSC_OF';
+RESET ROLE;
+SELECT name AS rlsc_source_b FROM public.rlsc_accounts WHERE tenant_id = 'rlsc_b' ORDER BY name;
+SELECT t.body, a.name AS rlsc_source_b_notes
+  FROM public.rlsc_notes t JOIN public.rlsc_accounts a ON a.id = t.account_id
+ WHERE t.tenant_id = 'rlsc_b' AND a.tenant_id = 'rlsc_b' ORDER BY t.body;
+
+-- A tenant named 7 reads no ticket: the copy holds their tenant_id as the
+-- number 7, and the policy compares strings.
+SET plexaridb.tenant_id = '7';
+SET plexaridb.allowed_labels = 'Rlsc_accounts, Rlsc_notes, Rlsc_tickets';
+SET ROLE pdb_test_rlsc;
+SELECT count(*) AS rlsc_numeric_tenant_tickets FROM pdb_nodes WHERE node_type = 'Rlsc_tickets';
+RESET ROLE;
+
+-- A session with no tenant set reads none of the copy under default_deny:
+-- no node and no relationship.
+RESET plexaridb.tenant_id;
+SET ROLE pdb_test_rlsc;
+SELECT r::text AS rlsc_no_tenant FROM pdb_cypher(
+    'MATCH (n:Rlsc_accounts) RETURN count(n) AS accounts') r;
+SELECT count(*) AS rlsc_no_tenant_rows FROM pdb_nodes WHERE node_type LIKE 'Rlsc\_%';
+SELECT count(*) AS rlsc_no_tenant_relationships FROM pdb_edges WHERE edge_type = 'RLSC_OF';
+RESET ROLE;
+
+RESET plexaridb.allowed_labels;
+RESET plexaridb.allowed_edge_types;
+RESET plexaridb.current_graph;
+SET client_min_messages = warning;
+SELECT pdb_disable_rls() IS NOT NULL AS rls_disabled;
+RESET client_min_messages;
+SELECT pdb_mapped_graph_drop('rlsc_g');
+DROP OWNED BY pdb_test_rlsc;
+DROP ROLE pdb_test_rlsc;
+DROP TABLE public.rlsc_tickets;
+DROP TABLE public.rlsc_notes;
+DROP TABLE public.rlsc_accounts;
+
+-- =============================================================================
 -- Cleanup
 -- =============================================================================
 SET client_min_messages TO warning;
