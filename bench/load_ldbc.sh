@@ -595,13 +595,34 @@ STORE_BUILD_FAILED=0
 # ON_ERROR_STOP: without it psql exits 0 on an ERROR, the guard below
 # never fires, and the swap runs over a refused build.
 # The store columns and indexes the LDBC reads use (bench/ldbc_registrations.sql,
-# the list the LDBC harness reads too), declared in the build's own
-# transaction: the one build captures them, and the janitor, told of a
+# the list the LDBC harness reads too).  When the nodes loaded into pdb_nodes
+# they are declared in the build's own transaction: the one build captures them, and the janitor, told of a
 # declaration at commit, finds them built and builds nothing beside it.
+# Nodes waiting in pdb_nodes_staging are taken in only by a build outside a
+# transaction block, so there the declarations commit first.  The janitor may
+# then be building already, and this build is skipped while it does, or an
+# older snapshot may hold the nodes back.  So the build is retried until one of
+# this loader's own ran, after the declarations, and the staging is empty.
 REGISTRATIONS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ldbc_registrations.sql"
-{ echo "BEGIN;"; cat "$REGISTRATIONS"; echo "SELECT pdb_graph_store_build();"; echo "COMMIT;"; } \
-    | $PSQL -tA -v ON_ERROR_STOP=1 \
-    || { STORE_BUILD_FAILED=1; echo "WARN: graph store build failed (likely memory); CSR fast-path functions unavailable until pdb_graph_store_build() succeeds"; }
+build_store() {
+    if [ "$NODES_TARGET" != "pdb_nodes_staging" ]; then
+        { echo "BEGIN;"; cat "$REGISTRATIONS"; echo "SELECT pdb_graph_store_build();"; echo "COMMIT;"; } \
+            | $PSQL -tA -v ON_ERROR_STOP=1
+        return
+    fi
+    { echo "BEGIN;"; cat "$REGISTRATIONS"; echo "COMMIT;"; } | $PSQL -tA -v ON_ERROR_STOP=1 || return 1
+    local try built left
+    for try in $(seq 1 "${LDBC_BUILD_TRIES:-240}"); do
+        [ "$try" -eq 1 ] || sleep 30
+        built=$(echo "SELECT pdb_graph_store_build();" | $PSQL -tA -v ON_ERROR_STOP=1) || return 1
+        left=$(echo "SELECT EXISTS (SELECT 1 FROM pdb_nodes_staging);" | $PSQL -tA -v ON_ERROR_STOP=1) || return 1
+        [ "$built" = "t" ] && [ "$left" = "f" ] && return 0
+        echo "  try $try: another build was running, or the nodes still wait in pdb_nodes_staging"
+    done
+    return 1
+}
+build_store \
+    || { STORE_BUILD_FAILED=1; echo "WARN: graph store build failed (likely memory), or never took the staged nodes in (see above); CSR fast-path functions unavailable until pdb_graph_store_build() succeeds"; }
 
 # The edge tables go back onto the access method: the swap creates a
 # store-backed table over the base the build just wrote, re-applies the

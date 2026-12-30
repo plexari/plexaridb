@@ -1713,6 +1713,23 @@ INSERT INTO pdb_nodes_staging (node_id, node_type, properties, node_labels) VALU
   (977501, 'V95Node', '{"v": "restaged"}', ARRAY['V95Node']);
 -- A staged node reaches queries only through the build that takes it in.
 SELECT count(*) AS visible_before_build FROM pdb_nodes WHERE node_id IN (977502, 977503);
+-- A build in a transaction block leaves the staged rows waiting and warns:
+-- a rollback could not take them out of the base again.  The graph is the
+-- same after the rollback, and after a commit the rows still wait.
+SET client_min_messages = warning;
+BEGIN;
+SELECT public.test_store_build() IS NOT NULL AS built_in_block;
+ROLLBACK;
+SELECT node_id, properties ->> 'v' AS v FROM pdb_nodes WHERE node_id BETWEEN 977501 AND 977503 ORDER BY 1;
+SELECT count(*) AS staged_after_rollback FROM pdb_nodes_staging;
+BEGIN;
+SAVEPOINT s;
+SELECT public.test_store_build() IS NOT NULL AS built_in_block;
+ROLLBACK TO s;
+COMMIT;
+SELECT node_id, properties ->> 'v' AS v FROM pdb_nodes WHERE node_id BETWEEN 977501 AND 977503 ORDER BY 1;
+SELECT count(*) AS staged_after_commit FROM pdb_nodes_staging;
+SET client_min_messages = notice;
 SET client_min_messages = warning;
 DO $$ BEGIN PERFORM public.test_store_build(); END $$;
 SET client_min_messages = notice;

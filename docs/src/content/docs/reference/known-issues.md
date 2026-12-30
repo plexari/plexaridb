@@ -172,6 +172,34 @@ Choose a time before the last transaction that committed ahead of the `TRUNCATE`
 `recovery_target_lsn` from before it, and check that the graph has its nodes. Later writes are
 not in that copy.
 
+### An interrupted build can leave staged nodes in the graph
+
+This concerns only a bulk load that writes its nodes to `pdb_nodes_staging`, as
+the benchmark loader does. `pdb_graph_bulk_load` does not use that table.
+`pdb_graph_store_build()` moves the waiting nodes into the graph. If the server stops
+or the build fails after the new store is in place and before the build commits, the
+nodes are in the graph and still wait in the table. The same happens when something
+after the build undoes it: an error later in the same statement, in the function that
+called it, or in the same driver pipeline.
+
+A waiting node with the id of an existing one has then already replaced it. Until a
+build finishes, label counts, full-text search and named-graph membership may not
+include the new nodes.
+
+**Workaround:** run the build again as a statement of its own, before you write to those
+nodes and before you empty the table:
+
+```sql
+SELECT plexaridb.pdb_graph_store_build();
+```
+
+It finishes the load. Emptying the table instead leaves the nodes in the graph, and
+the ones they replaced are lost.
+
+A build inside a transaction block, or sent in one message with other statements,
+leaves the nodes waiting and warns. In 0.3.1 and earlier it takes them in, and a
+rollback has the effect described above.
+
 ### In 0.3.0 and earlier, a rebuild can bring back a truncated graph
 
 This is fixed in 0.3.1 (`test/tap/t/092_truncate_beside_build.pl`). If `TRUNCATE
