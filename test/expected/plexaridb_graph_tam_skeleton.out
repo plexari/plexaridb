@@ -2652,7 +2652,6 @@ SELECT count(*) AS staged_after_rollback FROM pdb_nodes_staging;
 (1 row)
 
 BEGIN;
-SAVEPOINT s;
 SELECT public.test_store_build() IS NOT NULL AS built_in_block;
 WARNING:  graph_store_build: 3 node(s) waiting in pdb_nodes_staging were not taken in, because the build runs inside a transaction block
 DETAIL:  A rollback could not take them out of the graph again.
@@ -2662,7 +2661,6 @@ HINT:  Run SELECT pdb_graph_store_build() as a statement of its own.
  t
 (1 row)
 
-ROLLBACK TO s;
 COMMIT;
 SELECT node_id, properties ->> 'v' AS v FROM pdb_nodes WHERE node_id BETWEEN 977501 AND 977503 ORDER BY 1;
  node_id | v  

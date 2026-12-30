@@ -1074,7 +1074,8 @@ REGISTRATIONS_SQL = os.path.join(ROOT, "bench", "ldbc_registrations.sql")
 
 def test_ldbc_registrations_are_one_list():
     """The loader and the harness declare the same store columns: the loader
-    feeds bench/ldbc_registrations.sql into its build transaction, the
+    feeds bench/ldbc_registrations.sql in before its build, in the build's
+    own transaction or, for staged nodes, in one committed first; the
     harness reads the same file, and neither keeps a second copy to drift.
     A column the harness registers and the loader does not is missing from
     the loaded graph's store until another build captures it."""
@@ -1090,9 +1091,15 @@ def test_ldbc_registrations_are_one_list():
     harness = open(os.path.join(ROOT, "bench", "comparisons", "workloads", "ldbc_snb.py")).read()
     assert "pdb_store_register" not in loader, "the loader declares a registration outside the list"
     assert "pdb_store_register" not in harness, "the harness declares a registration outside the list"
-    build = loader[loader.index('cat "$REGISTRATIONS"'):]
-    assert build.index('cat "$REGISTRATIONS"') < build.index("pdb_graph_store_build()") \
-        < build.index('echo "COMMIT;"'), "registered in the build's own transaction, before it"
+    body = loader[loader.index("build_store() {"):]
+    body = body[:body.index("\n}\n")]
+    cat, call, commit = 'cat "$REGISTRATIONS"', "pdb_graph_store_build()", 'echo "COMMIT;"'
+    assert body.count(cat) == 2, "one path per place the nodes load into"
+    plain, staged = body.split("return\n    fi\n", 1)
+    assert plain.index(cat) < plain.index(call) < plain.index(commit), \
+        "nodes in pdb_nodes: registered in the build's own transaction, before it"
+    assert staged.index(cat) < staged.index(commit) < staged.index(call), \
+        "staged nodes: registered and committed, then built outside a transaction block"
     assert loader.index("ldbc_registrations.sql") < loader.index('cat "$REGISTRATIONS"')
 
 

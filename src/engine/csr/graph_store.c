@@ -2834,7 +2834,8 @@ static int64 gs_last_entries_unindexed = -1;
  * this file); the rest stay in the delta, behind the cut, the position
  * where the fold stopped.  Kept here: the bound the other backends' xmins
  * set, how many changes the build held back behind the cut (delta and
- * journal entries, and rows of pdb_nodes_staging when those waited), and
+ * journal entries, and rows of pdb_nodes_staging when a snapshot or their
+ * own open transaction made them wait), and
  * the first held change's writer.  A transaction open since before that
  * writer committed holds the fold back, as it holds vacuum back.  -1 or 0
  * until a build runs here. */
