@@ -199,14 +199,29 @@ The load is finished when the count is 0. If it is not, another build was runnin
 older transaction holds the nodes back: run both again once that has ended. Emptying the
 table yourself instead leaves the nodes in the graph, and the ones they replaced are lost.
 
-Load the nodes before their relationships. Relationships committed first, with the
-foreign keys off, are lost if a build then runs while an older transaction holds the
-nodes back, and building again does not bring them back.
-
 A build inside a transaction block, or sent in one message with other statements,
-is refused while nodes wait; so is one in a PL/pgSQL block with an `EXCEPTION` clause. In
-0.3.1 and earlier it takes in nodes that another transaction committed, and a rollback has
-the effect described above.
+is refused while nodes wait; so is one in a PL/pgSQL block with an `EXCEPTION` clause. The same
+holds when another function runs the build there, such as `pdb_graph_bulk_load`, or the refresh
+of a mapped graph with many changes pending: run it once the nodes are in the graph. In
+0.3.1 and earlier a build there takes in nodes that another transaction committed, and a
+rollback has the effect described above.
+
+### Loading through `pdb_nodes_staging` can lose relationships, and does not reach a standby
+
+These concern the same kind of load. `pdb_graph_bulk_load` is not affected.
+
+- **Load the nodes before their relationships.** The foreign keys normally see to that; a
+  loader that turns them off has to. If a build, such as the janitor's, runs when the
+  relationships are committed and their nodes are not yet in `pdb_nodes_staging`, the
+  relationships are lost, and building again does not bring them back.
+- **In 0.3.1 and earlier, do not build on a standby or in a read-only session while nodes
+  wait**, nor while a transaction is open that began before the nodes were loaded. Such a
+  build leaves the nodes waiting and can lose their relationships. Later versions keep them
+  for the build that takes the nodes in.
+- **A streaming standby never gets the nodes.** It gets the rows of `pdb_nodes_staging`, and
+  loses them when the primary's build moves them into the primary's store. A build on the standby
+  then loses their relationships there too, in every version. **Workaround:** after the load,
+  make the standby again from a new base backup.
 
 ### In 0.3.0 and earlier, a rebuild can bring back a truncated graph
 

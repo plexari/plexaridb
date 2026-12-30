@@ -65,6 +65,9 @@ KNOWN_SCANS = {
         "reads one catalog row and returns; calls no build",
     ("src/engine/csr/graph_store.c", "graph_store_build_pg"):
         "the build's own read, which ends before it publishes",
+    ("src/engine/csr/graph_store.c", "gs_staged_node_ids"):
+        "a build reads the ids of the staged nodes it leaves; the scan ends before the build "
+        "folds or publishes",
     ("src/engine/storage/label_counts.c", "lc_registry_scan"):
         "reads the label registry and returns; calls no build",
     ("src/engine/storage/plexaridb.c", "rel_holds_departed_row"):

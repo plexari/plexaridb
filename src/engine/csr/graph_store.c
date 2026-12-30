@@ -2844,6 +2844,9 @@ static TransactionId gs_last_fold_horizon = InvalidTransactionId;
  * older snapshot rather than for another backend's (gs_own_snapshots_see). */
 static bool gs_fold_held_own = false;
 static TransactionId gs_last_fold_held_xid = InvalidTransactionId;
+/* Whether the fold just judged held changes back for relationships whose
+ * nodes wait in pdb_nodes_staging (gs_fold_trim_waiting). */
+static bool gs_fold_held_waiting = false;
 /* The node pass of a build that reads its nodes from the old base rather
  * than from pdb_nodes, split in two.  Nodes the prefix did not change, and
  * whose type has the same columns as in the old base, are CARRIED: their
@@ -24732,6 +24735,7 @@ gs_fold_trim(const DeltaEntry *ents, int64 n, TransactionId *others_out)
     int64   k;
 
     gs_fold_held_own = false;   /* this build's: the heap pass may add to it */
+    gs_fold_held_waiting = false;
     *others_out = others;
     for (k = 0; k < n; k++)
         if (TransactionIdIsValid(ents[k].xid) && !gs_fold_admits(ents[k].xid, others))
@@ -24739,10 +24743,125 @@ gs_fold_trim(const DeltaEntry *ents, int64 n, TransactionId *others_out)
     return k;
 }
 
+/* The ids of the rows of pdb_nodes_staging that this backend can see, for a
+ * build that leaves them there. */
+static HTAB *
+gs_staged_node_ids(Oid staging_oid)
+{
+    HASHCTL ctl;
+    HTAB *ids;
+    Relation rel;
+    TableScanDesc scan;
+    HeapTuple tup;
+    Snapshot snap;
+    AttrNumber attno = get_attnum(staging_oid, "node_id");
+
+    if (attno == InvalidAttrNumber)
+        elog(ERROR, "graph_store_build: pdb_nodes_staging has no node_id column");
+    MemSet(&ctl, 0, sizeof(ctl));
+    ctl.keysize = sizeof(int64);
+    ctl.entrysize = sizeof(int64);
+    ctl.hcxt = TopTransactionContext;
+    ids = hash_create("gs build waiting nodes", 1024, &ctl, HASH_ELEM | HASH_BLOBS | HASH_CONTEXT);
+    snap = RegisterSnapshot(GetLatestSnapshot());
+    rel = table_open(staging_oid, AccessShareLock);
+    scan = table_beginscan(rel, snap, 0, NULL);
+    while ((tup = heap_getnext(scan, ForwardScanDirection)) != NULL)
+    {
+        bool isnull;
+        Datum d = heap_getattr(tup, attno, RelationGetDescr(rel), &isnull);
+        int64 id;
+
+        if (isnull)
+            continue;
+        id = DatumGetInt64(d);
+        (void)hash_search(ids, &id, HASH_ENTER, NULL);
+    }
+    table_endscan(scan);
+    table_close(rel, AccessShareLock);
+    UnregisterSnapshot(snap);
+    return ids;
+}
+
+/* Whether a change names a relationship by its id. */
+#define GS_ENTRY_NAMES_EDGE(e) (!GS_OP_IS_NODE((e)->op) && (e)->edge_id != 0)
+
+/*
+ * Cut a fold's admitted changes, the first n of ents, so that every
+ * relationship added to or from a node that waits in pdb_nodes_staging stays
+ * behind the cut; returns how many are left before it.  The changes behind it
+ * wait, in order, for the build that takes the nodes in.
+ *
+ * The first such relationship is not the cut itself.  Its properties can
+ * have been written before it, and so can the deletion of the row it
+ * replaces: folded alone, they would leave it without properties, as the
+ * build drops those of a relationship it does not have.  So the cut moves
+ * back over every earlier change that names a relationship behind it, or
+ * was written under a transaction id with a change behind it (a savepoint
+ * has an id of its own).
+ */
+static int64
+gs_fold_trim_waiting(const DeltaEntry *ents, int64 n, HTAB *waiting_nodes)
+{
+    HASHCTL ctl;
+    HTAB *xids;
+    HTAB *edges;
+    int64 cut;
+    int64 noted;
+    int64 k;
+
+    if (waiting_nodes == NULL || hash_get_num_entries(waiting_nodes) == 0)
+        return n;
+    for (cut = 0; cut < n; cut++)
+        if (ents[cut].op == DELTA_OP_ADD &&
+            (hash_search(waiting_nodes, &ents[cut].from_node, HASH_FIND, NULL) != NULL ||
+             hash_search(waiting_nodes, &ents[cut].to_node, HASH_FIND, NULL) != NULL))
+            break;
+    if (cut == n)
+        return n;
+
+    MemSet(&ctl, 0, sizeof(ctl));
+    ctl.keysize = sizeof(TransactionId);
+    ctl.entrysize = sizeof(TransactionId);
+    ctl.hcxt = TopTransactionContext;
+    xids = hash_create("gs build waiting xids", 64, &ctl, HASH_ELEM | HASH_BLOBS | HASH_CONTEXT);
+    ctl.keysize = sizeof(int64);
+    ctl.entrysize = sizeof(int64);
+    edges =
+        hash_create("gs build waiting edges", 1024, &ctl, HASH_ELEM | HASH_BLOBS | HASH_CONTEXT);
+
+    /* noted: everything from there on is in the two sets. */
+    noted = n;
+    for (k = cut; k >= 0; k--)
+    {
+        CHECK_FOR_INTERRUPTS();
+        if (k < cut &&
+            !(TransactionIdIsValid(ents[k].xid) &&
+              hash_search(xids, &ents[k].xid, HASH_FIND, NULL) != NULL) &&
+            !(GS_ENTRY_NAMES_EDGE(&ents[k]) &&
+              hash_search(edges, &ents[k].edge_id, HASH_FIND, NULL) != NULL))
+            continue;
+        cut = k;
+        while (noted > cut)
+        {
+            noted--;
+            if (TransactionIdIsValid(ents[noted].xid))
+                (void)hash_search(xids, &ents[noted].xid, HASH_ENTER, NULL);
+            if (GS_ENTRY_NAMES_EDGE(&ents[noted]))
+                (void)hash_search(edges, &ents[noted].edge_id, HASH_ENTER, NULL);
+        }
+    }
+    hash_destroy(xids);
+    hash_destroy(edges);
+    gs_fold_held_waiting = true;
+    return cut;
+}
+
 /*
  * The delta prefix a store-sourced build folds: the leading run of changes
  * every snapshot sees alike ("Fold admission"), with an aborted writer's
- * entries dropped from it.
+ * entries dropped from it.  It ends before the relationships of the nodes in
+ * waiting_nodes, which the build leaves in pdb_nodes_staging.
  *
  * The journal decides, whenever there is one: it is the record, and the
  * buffer is only its cache -- one that a minor fold may have moved into a
@@ -24767,7 +24886,7 @@ gs_fold_trim(const DeltaEntry *ents, int64 n, TransactionId *others_out)
 static bool
 gs_build_delta_prefix(int32 delta_count, int64 sidecar_entries, GsJournalPos *journal_pos,
                       TransactionId *others, int32 *consume_n, int64 *held_n,
-                      TransactionId *held_xid, bool *held_node_ops,
+                      TransactionId *held_xid, bool *held_node_ops, HTAB *waiting_nodes,
                       DeltaEntry **src, int64 *n, bool *file_sourced, bool *legacy_ids,
                       const char **decline)
 {
@@ -24806,7 +24925,7 @@ gs_build_delta_prefix(int32 delta_count, int64 sidecar_entries, GsJournalPos *jo
             *decline = "the journal could not supply the entries after the base";
             return false;
         }
-        admitted = gs_fold_trim(ents, cnt, others);
+        admitted = gs_fold_trim_waiting(ents, gs_fold_trim(ents, cnt, others), waiting_nodes);
         if (admitted < cnt)
         {
             *journal_pos = pos[admitted];
@@ -24861,7 +24980,7 @@ gs_build_delta_prefix(int32 delta_count, int64 sidecar_entries, GsJournalPos *jo
                 ents[m++] = *e;
             }
         }
-        admitted = gs_fold_trim(ents, m, others);
+        admitted = gs_fold_trim_waiting(ents, gs_fold_trim(ents, m, others), waiting_nodes);
         if (admitted < m)
             run = at[admitted];
         pfree(at);
@@ -25919,6 +26038,10 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
     int32       delta_records_n = 0;
     Oid         staging_oid = InvalidOid;   /* pdb_nodes_staging (bulk loads) */
     Snapshot    staging_snap = NULL;        /* read under, taken after its lock */
+    HTAB *waiting_nodes = NULL;             /* ids this build leaves in the staging */
+    int64 staging_held_n = 0;
+    TransactionId staging_held_xid = InvalidTransactionId;
+    bool staging_held_own = false;
     HTAB       *staged_ids = NULL;          /* its ids, each replacing the store's node */
     int64       staged_n = 0;
     GsNodeColBuild *node_cols = NULL;   /* typed node columns,
@@ -26233,6 +26356,127 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
         }
 
         /*
+         * The bulk loaders' staging, pdb_nodes_staging beside pdb_nodes.
+         * Its rows are nodes this build takes in, a staged id replacing the
+         * node the store holds for it -- in the table, the delta or the
+         * base.  Read first, so the table's row for a staged id can be
+         * passed over.  The build takes every node (the store is one
+         * all-edges file, as above), so no row of it is filtered.  Its lock
+         * at SHARE holds loaders off until this transaction ends, and its
+         * snapshot is taken after the lock: the rows the build empties at
+         * the end are exactly the rows it read.  Only a build that can empty
+         * the staging takes it in: a standby's build, or one in a read-only
+         * transaction, leaves the staged rows to the primary's, as it leaves
+         * the epoch stamp below, and reads their ids alone.
+         */
+        staging_oid = get_relname_relid("pdb_nodes_staging", get_rel_namespace(nodes_oid));
+        if (OidIsValid(staging_oid) && (RecoveryInProgress() || XactReadOnly))
+        {
+            waiting_nodes = gs_staged_node_ids(staging_oid);
+            staging_oid = InvalidOid;
+        }
+        /*
+         * The staging enters the base whole or not at all: the build empties
+         * it with TRUNCATE.  So it waits while any staged row is a change
+         * some snapshot may not see ("Fold admission") -- its loader still
+         * open (this transaction included), or committed after a snapshot
+         * that will read the new base was taken.  The rows stay staged for
+         * a later build, and count as held back.  The SHARE lock holds
+         * loaders off from here to the transaction's end, so the rows
+         * judged are the rows the build reads.
+         *
+         * A build in a transaction block is refused while any row waits.
+         * The base is published before the transaction commits and no
+         * rollback takes it back.  Changes from the delta were committed
+         * before the build, so they belong in the base either way; the
+         * staged rows become nodes only by this build, and after a rollback
+         * they would be in the graph and in the staging both.
+         *
+         * A relationship of a waiting node waits with it.  The build writes
+         * a relationship into the runs of its two nodes, so one whose node
+         * it does not have would be consumed from the delta and lost.  The
+         * delta's prefix is therefore cut before the first of them
+         * (gs_fold_trim_waiting), which is why the staging is judged before
+         * the prefix is taken.
+         */
+        if (OidIsValid(staging_oid))
+        {
+            Relation hz_rel;
+            TableScanDesc hz_scan;
+            HeapTuple hz_tup;
+            Snapshot hz_snap;
+            int64 hz_rows = 0;
+            int64 hz_k;
+            TransactionId *hz_xmins = NULL;
+            int64 hz_cap = 0;
+            TransactionId hz_held = InvalidTransactionId;
+
+            LockRelationOid(staging_oid, ShareLock);
+            hz_snap = RegisterSnapshot(GetLatestSnapshot());
+            hz_rel = table_open(staging_oid, AccessShareLock);
+            hz_scan = table_beginscan(hz_rel, hz_snap, 0, NULL);
+            while ((hz_tup = heap_getnext(hz_scan, ForwardScanDirection)) != NULL)
+            {
+                TransactionId xmin = HeapTupleHeaderGetXmin(hz_tup->t_data);
+
+                if (hz_rows == hz_cap)
+                {
+                    hz_cap = hz_cap ? hz_cap * 2 : 1024;
+                    hz_xmins = hz_xmins
+                                   ? repalloc_huge(hz_xmins, (size_t)hz_cap * sizeof(TransactionId))
+                                   : palloc_extended((size_t)hz_cap * sizeof(TransactionId),
+                                                     MCXT_ALLOC_HUGE);
+                }
+                hz_xmins[hz_rows++] =
+                    (HeapTupleHeaderXminFrozen(hz_tup->t_data) || !TransactionIdIsNormal(xmin))
+                        ? InvalidTransactionId
+                        : xmin;
+            }
+            table_endscan(hz_scan);
+            table_close(hz_rel, AccessShareLock);
+            UnregisterSnapshot(hz_snap);
+            if (hz_rows > 0 && IsInTransactionBlock(true))
+                ereport(ERROR,
+                        (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
+                         errmsg("the graph store cannot be built inside a transaction block while "
+                                "nodes wait in pdb_nodes_staging"),
+                         errdetail("The build would put %lld waiting node(s) in the graph, and a "
+                                   "rollback could not take them out again.",
+                                   (long long)hz_rows),
+                         errhint("Run SELECT pdb_graph_store_build() as a statement of its own.")));
+            /* Every row's loader has ended or is this transaction; the
+             * others' bound is read after that (gs_fold_trim's order). */
+            if (hz_rows > 0)
+            {
+                TransactionId others = gs_fold_horizon_others();
+
+                gs_fold_held_own = false;
+                gs_fold_held_waiting = false;
+                for (hz_k = 0; hz_k < hz_rows; hz_k++)
+                {
+                    TransactionId x = hz_xmins[hz_k];
+
+                    if (!TransactionIdIsValid(x))
+                        continue;
+                    if (TransactionIdIsCurrentTransactionId(x) || !gs_fold_admits(x, others))
+                    {
+                        hz_held = x;
+                        break;
+                    }
+                }
+            }
+            if (hz_xmins)
+                pfree(hz_xmins);
+            if (TransactionIdIsValid(hz_held))
+            {
+                staging_held_n = hz_rows;
+                staging_held_xid = hz_held;
+                staging_held_own = gs_fold_held_own;
+                waiting_nodes = gs_staged_node_ids(staging_oid);
+                staging_oid = InvalidOid;
+            }
+        }
+        /*
          * pdb_nodes on the access method holds the store's own nodes: the
          * old base's, with the committed delta prefix's node ops applied --
          * the prefix the topology's compaction folds, prepared here for
@@ -26261,15 +26505,11 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
             }
             gs_refresh_if_stale();
             (void) gs_ensure_mapped();   /* map the base if one exists */
-            use_csr_source = gs_build_delta_prefix(pre_build_delta_count,
-                                                   pre_build_sidecar_entries,
-                                                   &pre_build_journal_pos,
-                                                   &fold_horizon, &fold_consume_n,
-                                                   &fold_held_n, &fold_held_xid,
-                                                   &fold_held_nodes,
-                                                   &compact_delta_src, &compact_delta_n,
-                                                   &compact_file_sourced, &legacy_ids,
-                                                   &csr_decline);
+            use_csr_source = gs_build_delta_prefix(
+                pre_build_delta_count, pre_build_sidecar_entries, &pre_build_journal_pos,
+                &fold_horizon, &fold_consume_n, &fold_held_n, &fold_held_xid, &fold_held_nodes,
+                waiting_nodes, &compact_delta_src, &compact_delta_n, &compact_file_sourced,
+                &legacy_ids, &csr_decline);
             prefix_prepared = true;
             if (!use_csr_source)
             {
@@ -26283,6 +26523,17 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
             }
             node_ops = gs_build_node_ops(compact_delta_src, compact_delta_n);
             nstore_refs = gs_nodecol_refs_of_store(store_refs);
+        }
+
+        /* The rows held back in the staging, added to what the prefix held. */
+        if (staging_held_n > 0)
+        {
+            fold_held_n += staging_held_n;
+            fold_held_nodes = true;
+            if (!TransactionIdIsValid(fold_held_xid))
+                fold_held_xid = staging_held_xid;
+            if (staging_held_own)
+                gs_fold_held_own = true;
         }
 
         /* Pre-flight memory budget check.
@@ -26440,119 +26691,6 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
             }
         }
 
-        /*
-         * The bulk loaders' staging, pdb_nodes_staging beside pdb_nodes.
-         * Its rows are nodes this build takes in, a staged id replacing the
-         * node the store holds for it -- in the table, the delta or the
-         * base.  Read first, so the table's row for a staged id can be
-         * passed over.  The build takes every node (the store is one
-         * all-edges file, as above), so no row of it is filtered.  Its lock
-         * at SHARE holds loaders off until this transaction ends, and its
-         * snapshot is taken after the lock: the rows the build empties at
-         * the end are exactly the rows it read.  Only a build that can empty
-         * the staging reads it: a standby's build, or one in a read-only
-         * transaction, leaves the staged rows to the primary's, as it leaves
-         * the epoch stamp below.
-         */
-        if (!RecoveryInProgress() && !XactReadOnly)
-            staging_oid = get_relname_relid("pdb_nodes_staging",
-                                            get_rel_namespace(nodes_oid));
-        /*
-         * The staging enters the base whole or not at all: the build empties
-         * it with TRUNCATE.  So it waits while any staged row is a change
-         * some snapshot may not see ("Fold admission") -- its loader still
-         * open (this transaction included), or committed after a snapshot
-         * that will read the new base was taken.  The rows stay staged for
-         * a later build, and count as held back.  The SHARE lock holds
-         * loaders off from here to the transaction's end, so the rows
-         * judged are the rows the build reads.
-         *
-         * A build in a transaction block is refused while any row waits.
-         * The base is published before the transaction commits and no
-         * rollback takes it back.  Changes from the delta were committed
-         * before the build, so they belong in the base either way; the
-         * staged rows become nodes only by this build, and after a rollback
-         * they would be in the graph and in the staging both.  Leaving them
-         * waiting instead would lose relationships loaded with them: the
-         * build consumes those from the delta, and writes none whose nodes
-         * it does not have.  The wait above has that gap too, for
-         * relationships committed before the snapshot it waits for and
-         * nodes committed after it.
-         */
-        if (OidIsValid(staging_oid))
-        {
-            Relation      hz_rel;
-            TableScanDesc hz_scan;
-            HeapTuple     hz_tup;
-            Snapshot      hz_snap;
-            int64         hz_rows = 0;
-            int64         hz_k;
-            TransactionId *hz_xmins = NULL;
-            int64         hz_cap = 0;
-            TransactionId hz_held = InvalidTransactionId;
-
-            LockRelationOid(staging_oid, ShareLock);
-            hz_snap = RegisterSnapshot(GetLatestSnapshot());
-            hz_rel = table_open(staging_oid, AccessShareLock);
-            hz_scan = table_beginscan(hz_rel, hz_snap, 0, NULL);
-            while ((hz_tup = heap_getnext(hz_scan, ForwardScanDirection)) != NULL)
-            {
-                TransactionId xmin = HeapTupleHeaderGetXmin(hz_tup->t_data);
-
-                if (hz_rows == hz_cap)
-                {
-                    hz_cap = hz_cap ? hz_cap * 2 : 1024;
-                    hz_xmins = hz_xmins
-                        ? repalloc_huge(hz_xmins, (size_t) hz_cap * sizeof(TransactionId))
-                        : palloc_extended((size_t) hz_cap * sizeof(TransactionId), MCXT_ALLOC_HUGE);
-                }
-                hz_xmins[hz_rows++] =
-                    (HeapTupleHeaderXminFrozen(hz_tup->t_data) || !TransactionIdIsNormal(xmin))
-                    ? InvalidTransactionId : xmin;
-            }
-            table_endscan(hz_scan);
-            table_close(hz_rel, AccessShareLock);
-            UnregisterSnapshot(hz_snap);
-            if (hz_rows > 0 && IsInTransactionBlock(true))
-                ereport(ERROR,
-                        (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
-                         errmsg("the graph store cannot be built inside a transaction block while "
-                                "nodes wait in pdb_nodes_staging"),
-                         errdetail("The build would put %lld waiting node(s) in the graph, and a "
-                                   "rollback could not take them out again.",
-                                   (long long)hz_rows),
-                         errhint("Run SELECT pdb_graph_store_build() as a statement of its own.")));
-            /* Every row's loader has ended or is this transaction; the
-             * others' bound is read after that (gs_fold_trim's order). */
-            if (hz_rows > 0)
-            {
-                TransactionId others = gs_fold_horizon_others();
-
-                for (hz_k = 0; hz_k < hz_rows; hz_k++)
-                {
-                    TransactionId x = hz_xmins[hz_k];
-
-                    if (!TransactionIdIsValid(x))
-                        continue;
-                    if (TransactionIdIsCurrentTransactionId(x) ||
-                        !gs_fold_admits(x, others))
-                    {
-                        hz_held = x;
-                        break;
-                    }
-                }
-            }
-            if (hz_xmins)
-                pfree(hz_xmins);
-            if (TransactionIdIsValid(hz_held))
-            {
-                fold_held_n += hz_rows;
-                fold_held_nodes = true;
-                if (!TransactionIdIsValid(fold_held_xid))
-                    fold_held_xid = hz_held;
-                staging_oid = InvalidOid;
-            }
-        }
         if (OidIsValid(staging_oid))
         {
             Relation      st_rel;
@@ -28319,18 +28457,16 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
         if (!gs_topology_is_heap())
         {
             (void) gs_ensure_mapped();   /* map the base if one exists */
-            use_csr_source = gs_build_delta_prefix(pre_build_delta_count,
-                                                   pre_build_sidecar_entries,
-                                                   &pre_build_journal_pos,
-                                                   &fold_horizon, &fold_consume_n,
-                                                   &fold_held_n, &fold_held_xid,
-                                                   &fold_held_nodes,
-                                                   &compact_delta_src, &compact_delta_n,
-                                                   &compact_file_sourced, &legacy_ids,
-                                                   &csr_decline);
+            use_csr_source = gs_build_delta_prefix(
+                pre_build_delta_count, pre_build_sidecar_entries, &pre_build_journal_pos,
+                &fold_horizon, &fold_consume_n, &fold_held_n, &fold_held_xid, &fold_held_nodes,
+                waiting_nodes, &compact_delta_src, &compact_delta_n, &compact_file_sourced,
+                &legacy_ids, &csr_decline);
         }
     }
     (void) compact_file_sourced;
+    if (waiting_nodes != NULL)
+        hash_destroy(waiting_nodes);
 
     if (use_csr_source)
     {
@@ -31575,7 +31711,13 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
     gs_last_fold_held_xid = fold_held_xid;
     /* A build that held changes back and so found no node to write would
      * answer false like an empty graph: it says why. */
-    if (fold_held_n > 0 && node_count == 0)
+    if (fold_held_n > 0 && gs_fold_held_waiting)
+        ereport(NOTICE, (errmsg("graph_store_build: %lld change(s) wait for the nodes in "
+                                "pdb_nodes_staging, which this build could not take in",
+                                (long long)fold_held_n),
+                         errhint("A build on the primary, in a statement of its own and with no "
+                                 "older transaction open, takes them in.")));
+    else if (fold_held_n > 0 && node_count == 0)
         ereport(NOTICE,
                 (errmsg("graph_store_build: %lld change(s) held back for a snapshot "
                         "that does not see them; the base holds no node yet",
@@ -31585,7 +31727,13 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
                            "a build in a statement of its own takes them in.")
                  : errhint("A transaction open since before they committed holds them; "
                            "a build after it ends takes them in.")));
-    if (fold_held_n > 0 && gs_fold_held_own)
+    if (fold_held_n > 0 && gs_fold_held_waiting)
+        ereport(LOG,
+                (errmsg("graph_store_build: %lld change(s) held back with the nodes waiting in "
+                        "pdb_nodes_staging, the first written by transaction %u",
+                        (long long)fold_held_n, fold_held_xid),
+                 errdetail("They stay in the delta until a build takes those nodes in.")));
+    else if (fold_held_n > 0 && gs_fold_held_own)
         ereport(LOG,
                 (errmsg("graph_store_build: this session's older snapshot (xmin %u) held back %lld change(s), "
                         "the first written by transaction %u",
