@@ -26466,6 +26466,18 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
          * a later build, and count as held back.  The SHARE lock holds
          * loaders off from here to the transaction's end, so the rows
          * judged are the rows the build reads.
+         *
+         * A build in a transaction block is refused while any row waits.
+         * The base is published before the transaction commits and no
+         * rollback takes it back.  Changes from the delta were committed
+         * before the build, so they belong in the base either way; the
+         * staged rows become nodes only by this build, and after a rollback
+         * they would be in the graph and in the staging both.  Leaving them
+         * waiting instead would lose relationships loaded with them: the
+         * build consumes those from the delta, and writes none whose nodes
+         * it does not have.  The wait above has that gap too, for
+         * relationships committed before the snapshot it waits for and
+         * nodes committed after it.
          */
         if (OidIsValid(staging_oid))
         {
@@ -26501,6 +26513,15 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
             table_endscan(hz_scan);
             table_close(hz_rel, AccessShareLock);
             UnregisterSnapshot(hz_snap);
+            if (hz_rows > 0 && IsInTransactionBlock(true))
+                ereport(ERROR,
+                        (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
+                         errmsg("the graph store cannot be built inside a transaction block while "
+                                "nodes wait in pdb_nodes_staging"),
+                         errdetail("The build would put %lld waiting node(s) in the graph, and a "
+                                   "rollback could not take them out again.",
+                                   (long long)hz_rows),
+                         errhint("Run SELECT pdb_graph_store_build() as a statement of its own.")));
             /* Every row's loader has ended or is this transaction; the
              * others' bound is read after that (gs_fold_trim's order). */
             if (hz_rows > 0)
@@ -31602,9 +31623,12 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
     }
 
     /* The staged nodes are in the published base: empty the staging in
-     * this transaction, so a build that fails before here, or a
-     * transaction that rolls back, leaves the rows staged for the next
-     * attempt.  The lock the node pass took held loaders off, so nothing
+     * this transaction, so a build that fails before publishing leaves the
+     * rows staged for the next attempt.  If the transaction fails or the
+     * server stops between the publication above and the commit, the rows
+     * stay staged though the published base holds them; the next build
+     * takes them in once more, replacing whatever was written to those
+     * nodes in between.  The lock the node pass took held loaders off, so nothing
      * staged since that pass read the staging is lost. */
     if (staged_n > 0)
     {

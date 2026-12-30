@@ -595,13 +595,36 @@ STORE_BUILD_FAILED=0
 # ON_ERROR_STOP: without it psql exits 0 on an ERROR, the guard below
 # never fires, and the swap runs over a refused build.
 # The store columns and indexes the LDBC reads use (bench/ldbc_registrations.sql,
-# the list the LDBC harness reads too), declared in the build's own
-# transaction: the one build captures them, and the janitor, told of a
+# the list the LDBC harness reads too).  When the nodes loaded into pdb_nodes
+# they are declared in the build's own transaction: the one build captures them, and the janitor, told of a
 # declaration at commit, finds them built and builds nothing beside it.
+# While nodes wait in pdb_nodes_staging a build in a transaction block is
+# refused, so there the declarations commit first.  The janitor may
+# then be building already, and this build is skipped while it does, or an
+# older snapshot may hold the nodes back.  So the build is retried until one of
+# this loader's own ran, after the declarations, and the staging is empty.
 REGISTRATIONS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ldbc_registrations.sql"
-{ echo "BEGIN;"; cat "$REGISTRATIONS"; echo "SELECT pdb_graph_store_build();"; echo "COMMIT;"; } \
-    | $PSQL -tA -v ON_ERROR_STOP=1 \
-    || { STORE_BUILD_FAILED=1; echo "WARN: graph store build failed (likely memory); CSR fast-path functions unavailable until pdb_graph_store_build() succeeds"; }
+BUILD_WARNING="WARN: graph store build failed (likely memory); CSR fast-path functions unavailable until pdb_graph_store_build() succeeds"
+build_store() {
+    if [ "$NODES_TARGET" != "pdb_nodes_staging" ]; then
+        { echo "BEGIN;"; cat "$REGISTRATIONS"; echo "SELECT pdb_graph_store_build();"; echo "COMMIT;"; } \
+            | $PSQL -tA -v ON_ERROR_STOP=1
+        return
+    fi
+    { echo "BEGIN;"; cat "$REGISTRATIONS"; echo "COMMIT;"; } | $PSQL -tA -v ON_ERROR_STOP=1 || return 1
+    local try built left
+    for try in $(seq 1 "${LDBC_BUILD_TRIES:-240}"); do
+        [ "$try" -eq 1 ] || sleep 30
+        built=$(echo "SELECT pdb_graph_store_build();" | $PSQL -tA -v ON_ERROR_STOP=1) || return 1
+        left=$(echo "SELECT EXISTS (SELECT 1 FROM pdb_nodes_staging);" | $PSQL -tA -v ON_ERROR_STOP=1) || return 1
+        [ "$built" = "t" ] && [ "$left" = "f" ] && return 0
+        echo "  try $try: another build was running, or the nodes still wait in pdb_nodes_staging"
+    done
+    BUILD_WARNING="WARN: no build of this loader is known to have taken the staged nodes in; the graph may lack them, or the store its declared columns, until SELECT pdb_graph_store_build() returns t and pdb_nodes_staging is empty"
+    return 1
+}
+build_store \
+    || { STORE_BUILD_FAILED=1; echo "$BUILD_WARNING"; }
 
 # The edge tables go back onto the access method: the swap creates a
 # store-backed table over the base the build just wrote, re-applies the
@@ -671,7 +694,7 @@ echo "  (also written to $PHASE_LOG)"
 if [ "${LDBC_SKIP_INTEGRITY:-0}" = "1" ]; then
     echo "Counts and the orphan check skipped (LDBC_SKIP_INTEGRITY=1): $(echo "SELECT pdb_graph_store_info();" | $PSQL -t -A)"
     if [ "$STORE_BUILD_FAILED" = "1" ]; then
-        echo "ERROR: the data loaded but pdb_graph_store_build() FAILED (see the WARN above)." >&2
+        echo "ERROR: the data loaded but the graph store is not complete (see the WARN above)." >&2
         exit 1
     fi
     exit 0
@@ -693,8 +716,7 @@ echo ""
 echo "Integrity check: $ORPHAN_FROM orphan from_nodes, $ORPHAN_TO orphan to_nodes"
 if [ "$STORE_BUILD_FAILED" = "1" ]; then
     echo ""
-    echo "ERROR: the data loaded but pdb_graph_store_build() FAILED (see the WARN above)." >&2
-    echo "       Store-backed functions will report 'graph store not loaded' until a" >&2
-    echo "       build succeeds. Exiting non-zero so this is not mistaken for a full load." >&2
+    echo "ERROR: the data loaded but the graph store is not complete (see the WARN above)." >&2
+    echo "       Exiting non-zero so this is not mistaken for a full load." >&2
     exit 1
 fi

@@ -44,6 +44,17 @@ Each entry under Added, Changed and Fixed names the test that proves it.
   says how to run it yourself.
   - **Test:** `test/tap/t/044_janitor_builds_index.pl`, for the janitor's
     message.  The WAL apply worker's has no test.
+- **A rolled-back rebuild could leave bulk-loaded nodes in the graph.**  This
+  concerned only nodes waiting in `pdb_nodes_staging`, the table the benchmark
+  loader fills.  When the rebuild ran in a transaction that was then rolled
+  back, the nodes stayed in the graph, and one with the id of an existing node
+  had replaced it.  A rebuild inside a transaction block is now
+  refused while nodes wait: run `SELECT pdb_graph_store_build()` as a statement
+  of its own to take them in.  Some ways to interrupt a rebuild outside one,
+  such as a crash after the new store is in place, can still do this;
+  [Known Issues](docs/src/content/docs/reference/known-issues.md) says what to
+  run then.
+  - **Test:** `test/sql/plexaridb_graph_tam_skeleton.sql`.
 
 ## [0.3.1] - 2026-12-30
 

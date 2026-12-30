@@ -15,6 +15,7 @@ needed.
 """
 
 import os
+import subprocess
 import sys
 
 import pytest
@@ -1074,7 +1075,8 @@ REGISTRATIONS_SQL = os.path.join(ROOT, "bench", "ldbc_registrations.sql")
 
 def test_ldbc_registrations_are_one_list():
     """The loader and the harness declare the same store columns: the loader
-    feeds bench/ldbc_registrations.sql into its build transaction, the
+    feeds bench/ldbc_registrations.sql in before its build, in the build's
+    own transaction or, for staged nodes, in one committed first; the
     harness reads the same file, and neither keeps a second copy to drift.
     A column the harness registers and the loader does not is missing from
     the loaded graph's store until another build captures it."""
@@ -1090,10 +1092,49 @@ def test_ldbc_registrations_are_one_list():
     harness = open(os.path.join(ROOT, "bench", "comparisons", "workloads", "ldbc_snb.py")).read()
     assert "pdb_store_register" not in loader, "the loader declares a registration outside the list"
     assert "pdb_store_register" not in harness, "the harness declares a registration outside the list"
-    build = loader[loader.index('cat "$REGISTRATIONS"'):]
-    assert build.index('cat "$REGISTRATIONS"') < build.index("pdb_graph_store_build()") \
-        < build.index('echo "COMMIT;"'), "registered in the build's own transaction, before it"
+    body = loader[loader.index("build_store() {"):]
+    body = body[:body.index("\n}\n")]
+    cat, call, commit = 'cat "$REGISTRATIONS"', "pdb_graph_store_build()", 'echo "COMMIT;"'
+    assert body.count(cat) == 2, "one path per place the nodes load into"
+    plain, staged = body.split("return\n    fi\n", 1)
+    assert plain.index(cat) < plain.index(call) < plain.index(commit), \
+        "nodes in pdb_nodes: registered in the build's own transaction, before it"
+    assert staged.index(cat) < staged.index(commit) < staged.index(call), \
+        "staged nodes: registered and committed, then built outside a transaction block"
     assert loader.index("ldbc_registrations.sql") < loader.index('cat "$REGISTRATIONS"')
+
+
+@pytest.mark.parametrize("builds,staged,error,status,tries", [
+    ("t", "f", "", 0, 1),            # taken in at once
+    ("f t", "f f", "", 0, 2),        # skipped once beside another build
+    ("t t", "t f", "", 0, 2),        # held back once by an older snapshot
+    ("t t t", "t t t", "", 1, 3),    # never taken in
+    ("f f f", "f f f", "", 1, 3),    # never this loader's own build
+    ("t", "f", "1", 1, 1),           # the build raises
+])
+def test_loader_retries_until_the_staged_nodes_are_in(tmp_path, builds, staged, error, status, tries):
+    """The loader's build step for staged nodes, run against a stand-in for
+    psql that answers each build and each look at the staging in turn."""
+    loader = open(os.path.join(ROOT, "bench", "load_ldbc.sh")).read()
+    body = loader[loader.index("build_store() {"):]
+    body = body[:body.index("\n}\n") + 3]
+    count = tmp_path / "builds"
+    count.write_text("0")
+    psql = tmp_path / "psql.sh"
+    psql.write_text("""q=$(cat); n=$(cat "$COUNT")
+nth() { shift "$1"; echo "$1"; }
+case "$q" in
+    *"EXISTS (SELECT 1 FROM pdb_nodes_staging)"*) nth "$n" $STAGED ;;
+    *BEGIN*) ;;
+    *pdb_graph_store_build*) echo $((n + 1)) > "$COUNT"; [ -z "$ERROR" ] || exit 3; nth $((n + 1)) $BUILDS ;;
+esac
+""")
+    script = tmp_path / "run.sh"
+    script.write_text("sleep() { :; }\n" + body + "build_store\n")
+    done = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=dict(
+        os.environ, PSQL=f"bash {psql}", COUNT=str(count), BUILDS=builds, STAGED=staged, ERROR=error,
+        REGISTRATIONS="/dev/null", NODES_TARGET="pdb_nodes_staging", LDBC_BUILD_TRIES="3"))
+    assert (done.returncode, count.read_text().strip()) == (status, str(tries)), done.stdout + done.stderr
 
 
 def _write_ldbc_fixture(root, sf="tiny"):

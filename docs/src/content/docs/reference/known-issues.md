@@ -172,6 +172,42 @@ Choose a time before the last transaction that committed ahead of the `TRUNCATE`
 `recovery_target_lsn` from before it, and check that the graph has its nodes. Later writes are
 not in that copy.
 
+### An interrupted build can leave staged nodes in the graph
+
+This concerns only a bulk load that writes its nodes to `pdb_nodes_staging`, as
+the benchmark loader does. `pdb_graph_bulk_load` does not use that table.
+`pdb_graph_store_build()` moves the waiting nodes into the graph. If the server stops
+or the build fails after the new store is in place and before the build commits, the
+nodes are in the graph and still wait in the table. The same happens when something
+after the build undoes it: an error later in the same statement, in the function that
+called it, or in the same driver pipeline, or a `ROLLBACK` in the procedure or `DO` block
+that ran it.
+
+A waiting node with the id of an existing one has then already replaced it. Until a
+build finishes, label counts, full-text search and named-graph membership may not
+include the new nodes.
+
+**Workaround:** run the build again as a statement of its own, before you write to those
+nodes and before you empty the table:
+
+```sql
+SELECT plexaridb.pdb_graph_store_build();
+SELECT count(*) FROM plexaridb.pdb_nodes_staging;
+```
+
+The load is finished when the count is 0. If it is not, another build was running or an
+older transaction holds the nodes back: run both again once that has ended. Emptying the
+table yourself instead leaves the nodes in the graph, and the ones they replaced are lost.
+
+Load the nodes before their relationships. Relationships committed first, with the
+foreign keys off, are lost if a build then runs while an older transaction holds the
+nodes back, and building again does not bring them back.
+
+A build inside a transaction block, or sent in one message with other statements,
+is refused while nodes wait; so is one in a PL/pgSQL block with an `EXCEPTION` clause. In
+0.3.1 and earlier it takes in nodes that another transaction committed, and a rollback has
+the effect described above.
+
 ### In 0.3.0 and earlier, a rebuild can bring back a truncated graph
 
 This is fixed in 0.3.1 (`test/tap/t/092_truncate_beside_build.pl`). If `TRUNCATE

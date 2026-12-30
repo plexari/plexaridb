@@ -364,8 +364,8 @@ such a view.
   copy holding only such nodes dumps as empty.
 - **A dump refuses while a bulk load's nodes wait for their build** in
   `pdb_nodes_staging`: they are in neither the node table nor the store
-  until `SELECT plexaridb.pdb_graph_store_build()` takes them in.  Run it,
-  then dump.
+  until `SELECT plexaridb.pdb_graph_store_build()` takes them in.  Run it
+  outside a transaction block, then dump.
 - **A dump refuses inside a graph projection's restriction**, which would
   narrow it to the projection (`plexaridb_graph_dump`).  A `pg_dump` session
   is never in one.

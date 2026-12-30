@@ -1713,6 +1713,19 @@ INSERT INTO pdb_nodes_staging (node_id, node_type, properties, node_labels) VALU
   (977501, 'V95Node', '{"v": "restaged"}', ARRAY['V95Node']);
 -- A staged node reaches queries only through the build that takes it in.
 SELECT count(*) AS visible_before_build FROM pdb_nodes WHERE node_id IN (977502, 977503);
+-- A relationship loaded with them, past the foreign keys as the loader does.
+SET session_replication_role = replica;
+INSERT INTO pdb_edges_topology (edge_id, from_node, to_node, edge_type_id)
+VALUES (977590, 977502, 977503, pdb_edge_type_id('V95STAGED'));
+RESET session_replication_role;
+-- A build in a transaction block is refused while they wait: a rollback
+-- could not take them out of the base again.  Nothing changes, and the
+-- build below, on its own, takes in the nodes and the relationship.
+BEGIN;
+SELECT public.test_store_build();
+ROLLBACK;
+SELECT node_id, properties ->> 'v' AS v FROM pdb_nodes WHERE node_id BETWEEN 977501 AND 977503 ORDER BY 1;
+SELECT count(*) AS staged_after_refusal FROM pdb_nodes_staging;
 SET client_min_messages = warning;
 DO $$ BEGIN PERFORM public.test_store_build(); END $$;
 SET client_min_messages = notice;
@@ -1721,6 +1734,9 @@ SET client_min_messages = notice;
 SELECT node_id, node_type, properties ->> 'v' AS v, node_labels
 FROM pdb_nodes WHERE node_id BETWEEN 977501 AND 977503 ORDER BY 1;
 SELECT count(*) AS still_staged FROM pdb_nodes_staging;
+SELECT id_from, id_to FROM (
+  SELECT r->>'a' AS id_from, r->>'b' AS id_to
+  FROM pdb_cypher('MATCH (a)-[:V95STAGED]->(b) RETURN id(a) AS a, id(b) AS b') r) e;
 -- The staged rows passed no trigger of the node table, so the build
 -- rebuilt what those triggers keep: a label MATCH finds them, and the label
 -- counts hold them.
@@ -1765,6 +1781,7 @@ WHERE node_id IN (977505, 977506) ORDER BY 1;
 -- The V95 objects.  pdb_nodes is on the access method, so the staged nodes the
 -- build took in are the store's own, and a later build keeps them: they go by
 -- DELETE, as any node does.
+DELETE FROM pdb_edges WHERE edge_id = 977590;
 DELETE FROM pdb_nodes WHERE node_id BETWEEN 977501 AND 977506;
 SET client_min_messages = warning;
 DO $$ BEGIN PERFORM public.test_store_build(); END $$;
