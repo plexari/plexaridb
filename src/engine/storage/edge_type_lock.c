@@ -98,12 +98,16 @@ pdb_edge_type_lock(PG_FUNCTION_ARGS)
 static char *edge_type_new_name = NULL;
 
 /* Waits for a registration of this name in flight, and holds the name to
- * the end of the transaction. */
+ * the end of the transaction.  The lock is on the part of the name the
+ * store's base keeps: two longer names that share it are one name to the
+ * base, so both would look for the same id there, and the second has to
+ * wait here, where the deadlock detector and lock_timeout see it. */
 static void
 edge_type_lock_name(const char *name)
 {
     LOCKTAG tag;
-    uint64 h = hash_bytes_extended((const unsigned char *)name, (int)strlen(name), 0);
+    uint64 h = hash_bytes_extended((const unsigned char *)name,
+                                   (int)strnlen(name, GS_BASE_TYPE_NAME_BYTES), 0);
 
     SET_LOCKTAG_ADVISORY(tag, MyDatabaseId, (uint32)(h >> 32), (uint32)h,
                          PDB_EDGE_TYPE_NAME_LOCK_FIELD);
@@ -158,13 +162,22 @@ edge_type_lock_own_id(const char *name)
     for (;;)
     {
         LOCKTAG tag;
+        LockAcquireResult got;
         int32 id = edge_type_id_in_base(name);
 
         if (id < 0)
             return -1;
         SET_LOCKTAG_ADVISORY(tag, MyDatabaseId, (uint32)id, 0, PDB_EDGE_TYPE_ID_LOCK_FIELD);
-        if (LockAcquire(&tag, ExclusiveLock, false, true) != LOCKACQUIRE_NOT_AVAIL)
-            return id;
+        got = LockAcquire(&tag, ExclusiveLock, false, true);
+        if (got != LOCKACQUIRE_NOT_AVAIL)
+        {
+            /* A build can have dropped the name before the lock was held,
+             * and the id is then another type's to look for. */
+            if (edge_type_id_in_base(name) == id)
+                return id;
+            if (got == LOCKACQUIRE_OK)
+                (void)LockRelease(&tag, ExclusiveLock, false);
+        }
         CHECK_FOR_INTERRUPTS();
         pg_usleep(1000L);
     }

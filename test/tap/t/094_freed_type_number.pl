@@ -164,6 +164,26 @@ is($node->safe_psql('postgres', sprintf($number, 'TWICE')), $first_number,
     'a session that waited for the name gets the number the store has it under');
 same_after_build('TWICE', 'two sessions');
 
+# Long names that share the bytes the store keeps are one name to it.  Their
+# registrations wait for each other on a lock PostgreSQL sees, so a timeout
+# or the deadlock detector can end the wait.
+my $long = 'L' x 63;
+$node->safe_psql('postgres', sprintf($edges, "${long}_A") . 'SELECT pdb_graph_store_build()');
+my $holder = $node->background_psql('postgres');
+$holder->query_safe('SET ROLE other');
+$holder->query_safe('BEGIN');
+$holder->query_safe(sprintf($edges, "${long}_B"));
+my ($ret, $out, $err) = $node->psql('postgres',
+    "SET lock_timeout = '500ms'; SET statement_timeout = '20s'; SET ROLE third; " .
+    sprintf($edges, "${long}_C"));
+like($err, qr/due to lock timeout/, 'a long name waits for its like on a lock');
+$holder->query_safe('COMMIT');
+$holder->quit;
+$node->safe_psql('postgres', 'SET ROLE third; ' . sprintf($edges, "${long}_C"));
+is($node->safe_psql('postgres',
+        "SELECT count(DISTINCT type_id) FROM pdb_edge_types WHERE edge_type LIKE '${long}%'"),
+    '3', 'and each gets a number of its own');
+
 # A transaction that commits after its build: the store knows the new type at
 # once, for the SQL walks as well, which refuse a type it cannot name.
 $node->safe_psql('postgres', 'BEGIN; ' . sprintf($edges, 'KEPT') .

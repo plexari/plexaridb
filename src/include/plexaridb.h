@@ -1164,6 +1164,8 @@ extern int    graph_store_edge_endpoint_type_names(const char *edge_type_name,
                                                    const char **names_out,
                                                    int max_names);
 extern const char *graph_store_get_edge_type_name(int16 id);
+/* The bytes of a relationship type's name that the store's base keeps. */
+#define GS_BASE_TYPE_NAME_BYTES 63
 extern char *graph_store_base_type_names(int *count);
 extern bool graph_store_base_type_is(const char *names, int id, const char *type_name);
 extern bool graph_store_base_type_named(const char *names, int id);

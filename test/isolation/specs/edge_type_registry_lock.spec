@@ -3,7 +3,7 @@
 # A registration takes its registrant's lock (the tenant, or the role) and
 # reserves an id without waiting on another's: two tenants registering new
 # types never wait on each other; two sessions of one tenant take turns.
-# Two registrations of one new NAME wait on its unique index: under READ
+# Two registrations of one new NAME wait on the name's lock: under READ
 # COMMITTED the second takes the first's id, under REPEATABLE READ it fails
 # to serialize.  An id reserved by a registration that rolls back is the
 # next registration's, below ids committed meanwhile.  Two tenants

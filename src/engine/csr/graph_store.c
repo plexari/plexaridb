@@ -42530,11 +42530,14 @@ graph_store_base_type_names(int *count)
 }
 
 /* Whether a name of the table graph_store_base_type_names returns is this
- * type's.  The table holds a name's first EDGE_TYPE_NAME_LEN - 1 bytes. */
+ * type's.  The table holds a name's first GS_BASE_TYPE_NAME_BYTES bytes. */
 bool
 graph_store_base_type_is(const char *names, int id, const char *type_name)
 {
-    return strncmp(names + (size_t)id * EDGE_TYPE_NAME_LEN, type_name, EDGE_TYPE_NAME_LEN - 1) == 0;
+    StaticAssertStmt(GS_BASE_TYPE_NAME_BYTES == EDGE_TYPE_NAME_LEN - 1,
+                     "the bytes of a type name the base keeps");
+    return strncmp(names + (size_t)id * EDGE_TYPE_NAME_LEN, type_name, GS_BASE_TYPE_NAME_BYTES) ==
+           0;
 }
 
 /* Whether the base names this type number at all. */
