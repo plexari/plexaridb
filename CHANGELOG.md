@@ -34,6 +34,11 @@ Each entry under Added, Changed and Fixed names the test that proves it.
   rebuild beside a long-running transaction, when more changes were waiting
   than `plexaridb.delta_capacity` holds.  It reads them from the store's files.
   - **Test:** `test/tap/t/038_store_publish_window.pl`.
+- **A `TRUNCATE` of `pdb_nodes` during a rebuild of the graph store could be
+  undone.**  The `TRUNCATE` succeeded, and that rebuild, or the next one,
+  then put back the graph from before it.  Such a rebuild now fails with a serialization error
+  and publishes nothing; run it again.
+  - **Test:** `test/tap/t/092_truncate_beside_build.pl`.
 - **The container image's trial Bolt server starts with more settings.**  With
   `PLEXARIDB_BOLT=open` it did not see a user or a database given with
   `POSTGRES_USER_FILE` or `POSTGRES_DB_FILE`, a port given as a server

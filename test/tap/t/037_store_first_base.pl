@@ -322,8 +322,15 @@ $fill->('fbcr');
     eval { $t->quit; };
     eval { $w->quit; };
     $node->wait_for_log(qr/all server processes terminated; reinitializing/, $crash_off);
-    $node->poll_query_until('postgres', 'SELECT true')
-        or die 'the server never came back after the crash';
+    # pg_isready reads no input: a psql that is refused can be gone before
+    # the test has written its query, which ends the test with a broken pipe.
+    my $up = 0;
+    for (1 .. 1800)
+    {
+        last if $up = IPC::Run::run(['pg_isready', '-q', '-h', $node->host, '-p', $node->port]);
+        select(undef, undef, undef, 0.1);
+    }
+    die 'the server never came back after the crash' unless $up;
 }
 is($has_base->('fbcr'), 'no', 'after a crash before it was put in place, there is no base');
 is($first_tmp_files->('fbcr'), '1', 'and the killed process\'s temporary file is left');

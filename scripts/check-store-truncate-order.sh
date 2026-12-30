@@ -50,6 +50,14 @@
 # 6. A parallel leader refuses a base from before a TRUNCATE before it
 #    names it for its workers (pdb_tam_note_parallel_leader calls
 #    graph_store_refuse_behind_truncate before graph_store_mapped_build_id).
+# 7. A build that read the graph before a TRUNCATE does not put its base in
+#    place after it.  gs_build_place_base compares the TRUNCATE's steps
+#    (truncate_steps), renames the new base and removes the floor in one
+#    section under the slot lock; the floor's path is unlinked nowhere
+#    else; the build records the steps in the section that records its
+#    journal position; a TRUNCATE's redo moves them before it writes the
+#    floor; and a TRUNCATE moves them both when it rolls the journal
+#    and when it removes the base.
 set -euo pipefail
 cd "${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 
@@ -170,11 +178,46 @@ else:
         bad.append(f"{TAM}: pdb_tam_note_parallel_leader names its base without refusing one "
                    "from before a TRUNCATE (graph_store_refuse_behind_truncate)")
 
+# 7.
+place, pstart = body(gs, "gs_build_place_base")
+if place is None:
+    bad.append(f"{GS}: gs_build_place_base is gone")
+else:
+    steps = [("the slot lock taken exclusive", r"LWLockAcquire\s*\(\s*s->lock\s*,\s*LW_EXCLUSIVE\s*\)"),
+             ("the TRUNCATE's steps compared", r"s->truncate_steps\s*!=\s*steps_at_start"),
+             ("the new base renamed", r"\brename\s*\(\s*graph_store_tmp_path\s*\(\s*\)"),
+             ("the floor removed", r"\bunlink\s*\(\s*graph_store_floor_path\s*\(\s*\)\s*\)"),
+             ("the lock released", r"LWLockRelease\s*\(\s*s->lock\s*\)")]
+    at = -1
+    for what, pat in steps:
+        m = re.search(pat, place[at + 1:])
+        if not m:
+            bad.append(f"{GS}: gs_build_place_base: {what} is missing or out of order")
+            break
+        at = at + 1 + m.start()
+    for m in re.finditer(r"\b(?:unlink\s*\(\s*graph_store_floor_path|rename\s*\(\s*graph_store_tmp_path)\s*\(", gs):
+        if not pstart <= m.start() < pstart + len(place):
+            bad.append(f"{GS}:{gs.count(chr(10), 0, m.start()) + 1}: a base put in place, or the floor "
+                       "removed, outside gs_build_place_base")
+redo, _ = body(gs, "graph_store_redo_truncate")
+if redo is None or not re.search(r"truncate_steps\s*\+\+.*?gs_floor_write_at\s*\(.*?truncate_steps\s*\+\+",
+                                 redo, re.S):
+    bad.append(f"{GS}: graph_store_redo_truncate does not move truncate_steps before it writes the "
+               "floor and again when it removes the base")
+if not re.search(r"pre_build_truncate_steps\s*=\s*build_slot->truncate_steps\s*;"
+                 r"(?:(?!LWLockRelease).)*?gs_journal_tail_pos\s*\([^;]*&pre_build_journal_pos", gs, re.S):
+    bad.append(f"{GS}: the build does not record truncate_steps with its journal position")
+if helper is not None and not re.search(r"s->truncate_steps\s*\+\+", helper):
+    bad.append(f"{GS}: gs_truncate_store_files does not move truncate_steps")
+if trig is not None and not re.search(r"gs_journal_roll\s*\([^;]*;.*?slot->truncate_steps\s*\+\+\s*;\s*"
+                                      r"LWLockRelease\s*\(\s*slot->lock", trig, re.S):
+    bad.append(f"{GS}: graph_store_truncate_trigger does not move truncate_steps with the journal's roll")
+
 if bad:
     print("check-store-truncate-order: a TRUNCATE empties the store apart, or a reader crosses one:")
     for b in bad:
         print("  " + b)
     sys.exit(1)
 print("check-store-truncate-order: OK (one section under the slot lock, the relationship tables "
-      "held first, a reader behind a TRUNCATE refuses)")
+      "held first, a reader behind a TRUNCATE refuses, a build behind one discards its base)")
 PY

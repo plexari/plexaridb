@@ -270,9 +270,9 @@ for ev in ("XACT_EVENT_ABORT", "XACT_EVENT_COMMIT", "XACT_EVENT_PREPARE"):
     m = re.search(r"case\s+" + ev + r"\s*:(.*?)\bbreak\s*;", cb, re.S)
     need(m and "gs_version_release()" in m.group(1),
          f"{GS}: gs_xact_callback does not release the version registration at {ev}")
-need(re.search(r"LWLockAcquire\s*\(\s*ps->pin_lock\s*,\s*LW_EXCLUSIVE\s*\)\s*;\s*"
+need(re.search(r"LWLockAcquire\s*\(\s*s->pin_lock\s*,\s*LW_EXCLUSIVE\s*\)\s*;\s*"
                r"if\s*\(\s*gs_file_build_id\s*\(\s*graph_store_path\(\)\s*,\s*&old_id\s*\)\s*\)\s*"
-               r"gs_version_link_locked\s*\(\s*ps\s*,\s*old_id\s*,\s*&link_fail\s*\)\s*;\s*\}\s*"
+               r"gs_version_link_locked\s*\(\s*s\s*,\s*old_id\s*,\s*&link_fail\s*\)\s*;\s*\}\s*"
                r"if\s*\(\s*rename\s*\(\s*graph_store_tmp_path\(\)\s*,\s*graph_store_path\(\)\s*\)\s*!=\s*0\s*\)", gs)
      and len(re.findall(r"rename\s*\(\s*graph_store_tmp_path\(\)", gs)) == 1,
      f"{GS}: a build does not link the superseded base under the pin lock before every rename over it")
@@ -343,7 +343,9 @@ need(re.search(r"if\s*\(\s*IsParallelWorker\(\)\s*&&\s*gs_worker_leader_segments
 need(re.search(r'"%u/%d@" INT64_FORMAT, id,\s*graph_store_mapped_seg_count\(\), graph_store_mapped_build_time\(\)', note)
      and '"%u/%d", id, graph_store_mapped_seg_count()' in tf.get("pdb_tam_worker_base_differs", ""),
      f"{TAM}: the leader's name must carry its fold segment count and mapping time, and a worker compare the count")
-need(re.search(r"LWLockRelease\s*\(\s*ps->pin_lock\s*\)\s*;\s*gs_version_link_report\s*\(\s*&link_fail\s*\)\s*;", gs),
+need(re.search(r"LWLockRelease\s*\(\s*s->pin_lock\s*\)\s*;(?:(?!LWLockAcquire).)*?LWLockRelease\s*\(\s*s->lock\s*\)\s*;"
+               r"(?:(?!LWLockAcquire).)*?gs_version_link_report\s*\(\s*&link_fail\s*\)\s*;",
+               gf.get("gs_build_place_base", ""), re.S),
      f"{GS}: a failed version link must be logged after the pin lock is released")
 need(re.search(r"if\s*\(\s*i\s*==\s*GS_PIN_VERSIONS\s*&&\s*free_i\s*<\s*0\s*\)\s*\{.*?s->pinned\[i\]\.dropped", reg, re.S),
      f"{GS}: a full table must give up an entry whose claim was dropped (stuck readers would block every later registration)")
