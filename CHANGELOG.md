@@ -10,6 +10,14 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 
 ### Fixed
 
+- **The container image's readiness checks use the user and database that
+  `POSTGRES_USER` and `POSTGRES_DB` name.**  With `PLEXARIDB_BOLT=open`, each
+  start logged `role "root" does not exist`.  With another `POSTGRES_USER`
+  than `postgres`, the health check logged `role "postgres" does not exist`
+  every 30 seconds.  The messages did no harm.  The health check does not read
+  `POSTGRES_USER_FILE` or `POSTGRES_DB_FILE`, so with names given that way it
+  can still log that a role or a database does not exist.
+  - **Test:** `scripts/ci/runtime-image-check.sh`.
 - **A crash at the first write to a graph could leave the graph unusable.**
   The server could stop between making the first file of the graph's journal
   and writing its header.  After that every read and write of the graph was

@@ -92,7 +92,9 @@ ready() {
     { read -r _; read -r _; read -r _; read -r port; read -r host; } \
         < <("${as_postgres[@]}" cat "/proc/$server/cwd/postmaster.pid" 2>/dev/null) || return 1
     host=${host:-127.0.0.1}
-    pg_isready -h "$host" -p "$port" -q
+    # Without -U and -d, pg_isready asks as the user running this script, by
+    # default root, and the server logs that no such role exists.
+    pg_isready -h "$host" -p "$port" -U "$user" -d "dbname=$(quoted "$db")" -q
 }
 
 until ready || ! running "$server"; do
