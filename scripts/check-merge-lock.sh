@@ -166,6 +166,7 @@ fields = dict(re.findall(r"#define\s+(PDB_\w+_LOCK_FIELD)\s+(\d+)", hdr))
 for need in ("PDB_EDGE_LOCK_FIELD", "PDB_NODE_LOCK_FIELD", "PDB_MERGE_LOCK_FIELD",
              "PDB_EDGE_TYPE_LOCK_FIELD", "PDB_COUNT_FOLD_LOCK_FIELD",
              "PDB_MERGE_TENANT_LOCK_FIELD", "PDB_EDGE_TYPE_ID_LOCK_FIELD",
+             "PDB_EDGE_TYPE_NAME_LOCK_FIELD",
              "PDB_MERGE_GATE_LOCK_FIELD", "PDB_MERGE_TENANT_GATE_LOCK_FIELD"):
     if need not in fields:
         bad.append(f"src/include/plexaridb.h: {need} is not defined there")
@@ -183,6 +184,7 @@ for path in sorted(glob.glob("src/**/*.c", recursive=True)):
                          ("PDB_MERGE_TENANT_GATE_LOCK_FIELD", "cypher_merge_lock.c"),
                          ("PDB_EDGE_TYPE_ID_LOCK_FIELD", "edge_type_lock.c"),
                          ("PDB_EDGE_TYPE_LOCK_FIELD", "edge_type_lock.c"),
+                         ("PDB_EDGE_TYPE_NAME_LOCK_FIELD", "edge_type_lock.c"),
                          ("PDB_COUNT_FOLD_LOCK_FIELD", "label_counts.c")):
         if field in code and not path.endswith(owner):
             bad.append(f"{path}: uses {field}; only {owner} takes that lock")

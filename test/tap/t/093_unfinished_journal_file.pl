@@ -114,8 +114,8 @@ is($node->safe_psql('rolled', $count), '0', 'the graph is empty, as the TRUNCATE
 $node->safe_psql('rolled', q{SELECT pdb_create_node(100, 'P', '{}')});
 is($node->safe_psql('rolled', $count), '1', 'and takes a write');
 
-# 3. A file a durable point names was flushed once: without its header it is
-#    damaged, and the start does not remove it.
+# 3. A durable point past a file's start says that entries were flushed to it:
+#    without its header the file is damaged, and the start does not remove it.
 my $hurt = new_db('damaged');
 $node->safe_psql('damaged', q{SELECT pdb_create_node(1, 'P', '{}')});
 $node->stop;

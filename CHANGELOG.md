@@ -24,9 +24,18 @@ Each entry under Added, Changed and Fixed names the test that proves it.
   number, and until another rebuild `MATCH` with that type could find nothing
   and `type(r)` could be empty.  The relationships were saved, and SQL showed them.
   - **Test:** `test/tap/t/094_freed_type_number.pl`.
+- **Cypher could show a new type's relationships under another name.**  When
+  one transaction added a relationship type and rebuilt the graph store, and
+  was then rolled back, the type's name stayed in the store.  The next new type
+  took its number, and until another rebuild `type(r)` gave the old name and
+  `MATCH` with the new one could find nothing.  A new type no longer takes a
+  number that the store has under another name.
+  - **Test:** `test/tap/t/094_freed_type_number.pl`.
 - **The server log no longer promises that a failed background rebuild runs
   again.**  It runs again when something next calls for one, and the message
   says how to run it yourself.
+  - **Test:** `test/tap/t/044_janitor_builds_index.pl`, for the janitor's
+    message.  The WAL apply worker's has no test.
 
 ## [0.3.1] - 2026-12-30
 

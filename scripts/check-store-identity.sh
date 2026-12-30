@@ -92,7 +92,7 @@ BASE_OWN_COMPARE = {
 }
 # Callers of the journal header reader that skips the identity.
 FORMAT_ONLY = {
-    "gs_journal_file_unfinished": "asks only whether a file has a header at all; the start removes one that has none",
+    "gs_journal_file_unfinished": "asks only whether a file has a header at all; the start may remove a journal's newest file for want of one",
     "gs_journal_read_header": "the checked reader itself",
     "gs_journal_stamp": "redo copies the identity of the file a new one continues",
     "gs_journal_file_identity": "the directory check: returns the identity for comparison",

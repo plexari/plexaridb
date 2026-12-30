@@ -705,8 +705,9 @@ pdb_wal_apply_worker_main(Datum main_arg)
              *
              * The build is its own transaction; a successful
              * pdb_graph_store_build() clears the overflow flag.  A
-             * failed build (a lock conflict, out of memory) is logged
-             * and retried on the next pass of the loop.
+             * failed build (a lock conflict, out of memory) is logged,
+             * and the next pass builds if the store is still stale.  A
+             * TRUNCATE that stopped the build leaves one that is not.
              */
             if (plexaridb_wal_apply_auto_rebuild_csr &&
                 graph_store_is_stale())
