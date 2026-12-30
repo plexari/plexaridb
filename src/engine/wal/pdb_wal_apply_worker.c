@@ -738,15 +738,18 @@ pdb_wal_apply_worker_main(Datum main_arg)
                 }
                 PG_CATCH();
                 {
-                    /* Keep the worker running: log the error and retry
-                     * on the next pass.  AbortCurrentTransaction cleans
+                    /* Keep the worker running: log the error; the next
+                     * pass builds if the store is still stale.
+                     * AbortCurrentTransaction cleans
                      * up the failed SPI and snapshot state. */
                     EmitErrorReport();
                     FlushErrorState();
                     AbortCurrentTransaction();
-                    ereport(WARNING,
-                            (errmsg("pdb_wal_apply_worker: CSR rebuild "
-                                    "failed; will retry next cycle")));
+                    ereport(WARNING, (errmsg("pdb_wal_apply_worker: CSR rebuild "
+                                             "failed; it runs again when something "
+                                             "next calls for one"),
+                                      errhint("Run SELECT pdb_graph_store_build() to "
+                                              "build the store now.")));
                 }
                 PG_END_TRY();
             }

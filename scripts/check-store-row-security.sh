@@ -533,7 +533,7 @@ if "if (gs_et.over_cap || gs_et.has_props) return false;" not in b:
     bad.append("graph_store_edge_touched_indices: does not hold its pending-version refusal")
 b = re.sub(r"\s+", " ", body_of(src, "gs_filtered_segments_ready") or "")
 for need in ("if (e->op == DELTA_OP_PROPS) return false;",
-             "(e->edge_type < 0 || e->edge_type >= gs.header->edge_type_count)) return false;"):
+             "graph_store_get_edge_type_name(e->edge_type) == NULL) return false;"):
     if need not in b:
         bad.append(f"gs_filtered_segments_ready: does not hold {need}")
 b = re.sub(r"\s+", " ", body_of(src, "gs_filtered_touched") or "")

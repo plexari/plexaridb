@@ -13296,8 +13296,7 @@ gs_filtered_segments_ready(void)
 
             if (e->op == DELTA_OP_PROPS)
                 return false;
-            if (GS_OP_IS_TOPOLOGY(e->op) &&
-                (e->edge_type < 0 || e->edge_type >= gs.header->edge_type_count))
+            if (GS_OP_IS_TOPOLOGY(e->op) && graph_store_get_edge_type_name(e->edge_type) == NULL)
                 return false;
         }
     return true;
@@ -13445,14 +13444,17 @@ graph_store_get_build_xid_horizon(void)
  * the mmap'd edge_type_names table; caller MUST NOT free or modify it.
  * The returned pointer is valid until the CSR is reloaded.
  *
- * Returns NULL if id is out of range or the store is not loaded.
+ * Returns NULL if id is out of range or the store is not loaded, and for an
+ * id below the highest that no type held at the build: it is a new type's
+ * since then, or will be, and the base cannot name it.  A caller that finds
+ * no name must not serve the entry as untyped.
  */
 const char *
 graph_store_get_edge_type_name(int16 id)
 {
     if (!gs.loaded || !gs.edge_type_names || !gs.header)
         return NULL;
-    if (id < 0 || id >= gs.header->edge_type_count)
+    if (id < 0 || id >= gs.header->edge_type_count || gs.edge_type_names[id][0] == '\0')
         return NULL;
     return gs.edge_type_names[id];
 }

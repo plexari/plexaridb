@@ -39,6 +39,10 @@
 #    a trailer does not show.  The
 #    store's base skips the sync where plexaridb.csr_wal_enabled is off: it
 #    is then a cache the heap can rebuild.
+# 7. A journal file is made by gs_journal_place_file alone, which gives it its
+#    name once its header is written and flushed.  Opening the name with
+#    O_CREAT leaves a moment, and after a crash a file, without a header, over
+#    which every read of the store is refused.
 #
 # Usage: check-file-trailers.sh [tree]
 
@@ -57,6 +61,7 @@ PUBLISHERS = {
     (CSR + "graph_store_segment.c", "gs_segment_write"): "writer",
     (CSR + "projection_store.c", "projection_store_build"): "writer",
     (CSR + "graph_store.c", "gs_floor_write_at"): "one small record, copied in one read",
+    (CSR + "graph_journal.c", "gs_journal_place_file"): "a header alone; every entry after it has its own CRC",
     (CSR + "graph_journal.c", "gs_journal_durable_write"): "two small records, copied in one read",
 }
 # published by a link, not a rename: the empty first base
@@ -137,6 +142,22 @@ for path, name in PUBLISHERS:
             bad.append(f"{path}: {PLACED[(path, name)]} does not call {name}")
     if first and "pg_fsync(" not in body[:first.start()]:
         bad.append(f"{path}: {name} renames a file it has not synced")
+
+# A journal file appears with its header: only gs_journal_place_file makes one.
+MAKES = {
+    "gs_journal_place_file": "the journal file, under a temporary name",
+    "gs_blob_append": "a blob log, which has no header",
+    "gs_blob_open_append": "a blob log, which has no header",
+    "gs_redo_blob_fd": "a blob log, which has no header",
+    "gs_journal_mark_broken": "the mark of a broken journal",
+    "gs_journal_durable_write": "the durable point, under a temporary name",
+    "gs_redo_mark_write": "redo's side file",
+}
+for name, body in funcs.get(CSR + "graph_journal.c", {}).items():
+    if "O_CREAT" in body and name not in MAKES:
+        bad.append(f"{CSR}graph_journal.c: {name} makes a file and is not listed: a journal file "
+                   "made under its own name can be met without its header by a crash or a "
+                   "reader (gs_journal_place_file writes the header first)")
 
 for path, name in WRITERS:
     body = funcs.get(path, {}).get(name, "")
