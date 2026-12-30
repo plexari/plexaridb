@@ -197,12 +197,16 @@ SELECT count(*) FROM plexaridb.pdb_nodes_staging;
 
 The load is finished when the count is 0. If it is not, another build was running or an
 older transaction holds the nodes back: run both again once that has ended. Emptying the
-table yourself instead leaves the nodes in the graph, and
-the ones they replaced are lost.
+table yourself instead leaves the nodes in the graph, and the ones they replaced are lost.
+
+Load the nodes before their relationships. Relationships committed first, with the
+foreign keys off, are lost if a build then runs while an older transaction holds the
+nodes back, and building again does not bring them back.
 
 A build inside a transaction block, or sent in one message with other statements,
-is refused while nodes wait. In 0.3.1 and earlier it takes them in, and a
-rollback has the effect described above.
+is refused while nodes wait; so is one in a PL/pgSQL block with an `EXCEPTION` clause. In
+0.3.1 and earlier it takes in nodes that another transaction committed, and a rollback has
+the effect described above.
 
 ### In 0.3.0 and earlier, a rebuild can bring back a truncated graph
 

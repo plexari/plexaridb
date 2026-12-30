@@ -26475,7 +26475,9 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
          * they would be in the graph and in the staging both.  Leaving them
          * waiting instead would lose relationships loaded with them: the
          * build consumes those from the delta, and writes none whose nodes
-         * it does not have.
+         * it does not have.  The wait above has that gap too, for
+         * relationships committed before the snapshot it waits for and
+         * nodes committed after it.
          */
         if (OidIsValid(staging_oid))
         {
