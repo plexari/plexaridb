@@ -175,7 +175,8 @@ not in that copy.
 ### An interrupted build can leave staged nodes in the graph
 
 This concerns only a bulk load that writes its nodes to `pdb_nodes_staging`, as
-the benchmark loader does. `pdb_graph_bulk_load` does not use that table.
+the benchmark loader did in 0.3.2 and earlier when it ran with `LDBC_HEAP_LOAD=0`.
+`pdb_graph_bulk_load` does not use that table.
 `pdb_graph_store_build()` moves the waiting nodes into the graph. If the server stops
 or the build fails after the new store is in place and before the build commits, the
 nodes are in the graph and still wait in the table. The same happens when something
@@ -206,7 +207,7 @@ of a mapped graph with many changes pending: run it once the nodes are in the gr
 0.3.1 and earlier a build there takes in nodes that another transaction committed, and a
 rollback has the effect described above.
 
-### Loading through `pdb_nodes_staging` can lose relationships, and does not reach a standby
+### Loading through `pdb_nodes_staging` can lose relationships, and does not reach a standby or an older backup
 
 These concern the same kind of load. `pdb_graph_bulk_load` is not affected.
 
@@ -218,11 +219,15 @@ These concern the same kind of load. `pdb_graph_bulk_load` is not affected.
   wait**, nor while a transaction is open that began before the nodes were loaded. Such a
   build leaves the nodes waiting and can lose their relationships. Later versions keep them
   for the build that takes the nodes in.
-- **A streaming standby never gets the nodes.** It gets the rows of `pdb_nodes_staging`, and
-  loses them when the primary's build moves them into the primary's store. A build on the standby
-  then loses their relationships there too, in every version. **Workaround:** once the
-  primary's build has taken the nodes in and `pdb_nodes_staging` is empty, make the standby
-  again from a new base backup. Do not promote the old one: it lacks the nodes.
+- **A streaming standby never gets the nodes, and neither does a restore from an older
+  backup.** The write-ahead log carries the rows of `pdb_nodes_staging`, but not their move
+  into the primary's store. A standby, or a server recovered from a base backup taken before
+  the primary's build, ends without the nodes, and a node the load replaced has its old
+  values there. A build on such a server then loses the relationships of the missing nodes,
+  in every version. **Workaround:** once the primary's build has taken the nodes in and
+  `pdb_nodes_staging` is empty, take a new base backup, and make the standbys again from it.
+  Do not promote an older standby, and restore from an older backup only to a moment before
+  the load.
 
 **To bring lost relationships back**, work on the primary, once the nodes are in the graph.
 Stop everything else that writes relationships until you are done. A lost relationship frees
@@ -238,6 +243,16 @@ its id, and one created since can have taken it. So first look up the ids of you
   still be in the store. Make the graph again in a new database: load your data there, the
   nodes before their relationships, and copy over what was written to this graph since. Keep
   this database until you have checked the new one.
+
+### A graph loaded by the benchmark loader is not on a standby or in an older backup
+
+`bench/load_ldbc.sh` empties the graph and loads it through ordinary tables, then builds the
+store from them. The write-ahead log does not carry that store. A standby, or a server
+recovered from a base backup taken before the load finished, has no graph afterwards.
+**Workaround:** once the load has finished, take a new base backup and make the standbys again
+from it. With
+`LDBC_HEAP_LOAD=0`, for small datasets, the loader of versions after 0.3.2 writes the graph's
+tables directly, and both get the graph.
 
 ### In 0.3.0 and earlier, a rebuild can bring back a truncated graph
 

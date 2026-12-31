@@ -10,7 +10,11 @@ PlexariDB keeps its data in PostgreSQL. The graph's tables (`pdb_nodes`,
 live in the graph store, a directory of files under the data directory
 (`$PGDATA/pdb_csr`). The store's writes go through the WAL stream, and a
 backup that copies the data directory copies the store with it. **A
-PostgreSQL physical backup needs no change for PlexariDB.** The test
+PostgreSQL physical backup needs no change for PlexariDB.** Two bulk
+loads are the exception, because the WAL does not carry what their store
+build takes in: the benchmark loader's ([Known Issues](/reference/known-issues/#a-graph-loaded-by-the-benchmark-loader-is-not-on-a-standby-or-in-an-older-backup))
+and one through `pdb_nodes_staging` ([Known Issues](/reference/known-issues/#loading-through-pdb_nodes_staging-can-lose-relationships-and-does-not-reach-a-standby-or-an-older-backup)).
+Take a new base backup after either. The test
 suite takes backups two ways. With `pg_basebackup`, in the replication
 and recovery tests. And with pgBackRest: a full backup, an incremental
 one after the store is rebuilt, a restore in place (`--delta`) to a named
@@ -552,7 +556,9 @@ SELECT plexaridb.pdb_audit_integrity_attach();
 
 ## Streaming replication
 
-No special configuration. Physical streaming replication, logical
+No special configuration, but make the standbys again after a load by the benchmark loader or
+through `pdb_nodes_staging`, which the WAL does not carry
+([Known Issues](/reference/known-issues/#a-graph-loaded-by-the-benchmark-loader-is-not-on-a-standby-or-in-an-older-backup)). Physical streaming replication, logical
 replication, and `synchronous_commit` settings behave exactly as documented
 for PostgreSQL. Extension-specific notes:
 

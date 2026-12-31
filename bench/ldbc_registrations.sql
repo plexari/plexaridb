@@ -6,8 +6,8 @@
 -- SPDX-License-Identifier: Apache-2.0
 --
 -- The store columns and indexes an LDBC SNB graph carries: one list, read
--- by bench/load_ldbc.sh (inside or just before its build's transaction, so
--- that build captures them) and by the LDBC harness
+-- by bench/load_ldbc.sh (inside its build's transaction, so that
+-- build captures them) and by the LDBC harness
 -- (bench/comparisons/workloads/ldbc_snb.py, HOT_PROPERTY_REGISTRATIONS).
 -- A registered property is read from its store column, not the node's
 -- JSONB; a registration made after a build is invisible until the next.
