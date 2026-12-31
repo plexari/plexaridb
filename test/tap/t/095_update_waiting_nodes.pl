@@ -42,7 +42,7 @@ my $page = slurp_file("$root/docs/src/content/docs/operations/updating.md");
 my ($section) = $page =~ /^## Nodes left in `pdb_nodes_staging`\n(.*?)^## /ms;
 my ($count, $twice, $replace, $move, $derived) = $section =~ /^```sql\n(.*?)^```/msg;
 like($move, qr/INSERT INTO plexaridb\.pdb_nodes/, 'the page on updating has the statements');
-like($derived, qr/pdb_scope_backfill/, 'and the repair after them');
+like($derived, qr/pdb_count_store_rebuild/, 'and the repair after them');
 
 my ($install_path, $scripts) = copied_installation();
 copy($script, "$scripts/plexaridb--$from--$to.sql") or die $!;
@@ -285,28 +285,36 @@ is($primary->safe_psql('target', 'SELECT count(*) FROM plexaridb.pdb_nodes'), '2
 #    its label was not counted.  Beside it, nodes that wait for a named graph,
 #    one of them in the graph already.  A build kept a waiting node in the
 #    default graph too unless its row said otherwise, so their relationships,
-#    loaded past the triggers, show there.
+#    loaded past the triggers, show there.  The named graph requires a property
+#    of them.  Node 7 does not wait, and was taken out of the default graph.
 db('derived');
 $primary->safe_psql('derived', q{
+	SELECT pdb_create_node(7, 'P', '{"v": "graph"}'), pdb_remove_node_from_graph(7, 'default');
 	INSERT INTO pdb_graphs (graph_name) VALUES ('named');
+	SELECT * FROM pdb_cypher('USE named CREATE CONSTRAINT FOR (n:Old) REQUIRE n.v IS NOT NULL') r;
 	INSERT INTO pdb_nodes_staging (node_id, node_type, node_labels, properties, graph_id, created_at, updated_at)
 	SELECT node_id, node_type, node_labels, properties, 1, created_at, updated_at FROM pdb_nodes WHERE node_id = 1;
-	INSERT INTO pdb_nodes_staging (node_id, node_type, node_labels, graph_id)
-	SELECT id, 'Old', ARRAY['Old'], graph_id FROM pdb_graphs, unnest(ARRAY[50, 51]) id WHERE graph_name = 'named';
-	INSERT INTO pdb_nodes_staging (node_id, node_type, node_labels, graph_id, in_default)
-	SELECT 52, 'Old', ARRAY['Old'], graph_id, false FROM pdb_graphs WHERE graph_name = 'named';
+	INSERT INTO pdb_nodes_staging (node_id, node_type, node_labels, properties, graph_id)
+	SELECT id, 'Old', ARRAY['Old'], '{"v": "waited"}', graph_id FROM pdb_graphs, unnest(ARRAY[50, 51]) id WHERE graph_name = 'named';
+	INSERT INTO pdb_nodes_staging (node_id, node_type, node_labels, properties, graph_id, in_default)
+	SELECT 52, 'Old', ARRAY['Old'], '{"v": "waited"}', graph_id, false FROM pdb_graphs WHERE graph_name = 'named';
 	SET session_replication_role = replica;
 	INSERT INTO pdb_edges_topology (edge_id, from_node, to_node, edge_type_id)
 	VALUES (901, 50, 51, pdb_edge_type_id('K')), (902, 51, 1, pdb_edge_type_id('K'));
 	RESET session_replication_role;
 	DELETE FROM pdb_label_count_base WHERE label = 'P';
 	DELETE FROM pdb_label_count_deltas WHERE label = 'P'});
+# A row of a graph that was dropped stops the statements, as the page says.
+$primary->safe_psql('derived', q{INSERT INTO pdb_nodes_staging (node_id, node_type, graph_id) VALUES (53, 'Old', 99)});
+refused('derived', $replace, qr/99/, 'derived: a row of a dropped graph');
+$primary->safe_psql('derived', 'DELETE FROM pdb_nodes_staging WHERE graph_id = 99');
 $primary->safe_psql('derived', $_) for ($replace, $move, $derived);
+is($primary->safe_psql('derived', $count), '0', 'derived: none waits');
 is($primary->safe_psql('derived', "SELECT string_agg(label || count, ' ' ORDER BY label) FROM pdb_label_counts"),
-	'Old3 P1', 'derived: the labels are counted again');
+	'Old3 P2', 'derived: the labels are counted again');
 is($primary->safe_psql('derived', q{SELECT string_agg(n.node_id || ':' || n.in_default || ':' || (m.node_id IS NOT NULL), ' ' ORDER BY n.node_id)
 	FROM pdb_nodes n LEFT JOIN pdb_node_graphs m ON m.node_id = n.node_id AND m.graph_id = n.graph_id}),
-	'1:true:false 50:true:true 51:true:true 52:false:true',
+	'1:true:false 7:false:false 50:true:true 51:true:true 52:false:true',
 	'derived: the nodes are members of their named graph, and of the default one as a build had it');
 is($primary->safe_psql('derived', q{SELECT string_agg(e.edge_id || ':' || e.in_default || ':' || (f.in_default AND t.in_default)
 	|| ':' || (s.edge_id IS NOT NULL), ' ' ORDER BY e.edge_id)

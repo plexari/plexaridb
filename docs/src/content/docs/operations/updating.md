@@ -109,9 +109,8 @@ the nodes into the graph with the statements below, and only then update the ext
 move them with the old files: a build beside an older transaction could then lose the nodes'
 relationships.
 
-First look for ids that wait more than once, and delete the rows you do not want. Where the
-graph has the node already, the next statements would keep one of them without saying which;
-where it does not, the insert would fail:
+First look for ids that wait more than once, and delete the rows you do not want. The next
+statements would fail on such an id, or keep one of its rows without saying which:
 
 <!-- example: error "plexaridb.pdb_nodes_staging" does not exist -->
 ```sql
@@ -119,32 +118,47 @@ SELECT node_id, count(*) FROM plexaridb.pdb_nodes_staging
  GROUP BY node_id HAVING count(*) > 1;
 ```
 
-Then the waiting nodes whose id is in the graph already, and those of named graphs. The
-waiting row replaces the values of a node in the graph, which stays in the graphs it is in.
-If a build was interrupted after the load, compare before you run this, and delete the
-waiting rows that you do not want:
+A row whose `graph_id` names a graph that has been dropped stops the next statements with an
+error. `SELECT * FROM plexaridb.pdb_nodes_staging WHERE graph_id NOT IN (SELECT graph_id FROM
+plexaridb.pdb_graphs)` finds them all. Set their `graph_id` to 1, the default graph, or delete
+them.
 
-- The node in the graph can be the same one with later changes.
-- A waiting row that is not in the graph can be a node deleted since. The last statement would
-  bring it back.
-- A node that only the interrupted build put in the graph is not on the standbys. If you delete
+Then move the waiting nodes whose id is in the graph already, and those of named graphs. The
+waiting row replaces the values of a node that is in the graph. The node stays in the graphs
+it is in, and joins those its row names. Compare before you run this, and delete the waiting
+rows that you do not want:
+
+- The node in the graph can be the same one with later changes, or another one that was given
+  the id since the load.
+- If a build was interrupted after the load, a waiting row that is not in the graph can be a
+  node deleted since. These statements and the ones after them would bring it back.
+- A node that only an interrupted build put in the graph is not on the standbys. If you delete
   its waiting row, make the standbys again from a new base backup.
+
+Relationships that were loaded for a waiting row stay when you delete the row. Look for them by
+its `node_id`, and delete those too: they would belong to another node that has the id, or to
+none.
 
 <!-- example: error "plexaridb.pdb_nodes_staging" does not exist -->
 ```sql
 BEGIN;
 LOCK TABLE plexaridb.pdb_nodes_staging IN EXCLUSIVE MODE;
-INSERT INTO plexaridb.pdb_nodes (node_id, node_type, node_labels, graph_id)
-SELECT node_id, node_type, node_labels, graph_id
+INSERT INTO plexaridb.pdb_nodes (node_id, node_type, node_labels, properties, graph_id,
+                                 created_at, updated_at)
+SELECT node_id, node_type, node_labels, properties, graph_id, created_at, updated_at
   FROM plexaridb.pdb_nodes_staging s
  WHERE graph_id <> 1
    AND NOT EXISTS (SELECT 1 FROM plexaridb.pdb_nodes n WHERE n.node_id = s.node_id);
 UPDATE plexaridb.pdb_nodes n
    SET node_type = s.node_type, node_labels = s.node_labels, properties = s.properties,
-       graph_id = s.graph_id, in_default = (n.in_default OR s.in_default),
-       created_at = s.created_at, updated_at = s.updated_at
+       graph_id = s.graph_id, created_at = s.created_at, updated_at = s.updated_at
   FROM plexaridb.pdb_nodes_staging s
  WHERE s.node_id = n.node_id;
+SELECT count(plexaridb.pdb_add_node_to_graph_id(s.node_id, g.graph_id))
+  FROM plexaridb.pdb_nodes_staging s
+  JOIN plexaridb.pdb_nodes n ON n.node_id = s.node_id
+  JOIN plexaridb.pdb_graphs g ON (g.graph_id = s.graph_id AND g.graph_id <> 1)
+                              OR (g.graph_id = 1 AND s.in_default AND NOT n.in_default);
 DELETE FROM plexaridb.pdb_nodes_staging s
  USING plexaridb.pdb_nodes n
  WHERE n.node_id = s.node_id;
@@ -152,8 +166,10 @@ COMMIT;
 ```
 
 A transaction holds the nodes it writes in memory until it commits. If more than a few hundred
-thousand are concerned, add the same range of `node_id` to the `INSERT`, the `UPDATE` and the
-`DELETE`, and repeat the transaction for each range.
+thousand are concerned, add the same range of `node_id` to the four statements after the
+`LOCK`, and repeat the transaction for each range. The statement that puts the nodes into
+their graphs reads all relationships again for each node of a named graph, so many such nodes
+take long.
 
 Then the others. Run this until it reports `INSERT 0 0`:
 
@@ -162,24 +178,23 @@ Then the others. Run this until it reports `INSERT 0 0`:
 WITH waiting AS (
     DELETE FROM plexaridb.pdb_nodes_staging
      WHERE node_id IN (SELECT node_id FROM plexaridb.pdb_nodes_staging
+                        WHERE graph_id = 1
                         ORDER BY node_id LIMIT 100000)
     RETURNING *
 )
 INSERT INTO plexaridb.pdb_nodes (node_id, node_type, node_labels, properties, graph_id,
-                                 in_default, created_at, updated_at)
-SELECT node_id, node_type, node_labels, properties, graph_id, in_default, created_at, updated_at
+                                 created_at, updated_at)
+SELECT node_id, node_type, node_labels, properties, graph_id, created_at, updated_at
   FROM waiting;
 ```
 
 The column `vector_embedding` is left out because a build did not keep it either: embeddings
 belong in `plexaridb.pdb_node_embeddings`.
 
-Last, make what is derived from the nodes right again. The first function counts the labels and
-writes the full-text entries anew, and the second adds missing memberships of named graphs:
+Last, count the labels again and write the full-text entries anew:
 
 ```sql
 SELECT * FROM plexaridb.pdb_count_store_rebuild();
-SELECT * FROM plexaridb.pdb_scope_backfill();
 ```
 
 Then update the extension. `test/tap/t/095_update_waiting_nodes.pl` runs the statements above.

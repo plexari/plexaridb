@@ -22,8 +22,8 @@
 -- one counts.  The lock keeps a loader out from the look to the drop.
 --
 -- In a REPEATABLE READ or SERIALIZABLE transaction the count does not see
--- what a loader committed while the lock was waited for.  A table that has
--- held rows is then not judged at all.
+-- what a loader committed while the lock was waited for.  The update is then
+-- refused unless the table's file is empty.
 -- ============================================================================
 LOCK TABLE pdb_nodes_staging IN ACCESS EXCLUSIVE MODE;
 
