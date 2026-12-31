@@ -90,7 +90,7 @@
 #include "catalog/pg_am_d.h"      /* HEAP_TABLE_AM_OID */
 #include "access/heapam.h"
 #include "storage/bufmgr.h"
-#include "storage/lmgr.h"          /* LockRelationOid: the node staging */
+#include "storage/lmgr.h"           /* LockRelationOid */
 #include "commands/tablecmds.h"     /* CheckTableNotInUse: a TRUNCATE's other tables */
 #include "storage/lock.h"          /* the test pause's advisory lock */
 #include "utils/wait_event.h"     /* the test pause's wait event */
@@ -24747,10 +24747,11 @@ gs_fold_trim(const DeltaEntry *ents, int64 n, TransactionId *others_out)
  * read them, and ALTER EXTENSION plexaridb UPDATE drops the table.  In
  * between, the server runs this library over a database that still has it.  A
  * build then would take in a relationship of a waiting node without the node,
- * and lose it; a dump would leave the waiting nodes out.  A TRUNCATE of the
- * graph empties the store before it builds the new one, so it has to ask
- * before that.  A table of that name that is not the extension's does not
- * count.
+ * and lose it; a dump would leave the waiting nodes out; and a restored graph
+ * could have some of its nodes overwritten when they are moved.  A TRUNCATE
+ * of the graph empties the store before it builds the new one, so it has to
+ * ask before that.  A table of that name that is not the extension's does
+ * not count.
  *
  * hold keeps writers off the table until the transaction ends, so the answer
  * stays true.  It also waits for a transaction that is moving the rows: once

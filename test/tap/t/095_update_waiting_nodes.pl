@@ -11,7 +11,7 @@
 # the next build moved them into the graph.  Here the server runs this tree's
 # library over a database of 0.3.2, as it does between the installation of the
 # new files and ALTER EXTENSION plexaridb UPDATE.  While nodes wait in the
-# table, a build, a dump, a TRUNCATE and the update are refused, and nothing is lost: not
+# table, a build, a dump, a restore, a TRUNCATE and the update are refused, and nothing is lost: not
 # after a minor fold, which moves changes out of the delta, and not after a
 # crash.  The statements that the documentation gives then move the nodes, the
 # update runs, and a build has the nodes, their relationships and the
@@ -229,6 +229,20 @@ $primary->safe_psql('again', q{
 	like($primary->safe_psql('again', 'SELECT pdb_graph_store_info()'), qr/neighbor_entries=4,/,
 		'again: both relationships are beside both of their nodes');
 }
+
+# A restore into a database without a graph, where nodes wait: they could be
+# moved over restored nodes afterwards.
+$primary->safe_psql('postgres', 'CREATE DATABASE target');
+$primary->safe_psql('target', "CREATE EXTENSION plexaridb VERSION '$from'");
+$primary->safe_psql('target', q{INSERT INTO plexaridb.pdb_nodes_staging (node_id, node_type) VALUES (1, 'P')});
+my $dump = $primary->basedir . '/graph.dump';
+$primary->safe_psql('empty', "\\copy plexaridb.pdb_graph_dump TO '$dump'");
+my $restore = "\\copy plexaridb.pdb_graph_dump FROM '$dump'";
+refused('target', $restore, $waits, 'restore');
+$primary->safe_psql('target', 'DELETE FROM plexaridb.pdb_nodes_staging');
+$primary->safe_psql('target', $restore);
+is($primary->safe_psql('target', 'SELECT count(*) FROM plexaridb.pdb_nodes'), '2',
+	'restore: it runs once no node waits');
 
 # 5. What an interrupted build leaves: the node is in the graph and waits, and
 #    its label was not counted; and a node that a waiting row puts in a named

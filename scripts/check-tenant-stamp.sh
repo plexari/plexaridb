@@ -33,9 +33,9 @@
 #      properties, and binds them (cypher_stored_node_props), so the row a
 #      statement returns is the row it stored, stamp included;
 #   6. the owner's bulk tools -- the store's property, delta and segment
-#      writers, mapped registration and sync, the loaders' staging table
-#      -- refuse to run under a tenant, and the mapped bulk copy refuses
-#      under row security and checks the INSERT privilege;
+#      writers, mapped registration and sync -- refuse to run under a
+#      tenant, and the mapped bulk copy refuses under row security and
+#      checks the INSERT privilege;
 #   7. a relationship is the tenant's by its endpoints: one statement-level
 #      guard (edge_tenant_guard.c) on each command of pdb_edges_topology
 #      and pdb_edge_payload, with its transition tables and no WHEN clause,

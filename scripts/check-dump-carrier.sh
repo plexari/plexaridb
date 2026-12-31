@@ -58,7 +58,8 @@
 #    direction), and the restored default-graph bits of the nodes and of
 #    the relationships with the carried ones.
 # 3. gd_scan_begin calls graph_store_refuse_waiting_nodes(), and the scan
-#    calls it again before it stores the end row.
+#    calls it again before it stores the end row; gd_apply_stream calls it
+#    before it writes anything.
 # 4. gd_scan_begin and gd_fetch call gd_require_reader(); gd_write_rows and
 #    gd_apply_stream call gd_require_restorer().
 # 5. gd_scope_settings names every plexaridb setting whose name says it
@@ -160,6 +161,9 @@ if "graph_store_refuse_waiting_nodes(" not in end_calls:
     bad.append("the end row is stored without graph_store_refuse_waiting_nodes() before it")
 if "graph_store_refuse_waiting_nodes(" not in begin:
     bad.append("gd_scan_begin does not call graph_store_refuse_waiting_nodes()")
+apply = body("gd_apply_stream")
+if not 0 <= apply.find("graph_store_refuse_waiting_nodes(") < apply.find("gd_exec("):
+    bad.append("gd_apply_stream does not call graph_store_refuse_waiting_nodes() before it writes")
 
 # 4. who may read and write
 for fn, guard in (("gd_scan_begin", "gd_require_reader();"),

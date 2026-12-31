@@ -21,8 +21,8 @@ says how to look before you install the new files, and how to move the rows.
   a restore from an older backup.  Write nodes to `pdb_nodes`, or call
   `pdb_graph_bulk_load`, which never used the table.  Until
   `ALTER EXTENSION plexaridb UPDATE` has run in a database that still has rows
-  there, this release refuses to rebuild its graph store, or to dump or
-  `TRUNCATE` its graph, so that no relationship of a waiting node is lost.
+  there, this release refuses to rebuild its graph store, or to dump,
+  restore or `TRUNCATE` its graph, so that no relationship of a waiting node is lost.
   - **Breaking:** a loader that writes to `pdb_nodes_staging` must write to
     `pdb_nodes`; rows still in the table must be moved before the update.
     The trigger function `pdb_tenant_refuse_statement`, which only this table

@@ -1221,8 +1221,11 @@ def test_loader_refuses_an_invalid_node_chunk(tmp_path, chunk, accepted):
 
 
 def test_loader_writes_nodes_to_the_node_table():
-    """The WAL carries what is written to pdb_nodes, so a standby and a restore
-    of an older base backup have the nodes too."""
+    """The WAL carries what is written to pdb_nodes on the graph access method,
+    which the loader uses with LDBC_HEAP_LOAD=0: a standby and a restore of an
+    older base backup then have the nodes.  They do not after a load on the
+    default path, which goes through ordinary tables.  This test reads only
+    which table the loader names."""
     loader = open(os.path.join(ROOT, "bench", "load_ldbc.sh")).read()
     assert "COPY pdb_nodes(node_id" in loader and "pdb_nodes_staging" not in loader
 

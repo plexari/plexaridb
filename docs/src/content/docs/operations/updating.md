@@ -96,8 +96,8 @@ graph. The benchmark loader did so with `LDBC_HEAP_LOAD=0`; `pdb_graph_bulk_load
 `pdb_graph_bulk_load`.
 
 The update stops, and changes nothing, in a database where the table still holds rows. Until
-the update has run, 0.4.0 also refuses to build the graph store, to dump the graph or to
-`TRUNCATE` it there, so that nothing is lost. Look before you install the new files:
+the update has run, 0.4.0 also refuses to build the graph store there, and to dump, restore or
+`TRUNCATE` the graph, so that nothing is lost. Look before you install the new files:
 
 <!-- example: error "plexaridb.pdb_nodes_staging" does not exist -->
 ```sql
@@ -109,8 +109,9 @@ the nodes into the graph with the statements below, and only then update the ext
 move them with the old files: a build beside an older transaction could then lose the nodes'
 relationships.
 
-First look for ids that wait more than once, and delete the rows you do not want. The next
-statements would keep one of them without saying which:
+First look for ids that wait more than once, and delete the rows you do not want. Where the
+graph has the node already, the next statements would keep one of them without saying which;
+where it does not, the last one would fail:
 
 <!-- example: error "plexaridb.pdb_nodes_staging" does not exist -->
 ```sql

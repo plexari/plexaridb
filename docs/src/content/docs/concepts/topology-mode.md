@@ -309,7 +309,7 @@ Registered into the graph named `default`, as here, a topology graph reads throu
 store's fast paths. Those serve only the default graph, and only while the database has
 no other graph.
 Every row in it then comes from a source table, so registration refuses a default graph
-that holds nodes of its own, or nodes staged for a build.
+that holds nodes of its own.
 `pdb_mapped_graph_drop('default')` removes what the registration added and leaves the
 default graph empty and usable.
 

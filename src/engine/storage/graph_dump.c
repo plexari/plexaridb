@@ -1755,6 +1755,8 @@ gd_apply_stream(Jsonb *end_body)
 
     gd_check(gd_frame_check, end_body);
 
+    /* Moving such nodes later would overwrite restored ones of the same id. */
+    graph_store_refuse_waiting_nodes(NULL, true, "a graph cannot be restored");
     if (SPI_execute(gd_target_check, false, 1) != SPI_OK_SELECT || SPI_processed != 1)
         elog(ERROR, "pdb_graph_dump: the target graph could not be read");
     d = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull);
