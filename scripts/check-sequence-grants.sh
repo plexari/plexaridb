@@ -59,7 +59,7 @@ REVOKE_BEFORE = re.compile(r"\bREVOKE\s+$", re.I)
 
 files = sys.argv[1:] or subprocess.check_output(
     ["git", "ls-files", "sql", "src", "bolt", "enterprise/sql", "enterprise/src",
-     "enterprise/plexaridb_enterprise--0.3.2.sql"], text=True).split()
+     "enterprise/plexaridb_enterprise--0.4.0.sql"], text=True).split()
 bad = []
 for f in files:
     if not re.search(r"\.(sql|c|h|rs)$", f):

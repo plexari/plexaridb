@@ -104,8 +104,13 @@ the update has run, 0.4.0 also refuses to build the graph store there, and to du
 SELECT count(*) FROM plexaridb.pdb_nodes_staging;
 ```
 
-If that is not 0, stop the load. Install the new files and restart (steps 2 and 3), then move
-the nodes into the graph with the statements below, and only then update the extension. Do not
+If a load ever went through this table, your standbys and older base backups can lack its
+nodes, also when the count is 0 now.
+[Known Issues](/reference/known-issues/#loading-through-pdb_nodes_staging-in-032-and-earlier)
+says what to do about them; the update does not change it.
+
+If the count is not 0, stop the load. Install the new files and restart (steps 2 and 3), on the
+primary and on every standby, then move the nodes into the graph with the statements below, and only then update the extension. Do not
 move them with the old files: a build beside an older transaction could then lose the nodes'
 relationships.
 

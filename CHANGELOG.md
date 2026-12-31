@@ -8,6 +8,8 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 
 ## [Unreleased]
 
+## [0.4.0] - 2027-01-01
+
 This release removes `pdb_nodes_staging`, a table that a bulk loader could
 write its nodes to.  Loads through it could lose relationships, and never
 reached a standby.  A database whose loads did not use that table needs no
@@ -18,12 +20,23 @@ database:
 `SELECT count(*) FROM plexaridb.pdb_nodes_staging`.  An update stops, and
 changes nothing, in a database where the table holds rows.
 [Updating PlexariDB](https://docs.plexari.com/plexaridb/operations/updating/)
-says how to move them.
+says how to move them.  Leave them there until the new files are installed: a
+rebuild with the old files takes them in, but no standby gets them.
 
 The steps to update are to install the new files, restart PostgreSQL and run
 `ALTER EXTENSION plexaridb UPDATE` in each database.  A standby needs the new
 files and a restart too, and takes the `ALTER EXTENSION` from its primary.
-The graph store needs no rebuild.
+The step from 0.3.2 needs no rebuild of the graph store.  From an older
+version, first read the entries of the releases in between, with their
+**Breaking** lines: 0.3.2, for one, asks for a rebuild where Cypher misses or
+misnames relationships of a type.
+
+If a load ever went through `pdb_nodes_staging`, also one that finished long
+ago, your standbys and older base backups can lack its nodes, and the update
+does not change that.  Take a new base backup, make the standbys again from
+it, and do not promote an older one.
+[Known Issues](https://docs.plexari.com/plexaridb/reference/known-issues/) has
+the details.
 
 ### Removed
 
@@ -33,7 +46,7 @@ The graph store needs no rebuild.
   `pdb_graph_bulk_load`, which never used the table.  Until
   `ALTER EXTENSION plexaridb UPDATE` has run in a database that still has rows
   there, this release refuses to rebuild its graph store, or to dump,
-  restore or `TRUNCATE` its graph, so that no relationship of a waiting node is lost.
+  restore or `TRUNCATE` its graph, so that nothing is lost.
   - **Breaking:** a loader that writes to `pdb_nodes_staging` must write to
     `pdb_nodes`; rows still in the table must be moved before the update.
     The trigger function `pdb_tenant_refuse_statement`, which only this table
@@ -44,11 +57,15 @@ The graph store needs no rebuild.
 
 - **The benchmark loader could go on after a step had failed.**  With
   `LDBC_PARALLEL` above 1, `bench/load_ldbc.sh` did not notice a file that
-  failed to load, or loaded in part.  It could also save relationships without
-  some of their properties when its temporary file could not be written or
-  read, and go on when the old graph could not be removed.  It now stops with
-  an error.  With `LDBC_HEAP_LOAD=0` it writes the nodes to `pdb_nodes`, so
-  that such a load reaches a standby.
+  failed to load, or loaded in part.  When its temporary file could not be
+  written or read, it could leave out a block of relationships, or save some
+  without their properties, and go on.  It also went on when the old graph
+  could not be removed.  In these cases it now stops with an error.
+  - **Test:** `test/test_bench_harness.py`.
+- **A load with `LDBC_HEAP_LOAD=0` did not reach a standby.**  The benchmark
+  loader now writes the nodes to `pdb_nodes`, which a standby gets.  The default
+  load still does not reach a standby or an older base backup: take a new base
+  backup after it.
   - **Test:** `test/test_bench_harness.py`.
 
 ## [0.3.2] - 2026-12-31
