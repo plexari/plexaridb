@@ -20,6 +20,10 @@
 -- not moved here: after an interrupted build the graph can hold a node that
 -- also waits, and may have been written since, so its owner has to say which
 -- one counts.  The lock keeps a loader out from the look to the drop.
+--
+-- In a REPEATABLE READ or SERIALIZABLE transaction the count does not see
+-- what a loader committed while the lock was waited for.  A table that has
+-- held rows is then not judged at all.
 -- ============================================================================
 LOCK TABLE pdb_nodes_staging IN ACCESS EXCLUSIVE MODE;
 
@@ -33,6 +37,13 @@ BEGIN
             USING ERRCODE = 'object_not_in_prerequisite_state',
                   DETAIL = 'This release removes the table.  Nothing was changed.',
                   HINT = 'Move the nodes into pdb_nodes and run the update again.  "Updating PlexariDB" in the documentation has the statements.';
+    END IF;
+    IF current_setting('transaction_isolation') IN ('repeatable read', 'serializable')
+       AND pg_relation_size('pdb_nodes_staging') > 0 THEN
+        RAISE EXCEPTION 'PlexariDB cannot be updated in a % transaction', current_setting('transaction_isolation')
+            USING ERRCODE = 'object_not_in_prerequisite_state',
+                  DETAIL = 'It could miss nodes that were just written to pdb_nodes_staging.  Nothing was changed.',
+                  HINT = 'Run SET default_transaction_isolation = ''read committed'', then the update again.';
     END IF;
 END;
 $$;

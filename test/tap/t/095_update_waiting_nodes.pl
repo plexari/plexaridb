@@ -102,6 +102,43 @@ $primary->safe_psql('empty', q{CREATE TABLE plexaridb.pdb_nodes_staging (x int);
 	INSERT INTO plexaridb.pdb_nodes_staging VALUES (1)});
 is($primary->safe_psql('empty', $build), 't', "empty: a user's table of that name stops no build");
 
+# A load that commits its nodes while the update waits for the table's lock.
+# In a REPEATABLE READ transaction the update's own snapshot is older than
+# that commit, and a count under it finds nothing.
+for my $level ('read committed', 'repeatable read', 'serializable')
+{
+	my $name = 'late_' . ($level =~ s/ /_/r);
+	db($name);
+	my $loader = $primary->background_psql($name);
+	$loader->query_safe('BEGIN');
+	$loader->query_safe("INSERT INTO pdb_nodes_staging (node_id, node_type) VALUES (60, 'P')");
+	my $updater = $primary->background_psql($name, on_error_stop => 0);
+	$updater->query_safe("SET default_transaction_isolation = '$level'");
+	$updater->query_until(qr/started/, "\\echo started\n$update;\n");
+	$primary->poll_query_until($name, q{SELECT count(*) = 1 FROM pg_locks
+		WHERE NOT granted AND relation = 'plexaridb.pdb_nodes_staging'::regclass})
+	  or die 'the update does not wait for the loader';
+	$loader->query_safe('COMMIT');
+	$loader->quit;
+	$updater->quit;
+	is($primary->safe_psql($name, q{SELECT to_regclass('plexaridb.pdb_nodes_staging') IS NOT NULL}), 't',
+		"$level: an update that waited for a load is refused");
+	is($primary->safe_psql($name, q{SELECT string_agg(node_id::text, ' ') FROM pdb_nodes_staging}), '60',
+		"$level: and the load's node still waits") if $primary->safe_psql($name,
+		q{SELECT to_regclass('plexaridb.pdb_nodes_staging') IS NOT NULL}) eq 't';
+}
+# Such a transaction updates a database that never used the table, and one
+# that did is told how to run the update.
+db('strict');
+my $strict = "SET default_transaction_isolation = 'repeatable read'; $update";
+$primary->safe_psql('strict', q{INSERT INTO pdb_nodes_staging (node_id, node_type) VALUES (60, 'P');
+	DELETE FROM pdb_nodes_staging});
+refused('strict', $strict, qr/cannot be updated in a repeatable read transaction.*read committed/s, 'strict: used');
+$primary->safe_psql('strict', 'TRUNCATE pdb_nodes_staging');
+$primary->safe_psql('strict', $strict);
+is($primary->safe_psql('strict', "SELECT extversion FROM pg_extension WHERE extname = 'plexaridb'"), $to,
+	'strict: an unused table does not stop the update');
+
 # 2. Nodes wait: 50 is in the graph too.  Their relationships were written
 #    past the foreign keys, as a bulk load does.
 db('waiting');

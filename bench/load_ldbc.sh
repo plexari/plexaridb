@@ -108,10 +108,10 @@ trap phase_end EXIT
 # Clear and disable indexes
 phase_begin prepare
 echo "Preparing database..."
-# TRUNCATE every table the load fills, so prior runs don't leak junction
-# rows (pdb_node_graphs/pdb_edge_scope rebuilt at the end).  The load ends
-# here when that is refused: the next step would turn tables that still hold
-# a graph into ordinary ones.
+# TRUNCATE the graph's tables, with the memberships (pdb_node_graphs,
+# pdb_edge_scope) that a prior run left.  The load ends here when that is
+# refused: the next step would turn tables that still hold a graph into
+# ordinary ones.
 # The triggers are enabled before the TRUNCATE: the store is emptied by
 # pdb_nodes' truncate trigger, and a load that died after the DISABLE below
 # left them off -- a TRUNCATE then gives the tables new files while the
@@ -404,7 +404,7 @@ _edges_stream() {
     # from_filter: a file of raw ids; only the rows whose first column is
     # among them are loaded (the subset load's HAS_CREATOR edges).
     local paytmp failed=0
-    # set -e does not reach in here from a parallel stage (run_stage).
+    # set -e does not reach in here (run_stage), so each failure is handled.
     paytmp=$(mktemp "${TMPDIR:-/tmp}/ldbc_payload_XXXXXX") || return 1
     {
         echo "BEGIN;"
