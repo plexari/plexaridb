@@ -132,12 +132,14 @@ rows that you do not want:
   the id since the load.
 - If a build was interrupted after the load, a waiting row that is not in the graph can be a
   node deleted since. These statements and the ones after them would bring it back.
-- A node that only an interrupted build put in the graph is not on the standbys. If you delete
-  its waiting row, make the standbys again from a new base backup.
+- A node that only an interrupted build put in the graph is not on the standbys, and is not yet
+  a member of the named graph its row names. If you delete the row, add the node to that graph
+  with `SELECT plexaridb.pdb_add_node_to_graph(node_id, 'graph name')`, and make the standbys
+  again from a new base backup.
 
-Relationships that were loaded for a waiting row stay when you delete the row. Look for them by
-its `node_id`, and delete those too: they would belong to another node that has the id, or to
-none.
+Deleting a waiting row does not delete the relationships that the load wrote for it. If the
+graph has the same node, keep them. If the graph has another node with that id, or none, delete
+the relationships that the load wrote, and only those: the other node can have its own.
 
 <!-- example: error "plexaridb.pdb_nodes_staging" does not exist -->
 ```sql

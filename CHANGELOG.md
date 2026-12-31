@@ -76,9 +76,10 @@ how to repair them; read it before you load or delete anything.
   of a mapped graph runs: run `SELECT pdb_graph_store_build()` as a statement
   of its own to take them in.  Some ways to interrupt a rebuild outside one,
   such as a crash after the new store is in place, can still do this;
-  [Known Issues](docs/src/content/docs/reference/known-issues.md) says what to
-  run then.
-  - **Test:** `test/sql/plexaridb_graph_tam_skeleton.sql`.
+  [Updating PlexariDB](docs/src/content/docs/operations/updating.md) says what
+  to do then.
+  - **Test:** `test/sql/plexaridb_graph_tam_skeleton.sql` in the source of
+    0.3.2; the case went with the table.
 - **A crash at the first write to a graph could leave the graph unusable.**
   The server could stop between making the first file of the graph's journal
   and writing its header.  After that every read and write of the graph was
