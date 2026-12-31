@@ -8,6 +8,8 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-31
+
 This release fixes two ways to lose or misread relationships, and a graph that
 could not be opened after a crash.  A rebuild of the graph store could drop
 relationships loaded for nodes that still waited in `pdb_nodes_staging`; a load
@@ -21,10 +23,15 @@ files and a restart too, and takes the `ALTER EXTENSION` from its primary.
 [Updating PlexariDB](https://docs.plexari.com/plexaridb/operations/updating/)
 has the steps in full.  The graph store needs no rebuild, unless Cypher already
 misses or misnames relationships of a type: then run
-`SELECT plexaridb.pdb_graph_store_build()` once.  The update does not bring
-back relationships that a load already lost:
+`SELECT plexaridb.pdb_graph_store_build()` once, as a statement of its own.
+A standby has its own copy of the store, which that rebuild does not change.
+If a standby still misses or misnames a type, run it there too, unless the
+primary has taken in nodes from `pdb_nodes_staging` since the standby was made:
+then make the standby again from a new base backup.
+
+The update does not bring back relationships that a load already lost.
 [Known Issues](https://docs.plexari.com/plexaridb/reference/known-issues/) says
-how to load them again.
+how to repair them; read it before you load or delete anything.
 
 ### Fixed
 
@@ -43,7 +50,8 @@ how to load them again.
   loader fills.  When the rebuild ran in a transaction that was then rolled
   back, the nodes stayed in the graph, and one with the id of an existing node
   had replaced it.  A rebuild inside a transaction block is now
-  refused while nodes wait: run `SELECT pdb_graph_store_build()` as a statement
+  refused while nodes wait, also one that `pdb_graph_bulk_load` or the refresh
+  of a mapped graph runs: run `SELECT pdb_graph_store_build()` as a statement
   of its own to take them in.  Some ways to interrupt a rebuild outside one,
   such as a crash after the new store is in place, can still do this;
   [Known Issues](docs/src/content/docs/reference/known-issues.md) says what to
@@ -68,7 +76,8 @@ how to load them again.
   was then rolled back, the type's name stayed in the store.  The next new type
   took its number, and until another rebuild `type(r)` gave the old name and
   `MATCH` with the new one could find nothing.  A new type no longer takes a
-  number that the store has under another name.
+  number that the store has under another name.  A standby made while such a
+  name was in the store can still show it, until a rebuild on the standby.
   - **Test:** `test/tap/t/094_freed_type_number.pl`.
 - **The server log no longer promises that a failed background rebuild runs
   again.**  It runs again when something next calls for one, and the message

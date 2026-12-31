@@ -220,13 +220,24 @@ These concern the same kind of load. `pdb_graph_bulk_load` is not affected.
   for the build that takes the nodes in.
 - **A streaming standby never gets the nodes.** It gets the rows of `pdb_nodes_staging`, and
   loses them when the primary's build moves them into the primary's store. A build on the standby
-  then loses their relationships there too, in every version. **Workaround:** after the load,
-  make the standby again from a new base backup.
+  then loses their relationships there too, in every version. **Workaround:** once the
+  primary's build has taken the nodes in and `pdb_nodes_staging` is empty, make the standby
+  again from a new base backup. Do not promote the old one: it lacks the nodes.
 
-**To bring lost relationships back** once the nodes are in the graph, delete every relationship
-of that load, by its id, and then load them all again. Include the ones you still see: a
-relationship between a waiting node and one already in the graph can be left on that other
-node's side only, and loading it again is refused until it is deleted.
+**To bring lost relationships back**, work on the primary, once the nodes are in the graph.
+Stop everything else that writes relationships until you are done. A lost relationship frees
+its id, and one created since can have taken it. So first look up the ids of your load in
+`plexaridb.pdb_edges`, and compare `from_node`, `to_node` and `edge_type` with your data.
+
+- **Every row that is there matches your data:** in one transaction, delete the load's
+  relationships by id and insert them all again. Include the ones you still see: one of them
+  can be left on one node's side only, and inserting it again is refused until it is deleted.
+  This undoes later changes to the properties of those relationships, so save them first.
+- **A row differs:** another relationship has probably taken that id. Do not delete it. The
+  next build can refuse with "identifies two different edges", as part of the lost one can
+  still be in the store. Make the graph again in a new database: load your data there, the
+  nodes before their relationships, and copy over what was written to this graph since. Keep
+  this database until you have checked the new one.
 
 ### In 0.3.0 and earlier, a rebuild can bring back a truncated graph
 
@@ -485,7 +496,8 @@ What remains:
   gives one actor two quotas;
 - a transaction that registers a type and stays open holds up the other
   registrations of its own tenant or role, and any session registering one
-  of the same new names (no one else: `edge_type_registry_lock`);
+  of the same new names, or one that shares its first 63 bytes (no one
+  else: `edge_type_registry_lock`, TAP `094_freed_type_number`);
 - every tenant reads every type's name, though not its count: the names
   belong to the database, like table names.  Keep confidential
   information out of relationship types, or give such tenants separate
