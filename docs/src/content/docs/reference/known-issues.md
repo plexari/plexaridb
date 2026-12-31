@@ -223,6 +223,11 @@ These concern the same kind of load. `pdb_graph_bulk_load` is not affected.
   then loses their relationships there too, in every version. **Workaround:** after the load,
   make the standby again from a new base backup.
 
+**To bring lost relationships back** once the nodes are in the graph, delete every relationship
+of that load, by its id, and then load them all again. Include the ones you still see: a
+relationship between a waiting node and one already in the graph can be left on that other
+node's side only, and loading it again is refused until it is deleted.
+
 ### In 0.3.0 and earlier, a rebuild can bring back a truncated graph
 
 This is fixed in 0.3.1 (`test/tap/t/092_truncate_beside_build.pl`). If `TRUNCATE
