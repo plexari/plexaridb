@@ -65,7 +65,8 @@ how to repair them; read it before you load or delete anything.
   must still be loaded after their nodes.
   [Known Issues](docs/src/content/docs/reference/known-issues.md) has both, and
   the steps that bring lost relationships back.
-  - **Test:** `test/tap/t/095_waiting_nodes_relationships.pl`.
+  - **Test:** `test/tap/t/095_waiting_nodes_relationships.pl` in the source of
+    0.3.2; it went with the table.
 - **A rolled-back rebuild could leave bulk-loaded nodes in the graph.**  This
   concerned only nodes waiting in `pdb_nodes_staging`, the table the benchmark
   loader fills.  When the rebuild ran in a transaction that was then rolled

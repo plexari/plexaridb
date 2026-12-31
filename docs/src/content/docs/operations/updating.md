@@ -111,7 +111,7 @@ relationships.
 
 First look for ids that wait more than once, and delete the rows you do not want. Where the
 graph has the node already, the next statements would keep one of them without saying which;
-where it does not, the last one would fail:
+where it does not, the insert would fail:
 
 <!-- example: error "plexaridb.pdb_nodes_staging" does not exist -->
 ```sql
@@ -119,8 +119,9 @@ SELECT node_id, count(*) FROM plexaridb.pdb_nodes_staging
  GROUP BY node_id HAVING count(*) > 1;
 ```
 
-Then the waiting nodes whose id is in the graph already. The waiting row replaces the node's
-values. If a build was interrupted after the load, compare before you run this, and delete the
+Then the waiting nodes whose id is in the graph already, and those of named graphs. The
+waiting row replaces the values of a node in the graph, which stays in the graphs it is in.
+If a build was interrupted after the load, compare before you run this, and delete the
 waiting rows that you do not want:
 
 - The node in the graph can be the same one with later changes.
@@ -133,9 +134,14 @@ waiting rows that you do not want:
 ```sql
 BEGIN;
 LOCK TABLE plexaridb.pdb_nodes_staging IN EXCLUSIVE MODE;
+INSERT INTO plexaridb.pdb_nodes (node_id, node_type, node_labels, graph_id)
+SELECT node_id, node_type, node_labels, graph_id
+  FROM plexaridb.pdb_nodes_staging s
+ WHERE graph_id <> 1
+   AND NOT EXISTS (SELECT 1 FROM plexaridb.pdb_nodes n WHERE n.node_id = s.node_id);
 UPDATE plexaridb.pdb_nodes n
    SET node_type = s.node_type, node_labels = s.node_labels, properties = s.properties,
-       graph_id = s.graph_id, in_default = (s.graph_id = 1),
+       graph_id = s.graph_id, in_default = (n.in_default OR s.in_default),
        created_at = s.created_at, updated_at = s.updated_at
   FROM plexaridb.pdb_nodes_staging s
  WHERE s.node_id = n.node_id;
@@ -146,8 +152,8 @@ COMMIT;
 ```
 
 A transaction holds the nodes it writes in memory until it commits. If more than a few hundred
-thousand are replaced, add the same range of `node_id` to the `UPDATE` and the `DELETE`, and
-repeat the transaction for each range.
+thousand are concerned, add the same range of `node_id` to the `INSERT`, the `UPDATE` and the
+`DELETE`, and repeat the transaction for each range.
 
 Then the others. Run this until it reports `INSERT 0 0`:
 

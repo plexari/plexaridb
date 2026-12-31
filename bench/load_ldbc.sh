@@ -404,7 +404,7 @@ _edges_stream() {
     # from_filter: a file of raw ids; only the rows whose first column is
     # among them are loaded (the subset load's HAS_CREATOR edges).
     local paytmp failed=0
-    # set -e does not reach in here (run_stage), so each failure is handled.
+    # set -e does not reach in here (run_stage).
     paytmp=$(mktemp "${TMPDIR:-/tmp}/ldbc_payload_XXXXXX") || return 1
     {
         echo "BEGIN;"

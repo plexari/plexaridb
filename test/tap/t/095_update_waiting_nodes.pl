@@ -282,23 +282,38 @@ is($primary->safe_psql('target', 'SELECT count(*) FROM plexaridb.pdb_nodes'), '2
 	'restore: it runs once no node waits');
 
 # 5. What an interrupted build leaves: the node is in the graph and waits, and
-#    its label was not counted; and a node that a waiting row puts in a named
-#    graph.
+#    its label was not counted.  Beside it, nodes that wait for a named graph,
+#    one of them in the graph already.  A build kept a waiting node in the
+#    default graph too unless its row said otherwise, so their relationships,
+#    loaded past the triggers, show there.
 db('derived');
 $primary->safe_psql('derived', q{
 	INSERT INTO pdb_graphs (graph_name) VALUES ('named');
 	INSERT INTO pdb_nodes_staging (node_id, node_type, node_labels, properties, graph_id, created_at, updated_at)
 	SELECT node_id, node_type, node_labels, properties, 1, created_at, updated_at FROM pdb_nodes WHERE node_id = 1;
 	INSERT INTO pdb_nodes_staging (node_id, node_type, node_labels, graph_id)
-	SELECT 50, 'Old', ARRAY['Old'], graph_id FROM pdb_graphs WHERE graph_name = 'named';
+	SELECT id, 'Old', ARRAY['Old'], graph_id FROM pdb_graphs, unnest(ARRAY[50, 51]) id WHERE graph_name = 'named';
+	INSERT INTO pdb_nodes_staging (node_id, node_type, node_labels, graph_id, in_default)
+	SELECT 52, 'Old', ARRAY['Old'], graph_id, false FROM pdb_graphs WHERE graph_name = 'named';
+	SET session_replication_role = replica;
+	INSERT INTO pdb_edges_topology (edge_id, from_node, to_node, edge_type_id)
+	VALUES (901, 50, 51, pdb_edge_type_id('K')), (902, 51, 1, pdb_edge_type_id('K'));
+	RESET session_replication_role;
 	DELETE FROM pdb_label_count_base WHERE label = 'P';
 	DELETE FROM pdb_label_count_deltas WHERE label = 'P'});
 $primary->safe_psql('derived', $_) for ($replace, $move, $derived);
 is($primary->safe_psql('derived', "SELECT string_agg(label || count, ' ' ORDER BY label) FROM pdb_label_counts"),
-	'Old1 P1', 'derived: the labels are counted again');
-is($primary->safe_psql('derived', q{SELECT n.in_default, count(m.node_id) FROM pdb_nodes n
-	LEFT JOIN pdb_node_graphs m USING (node_id) WHERE n.node_id = 50 AND m.graph_id = n.graph_id GROUP BY 1}),
-	'f|1', 'derived: the node is a member of its named graph, and not of the default one');
+	'Old3 P1', 'derived: the labels are counted again');
+is($primary->safe_psql('derived', q{SELECT string_agg(n.node_id || ':' || n.in_default || ':' || (m.node_id IS NOT NULL), ' ' ORDER BY n.node_id)
+	FROM pdb_nodes n LEFT JOIN pdb_node_graphs m ON m.node_id = n.node_id AND m.graph_id = n.graph_id}),
+	'1:true:false 50:true:true 51:true:true 52:false:true',
+	'derived: the nodes are members of their named graph, and of the default one as a build had it');
+is($primary->safe_psql('derived', q{SELECT string_agg(e.edge_id || ':' || e.in_default || ':' || (f.in_default AND t.in_default)
+	|| ':' || (s.edge_id IS NOT NULL), ' ' ORDER BY e.edge_id)
+	FROM pdb_edges e JOIN pdb_nodes f ON f.node_id = e.from_node JOIN pdb_nodes t ON t.node_id = e.to_node
+	LEFT JOIN pdb_edge_scope s ON s.edge_id = e.edge_id}),
+	'900:true:true:false 901:true:true:true 902:true:true:false',
+	'derived: a relationship is in the graphs that both of its nodes are in');
 
 $standby->stop;
 $primary->stop;
