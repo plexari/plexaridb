@@ -227,7 +227,7 @@ run_stage() {
 }
 # Waits for every running stage, and stops the load if one failed: a file in
 # several COPYs can otherwise end up loaded in part, with nothing said.
-STAGE_FAILED="$PHASE_LOG.failed"
+STAGE_FAILED="$PHASE_LOG.failed.$$"    # this process's own: loads can run side by side
 rm -f "$STAGE_FAILED"
 stage_barrier() {
     wait
@@ -598,8 +598,8 @@ fi
 # not resident memory.
 # Guarded: the build stages ~34 bytes/edge in memory (tens of GB at the
 # larger scale factors) and an OOM kill here must not sink a load that took
-# hours: the loaded rows are safe without the build. On a memory-tight host,
-# rerun `SELECT pdb_graph_store_build()` later or on the target machine.
+# hours: the loaded rows are safe without the build, and the message below
+# says how to finish.
 phase_begin csr_build
 echo "Building graph store (CSR)..."
 # The failure is still reported at the END, as a non-zero exit, so a
@@ -627,8 +627,17 @@ build_store() {
     done
     return 1
 }
-build_store \
-    || { STORE_BUILD_FAILED=1; echo "WARN: no graph store build of this loader's succeeded (see above); CSR fast-path functions or the declared store columns are missing until bench/ldbc_registrations.sql is run and then SELECT pdb_graph_store_build() returns t"; }
+if ! build_store; then
+    STORE_BUILD_FAILED=1
+    echo "WARN: no graph store build of this loader's succeeded (see above)."
+    if [ "$EDGES_ON_HEAP" = "1" ]; then
+        # A second load would find heap tables, and leave them so.
+        echo "      The graph tables are still ordinary tables: load again into a new database."
+    else
+        echo "      To finish the load: run bench/ldbc_registrations.sql, then SELECT pdb_graph_store_build();"
+        echo "      until it returns t, then SELECT * FROM pdb_count_store_rebuild();"
+    fi
+fi
 
 # The edge tables go back onto the access method: the swap creates a
 # store-backed table over the base the build just wrote, re-applies the

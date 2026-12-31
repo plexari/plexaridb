@@ -741,7 +741,7 @@ def test_loader_loads_edges_through_heap_tables_on_a_store_backed_layout():
     text = open(os.path.join(ROOT, "bench", "load_ldbc.sh")).read()
     trunc = text.index("TRUNCATE pdb_edges_topology")
     switch = text.index("ALTER TABLE pdb_edges_topology SET ACCESS METHOD heap")
-    build = text.index("\nbuild_store \\\n")
+    build = text.index("\nif ! build_store; then")
     back = text.index("for m in topology payload nodes")
     assert trunc < switch < build < back, "truncate, switch, build, swap back: in that order"
     assert 'migrate-$m-tam.sh' in text, "the three migrations, in the order they were written for"
@@ -771,7 +771,7 @@ def test_loader_loads_edges_through_heap_tables_on_a_store_backed_layout():
     assert "ADD CONSTRAINT pdb_nodes_pkey PRIMARY KEY (node_id)" in text
     assert switch < text.index("COPY pdb_nodes(node_id"), "the nodes load after the switch"
     assert "DROP TABLE pdb_nodes_heap" in text
-    assert text.index("pdb_count_store_rebuild()") > text.index("DROP TABLE pdb_nodes_heap"), \
+    assert text.index('echo "SELECT * FROM pdb_count_store_rebuild();" | $PSQL') > text.index("DROP TABLE pdb_nodes_heap"), \
         "the count store the Cypher planner reads is rebuilt after the swaps (the COPY ran without its triggers)"
     build_stmt = text[text.index("SELECT 'built: ' || pdb_graph_store_build();"):]
     build_stmt = build_stmt[:build_stmt.index("|| return 1")]
@@ -1154,6 +1154,53 @@ def test_loader_stops_when_a_copy_failed(tmp_path, stage, parallel):
             TMPDIR=str(tmp_path), PHASE_LOG=str(tmp_path / "phases")))
         assert (done.returncode != 0, "loaded" in done.stdout) == (bool(fail), not fail), done.stdout + done.stderr
         assert not list(tmp_path.glob("ldbc_payload_*")), "a stage leaves no temporary file"
+
+
+@pytest.mark.parametrize("on_heap,says,not_says", [
+    ("0", "pdb_count_store_rebuild()", "new database"),
+    ("1", "new database", "pdb_count_store_rebuild()"),
+])
+def test_loader_says_how_to_finish_after_a_failed_build(on_heap, says, not_says):
+    """A load through heap tables is not finished by a build: the tables
+    would stay heap tables."""
+    loader = open(os.path.join(ROOT, "bench", "load_ldbc.sh")).read()
+    block = loader[loader.index("\nif ! build_store; then"):]
+    block = block[:block.index("\nfi\n") + 4]
+    done = subprocess.run(["bash", "-c", "set -e\nbuild_store() { return 1; }\n" + block + 'echo "failed=$STORE_BUILD_FAILED"'],
+                          capture_output=True, text=True, env=dict(os.environ, EDGES_ON_HEAP=on_heap))
+    assert says in done.stdout and not_says not in done.stdout and "failed=1" in done.stdout, done.stdout + done.stderr
+
+
+@pytest.mark.parametrize("rows,chunk,copies", [
+    (7, 3, [3, 3, 1]),    # the last chunk is short
+    (6, 3, [3, 3]),       # the file ends with a chunk
+    (2, 3, [2]),
+    (0, 3, []),
+])
+def test_loader_splits_a_node_file_into_copies(tmp_path, rows, chunk, copies):
+    """Each COPY of a node file holds at most NODE_CHUNK rows, and has its own
+    header and terminator; no row is lost or repeated between two of them."""
+    loader = open(os.path.join(ROOT, "bench", "load_ldbc.sh")).read()
+    (tmp_path / "nodes").write_text("id\n" + "".join(f"{n}\n" for n in range(1, rows + 1)))
+    script = tmp_path / "run.sh"
+    script.write_text("set -e\nAWK_JESC=\n" + _loader_function(loader, "_nodes_stream")
+                      + """_nodes_stream "$D/nodes" 100 T '{ print off + $1 }'\n""")
+    (tmp_path / "psql.sh").write_text("cat\n")
+    sent = subprocess.run(["bash", str(script)], capture_output=True, text=True, check=True, env=dict(
+        os.environ, D=str(tmp_path), PSQL=f"bash {tmp_path / 'psql.sh'}", NODE_CHUNK=str(chunk))).stdout
+    ids = iter(range(101, 101 + rows))
+    assert sent == "".join(
+        "COPY pdb_nodes(node_id, node_type, node_labels, properties) FROM STDIN;\n"
+        + "".join(f"{next(ids)}\n" for _ in range(size)) + "\\.\n" for size in copies)
+
+
+@pytest.mark.parametrize("chunk,accepted", [("1", True), ("500000", True), ("0", False), ("-5", False), ("5k", False), ("", True)])
+def test_loader_refuses_an_invalid_node_chunk(tmp_path, chunk, accepted):
+    loader = open(os.path.join(ROOT, "bench", "load_ldbc.sh")).read()
+    check = loader[loader.index('NODE_CHUNK="${NODE_CHUNK:-500000}"'):loader.index("# A row cap (0 = all)")]
+    done = subprocess.run(["bash", "-c", "set -e\n" + check], capture_output=True, text=True,
+                          env=dict(os.environ, NODE_CHUNK=chunk))
+    assert (done.returncode == 0, "NODE_CHUNK" in done.stderr) == (accepted, not accepted), done.stderr
 
 
 def test_loader_writes_nodes_to_the_node_table():
