@@ -100,10 +100,12 @@ for t in "${targets[@]}"; do
     start_bolt -e POSTGRES_USER=checker -e POSTGRES_DB=check "$img"
     # The image's own readiness checks name the user and the database that
     # POSTGRES_USER and POSTGRES_DB give.
+    # The log is read from the end of the first setup on: during it, Docker's
+    # health check can reach the temporary server before POSTGRES_DB exists.
     check "the health check passes" \
         "$(docker exec "$name" sh -c "$(docker inspect -f '{{index .Config.Healthcheck.Test 1}}' "$name")" >/dev/null 2>&1 && echo yes || echo no)" "yes"
     check "the log names no missing user or database" \
-        "$(docker logs "$name" 2>&1 | grep -E 'FATAL: .*(role|database) ".*" does not exist' | sed 's/^.*FATAL: *//' | sort -u)" ""
+        "$(docker logs "$name" 2>&1 | sed -n '/PostgreSQL init process complete/,$p' | grep -E 'FATAL: .*(role|database) ".*" does not exist' | sed 's/^.*FATAL: *//' | sort -u)" ""
     docker stop -t 30 "$name" >/dev/null
     check "a stop is clean" \
         "$(docker inspect -f '{{.State.ExitCode}}' "$name")|$(docker logs "$name" 2>&1 | tail -n 3 | grep -c 'database system is shut down' | sed 's/^[1-9][0-9]*$/shut down/')" "0|shut down"
