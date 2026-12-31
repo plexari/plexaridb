@@ -24782,13 +24782,12 @@ graph_store_refuse_waiting_nodes(Snapshot snapshot, bool hold, const char *refus
     UnregisterSnapshot(snapshot);
     table_close(rel, NoLock);
     if (waiting)
-        ereport(ERROR,
-                (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
-                 errmsg("%s while nodes wait in pdb_nodes_staging", refusal),
-                 errdetail("This release has no such table and does not read it."),
-                 errhint("Move the nodes into pdb_nodes, then run ALTER EXTENSION plexaridb "
-                         "UPDATE.  \"Updating PlexariDB\" in the documentation has the "
-                         "statements.")));
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("%s while nodes wait in pdb_nodes_staging", refusal),
+                        errdetail("This release has no such table and does not read it."),
+                        errhint("Move the nodes into pdb_nodes, then run ALTER EXTENSION plexaridb "
+                                "UPDATE.  \"Updating PlexariDB\" in the documentation has the "
+                                "statements.")));
 }
 
 /* Whether a change names a relationship by its id. */
