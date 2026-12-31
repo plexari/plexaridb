@@ -9,10 +9,21 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 ## [Unreleased]
 
 This release removes `pdb_nodes_staging`, a table that a bulk loader could
-write its nodes to.  An update stops, and changes nothing, in a database where
-the table still holds rows.
+write its nodes to.  Loads through it could lose relationships, and never
+reached a standby.  A database whose loads did not use that table needs no
+preparation: `pdb_graph_bulk_load` never did.
+
+Before you install the new files, look whether nodes still wait there, in each
+database:
+`SELECT count(*) FROM plexaridb.pdb_nodes_staging`.  An update stops, and
+changes nothing, in a database where the table holds rows.
 [Updating PlexariDB](https://docs.plexari.com/plexaridb/operations/updating/)
-says how to look before you install the new files, and how to move the rows.
+says how to move them.
+
+The steps to update are to install the new files, restart PostgreSQL and run
+`ALTER EXTENSION plexaridb UPDATE` in each database.  A standby needs the new
+files and a restart too, and takes the `ALTER EXTENSION` from its primary.
+The graph store needs no rebuild.
 
 ### Removed
 
@@ -28,6 +39,17 @@ says how to look before you install the new files, and how to move the rows.
     The trigger function `pdb_tenant_refuse_statement`, which only this table
     used, goes with it.
   - **Test:** `test/tap/t/095_update_waiting_nodes.pl`.
+
+### Fixed
+
+- **The benchmark loader could go on after a step had failed.**  With
+  `LDBC_PARALLEL` above 1, `bench/load_ldbc.sh` did not notice a file that
+  failed to load, or loaded in part.  It could also save relationships without
+  some of their properties when its temporary file could not be written or
+  read, and go on when the old graph could not be removed.  It now stops with
+  an error.  With `LDBC_HEAP_LOAD=0` it writes the nodes to `pdb_nodes`, so
+  that such a load reaches a standby.
+  - **Test:** `test/test_bench_harness.py`.
 
 ## [0.3.2] - 2026-12-31
 
