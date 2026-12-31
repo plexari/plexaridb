@@ -19,6 +19,12 @@
 #   Tag:      LDBC ID + 6×10^14   (600000000000000+)
 #   TagClass: LDBC ID + 7×10^14   (700000000000000+)
 
+#
+# The default load builds the graph store from ordinary tables, and no WAL
+# record carries the store it builds: a standby, or a restore of a base backup
+# taken before the load finished, ends without the graph.  Take a new base
+# backup once a load has finished.
+
 set -e
 
 SF="${1:-sf1}"
@@ -137,15 +143,13 @@ SQL
 # absorbs everything anyway, so the two edge tables load as heap tables
 # and move back onto the access method through the
 # same migrations that moved them the first time (scripts/migrate-*-tam.sh,
-# see swap_back below), after the heap-sourced build.  The node table needs
-# nothing: the loader already stages nodes in a heap the build reads.
+# see swap_back below), after the heap-sourced build.
 # LDBC_HEAP_LOAD=0 keeps the access-method path (small scales, tests).
 # The node table goes to heap as well: the build reads its nodes from
 # the store when pdb_nodes is store-backed and refuses a heap topology
 # beside it, so a heap-sourced build needs all three tables on heap
 # (the layout the migrations were written for, in their order:
-# topology, payload, nodes).  The nodes then load into pdb_nodes
-# itself rather than the staging.
+# topology, payload, nodes).
 EDGES_ON_HEAP=0
 TOPOLOGY_AM=$($PSQL -Atc "SELECT am.amname FROM pg_class c JOIN pg_am am ON am.oid = c.relam WHERE c.oid = 'pdb_edges_topology'::regclass")
 if [ "$TOPOLOGY_AM" = "pdb_graph_am" ] && [ "${LDBC_HEAP_LOAD:-1}" != "0" ]; then
@@ -219,13 +223,24 @@ throttle() {
     while [ "$(jobs -rp | wc -l)" -ge "$PAR" ]; do wait -n || true; done
 }
 run_stage() {
-    if [ "$PAR" -gt 1 ]; then throttle; "$@" & else "$@"; fi
+    if [ "$PAR" -gt 1 ]; then throttle; { "$@" || touch "$STAGE_FAILED"; } & else "$@"; fi
+}
+# Waits for every running stage, and stops the load if one failed: a file in
+# several COPYs can otherwise end up loaded in part, with nothing said.
+STAGE_FAILED="$PHASE_LOG.failed"
+rm -f "$STAGE_FAILED"
+stage_barrier() {
+    wait
+    [ ! -e "$STAGE_FAILED" ] || { rm -f "$STAGE_FAILED"; echo "FATAL: a COPY failed (see the error above)" >&2; exit 1; }
 }
 
-# Nodes go to pdb_nodes while it is a heap, and to pdb_nodes_staging once it
-# is on the graph access method: there a COPY into
-# pdb_nodes would stage one delta version per node, while the staging is one
-# heap that the build at the end reads whole, then empties.
+# Nodes load into pdb_nodes itself, NODE_CHUNK rows to a COPY.  On the graph
+# access method a transaction holds its new nodes in memory until it commits,
+# so the chunk bounds what each connection needs.
+NODE_CHUNK="${NODE_CHUNK:-500000}"
+case "$NODE_CHUNK" in ''|*[!0-9]*|0*)
+    echo "FATAL: NODE_CHUNK must be a positive integer, not '$NODE_CHUNK'" >&2; exit 1;;
+esac
 
 # A row cap (0 = all) takes the first rows of a file for the subset load,
 # and the raw ids loaded are written to a file for the edge filter.
@@ -234,7 +249,12 @@ _nodes_stream() {
     { if [ "$cap" -gt 0 ]; then head -n $((cap + 1)) "$file" | tail -n +2; else tail -n +2 "$file"; fi; } | \
         awk -F'|' -v off="$offset" -v t="$type" -v ids="$ids_out" \
             "$AWK_JESC $awk_props"' { if (ids != "") print $1 > ids }' | \
-        $PSQL -c "COPY $NODES_TARGET(node_id, node_type, node_labels, properties) FROM STDIN WITH (DELIMITER E'\t')" 2>/dev/null
+        awk -v n="$NODE_CHUNK" \
+            '(NR - 1) % n == 0 { if (NR > 1) print "\\."
+                                 print "COPY pdb_nodes(node_id, node_type, node_labels, properties) FROM STDIN;" }
+             { print }
+             END { if (NR) print "\\." }' | \
+        $PSQL -q -v ON_ERROR_STOP=1
 }
 
 load_nodes() {
@@ -244,9 +264,6 @@ load_nodes() {
     echo "  $type: $count"
     run_stage _nodes_stream "$file" "$offset" "$type" "$awk_props" "$cap" "$ids_out"
 }
-
-NODES_TARGET=$(echo "SELECT CASE WHEN am.amname = 'heap' THEN 'pdb_nodes' ELSE 'pdb_nodes_staging' END FROM pg_class c JOIN pg_am am ON am.oid = c.relam WHERE c.oid = 'pdb_nodes'::regclass;" | $PSQL -tA)
-echo "  nodes load into: $NODES_TARGET"
 
 phase_begin load_nodes
 echo "Loading nodes..."
@@ -336,7 +353,7 @@ fi   # SUBSET
 # EDGES — each edge type gets a unique edge_id range
 # ============================================================================
 
-wait    # barrier: all node COPYs must land before edge loading begins
+stage_barrier    # all node COPYs must land before edge loading begins
 
 EDGE_ID=1
 
@@ -379,7 +396,8 @@ _edges_stream() {
     # from_filter: a file of raw ids; only the rows whose first column is
     # among them are loaded (the subset load's HAS_CREATOR edges).
     local paytmp
-    paytmp=$(mktemp "${TMPDIR:-/tmp}/ldbc_payload_XXXXXX")
+    # set -e does not reach in here from a parallel stage (run_stage).
+    paytmp=$(mktemp "${TMPDIR:-/tmp}/ldbc_payload_XXXXXX") || return 1
     {
         echo "BEGIN;"
         echo "COPY pdb_edges_topology(edge_id, from_node, to_node, edge_type_id) FROM STDIN WITH (DELIMITER E'\t');"
@@ -397,7 +415,7 @@ _edges_stream() {
         cat "$paytmp"
         echo '\.'
         echo "COMMIT;"
-    } | $PSQL -v ON_ERROR_STOP=1 -q
+    } | $PSQL -v ON_ERROR_STOP=1 -q || { rm -f "$paytmp"; return 1; }
     rm -f "$paytmp"
 }
 
@@ -472,7 +490,7 @@ fi   # SUBSET
 # REBUILD INDEXES
 # ============================================================================
 
-wait    # barrier: all edge COPYs must land before indexes rebuild
+stage_barrier    # all edge COPYs must land before indexes rebuild
 
 # ============================================================================
 # TYPE-ID GUARD — the COPY above already carries edge_type_id
@@ -517,14 +535,11 @@ SQL
 # left the database in the migrated state rather than assuming it.
 phase_begin membership_check
 echo "Checking default-graph membership..."
-# The nodes are where the load put them: pdb_nodes, or its staging until the
-# build at the end takes them in (the staging's in_default defaults to true
-# as well).
-sed "s/@NODES@/$NODES_TARGET/" << 'SQL' | $PSQL -q
+cat << 'SQL' | $PSQL -q
 DO $$
 DECLARE v_nodes BIGINT; v_edges BIGINT; v_rows BIGINT;
 BEGIN
-    SELECT count(*) INTO v_nodes FROM @NODES@ WHERE NOT in_default;
+    SELECT count(*) INTO v_nodes FROM pdb_nodes WHERE NOT in_default;
     SELECT count(*) INTO v_edges FROM pdb_edges_topology WHERE NOT in_default;
     SELECT (SELECT count(*) FROM pdb_node_graphs WHERE graph_id = 1)
          + (SELECT count(*) FROM pdb_edge_scope WHERE graph_id = 1) INTO v_rows;
@@ -583,9 +598,8 @@ fi
 # not resident memory.
 # Guarded: the build stages ~34 bytes/edge in memory (tens of GB at the
 # larger scale factors) and an OOM kill here must not sink a load that took
-# hours: rows loaded into heap tables are fine without the store, and nodes
-# waiting in pdb_nodes_staging stay there for the next build. On a memory-tight host, rerun
-# `SELECT pdb_graph_store_build()` later or on the target machine.
+# hours: the loaded rows are safe without the build. On a memory-tight host,
+# rerun `SELECT pdb_graph_store_build()` later or on the target machine.
 phase_begin csr_build
 echo "Building graph store (CSR)..."
 # The failure is still reported at the END, as a non-zero exit, so a
@@ -595,38 +609,26 @@ STORE_BUILD_FAILED=0
 # ON_ERROR_STOP: without it psql exits 0 on an ERROR, the guard below
 # never fires, and the swap runs over a refused build.
 # The store columns and indexes the LDBC reads use (bench/ldbc_registrations.sql,
-# the list the LDBC harness reads too).  When the nodes loaded into pdb_nodes
-# they are declared in the build's own transaction: the one build captures
-# them, and the janitor, told of a declaration at commit, finds them built and
-# builds nothing beside it.
-# While nodes wait in pdb_nodes_staging a build in a transaction block is
-# refused, so there the declarations commit first.  The janitor may
-# then be building already, and this build is skipped while it does, or an
-# older snapshot may hold the nodes back.  So the build is retried until one of
-# this loader's own ran, after the declarations, and the staging is empty.
+# the list the LDBC harness reads too) are declared in the build's own
+# transaction: the one build captures them, and the janitor, told of a
+# declaration at commit, finds them built and builds nothing beside it.
 REGISTRATIONS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ldbc_registrations.sql"
-BUILD_WARNING="WARN: graph store build failed (likely memory); CSR fast-path functions unavailable until pdb_graph_store_build() succeeds"
+# A build answers false, with no error, while another one runs, such as the
+# janitor's after a delta overflow; that one may have begun before the
+# declarations.  So it is retried until one of this loader's own ran.
 build_store() {
-    if [ "$NODES_TARGET" != "pdb_nodes_staging" ]; then
-        { echo "BEGIN;"; cat "$REGISTRATIONS"; echo "SELECT pdb_graph_store_build();"; echo "COMMIT;"; } \
-            | $PSQL -tA -v ON_ERROR_STOP=1
-        return
-    fi
-    BUILD_WARNING="WARN: graph store build failed (likely memory); the graph may lack the loaded nodes until a store build takes them in"
-    { echo "BEGIN;"; cat "$REGISTRATIONS"; echo "COMMIT;"; } | $PSQL -tA -v ON_ERROR_STOP=1 || return 1
-    local try built left
+    local try out
     for try in $(seq 1 "${LDBC_BUILD_TRIES:-240}"); do
         [ "$try" -eq 1 ] || sleep 30
-        built=$(echo "SELECT pdb_graph_store_build();" | $PSQL -tA -v ON_ERROR_STOP=1) || return 1
-        left=$(echo "SELECT EXISTS (SELECT 1 FROM pdb_nodes_staging);" | $PSQL -tA -v ON_ERROR_STOP=1) || return 1
-        [ "$built" = "t" ] && [ "$left" = "f" ] && return 0
-        echo "  try $try: another build was running, or the nodes still wait in pdb_nodes_staging"
+        out=$({ echo "BEGIN;"; cat "$REGISTRATIONS"; echo "SELECT 'built: ' || pdb_graph_store_build();"; echo "COMMIT;"; } \
+            | $PSQL -qtA -v ON_ERROR_STOP=1) || return 1
+        case "$out" in *"built: true"*) return 0 ;; esac
+        echo "  try $try: another build was running"
     done
-    BUILD_WARNING="WARN: no build of this loader is known to have taken the staged nodes in; the graph may lack them, or the store its declared columns, until SELECT pdb_graph_store_build() returns t and pdb_nodes_staging is empty"
     return 1
 }
 build_store \
-    || { STORE_BUILD_FAILED=1; echo "$BUILD_WARNING"; }
+    || { STORE_BUILD_FAILED=1; echo "WARN: no graph store build of this loader's succeeded (see above); CSR fast-path functions or the declared store columns are missing until bench/ldbc_registrations.sql is run and then SELECT pdb_graph_store_build() returns t"; }
 
 # The edge tables go back onto the access method: the swap creates a
 # store-backed table over the base the build just wrote, re-applies the
@@ -654,11 +656,6 @@ if [ "$EDGES_ON_HEAP" = "1" ] && [ "$STORE_BUILD_FAILED" = "0" ]; then
             || { echo "FATAL: ${m}_tam_post.sql failed after the re-applied bundle" >&2; exit 1; }
     done
     echo "DROP TABLE pdb_edges_topology_heap; DROP TABLE pdb_edge_payload_heap; DROP TABLE pdb_nodes_heap;" | $PSQL -q -v ON_ERROR_STOP=1
-    # The count store (label, edge-type and triple counts the Cypher
-    # planner reads) is kept by triggers the COPY ran without, and a
-    # heap-sourced build does not refill it: rebuild it from the store,
-    # or the planner plans every Cypher query against empty counts.
-    echo "SELECT * FROM pdb_count_store_rebuild();" | $PSQL -q -v ON_ERROR_STOP=1
     # The store build before the swap read the tables while they were heap
     # tables and wrote, beside every edge, the location of its row in them.
     # Those tables are gone now, so the locations serve no reader and only
@@ -671,6 +668,14 @@ if [ "$EDGES_ON_HEAP" = "1" ] && [ "$STORE_BUILD_FAILED" = "0" ]; then
     echo "Rewriting the graph store without the heap copies' row locations..."
     echo "SELECT pdb_graph_store_build();" | $PSQL -q -tA -v ON_ERROR_STOP=1 >/dev/null \
         || echo "WARN: the second store build failed; the store keeps the row locations (a larger file, the same answers)"
+fi
+
+# The count store (label, edge-type and triple counts the Cypher planner
+# reads) is kept by triggers the COPY ran without: rebuild it from the store,
+# or the planner plans every Cypher query against empty counts.
+if [ "$STORE_BUILD_FAILED" = "0" ]; then
+    phase_begin count_store
+    echo "SELECT * FROM pdb_count_store_rebuild();" | $PSQL -q -v ON_ERROR_STOP=1
 fi
 
 # ============================================================================

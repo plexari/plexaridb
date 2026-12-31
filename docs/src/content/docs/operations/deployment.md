@@ -240,7 +240,9 @@ PlexariDB under a PostgreSQL operator (next section).
 PlexariDB ships no clustering of its own. Every graph write goes through
 PostgreSQL's WAL, the graph store's through a WAL resource manager of its own,
 so standard PostgreSQL replication carries it and a standby replays it
-([Backups & replication](/operations/backups/#the-graph-stores-journal-and-recovery)). Use what you would use for any
+([Backups & replication](/operations/backups/#the-graph-stores-journal-and-recovery)). The
+benchmark loader's store build is an exception:
+[Known Issues](/reference/known-issues/#a-graph-loaded-by-the-benchmark-loader-is-not-on-a-standby-or-in-an-older-backup). Use what you would use for any
 PostgreSQL fleet:
 
 - **CloudNativePG** or **Crunchy PGO** on Kubernetes — build the extension

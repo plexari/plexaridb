@@ -741,7 +741,7 @@ def test_loader_loads_edges_through_heap_tables_on_a_store_backed_layout():
     text = open(os.path.join(ROOT, "bench", "load_ldbc.sh")).read()
     trunc = text.index("TRUNCATE pdb_edges_topology")
     switch = text.index("ALTER TABLE pdb_edges_topology SET ACCESS METHOD heap")
-    build = text.index('echo "SELECT pdb_graph_store_build();"')
+    build = text.index("\nbuild_store \\\n")
     back = text.index("for m in topology payload nodes")
     assert trunc < switch < build < back, "truncate, switch, build, swap back: in that order"
     assert 'migrate-$m-tam.sh' in text, "the three migrations, in the order they were written for"
@@ -769,12 +769,12 @@ def test_loader_loads_edges_through_heap_tables_on_a_store_backed_layout():
     # nodes then load into pdb_nodes itself, and the node swap comes last
     assert "ALTER TABLE pdb_nodes SET ACCESS METHOD heap" in text
     assert "ADD CONSTRAINT pdb_nodes_pkey PRIMARY KEY (node_id)" in text
-    assert switch < text.index("nodes load into: $NODES_TARGET"), "the node target is decided after the switch"
+    assert switch < text.index("COPY pdb_nodes(node_id"), "the nodes load after the switch"
     assert "DROP TABLE pdb_nodes_heap" in text
     assert text.index("pdb_count_store_rebuild()") > text.index("DROP TABLE pdb_nodes_heap"), \
         "the count store the Cypher planner reads is rebuilt after the swaps (the COPY ran without its triggers)"
-    build_stmt = text[text.index('echo "SELECT pdb_graph_store_build();"'):]
-    build_stmt = build_stmt[:build_stmt.index("|| {")]
+    build_stmt = text[text.index("SELECT 'built: ' || pdb_graph_store_build();"):]
+    build_stmt = build_stmt[:build_stmt.index("|| return 1")]
     assert "ON_ERROR_STOP=1" in build_stmt, "psql exits 0 on an ERROR without it; the failed-build guard never fired"
 
 
@@ -1076,8 +1076,8 @@ REGISTRATIONS_SQL = os.path.join(ROOT, "bench", "ldbc_registrations.sql")
 def test_ldbc_registrations_are_one_list():
     """The loader and the harness declare the same store columns: the loader
     feeds bench/ldbc_registrations.sql in before its build, in the build's
-    own transaction or, for staged nodes, in one committed first; the
-    harness reads the same file, and neither keeps a second copy to drift.
+    own transaction; the harness reads the same file, and neither keeps a
+    second copy to drift.
     A column the harness registers and the loader does not is missing from
     the loaded graph's store until another build captures it."""
     from workloads.ldbc_snb import HOT_PROPERTY_REGISTRATIONS, REQUIRED_HOT_COLUMNS
@@ -1092,49 +1092,77 @@ def test_ldbc_registrations_are_one_list():
     harness = open(os.path.join(ROOT, "bench", "comparisons", "workloads", "ldbc_snb.py")).read()
     assert "pdb_store_register" not in loader, "the loader declares a registration outside the list"
     assert "pdb_store_register" not in harness, "the harness declares a registration outside the list"
-    body = loader[loader.index("build_store() {"):]
-    body = body[:body.index("\n}\n")]
     cat, call, commit = 'cat "$REGISTRATIONS"', "pdb_graph_store_build()", 'echo "COMMIT;"'
-    assert body.count(cat) == 2, "one path per place the nodes load into"
-    plain, staged = body.split("return\n    fi\n", 1)
-    assert plain.index(cat) < plain.index(call) < plain.index(commit), \
-        "nodes in pdb_nodes: registered in the build's own transaction, before it"
-    assert staged.index(cat) < staged.index(commit) < staged.index(call), \
-        "staged nodes: registered and committed, then built outside a transaction block"
-    assert loader.index("ldbc_registrations.sql") < loader.index('cat "$REGISTRATIONS"')
+    assert loader.count(cat) == 1
+    at = loader.index(cat)
+    assert loader.index('REGISTRATIONS="$(cd') < at < loader.index(call, at) < loader.index(commit, at), \
+        "registered in the build's own transaction, before it"
 
 
-@pytest.mark.parametrize("builds,staged,error,status,tries", [
-    ("t", "f", "", 0, 1),            # taken in at once
-    ("f t", "f f", "", 0, 2),        # skipped once beside another build
-    ("t t", "t f", "", 0, 2),        # held back once by an older snapshot
-    ("t t t", "t t t", "", 1, 3),    # never taken in
-    ("f f f", "f f f", "", 1, 3),    # never this loader's own build
-    ("t", "f", "1", 1, 1),           # the build raises
+@pytest.mark.parametrize("builds,error,status,tries", [
+    ("true", "", 0, 1),
+    ("false true", "", 0, 2),           # another build was running once
+    ("false false false", "", 1, 3),    # never this loader's own build
+    ("true", "1", 1, 1),                # the build raises
 ])
-def test_loader_retries_until_the_staged_nodes_are_in(tmp_path, builds, staged, error, status, tries):
-    """The loader's build step for staged nodes, run against a stand-in for
-    psql that answers each build and each look at the staging in turn."""
+def test_loader_retries_until_its_own_build_ran(tmp_path, builds, error, status, tries):
+    """The loader's build step, run against a stand-in for psql that answers
+    each build in turn: a build that another one made skip is no build."""
     loader = open(os.path.join(ROOT, "bench", "load_ldbc.sh")).read()
     body = loader[loader.index("build_store() {"):]
     body = body[:body.index("\n}\n") + 3]
     count = tmp_path / "builds"
     count.write_text("0")
     psql = tmp_path / "psql.sh"
-    psql.write_text("""q=$(cat); n=$(cat "$COUNT")
-nth() { shift "$1"; echo "$1"; }
-case "$q" in
-    *"EXISTS (SELECT 1 FROM pdb_nodes_staging)"*) nth "$n" $STAGED ;;
-    *BEGIN*) ;;
-    *pdb_graph_store_build*) echo $((n + 1)) > "$COUNT"; [ -z "$ERROR" ] || exit 3; nth $((n + 1)) $BUILDS ;;
-esac
+    psql.write_text("""cat > /dev/null; n=$(($(cat "$COUNT") + 1)); echo $n > "$COUNT"
+[ -z "$ERROR" ] || exit 3
+shift $#; set -- $BUILDS; shift $((n - 1)); echo "built: $1"
 """)
     script = tmp_path / "run.sh"
     script.write_text("sleep() { :; }\n" + body + "build_store\n")
     done = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=dict(
-        os.environ, PSQL=f"bash {psql}", COUNT=str(count), BUILDS=builds, STAGED=staged, ERROR=error,
-        REGISTRATIONS="/dev/null", NODES_TARGET="pdb_nodes_staging", LDBC_BUILD_TRIES="3"))
+        os.environ, PSQL=f"bash {psql}", COUNT=str(count), BUILDS=builds, ERROR=error,
+        REGISTRATIONS="/dev/null", LDBC_BUILD_TRIES="3"))
     assert (done.returncode, count.read_text().strip()) == (status, str(tries)), done.stdout + done.stderr
+
+
+def _loader_function(text, name):
+    body = text[text.index(name + "() {"):]
+    return body[:body.index("\n}\n") + 3]
+
+
+@pytest.mark.parametrize("parallel", ["1", "2"])
+@pytest.mark.parametrize("stage", ["_nodes_stream", "_edges_stream"])
+def test_loader_stops_when_a_copy_failed(tmp_path, stage, parallel):
+    """The loader's two COPY stages, run with a psql that fails on the second
+    file and one that does not fail.  With LDBC_PARALLEL a stage runs in the
+    background, where set -e does not see it fail: the barrier does."""
+    loader = open(os.path.join(ROOT, "bench", "load_ldbc.sh")).read()
+    setup = loader[loader.index('PAR="${LDBC_PARALLEL:-1}"'):loader.index("# A row cap (0 = all)")]
+    for n in (1, 2, 3):
+        (tmp_path / f"f{n}").write_text(f"a|b\n{n}|{n}\n")
+    psql = tmp_path / "psql.sh"
+    psql.write_text('if grep -q "^2" && [ -n "$FAIL" ]; then exit 3; fi\n')
+    call = {"_nodes_stream": """run_stage _nodes_stream "$D/f$n" 0 T '{ print $1 }'""",
+            "_edges_stream": """run_stage _edges_stream "$D/f$n" $n 0 0 T '{ print eid "\\t" $1 "\\t" $2 "\\t" t "\\t{}" }' 7"""}[stage]
+    script = tmp_path / "run.sh"
+    script.write_text("set -e\nAWK_JESC=\n" + setup + _loader_function(loader, stage)
+                      + f"for n in 1 2 3; do {call}; done\nstage_barrier\necho loaded\n")
+    for fail in ("", "1"):
+        done = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=dict(
+            os.environ, D=str(tmp_path), PSQL=f"bash {psql}", FAIL=fail, LDBC_PARALLEL=parallel,
+            TMPDIR=str(tmp_path), PHASE_LOG=str(tmp_path / "phases")))
+        assert (done.returncode != 0, "loaded" in done.stdout) == (bool(fail), not fail), done.stdout + done.stderr
+        assert not list(tmp_path.glob("ldbc_payload_*")), "a stage leaves no temporary file"
+
+
+def test_loader_writes_nodes_to_the_node_table():
+    """Nodes that a build takes in from pdb_nodes_staging are in no WAL record,
+    so a standby, or a restore of an older base backup, ends without them.
+    The loader only empties that table."""
+    loader = open(os.path.join(ROOT, "bench", "load_ldbc.sh")).read()
+    uses = [l for l in loader.splitlines() if "pdb_nodes_staging" in l]
+    assert uses and all(l.startswith("TRUNCATE ") for l in uses), uses
 
 
 def _write_ldbc_fixture(root, sf="tiny"):
@@ -1291,6 +1319,11 @@ def test_loaded_graph_carries_every_registration_and_needs_no_rebuild(tmp_path, 
         assert "heap_tids=no" in info, f"the loaded store keeps row locations of tables the load dropped: {info}"
         lost = members_before - set(_dev_psql(db, _EXTENSION_MEMBERS).splitlines())
         assert not lost, f"the load left the extension without: {sorted(lost)}"
+        # the counts the Cypher planner reads are those of the loaded rows
+        assert _dev_psql(db, "SELECT label || '=' || count FROM pdb_label_counts ORDER BY label").split() == [
+            "Comment=2", "Forum=1", "Organisation=2", "Person=4", "Place=2", "Post=2", "Tag=2", "TagClass=2"]
+        assert _dev_psql(db, "SELECT count(*) FROM (SELECT edge_type, count(*) FROM pdb_edges GROUP BY 1 "
+                             "EXCEPT SELECT edge_type, count FROM pdb_edge_type_counts) d") == "0"
         nodes = set(_dev_psql(db, "SELECT prop_key || '/' || node_type FROM pdb_store_hot_prop_report() "
                                   "WHERE clean AND captured > 0").split())
         edges = set(_dev_psql(db, "SELECT prop_key || '/' || edge_type FROM pdb_store_hot_eprop_report() "
