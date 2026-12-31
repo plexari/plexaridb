@@ -15,7 +15,9 @@ For a new major version of PostgreSQL itself, see
 ## The steps
 
 1. **Take a backup you have restored before.** See
-   [Backups, PITR & replication](/operations/backups/).
+   [Backups, PITR & replication](/operations/backups/). When you update from 0.3.2 or earlier,
+   also check in each database that
+   [no nodes are left in `pdb_nodes_staging`](#nodes-left-in-pdb_nodes_staging).
 2. **Install the new files.**
 
    ```bash
@@ -46,7 +48,8 @@ version. Run step 4 straight after the restart.
 ## With the container image
 
 The image holds the new files, so steps 2 and 3 are a new container on the same data volume.
-An image keeps to one major version of PostgreSQL.
+An image keeps to one major version of PostgreSQL. When you update from 0.3.2 or earlier, first
+check for [nodes left in `pdb_nodes_staging`](#nodes-left-in-pdb_nodes_staging).
 
 1. Find the volume. A container started without `-v`, as in
    [Installation](/getting-started/installation/), keeps its data in a volume that Docker named,
@@ -82,6 +85,121 @@ SELECT match FROM plexaridb.pdb_check_version();
 `pdb_check_version()` compares the version built into the loaded library with the version the
 database's catalog records. It returns both, whether they match, and the statement that brings
 the catalog up to date. After the update `match` is true.
+
+## Nodes left in `pdb_nodes_staging`
+
+In 0.3.2 and earlier, a bulk load could write its nodes to the table
+`plexaridb.pdb_nodes_staging`, and the next `pdb_graph_store_build()` moved them into the
+graph. The benchmark loader did so with `LDBC_HEAP_LOAD=0`; `pdb_graph_bulk_load` never did.
+0.4.0 removes the table. A loader of your own that uses it has to write to
+`plexaridb.pdb_nodes`, a few hundred thousand nodes to a transaction, or call
+`pdb_graph_bulk_load`.
+
+The update stops, and changes nothing, in a database where the table still holds rows. Until
+the update has run, 0.4.0 also refuses to build the graph store there, and to dump, restore or
+`TRUNCATE` the graph, so that nothing is lost. Look before you install the new files:
+
+<!-- example: error "plexaridb.pdb_nodes_staging" does not exist -->
+```sql
+SELECT count(*) FROM plexaridb.pdb_nodes_staging;
+```
+
+If that is not 0, stop the load. Install the new files and restart (steps 2 and 3), then move
+the nodes into the graph with the statements below, and only then update the extension. Do not
+move them with the old files: a build beside an older transaction could then lose the nodes'
+relationships.
+
+First look for ids that wait more than once, and delete the rows you do not want. The next
+statements would fail on such an id, or keep one of its rows without saying which:
+
+<!-- example: error "plexaridb.pdb_nodes_staging" does not exist -->
+```sql
+SELECT node_id, count(*) FROM plexaridb.pdb_nodes_staging
+ GROUP BY node_id HAVING count(*) > 1;
+```
+
+A row whose `graph_id` names a graph that has been dropped stops the next statements with an
+error. `SELECT * FROM plexaridb.pdb_nodes_staging WHERE graph_id NOT IN (SELECT graph_id FROM
+plexaridb.pdb_graphs)` finds them all. Set their `graph_id` to 1, the default graph, or delete
+them.
+
+Then move the waiting nodes whose id is in the graph already, and those of named graphs. The
+waiting row replaces the values of a node that is in the graph. The node stays in the graphs
+it is in, and joins those its row names. Compare before you run this, and delete the waiting
+rows that you do not want:
+
+- The node in the graph can be the same one with later changes, or another one that was given
+  the id since the load.
+- If a build was interrupted after the load, a waiting row that is not in the graph can be a
+  node deleted since. These statements and the ones after them would bring it back.
+- A node that only an interrupted build put in the graph is not on the standbys, and is not yet
+  a member of the named graph its row names. If you delete the row, add the node to that graph
+  with `SELECT plexaridb.pdb_add_node_to_graph(node_id, 'graph name')`, and make the standbys
+  again from a new base backup.
+
+Deleting a waiting row does not delete the relationships that the load wrote for it. If the
+graph has the same node, keep them. If the graph has another node with that id, or none, delete
+the relationships that the load wrote, and only those: the other node can have its own.
+
+<!-- example: error "plexaridb.pdb_nodes_staging" does not exist -->
+```sql
+BEGIN;
+LOCK TABLE plexaridb.pdb_nodes_staging IN EXCLUSIVE MODE;
+INSERT INTO plexaridb.pdb_nodes (node_id, node_type, node_labels, properties, graph_id,
+                                 created_at, updated_at)
+SELECT node_id, node_type, node_labels, properties, graph_id, created_at, updated_at
+  FROM plexaridb.pdb_nodes_staging s
+ WHERE graph_id <> 1
+   AND NOT EXISTS (SELECT 1 FROM plexaridb.pdb_nodes n WHERE n.node_id = s.node_id);
+UPDATE plexaridb.pdb_nodes n
+   SET node_type = s.node_type, node_labels = s.node_labels, properties = s.properties,
+       graph_id = s.graph_id, created_at = s.created_at, updated_at = s.updated_at
+  FROM plexaridb.pdb_nodes_staging s
+ WHERE s.node_id = n.node_id;
+SELECT count(plexaridb.pdb_add_node_to_graph_id(s.node_id, g.graph_id))
+  FROM plexaridb.pdb_nodes_staging s
+  JOIN plexaridb.pdb_nodes n ON n.node_id = s.node_id
+  JOIN plexaridb.pdb_graphs g ON (g.graph_id = s.graph_id AND g.graph_id <> 1)
+                              OR (g.graph_id = 1 AND s.in_default AND NOT n.in_default);
+DELETE FROM plexaridb.pdb_nodes_staging s
+ USING plexaridb.pdb_nodes n
+ WHERE n.node_id = s.node_id;
+COMMIT;
+```
+
+A transaction holds the nodes it writes in memory until it commits. If more than a few hundred
+thousand are concerned, add the same range of `node_id` to the four statements after the
+`LOCK`, and repeat the transaction for each range. The statement that puts the nodes into
+their graphs reads all relationships again for each node of a named graph, so many such nodes
+take long.
+
+Then the others. Run this until it reports `INSERT 0 0`:
+
+<!-- example: error "plexaridb.pdb_nodes_staging" does not exist -->
+```sql
+WITH waiting AS (
+    DELETE FROM plexaridb.pdb_nodes_staging
+     WHERE node_id IN (SELECT node_id FROM plexaridb.pdb_nodes_staging
+                        WHERE graph_id = 1
+                        ORDER BY node_id LIMIT 100000)
+    RETURNING *
+)
+INSERT INTO plexaridb.pdb_nodes (node_id, node_type, node_labels, properties, graph_id,
+                                 created_at, updated_at)
+SELECT node_id, node_type, node_labels, properties, graph_id, created_at, updated_at
+  FROM waiting;
+```
+
+The column `vector_embedding` is left out because a build did not keep it either: embeddings
+belong in `plexaridb.pdb_node_embeddings`.
+
+Last, count the labels again and write the full-text entries anew:
+
+```sql
+SELECT * FROM plexaridb.pdb_count_store_rebuild();
+```
+
+Then update the extension. `test/tap/t/095_update_waiting_nodes.pl` runs the statements above.
 
 ## What the installer checks
 

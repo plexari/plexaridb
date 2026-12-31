@@ -3072,13 +3072,12 @@ BEGIN
     -- lose its row.  The lock keeps a
     -- writer out until the mapping is in place and the store refuses it.
     IF v_graph_id = 1 THEN
-        LOCK TABLE pdb_nodes, pdb_nodes_staging IN SHARE ROW EXCLUSIVE MODE;
+        LOCK TABLE pdb_nodes IN SHARE ROW EXCLUSIVE MODE;
         IF EXISTS (SELECT 1 FROM pdb_nodes n
                     WHERE n.graph_id = 1
                       AND NOT EXISTS (SELECT 1 FROM pdb_mapped_node_map m
                                        WHERE m.graph_id = 1 AND m.node_id = n.node_id
-                                         AND m.deleted_at IS NULL))
-           OR EXISTS (SELECT 1 FROM pdb_nodes_staging) THEN
+                                         AND m.deleted_at IS NULL)) THEN
             RAISE EXCEPTION 'the default graph holds nodes of its own, and a topology graph''s rows come from its source tables'
                 USING ERRCODE = 'feature_not_supported',
                       HINT = 'Register a named graph, or use a database with no graph data.';

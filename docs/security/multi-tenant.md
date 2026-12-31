@@ -823,10 +823,9 @@ SELECT t.edge_id, t.from_node, t.to_node
 **The owner's bulk tools refuse to run under a tenant,** since they write
 graph rows around the trigger: the store's property, delta and segment
 writers (`pdb_node_props_write`, `pdb_graph_store_delta_add`,
-`pdb_graph_store_segment_plant` and their siblings), mapped graph
+`pdb_graph_store_segment_plant` and their siblings), and mapped graph
 registration and sync (`pdb_mapped_graph_create`,
-`pdb_mapped_graph_sync_nodes`, `pdb_mapped_graph_sync_edges`), and
-the bulk loaders' staging table (`pdb_nodes_staging`).  Mapped
+`pdb_mapped_graph_sync_nodes`, `pdb_mapped_graph_sync_edges`).  Mapped
 registration's bulk copy also refuses under row security and checks the
 caller's `INSERT` privilege on the node table; `SET
 plexaridb.use_bulk_copy = off` registers through the tables instead.

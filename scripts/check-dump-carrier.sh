@@ -35,7 +35,8 @@
 #     characters of its message, detail and hint escaped: PostgreSQL's
 #     conversions quote a bad value of the stream as it came, and one
 #     holding a newline would forge a line of the server log;
-#   - a dump refuses while a bulk load's nodes wait in the staging table;
+#   - a dump refuses while a database not yet updated holds nodes in
+#     pdb_nodes_staging, a table that releases before 0.4.0 had;
 #   - only a superuser reads or writes the carrier, at every scan and fetch,
 #     at every write and again at the end row;
 #   - a dump and a restore run with every setting that confines a session
@@ -56,8 +57,9 @@
 #    pdb_mapped_node_map with the carried rows both ways (EXCEPT in each
 #    direction), and the restored default-graph bits of the nodes and of
 #    the relationships with the carried ones.
-# 3. gd_scan_begin calls gd_refuse_staging(), and the scan calls it again
-#    before it stores the end row.
+# 3. gd_scan_begin calls graph_store_refuse_waiting_nodes(), and the scan
+#    calls it again before it stores the end row; gd_apply_stream calls it
+#    before it writes anything.
 # 4. gd_scan_begin and gd_fetch call gd_require_reader(); gd_write_rows and
 #    gd_apply_stream call gd_require_restorer().
 # 5. gd_scope_settings names every plexaridb setting whose name says it
@@ -155,10 +157,13 @@ for table in ("pdb_nodes", "pdb_edges_topology"):
 begin = body("gd_scan_begin")
 end_branch = re.search(r"if \(s->stage == GD_END\)\s*\{(.*?)gd_store_row\(", code, re.S)
 end_calls = end_branch.group(1) if end_branch else ""
-if "gd_refuse_staging();" not in end_calls:
-    bad.append("the end row is stored without gd_refuse_staging() before it")
-if "gd_refuse_staging();" not in begin:
-    bad.append("gd_scan_begin does not call gd_refuse_staging()")
+if "graph_store_refuse_waiting_nodes(" not in end_calls:
+    bad.append("the end row is stored without graph_store_refuse_waiting_nodes() before it")
+if "graph_store_refuse_waiting_nodes(" not in begin:
+    bad.append("gd_scan_begin does not call graph_store_refuse_waiting_nodes()")
+apply = body("gd_apply_stream")
+if not 0 <= apply.find("graph_store_refuse_waiting_nodes(") < apply.find("gd_exec("):
+    bad.append("gd_apply_stream does not call graph_store_refuse_waiting_nodes() before it writes")
 
 # 4. who may read and write
 for fn, guard in (("gd_scan_begin", "gd_require_reader();"),
@@ -188,7 +193,7 @@ if not re.search(r"for \(i = 0; i < lengthof\(gd_scope_settings\); i\+\+\)\s*"
 # 6. the empty-target check
 target = const("gd_target_check")
 for table in ("pdb_nodes", "pdb_edges_topology", "pdb_node_graphs", "pdb_edge_scope",
-              "pdb_graphs", "pdb_property_graphs", "pdb_nodes_staging", "pdb_mapped_graph_owner",
+              "pdb_graphs", "pdb_property_graphs", "pdb_mapped_graph_owner",
               "pdb_mapped_graph_mappings", "pdb_mapped_node_map", "pdb_mapped_change_log"):
     if not re.search(r"EXISTS \(SELECT 1 FROM plexaridb\." + table + r"\b", target):
         bad.append(f"gd_target_check does not refuse a target holding a row of {table}")

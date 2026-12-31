@@ -108,19 +108,20 @@ trap phase_end EXIT
 # Clear and disable indexes
 phase_begin prepare
 echo "Preparing database..."
-# TRUNCATE all four bench-relevant tables so prior runs don't leak junction
-# rows (pdb_node_graphs/pdb_edge_scope rebuilt at the end).
-# A failed earlier load's staged nodes go too.
+# TRUNCATE the graph's tables, with the memberships (pdb_node_graphs,
+# pdb_edge_scope) that a prior run left.  The load ends here when that is
+# refused: the next step would turn tables that still hold a graph into
+# ordinary ones.
 # The triggers are enabled before the TRUNCATE: the store is emptied by
 # pdb_nodes' truncate trigger, and a load that died after the DISABLE below
 # left them off -- a TRUNCATE then gives the tables new files while the
 # store keeps every row the previous load journaled, and the next COPY
 # refuses the first edge id as a duplicate.
-cat << 'SQL' | $PSQL -q
+cat << 'SQL' | $PSQL -q -v ON_ERROR_STOP=1
 ALTER TABLE pdb_edges_topology ENABLE TRIGGER ALL;
 ALTER TABLE pdb_edge_payload ENABLE TRIGGER ALL;
 ALTER TABLE pdb_nodes ENABLE TRIGGER ALL;
-TRUNCATE pdb_edges_topology, pdb_edge_payload, pdb_nodes, pdb_nodes_staging, pdb_node_graphs, pdb_edge_scope CASCADE;
+TRUNCATE pdb_edges_topology, pdb_edge_payload, pdb_nodes, pdb_node_graphs, pdb_edge_scope CASCADE;
 SQL
 {
   echo "ALTER TABLE pdb_edges_topology DISABLE TRIGGER ALL;"
@@ -223,15 +224,22 @@ throttle() {
     while [ "$(jobs -rp | wc -l)" -ge "$PAR" ]; do wait -n || true; done
 }
 run_stage() {
-    if [ "$PAR" -gt 1 ]; then throttle; { "$@" || touch "$STAGE_FAILED"; } & else "$@"; fi
+    if [ "$PAR" -gt 1 ]; then throttle; { "$@" || touch "$STAGE_DIR/failed"; } & else "$@" || stage_failed; fi
 }
 # Waits for every running stage, and stops the load if one failed: a file in
 # several COPYs can otherwise end up loaded in part, with nothing said.
-STAGE_FAILED="$PHASE_LOG.failed.$$"    # this process's own: loads can run side by side
-rm -f "$STAGE_FAILED"
+# A stage that fails in the background leaves a file in STAGE_DIR.
+STAGE_DIR="$(mktemp -d)" || { echo "FATAL: cannot make a temporary directory" >&2; exit 1; }
+trap 'phase_end; rm -f "$STAGE_DIR/failed"; rmdir "$STAGE_DIR"' EXIT
+stage_failed() {
+    echo "FATAL: a COPY failed (see the error above)" >&2
+    [ "$EDGES_ON_HEAP" != "1" ] || \
+        echo "The graph's tables are now ordinary tables: load into a new database." >&2
+    exit 1
+}
 stage_barrier() {
     wait
-    [ ! -e "$STAGE_FAILED" ] || { rm -f "$STAGE_FAILED"; echo "FATAL: a COPY failed (see the error above)" >&2; exit 1; }
+    [ ! -e "$STAGE_DIR/failed" ] || stage_failed
 }
 
 # Nodes load into pdb_nodes itself, NODE_CHUNK rows to a COPY.  On the graph
@@ -395,8 +403,8 @@ _edges_stream() {
     # rows to a temp file that follows them.
     # from_filter: a file of raw ids; only the rows whose first column is
     # among them are loaded (the subset load's HAS_CREATOR edges).
-    local paytmp
-    # set -e does not reach in here from a parallel stage (run_stage).
+    local paytmp failed=0
+    # set -e does not reach in here (run_stage).
     paytmp=$(mktemp "${TMPDIR:-/tmp}/ldbc_payload_XXXXXX") || return 1
     {
         echo "BEGIN;"
@@ -408,12 +416,16 @@ _edges_stream() {
             awk -F'|' -v eid="$eid" -v foff="$from_off" -v toff="$to_off" -v t="$type" "$awk_script" | \
             awk -F'\t' -v tid="$tid" -v pay="$paytmp" '
                 { printf "%s\t%s\t%s\t%s\n", $1, $2, $3, tid
-                  if ($5 != "{}") printf "%s\t%s\n", $1, $5 > pay }
-                END { close(pay) }'
+                  if ($5 != "{}") { printf "%s\t%s\n", $1, $5 > pay; opened = 1 } }
+                END { if (opened && close(pay) != 0) exit 1 }' || failed=1
         echo '\.'
+        # An error, so that psql fails and the transaction is rolled back.
+        [ "$failed" = 0 ] || { echo "DO 'BEGIN RAISE EXCEPTION ''could not write $paytmp''; END';"; exit 1; }
         echo "COPY pdb_edge_payload(edge_id, properties) FROM STDIN WITH (DELIMITER E'\t');"
-        cat "$paytmp"
+        # A read that stops early can end within a row: the newline ends it.
+        cat "$paytmp" || { failed=1; echo; }
         echo '\.'
+        [ "$failed" = 0 ] || { echo "DO 'BEGIN RAISE EXCEPTION ''could not read $paytmp''; END';"; exit 1; }
         echo "COMMIT;"
     } | $PSQL -v ON_ERROR_STOP=1 -q || { rm -f "$paytmp"; return 1; }
     rm -f "$paytmp"

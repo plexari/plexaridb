@@ -747,6 +747,7 @@ extern int32  graph_store_sg_index_count(const GsSnapshotGraph *g);
 extern int64 *graph_store_sg_index_ids(const GsSnapshotGraph *g, double *scores, int32 *count);
 extern bool graph_store_reload(void);
 extern int64 graph_store_dropped_count(void);
+extern void graph_store_refuse_waiting_nodes(Snapshot snapshot, bool hold, const char *refusal);
 extern int64 graph_store_max_node_id(void);
 extern bool graph_store_ensure_loaded(void);
 extern void graph_store_invalidate(void);

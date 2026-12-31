@@ -16,9 +16,7 @@
 #   - READ COMMITTED, one statement whose snapshot is taken before and whose
 #     scan runs after (it waits on an advisory lock the writer holds);
 #   - a REPEATABLE READ transaction that runs the build itself, which maps
-#     its own new base;
-#   - a bulk loader's staged node (pdb_nodes_staging), which the build takes
-#     in whole.
+#     its own new base.
 # Every read inside the snapshot answers (3 nodes, v_sum 3, 2 relationships);
 # the read after it ends sees the write.
 
@@ -28,7 +26,6 @@ setup
     DELETE FROM pdb_edges WHERE from_node BETWEEN 926100 AND 926199
                              OR to_node BETWEEN 926100 AND 926199;
     DELETE FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199;
-    DELETE FROM pdb_nodes_staging WHERE node_id BETWEEN 926100 AND 926199;
     INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties)
     SELECT i, 'IsoRebuildSnap', ARRAY['IsoRebuildSnap'], jsonb_build_object('v', 1)
     FROM generate_series(926101, 926103) i;
@@ -48,7 +45,6 @@ teardown
     DELETE FROM pdb_edges WHERE from_node BETWEEN 926100 AND 926199
                              OR to_node BETWEEN 926100 AND 926199;
     DELETE FROM pdb_nodes WHERE node_id BETWEEN 926100 AND 926199;
-    DELETE FROM pdb_nodes_staging WHERE node_id BETWEEN 926100 AND 926199;
     COMMIT;
     DO $$ BEGIN PERFORM pdb_graph_store_build(); END $$;
 }
@@ -96,11 +92,6 @@ step del_node   { DELETE FROM pdb_edges WHERE from_node = 926103 OR to_node = 92
 step upd_node   { UPDATE pdb_nodes SET properties = jsonb_build_object('v', 10) WHERE node_id = 926101; }
 step ins_edge   { INSERT INTO pdb_edges (from_node, to_node, edge_type)
                   VALUES (926103, 926101, 'ISO_REBUILD_SNAP'); }
-# A bulk loader's staged node: it reaches queries only through the build
-# that takes it in, which must wait while a snapshot older than the load
-# remains.
-step stage_node { INSERT INTO pdb_nodes_staging (node_id, node_type, node_labels, properties)
-                  VALUES (926105, 'IsoRebuildSnap', ARRAY['IsoRebuildSnap'], jsonb_build_object('v', 1)); }
 step build      { SELECT pdb_graph_store_build() IS NOT NULL AS rebuilt; }
 
 # REPEATABLE READ: the snapshot is taken, the graph is read only after the
@@ -122,7 +113,3 @@ permutation lock delayed_read upd_node build unlock delayed_unlock read
 
 # A pinned REPEATABLE READ transaction that runs the build itself.
 permutation rr_pin ins_edge own_build read commit read
-
-# A staged load built while a snapshot older than it is open: the build
-# leaves the staging for later; the build after the snapshot ends takes it.
-permutation rr_begin stage_node build read commit build read

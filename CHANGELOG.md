@@ -8,6 +8,27 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 
 ## [Unreleased]
 
+This release removes `pdb_nodes_staging`, a table that a bulk loader could
+write its nodes to.  An update stops, and changes nothing, in a database where
+the table still holds rows.
+[Updating PlexariDB](https://docs.plexari.com/plexaridb/operations/updating/)
+says how to look before you install the new files, and how to move the rows.
+
+### Removed
+
+- **The table `pdb_nodes_staging`.**  A rebuild of the graph store
+  moved its rows into the graph, but a standby never got them, and neither did
+  a restore from an older backup.  Write nodes to `pdb_nodes`, or call
+  `pdb_graph_bulk_load`, which never used the table.  Until
+  `ALTER EXTENSION plexaridb UPDATE` has run in a database that still has rows
+  there, this release refuses to rebuild its graph store, or to dump,
+  restore or `TRUNCATE` its graph, so that no relationship of a waiting node is lost.
+  - **Breaking:** a loader that writes to `pdb_nodes_staging` must write to
+    `pdb_nodes`; rows still in the table must be moved before the update.
+    The trigger function `pdb_tenant_refuse_statement`, which only this table
+    used, goes with it.
+  - **Test:** `test/tap/t/095_update_waiting_nodes.pl`.
+
 ## [0.3.2] - 2026-12-31
 
 This release fixes two ways to lose or misread relationships, and a graph that
@@ -44,7 +65,8 @@ how to repair them; read it before you load or delete anything.
   must still be loaded after their nodes.
   [Known Issues](docs/src/content/docs/reference/known-issues.md) has both, and
   the steps that bring lost relationships back.
-  - **Test:** `test/tap/t/095_waiting_nodes_relationships.pl`.
+  - **Test:** `test/tap/t/095_waiting_nodes_relationships.pl` in the source of
+    0.3.2; it went with the table.
 - **A rolled-back rebuild could leave bulk-loaded nodes in the graph.**  This
   concerned only nodes waiting in `pdb_nodes_staging`, the table the benchmark
   loader fills.  When the rebuild ran in a transaction that was then rolled
@@ -54,9 +76,10 @@ how to repair them; read it before you load or delete anything.
   of a mapped graph runs: run `SELECT pdb_graph_store_build()` as a statement
   of its own to take them in.  Some ways to interrupt a rebuild outside one,
   such as a crash after the new store is in place, can still do this;
-  [Known Issues](docs/src/content/docs/reference/known-issues.md) says what to
-  run then.
-  - **Test:** `test/sql/plexaridb_graph_tam_skeleton.sql`.
+  [Updating PlexariDB](docs/src/content/docs/operations/updating.md) says what
+  to do then.
+  - **Test:** `test/sql/plexaridb_graph_tam_skeleton.sql` in the source of
+    0.3.2; the case went with the table.
 - **A crash at the first write to a graph could leave the graph unusable.**
   The server could stop between making the first file of the graph's journal
   and writing its header.  After that every read and write of the graph was

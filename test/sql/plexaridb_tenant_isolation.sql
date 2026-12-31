@@ -3437,7 +3437,6 @@ INSERT INTO pdb_nodes (node_id, node_type, node_labels, properties) VALUES
     (9327001, 'V327N', ARRAY['V327N'], '{"i": 3}');
 -- the owner's tools refuse
 SELECT pdb_node_props_write(9327012, '{"i": 20}'::jsonb);
-INSERT INTO pdb_nodes_staging (node_id, node_type) VALUES (9327050, 'V327N');
 SELECT pdb_mapped_graph_sync_nodes('v327g', 'public', 'v327_src');
 SELECT * FROM pdb_mapped_graph_create('v327g', 'public.v327_src', ARRAY['id']);
 -- an algorithm's write-back over a projection holding other tenants' nodes

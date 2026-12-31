@@ -10,11 +10,11 @@ PlexariDB keeps its data in PostgreSQL. The graph's tables (`pdb_nodes`,
 live in the graph store, a directory of files under the data directory
 (`$PGDATA/pdb_csr`). The store's writes go through the WAL stream, and a
 backup that copies the data directory copies the store with it. **A
-PostgreSQL physical backup needs no change for PlexariDB.** Two bulk
-loads are the exception, because the WAL does not carry what their store
-build takes in: the benchmark loader's ([Known Issues](/reference/known-issues/#a-graph-loaded-by-the-benchmark-loader-is-not-on-a-standby-or-in-an-older-backup))
-and one through `pdb_nodes_staging` ([Known Issues](/reference/known-issues/#loading-through-pdb_nodes_staging-can-lose-relationships-and-does-not-reach-a-standby-or-an-older-backup)).
-Take a new base backup after either. The test
+PostgreSQL physical backup needs no change for PlexariDB.** A load by
+the benchmark loader is the exception, because the WAL does not carry what
+its store build takes in ([Known Issues](/reference/known-issues/#a-graph-loaded-by-the-benchmark-loader-is-not-on-a-standby-or-in-an-older-backup)):
+take a new base backup after it. In 0.3.2 and earlier the same held for a load through
+[`pdb_nodes_staging`](/reference/known-issues/#loading-through-pdb_nodes_staging-in-032-and-earlier). The test
 suite takes backups two ways. With `pg_basebackup`, in the replication
 and recovery tests. And with pgBackRest: a full backup, an incremental
 one after the store is rebuilt, a restore in place (`--delta`) to a named
@@ -366,10 +366,9 @@ such a view.
   relationship types alone, with a warning that it carries no node.  The
   counts do not see nodes with no label and no relationship ([Known issues](/reference/known-issues/)), so a
   copy holding only such nodes dumps as empty.
-- **A dump refuses while a bulk load's nodes wait for their build** in
-  `pdb_nodes_staging`: they are in neither the node table nor the store
-  until `SELECT plexaridb.pdb_graph_store_build()` takes them in.  Run it
-  outside a transaction block, then dump.
+- **A dump refuses between the installation of 0.4.0 and the extension's update** in a
+  database where nodes wait in `pdb_nodes_staging`
+  ([Updating PlexariDB](/operations/updating/#nodes-left-in-pdb_nodes_staging)).
 - **A dump refuses inside a graph projection's restriction**, which would
   narrow it to the projection (`plexaridb_graph_dump`).  A `pg_dump` session
   is never in one.
@@ -556,8 +555,8 @@ SELECT plexaridb.pdb_audit_integrity_attach();
 
 ## Streaming replication
 
-No special configuration, but make the standbys again after a load by the benchmark loader or
-through `pdb_nodes_staging`, which the WAL does not carry
+No special configuration, but make the standbys again after a load by the benchmark loader,
+whose store build the WAL does not carry
 ([Known Issues](/reference/known-issues/#a-graph-loaded-by-the-benchmark-loader-is-not-on-a-standby-or-in-an-older-backup)). Physical streaming replication, logical
 replication, and `synchronous_commit` settings behave exactly as documented
 for PostgreSQL. Extension-specific notes:

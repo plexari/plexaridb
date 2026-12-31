@@ -34,12 +34,8 @@ RESET client_min_messages;
 \set VERBOSITY terse
 SELECT * FROM pdb_mapped_graph_create_topology('default', 'tgd.customers', ARRAY['id'], 'Customer', ARRAY['id', 'name']);
 SELECT properties ->> 'name' AS native_still_reads FROM pdb_nodes WHERE node_id = 976001;
--- So is one with nodes staged for a build.
-DELETE FROM pdb_nodes WHERE node_id = 976001;
-INSERT INTO pdb_nodes_staging (node_id, node_type, node_labels) VALUES (976002, 'TgdNative', ARRAY['TgdNative']);
-SELECT * FROM pdb_mapped_graph_create_topology('default', 'tgd.customers', ARRAY['id'], 'Customer', ARRAY['id', 'name']);
 \set VERBOSITY default
-DELETE FROM pdb_nodes_staging;
+DELETE FROM pdb_nodes WHERE node_id = 976001;
 
 -- With none, it registers, and a second source joins it.
 SELECT graph_id, nodes_synced FROM pdb_mapped_graph_create_topology('default', 'tgd.customers', ARRAY['id'], 'Customer', ARRAY['id', 'name']);
@@ -91,13 +87,6 @@ SELECT * FROM pdb_cypher('MATCH ()-[r:PLACED_BY]->() SET r.a = 1');
 DELETE FROM pdb_edges WHERE edge_type = 'PLACED_BY';
 \set VERBOSITY default
 SELECT count(*) AS nodes, (SELECT count(*) FROM pdb_edges) AS edges, (SELECT count(*) FROM pdb_edge_payload) AS payload FROM pdb_nodes;
--- A staged node is refused at the build that would take it in.
-INSERT INTO pdb_nodes_staging (node_id, node_type, node_labels) VALUES (976004, 'Note', ARRAY['Note']);
-\set VERBOSITY terse
-SELECT public.test_store_build() IS NOT NULL AS refused;
-\set VERBOSITY default
-DELETE FROM pdb_nodes_staging;
-
 -- A refresh still writes: a new row reaches the graph.
 INSERT INTO tgd.customers VALUES (4, 'Dee');
 SET client_min_messages = warning;

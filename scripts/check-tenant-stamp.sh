@@ -33,9 +33,9 @@
 #      properties, and binds them (cypher_stored_node_props), so the row a
 #      statement returns is the row it stored, stamp included;
 #   6. the owner's bulk tools -- the store's property, delta and segment
-#      writers, mapped registration and sync, the loaders' staging table
-#      -- refuse to run under a tenant, and the mapped bulk copy refuses
-#      under row security and checks the INSERT privilege;
+#      writers, mapped registration and sync -- refuse to run under a
+#      tenant, and the mapped bulk copy refuses under row security and
+#      checks the INSERT privilege;
 #   7. a relationship is the tenant's by its endpoints: one statement-level
 #      guard (edge_tenant_guard.c) on each command of pdb_edges_topology
 #      and pdb_edge_payload, with its transition tables and no WHEN clause,
@@ -336,11 +336,6 @@ for fn in ("pdb_mapped_graph_sync_nodes", "pdb_mapped_graph_sync_edges"):
                 or re.search(r"RETURN " + fn + r"\(", body)):
             fail.append(f"sql/extension/012_mapped_graph.sql: an overload of {fn} must begin "
                         "with PERFORM pdb_tenant_refuse_tool(...) or delegate to one that does")
-if not re.search(r"CREATE TRIGGER \w+ BEFORE INSERT OR UPDATE OR DELETE ON pdb_nodes_staging "
-                 r"FOR EACH STATEMENT EXECUTE FUNCTION pdb_tenant_refuse_statement\(",
-                 " ".join(schema.split())):
-    fail.append("sql/extension/001_schema.sql: pdb_nodes_staging needs its statement trigger "
-                "refusing under a tenant (pdb_tenant_refuse_statement)")
 
 # 7. the relationship guard: under a tenant no write on either relationship
 # table touches a relationship whose endpoints are not the tenant's

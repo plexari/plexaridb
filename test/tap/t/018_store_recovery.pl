@@ -334,29 +334,7 @@ is($primary->safe_psql('postgres', 'SELECT pdb_graph_store_minor_fold()'), '0',
    'primary: nothing is left to fold');
 
 # ---------------------------------------------------------------------------
-# 5. The bulk loaders' node staging is a logged heap: rows staged before a
-#    crash survive it, and the next build takes them in and empties it.  The
-#    nodes are read through pdb_nodes, the store's node set.
-# ---------------------------------------------------------------------------
-$primary->safe_psql('postgres', q{
-    INSERT INTO pdb_nodes_staging (node_id, node_type, properties, node_labels) VALUES
-        (9180001, 'TapStaged', '{"k": 1}', ARRAY['TapStaged']),
-        (9180002, 'TapStaged', '{"k": 2}', ARRAY['TapStaged']);
-});
-$primary->kill9;
-start_after_crash($primary);
-is($primary->safe_psql('postgres', 'SELECT count(*) FROM pdb_nodes_staging'), '2',
-   'primary: rows staged before a crash survive it');
-$primary->safe_psql('postgres', 'SELECT pdb_graph_store_build()');
-is($primary->safe_psql('postgres',
-       "SELECT string_agg(node_id || ':' || (properties ->> 'k'), ',' ORDER BY node_id)
-          FROM pdb_nodes WHERE node_id IN (9180001, 9180002)"),
-   '9180001:1,9180002:2', 'primary: the next build takes the staged nodes in');
-is($primary->safe_psql('postgres', 'SELECT count(*) FROM pdb_nodes_staging'), '0',
-   'primary: and empties the staging');
-
-# ---------------------------------------------------------------------------
-# 6. Crash recovery replays the store's property records as fast as it reads
+# 5. Crash recovery replays the store's property records as fast as it reads
 #    the WAL.  A record whose journal entry is already on disk was preceded
 #    by its bytes' flush, so redo skips it instead of rewriting and
 #    fsyncing the bytes one record at a time.  Every node reads back its
@@ -391,7 +369,7 @@ is($primary->safe_psql('postgres', q{
    '300', 'primary: after the crash every node reads back its last version');
 
 # ---------------------------------------------------------------------------
-# 7. A standby's redo writes property bytes and journal entries without a
+# 6. A standby's redo writes property bytes and journal entries without a
 #    flush per record, and flushes them at a cadence.  A side file says
 #    whether redo has written since its last flush, and a restart after a
 #    crash reads back the bytes of every entry written since.  The cadence
