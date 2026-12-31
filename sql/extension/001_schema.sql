@@ -567,8 +567,9 @@ AS 'MODULE_PATHNAME', 'pdb_edge_creator_guard'
 LANGUAGE C;
 
 -- The owner's tools that write graph rows outside those triggers refuse to
--- run under a tenant or a user (plexaridb.current_user_id): each calls
--- pdb_tenant_refuse_tool first.
+-- run under a tenant or a user (plexaridb.current_user_id).  Each one
+-- written in SQL calls pdb_tenant_refuse_tool first; those written in C call
+-- pdb_tenant_refuse_owner_tool, the C function behind it.
 CREATE OR REPLACE FUNCTION pdb_tenant_refuse_tool(tool TEXT)
 RETURNS VOID
 AS 'MODULE_PATHNAME', 'pdb_tenant_refuse_tool'

@@ -1158,19 +1158,27 @@ def test_loader_stops_when_a_copy_failed(tmp_path, stage, parallel):
         assert not list(tmp_path.glob("tmp.*")), "nor does the loader"
 
 
-def test_loader_commits_no_edges_when_their_properties_cannot_be_written(tmp_path):
+@pytest.mark.parametrize("setup,path,reason", [
+    ("", "pay", None),
+    ("", "gone/pay", "could not write"),                               # the directory is gone
+    ("ulimit -f 1; trap '' XFSZ;", "pay", "could not write"),          # the disk fills up
+    ("cat() { head -c 700 \"$1\"; return 1; };", "pay", "could not read"),
+])
+def test_loader_commits_no_edges_without_their_properties(tmp_path, setup, path, reason):
     """The stage writes the properties to a temporary file while it sends the
-    relationships.  When that fails, here because the directory is gone, it
-    sends an error and no COMMIT."""
+    relationships, and sends that file after them.  When either step fails, it
+    sends an error and no COMMIT.  A limit on the size of a file stands in for
+    a full disk: the rows fit in awk's buffer, so the write fails only when awk
+    closes the file."""
     loader = open(os.path.join(ROOT, "bench", "load_ldbc.sh")).read()
-    (tmp_path / "edges").write_text("a|b\n1|2\n")
+    (tmp_path / "edges").write_text("a|b\n" + "1|2\n" * 200)
     (tmp_path / "psql.sh").write_text("cat\n")
-    call = """_edges_stream "$D/edges" 1 0 0 T '{ print eid "\t" $1 "\t" $2 "\t" t "\t{\\"k\\": 1}" }' 7"""
-    for path, ends in (("gone/pay", "RAISE EXCEPTION"), ("pay", "COMMIT;")):
-        script = f"mktemp() {{ echo {tmp_path}/{path}; }}\n" + _loader_function(loader, "_edges_stream") + call
-        sent = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30,
-                              env=dict(os.environ, D=str(tmp_path), PSQL=f"bash {tmp_path}/psql.sh")).stdout
-        assert (ends in sent, "COMMIT;" in sent) == (True, path == "pay"), sent
+    call = """_edges_stream "$D/edges" 1 0 0 T '{ print eid + NR "\t" $1 "\t" $2 "\t" t "\t{\\"k\\": 1}" }' 7"""
+    script = f"mktemp() {{ echo {tmp_path}/{path}; }}\n" + _loader_function(loader, "_edges_stream") + setup + call
+    sent = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30,
+                          env=dict(os.environ, D=str(tmp_path), PSQL=f"bash {tmp_path}/psql.sh")).stdout
+    assert ("COMMIT;" in sent, "RAISE EXCEPTION" in sent) == (reason is None, reason is not None), sent
+    assert reason is None or f"\n\\.\nDO 'BEGIN RAISE EXCEPTION ''{reason}" in sent, sent
 
 
 @pytest.mark.parametrize("on_heap,says,not_says", [

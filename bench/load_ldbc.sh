@@ -420,8 +420,10 @@ _edges_stream() {
         # An error, so that psql fails and the transaction is rolled back.
         [ "$failed" = 0 ] || { echo "DO 'BEGIN RAISE EXCEPTION ''could not write $paytmp''; END';"; exit 1; }
         echo "COPY pdb_edge_payload(edge_id, properties) FROM STDIN WITH (DELIMITER E'\t');"
-        cat "$paytmp"
+        # A read that stops early can end within a row: the newline ends it.
+        cat "$paytmp" || { failed=1; echo; }
         echo '\.'
+        [ "$failed" = 0 ] || { echo "DO 'BEGIN RAISE EXCEPTION ''could not read $paytmp''; END';"; exit 1; }
         echo "COMMIT;"
     } | $PSQL -v ON_ERROR_STOP=1 -q || { rm -f "$paytmp"; return 1; }
     rm -f "$paytmp"

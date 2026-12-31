@@ -24730,7 +24730,7 @@ gs_fold_trim(const DeltaEntry *ents, int64 n, TransactionId *others_out)
     TransactionId others = gs_fold_horizon_others();
     int64   k;
 
-    gs_fold_held_own = false; /* this build's: the heap pass may add to it */
+    gs_fold_held_own = false; /* gs_own_snapshots_see sets it */
     *others_out = others;
     for (k = 0; k < n; k++)
         if (TransactionIdIsValid(ents[k].xid) && !gs_fold_admits(ents[k].xid, others))
