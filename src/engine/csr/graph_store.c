@@ -27284,12 +27284,10 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
             elog(ERROR, "graph_store_build: pdb_nodes missing node_id, node_type, or node_labels column");
         }
 
-        /* Two sources, one body: the table -- or, with the table on the
-         * access method, the store's base-only nodes formed as its rows --
-         * then the staging, whose row replaces the table's for the id it
-         * names (the first pass took the ids, under the same two
-         * snapshots).  A node the prefix wrote whole comes from its record,
-         * below, as a delta node does. */
+        /* The nodes come from the table or, with the table on the access
+         * method, from the store's base-only nodes, formed as its rows.  A
+         * node the prefix wrote whole comes from its record, below, as a
+         * delta node does. */
         if (nodes_on_store)
         {
             nodes_scan = NULL;
@@ -29592,8 +29590,8 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
          * the typed columns just captured: nothing for a node the columns
          * carry whole, else the remainder over them, spilled -- never
          * held in memory.  Every source goes through gs_plan_node_record:
-         * the store's own nodes, the heap's rows, the staging's, the delta's
-         * records and the blob log's versions. */
+         * the store's own nodes, the heap's rows, the delta's records and
+         * the blob log's versions. */
         {
             GsNodePlanSlot *np;
             int64   k4;

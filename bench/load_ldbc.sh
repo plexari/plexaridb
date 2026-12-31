@@ -108,14 +108,16 @@ trap phase_end EXIT
 # Clear and disable indexes
 phase_begin prepare
 echo "Preparing database..."
-# TRUNCATE all four bench-relevant tables so prior runs don't leak junction
-# rows (pdb_node_graphs/pdb_edge_scope rebuilt at the end).
+# TRUNCATE every table the load fills, so prior runs don't leak junction
+# rows (pdb_node_graphs/pdb_edge_scope rebuilt at the end).  The load ends
+# here when that is refused: the next step would turn tables that still hold
+# a graph into ordinary ones.
 # The triggers are enabled before the TRUNCATE: the store is emptied by
 # pdb_nodes' truncate trigger, and a load that died after the DISABLE below
 # left them off -- a TRUNCATE then gives the tables new files while the
 # store keeps every row the previous load journaled, and the next COPY
 # refuses the first edge id as a duplicate.
-cat << 'SQL' | $PSQL -q
+cat << 'SQL' | $PSQL -q -v ON_ERROR_STOP=1
 ALTER TABLE pdb_edges_topology ENABLE TRIGGER ALL;
 ALTER TABLE pdb_edge_payload ENABLE TRIGGER ALL;
 ALTER TABLE pdb_nodes ENABLE TRIGGER ALL;
@@ -414,8 +416,8 @@ _edges_stream() {
             awk -F'|' -v eid="$eid" -v foff="$from_off" -v toff="$to_off" -v t="$type" "$awk_script" | \
             awk -F'\t' -v tid="$tid" -v pay="$paytmp" '
                 { printf "%s\t%s\t%s\t%s\n", $1, $2, $3, tid
-                  if ($5 != "{}") printf "%s\t%s\n", $1, $5 > pay }
-                END { close(pay) }' || failed=1
+                  if ($5 != "{}") { printf "%s\t%s\n", $1, $5 > pay; opened = 1 } }
+                END { if (opened && close(pay) != 0) exit 1 }' || failed=1
         echo '\.'
         # An error, so that psql fails and the transaction is rolled back.
         [ "$failed" = 0 ] || { echo "DO 'BEGIN RAISE EXCEPTION ''could not write $paytmp''; END';"; exit 1; }

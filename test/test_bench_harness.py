@@ -1126,6 +1126,20 @@ shift $#; set -- $BUILDS; shift $((n - 1)); echo "built: $1"
     assert (done.returncode, count.read_text().strip()) == (status, str(tries)), done.stdout + done.stderr
 
 
+@pytest.mark.parametrize("refused", ["", "1"])
+def test_loader_stops_when_the_tables_cannot_be_emptied(tmp_path, refused):
+    """The step that empties the graph's tables, run with a psql that refuses
+    the TRUNCATE.  Going on would convert tables that still hold a graph.  As
+    the real one, this psql reports the error only with ON_ERROR_STOP."""
+    loader = open(os.path.join(ROOT, "bench", "load_ldbc.sh")).read()
+    step = loader[loader.index('echo "Preparing database..."'):loader.index("\nEDGES_ON_HEAP=0")]
+    (tmp_path / "psql.sh").write_text(
+        'if grep -q "^TRUNCATE" && [ -n "$REFUSED" ]; then case "$*" in *ON_ERROR_STOP=1*) exit 3;; esac; fi\n')
+    done = subprocess.run(["bash", "-c", "set -e\n" + step + "\necho converting"], capture_output=True, text=True,
+                          env=dict(os.environ, PSQL=f"bash {tmp_path}/psql.sh", REFUSED=refused))
+    assert (done.returncode != 0, "converting" in done.stdout) == (bool(refused), not refused), done.stdout + done.stderr
+
+
 def _loader_function(text, name):
     body = text[text.index(name + "() {"):]
     return body[:body.index("\n}\n") + 3]
@@ -1158,22 +1172,25 @@ def test_loader_stops_when_a_copy_failed(tmp_path, stage, parallel):
         assert not list(tmp_path.glob("tmp.*")), "nor does the loader"
 
 
-@pytest.mark.parametrize("setup,path,reason", [
-    ("", "pay", None),
-    ("", "gone/pay", "could not write"),                               # the directory is gone
-    ("ulimit -f 1; trap '' XFSZ;", "pay", "could not write"),          # the disk fills up
-    ("cat() { head -c 700 \"$1\"; return 1; };", "pay", "could not read"),
+@pytest.mark.parametrize("setup,path,props,reason", [
+    ("", "pay", "{k: 1}", None),
+    ("", "pay", "{}", None),                                                    # no properties at all
+    ("", "gone/pay", "{k: 1}", "could not write"),                              # the directory is gone
+    ("ulimit -f 1; trap '' XFSZ;", "pay", "{k: 1}", "could not write"),         # the disk fills up
+    ("cat() { head -c 700 \"$1\"; return 1; };", "pay", "{k: 1}", "could not read"),
 ])
-def test_loader_commits_no_edges_without_their_properties(tmp_path, setup, path, reason):
+def test_loader_commits_no_edges_without_their_properties(tmp_path, setup, path, props, reason):
     """The stage writes the properties to a temporary file while it sends the
     relationships, and sends that file after them.  When either step fails, it
     sends an error and no COMMIT.  A limit on the size of a file stands in for
     a full disk: the rows fit in awk's buffer, so the write fails only when awk
-    closes the file."""
+    closes the file.  A chunk without properties never opens that file, and is
+    committed."""
     loader = open(os.path.join(ROOT, "bench", "load_ldbc.sh")).read()
     (tmp_path / "edges").write_text("a|b\n" + "1|2\n" * 200)
     (tmp_path / "psql.sh").write_text("cat\n")
-    call = """_edges_stream "$D/edges" 1 0 0 T '{ print eid + NR "\t" $1 "\t" $2 "\t" t "\t{\\"k\\": 1}" }' 7"""
+    (tmp_path / "pay").touch()      # mktemp makes the file
+    call = """_edges_stream "$D/edges" 1 0 0 T '{ print eid + NR "\t" $1 "\t" $2 "\t" t "\tPROPS" }' 7""".replace("PROPS", props)
     script = f"mktemp() {{ echo {tmp_path}/{path}; }}\n" + _loader_function(loader, "_edges_stream") + setup + call
     sent = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30,
                           env=dict(os.environ, D=str(tmp_path), PSQL=f"bash {tmp_path}/psql.sh")).stdout
