@@ -2058,7 +2058,7 @@ usage() {
     echo "  test-docker Test Docker/Docker Compose detection"
     echo "  docs        Start documentation dev server (localhost:4321)"
     echo "  docs-build  Build documentation site for production"
-    echo "  docs-generate Regenerate API reference from plexaridb--0.3.1.sql"
+    echo "  docs-generate Regenerate API reference from plexaridb--0.3.2.sql"
     echo "  help        Show this help"
     echo ""
     echo "First time setup:"
@@ -2162,7 +2162,7 @@ main() {
             ;;
         "docs-generate")
             print_header
-            print_status "Regenerating API reference from plexaridb--0.3.1.sql..."
+            print_status "Regenerating API reference from plexaridb--0.3.2.sql..."
             node docs/scripts/generate-reference.mjs
             print_success "API reference pages regenerated!"
             ;;

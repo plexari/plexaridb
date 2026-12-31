@@ -155,7 +155,7 @@ installs the modules, but an existing benchmark database is refreshed in
 place):
 
 ```bash
-docker exec <c> psql -U postgres -d <db> -f /path/sql/extension/versions/plexaridb--0.3.1.sql
+docker exec <c> psql -U postgres -d <db> -f /path/sql/extension/versions/plexaridb--0.3.2.sql
 PDB_RELOAD_DEFAULT_MODULES=1 scripts/load_runtime_modules.sh <c> <db>
 ```
 

@@ -8,16 +8,55 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-31
+
+This release fixes two ways to lose or misread relationships, and a graph that
+could not be opened after a crash.  A rebuild of the graph store could drop
+relationships loaded for nodes that still waited in `pdb_nodes_staging`; a load
+with `pdb_graph_bulk_load` is not concerned.  Relationships of a newly added
+type could be missing from Cypher's answers, or appear under another name.
+A crash at the first write to a graph could make the graph unusable.
+
+The steps to update are to install the new files, restart PostgreSQL and run
+`ALTER EXTENSION plexaridb UPDATE` in each database.  A standby needs the new
+files and a restart too, and takes the `ALTER EXTENSION` from its primary.
+[Updating PlexariDB](https://docs.plexari.com/plexaridb/operations/updating/)
+has the steps in full.  The graph store needs no rebuild, unless Cypher already
+misses or misnames relationships of a type: then run
+`SELECT plexaridb.pdb_graph_store_build()` once, as a statement of its own.
+A standby has its own copy of the store, which that rebuild does not change.
+If a standby still misses or misnames a type, run it there too, unless the
+primary has taken in nodes from `pdb_nodes_staging` since the standby was made:
+then make the standby again from a new base backup.
+
+The update does not bring back relationships that a load already lost.
+[Known Issues](https://docs.plexari.com/plexaridb/reference/known-issues/) says
+how to repair them; read it before you load or delete anything.
+
 ### Fixed
 
-- **The container image's readiness checks use the user and database that
-  `POSTGRES_USER` and `POSTGRES_DB` name.**  With `PLEXARIDB_BOLT=open`, each
-  start logged `role "root" does not exist`.  With another `POSTGRES_USER`
-  than `postgres`, the health check logged `role "postgres" does not exist`
-  every 30 seconds.  The messages did no harm.  The health check does not read
-  `POSTGRES_USER_FILE` or `POSTGRES_DB_FILE`, so with names given that way it
-  can still log that a role or a database does not exist.
-  - **Test:** `scripts/ci/runtime-image-check.sh`.
+- **A rebuild could lose relationships of bulk-loaded nodes.**  Nodes loaded
+  into `pdb_nodes_staging` wait there while a rebuild cannot take them in: on a
+  standby, in a read-only session, or beside an older transaction.  Such a
+  rebuild dropped the relationships already loaded for them, for good.  They
+  now wait with their nodes, and so do their properties.  A standby
+  still loses them once the primary has taken the nodes in, and relationships
+  must still be loaded after their nodes.
+  [Known Issues](docs/src/content/docs/reference/known-issues.md) has both, and
+  the steps that bring lost relationships back.
+  - **Test:** `test/tap/t/095_waiting_nodes_relationships.pl`.
+- **A rolled-back rebuild could leave bulk-loaded nodes in the graph.**  This
+  concerned only nodes waiting in `pdb_nodes_staging`, the table the benchmark
+  loader fills.  When the rebuild ran in a transaction that was then rolled
+  back, the nodes stayed in the graph, and one with the id of an existing node
+  had replaced it.  A rebuild inside a transaction block is now
+  refused while nodes wait, also one that `pdb_graph_bulk_load` or the refresh
+  of a mapped graph runs: run `SELECT pdb_graph_store_build()` as a statement
+  of its own to take them in.  Some ways to interrupt a rebuild outside one,
+  such as a crash after the new store is in place, can still do this;
+  [Known Issues](docs/src/content/docs/reference/known-issues.md) says what to
+  run then.
+  - **Test:** `test/sql/plexaridb_graph_tam_skeleton.sql`.
 - **A crash at the first write to a graph could leave the graph unusable.**
   The server could stop between making the first file of the graph's journal
   and writing its header.  After that every read and write of the graph was
@@ -37,33 +76,22 @@ Each entry under Added, Changed and Fixed names the test that proves it.
   was then rolled back, the type's name stayed in the store.  The next new type
   took its number, and until another rebuild `type(r)` gave the old name and
   `MATCH` with the new one could find nothing.  A new type no longer takes a
-  number that the store has under another name.
+  number that the store has under another name.  A standby made while such a
+  name was in the store can still show it, until a rebuild on the standby.
   - **Test:** `test/tap/t/094_freed_type_number.pl`.
 - **The server log no longer promises that a failed background rebuild runs
   again.**  It runs again when something next calls for one, and the message
   says how to run it yourself.
   - **Test:** `test/tap/t/044_janitor_builds_index.pl`, for the janitor's
     message.  The WAL apply worker's has no test.
-- **A rebuild could lose relationships of bulk-loaded nodes.**  Nodes loaded
-  into `pdb_nodes_staging` wait there while a rebuild cannot take them in: on a
-  standby, in a read-only session, or beside an older transaction.  Such a
-  rebuild dropped the relationships already loaded for them, for good.  They
-  now wait with their nodes, and so do their properties.  A standby
-  still loses them once the primary has taken the nodes in, and relationships
-  must still be loaded after their nodes: see
-  [Known Issues](docs/src/content/docs/reference/known-issues.md).
-  - **Test:** `test/tap/t/095_waiting_nodes_relationships.pl`.
-- **A rolled-back rebuild could leave bulk-loaded nodes in the graph.**  This
-  concerned only nodes waiting in `pdb_nodes_staging`, the table the benchmark
-  loader fills.  When the rebuild ran in a transaction that was then rolled
-  back, the nodes stayed in the graph, and one with the id of an existing node
-  had replaced it.  A rebuild inside a transaction block is now
-  refused while nodes wait: run `SELECT pdb_graph_store_build()` as a statement
-  of its own to take them in.  Some ways to interrupt a rebuild outside one,
-  such as a crash after the new store is in place, can still do this;
-  [Known Issues](docs/src/content/docs/reference/known-issues.md) says what to
-  run then.
-  - **Test:** `test/sql/plexaridb_graph_tam_skeleton.sql`.
+- **The container image's readiness checks use the user and database that
+  `POSTGRES_USER` and `POSTGRES_DB` name.**  With `PLEXARIDB_BOLT=open`, each
+  start logged `role "root" does not exist`.  With another `POSTGRES_USER`
+  than `postgres`, the health check logged `role "postgres" does not exist`
+  every 30 seconds.  The messages did no harm.  The health check does not read
+  `POSTGRES_USER_FILE` or `POSTGRES_DB_FILE`, so with names given that way it
+  can still log that a role or a database does not exist.
+  - **Test:** `scripts/ci/runtime-image-check.sh`.
 
 ## [0.3.1] - 2026-12-30
 
