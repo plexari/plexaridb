@@ -44,6 +44,15 @@ Each entry under Added, Changed and Fixed names the test that proves it.
   says how to run it yourself.
   - **Test:** `test/tap/t/044_janitor_builds_index.pl`, for the janitor's
     message.  The WAL apply worker's has no test.
+- **A rebuild could lose relationships of bulk-loaded nodes.**  Nodes loaded
+  into `pdb_nodes_staging` wait there while a rebuild cannot take them in: on a
+  standby, in a read-only session, or beside an older transaction.  Such a
+  rebuild dropped the relationships already loaded for them, for good.  They
+  now wait with their nodes, and so do their properties.  A standby
+  still loses them once the primary has taken the nodes in, and relationships
+  must still be loaded after their nodes: see
+  [Known Issues](docs/src/content/docs/reference/known-issues.md).
+  - **Test:** `test/tap/t/095_waiting_nodes_relationships.pl`.
 - **A rolled-back rebuild could leave bulk-loaded nodes in the graph.**  This
   concerned only nodes waiting in `pdb_nodes_staging`, the table the benchmark
   loader fills.  When the rebuild ran in a transaction that was then rolled

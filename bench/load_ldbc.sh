@@ -583,8 +583,8 @@ fi
 # not resident memory.
 # Guarded: the build stages ~34 bytes/edge in memory (tens of GB at the
 # larger scale factors) and an OOM kill here must not sink a load that took
-# hours — the data itself is fine without the store; only the CSR
-# fast-path functions need it. On a memory-tight host, rerun
+# hours: rows loaded into heap tables are fine without the store, and nodes
+# waiting in pdb_nodes_staging stay there for the next build. On a memory-tight host, rerun
 # `SELECT pdb_graph_store_build()` later or on the target machine.
 phase_begin csr_build
 echo "Building graph store (CSR)..."
@@ -596,8 +596,9 @@ STORE_BUILD_FAILED=0
 # never fires, and the swap runs over a refused build.
 # The store columns and indexes the LDBC reads use (bench/ldbc_registrations.sql,
 # the list the LDBC harness reads too).  When the nodes loaded into pdb_nodes
-# they are declared in the build's own transaction: the one build captures them, and the janitor, told of a
-# declaration at commit, finds them built and builds nothing beside it.
+# they are declared in the build's own transaction: the one build captures
+# them, and the janitor, told of a declaration at commit, finds them built and
+# builds nothing beside it.
 # While nodes wait in pdb_nodes_staging a build in a transaction block is
 # refused, so there the declarations commit first.  The janitor may
 # then be building already, and this build is skipped while it does, or an
@@ -611,6 +612,7 @@ build_store() {
             | $PSQL -tA -v ON_ERROR_STOP=1
         return
     fi
+    BUILD_WARNING="WARN: graph store build failed (likely memory); the graph may lack the loaded nodes until a store build takes them in"
     { echo "BEGIN;"; cat "$REGISTRATIONS"; echo "COMMIT;"; } | $PSQL -tA -v ON_ERROR_STOP=1 || return 1
     local try built left
     for try in $(seq 1 "${LDBC_BUILD_TRIES:-240}"); do

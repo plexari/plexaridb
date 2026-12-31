@@ -138,6 +138,9 @@ if b:
                    "(gs_base_journal_pos_ex(..., false)): a build does not read segments")
     if b.count("gs_fold_trim(") < 2:
         bad.append(f"{GS}: both branches of gs_build_delta_prefix must cut with gs_fold_trim")
+    if len(re.findall(r"admitted = gs_fold_trim_waiting\(\w+, gs_fold_trim\(\w+, \w+, others\), waiting_nodes\);", b)) != 2:
+        bad.append(f"{GS}: both branches of gs_build_delta_prefix must cut at a relationship of a "
+                   "waiting node, or the build loses it")
     if "TransactionIdIsInProgress(" not in b:
         bad.append(f"{GS}: gs_build_delta_prefix's buffer branch must stop at a writer in progress")
     if "gs_journal_collect_committed(" in b:
@@ -171,6 +174,10 @@ if b:
         bad.append(f"{GS}: graph_store_build_pg must take its prefix from gs_build_delta_prefix")
     if "delta_consume_prefix(fold_consume_n" not in b:
         bad.append(f"{GS}: graph_store_build_pg must consume fold_consume_n entries")
+    if b.count("waiting_nodes = gs_staged_node_ids(staging_oid);") != 2 or \
+            b.find("waiting_nodes = gs_staged_node_ids(") > b.find("gs_build_delta_prefix("):
+        bad.append(f"{GS}: a build that leaves the staging must read its node ids before it takes "
+                   "the prefix")
     st = b.find("pdb_nodes_staging")
     tr = b.find("TRUNCATE %s")
     if st < 0 or tr < 0 or "gs_fold_admits(" not in b[st:tr]:
