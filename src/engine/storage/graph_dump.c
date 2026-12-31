@@ -523,41 +523,6 @@ gd_scan_reset(GdScanDesc *s)
     s->stream = NULL;
 }
 
-/*
- * Refuse a dump while the bulk loaders' staging (pdb_nodes_staging) holds
- * rows.  A bulk load stages its nodes there and a store build takes them
- * in; until it does, they are in neither pdb_nodes nor the store, so a
- * stream read now would leave them out without a word.  Asked at the
- * scan's start and again before the end row: the staging is read under the
- * scan's snapshot, as every read of the stream is, so the second answer is
- * the first, and is asked so that a change to how the reads take their
- * snapshot cannot let staged rows go unrefused.
- */
-static void
-gd_refuse_staging(void)
-{
-    int         nest = gd_pin_path();
-    bool        staged;
-    bool        isnull;
-
-    SPI_connect();
-    if (SPI_execute("SELECT EXISTS (SELECT 1 FROM plexaridb.pdb_nodes_staging)", true, 1)
-        != SPI_OK_SELECT || SPI_processed != 1)
-        elog(ERROR, "pdb_graph_dump: the staged nodes could not be read");
-    staged = DatumGetBool(SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1,
-                                        &isnull));
-    SPI_finish();
-    gd_unpin_path(nest);
-    if (staged)
-        ereport(ERROR,
-                (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
-                 errmsg("pdb_graph_dump cannot read the graph while a bulk load's nodes wait "
-                        "in pdb_nodes_staging"),
-                 errdetail("Staged nodes reach the graph only through a store build; a dump "
-                           "taken now would leave them out."),
-                 errhint("Run SELECT plexaridb.pdb_graph_store_build(); then dump again.")));
-}
-
 static TableScanDesc
 gd_scan_begin(Relation rel, Snapshot snapshot, int nkeys, ScanKey key,
               ParallelTableScanDesc pscan, uint32 flags)
@@ -586,7 +551,9 @@ gd_scan_begin(Relation rel, Snapshot snapshot, int nkeys, ScanKey key,
         return (TableScanDesc) s;
 
     gd_refuse_projection();
-    gd_refuse_staging();
+    /* Under the scan's snapshot, as every read of the stream is; asked again
+     * before the end row. */
+    graph_store_refuse_waiting_nodes(GetActiveSnapshot(), false, "the graph cannot be dumped");
 
     /* A database with no store file (one copied with CREATE DATABASE ...
      * TEMPLATE, or upgraded without its store directory) has no node or
@@ -813,7 +780,8 @@ gd_scan_getnextslot(TableScanDesc sscan, ScanDirection direction, TupleTableSlot
         }
         if (s->stage == GD_END)
         {
-            gd_refuse_staging();
+            graph_store_refuse_waiting_nodes(GetActiveSnapshot(), false,
+                                             "the graph cannot be dumped");
             gd_store_row(s, slot, GD_END, JsonbPGetDatum(gd_end_body(s)));
             s->stage = GD_KINDS;
             return true;
@@ -1090,10 +1058,10 @@ static const char *const gd_target_check =
     " WHEN EXISTS (SELECT 1 FROM plexaridb.pdb_graphs WHERE graph_id <> 1) THEN 'a named graph'"
     " WHEN EXISTS (SELECT 1 FROM plexaridb.pdb_property_graphs WHERE graph_name <> 'default') THEN"
     "   'a property graph'"
-    " WHEN EXISTS (SELECT 1 FROM plexaridb.pdb_nodes_staging) THEN 'nodes staged for a build'"
     " WHEN EXISTS (SELECT 1 FROM plexaridb.pdb_mapped_graph_owner)"
     "   OR EXISTS (SELECT 1 FROM plexaridb.pdb_mapped_graph_mappings) THEN 'a registered graph'"
-    " WHEN EXISTS (SELECT 1 FROM plexaridb.pdb_mapped_node_map) THEN 'a registered graph''s node map'"
+    " WHEN EXISTS (SELECT 1 FROM plexaridb.pdb_mapped_node_map) THEN 'a registered graph''s node "
+    "map'"
     " WHEN EXISTS (SELECT 1 FROM plexaridb.pdb_mapped_change_log) THEN"
     "   'a registered graph''s change log'"
     " END";

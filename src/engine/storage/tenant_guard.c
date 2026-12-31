@@ -536,9 +536,10 @@ pdb_edge_creator_guard(PG_FUNCTION_ARGS)
 
 PG_FUNCTION_INFO_V1(pdb_tenant_refuse_statement);
 
-/* A statement trigger for a table the owner's tools write outside the node
- * trigger (the staging table): refuses under a tenant.  TG_ARGV[0] names
- * the tool. */
+/* A statement trigger that refuses under a tenant.  TG_ARGV[0] names the
+ * tool.  Releases before 0.4.0 put it on pdb_nodes_staging, and a database
+ * keeps that table until ALTER EXTENSION plexaridb UPDATE drops it: without
+ * this function, nobody could move the table's rows out of it first. */
 Datum
 pdb_tenant_refuse_statement(PG_FUNCTION_ARGS)
 {

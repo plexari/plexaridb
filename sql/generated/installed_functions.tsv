@@ -1826,7 +1826,6 @@ pdb_targeted_attack	record
 pdb_temporal_degree	record
 pdb_temporal_diff	interval
 pdb_temporal_type	text
-pdb_tenant_refuse_statement	trigger
 pdb_tenant_refuse_tool	void
 pdb_timed_out_queries	record
 pdb_timezone_offset	interval

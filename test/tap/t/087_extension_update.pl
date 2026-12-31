@@ -9,12 +9,14 @@ use strict;
 use warnings;
 use File::Basename;
 use File::Copy;
-use File::Path qw(make_path);
 use File::Spec;
-use IO::Uncompress::Gunzip qw(gunzip $GunzipError);
 use PostgreSQL::Test::Cluster;
 use PostgreSQL::Test::Utils;
 use Test::More;
+
+use FindBin;
+use lib "$FindBin::RealBin/../perl";
+use UpdateInstall;
 
 # ============================================================================
 # ALTER EXTENSION plexaridb UPDATE turns a database of the previous release
@@ -27,12 +29,6 @@ use Test::More;
 # version yet (plexaridb--<previous>--unreleased.sql) or, straight after a
 # release, the one that ends at plexaridb.control's version.  The previous
 # release's install script is kept, compressed, in test/upgrade/.
-#
-# CREATE EXTENSION and ALTER EXTENSION read their scripts from PostgreSQL's
-# share directory.  This test puts its scripts in a copy of that directory:
-# PostgreSQL finds the directory from the place of its own binary, so a copy
-# of the binaries beside it reads the copy, and the installed files stay as
-# they are.
 # ============================================================================
 
 my $root = File::Spec->rel2abs(
@@ -43,15 +39,6 @@ open(my $ctl, '<', "$root/plexaridb.control") or die $!;
 my ($current) = map { /^default_version = '(.*)'/ ? $1 : () } <$ctl>;
 close($ctl);
 
-sub release_script
-{
-    my ($version) = @_;
-    my $gz = "$root/test/upgrade/plexaridb--$version.sql.gz";
-    my $sql;
-    gunzip($gz => \$sql) or die "$gz: $GunzipError";
-    return $sql;
-}
-
 my @pending = glob("$versions/plexaridb--*--unreleased.sql");
 if (!@pending)
 {
@@ -60,7 +47,7 @@ if (!@pending)
     # change to the SQL after the release starts the next script.
     if ($current !~ /-/)
     {
-        ok(slurp_file("$versions/plexaridb--$current.sql") eq release_script($current),
+        ok(slurp_file("$versions/plexaridb--$current.sql") eq release_script($root, $current),
             "the SQL is that of release $current, which has its upgrade script")
             or die("the SQL changed since release $current: put the change in a new "
                 . "sql/extension/versions/plexaridb--$current--unreleased.sql or, if v$current is not "
@@ -72,29 +59,14 @@ is(scalar(@pending), 1, 'one upgrade script leads to the SQL of this tree')
 my ($previous, $target) = basename($pending[0]) =~ /^plexaridb--(.+)--(.+)\.sql$/;
 note("updating $previous to $target");
 
-# ---------------------------------------------------------------------------
-# The copy of the installation.
-# ---------------------------------------------------------------------------
-my $copy = PostgreSQL::Test::Utils::tempdir();
-my %place;
-for my $what (qw(bindir sharedir pkglibdir))
-{
-    my ($path) = run_command([ 'pg_config', "--$what" ]);
-    $place{$what} = $path;
-    make_path(dirname("$copy$path"));
-}
-system_or_bail('cp', '-rL', $place{bindir}, "$copy$place{bindir}");
-system_or_bail('cp', '-rL', $place{sharedir}, "$copy$place{sharedir}");
-symlink($place{pkglibdir}, "$copy$place{pkglibdir}") or die "symlink: $!";
-
-my $scripts = "$copy$place{sharedir}/extension";
+my ($install_path, $scripts) = copied_installation();
 unlink(glob("$scripts/plexaridb--*.sql"), "$scripts/plexaridb.control");
 copy("$root/plexaridb.control", $scripts) or die $!;
 copy($pending[0], $scripts) or die $!;
 copy("$versions/plexaridb--$current.sql", "$scripts/plexaridb--$target.sql") or die $!;
-append_to_file("$scripts/plexaridb--$previous.sql", release_script($previous));
+append_to_file("$scripts/plexaridb--$previous.sql", release_script($root, $previous));
 
-my $node = PostgreSQL::Test::Cluster->new('update', install_path => dirname("$copy$place{bindir}"));
+my $node = PostgreSQL::Test::Cluster->new('update', install_path => $install_path);
 $node->init;
 $node->append_conf('postgresql.conf', "shared_preload_libraries = 'plexaridb'");
 $node->start;

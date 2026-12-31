@@ -1012,7 +1012,6 @@ INSERT INTO public.rr_graph_functions VALUES
     ('pdb_tam_node_props_reads'),
     ('pdb_tam_node_scans'),
     ('pdb_tam_topology_scans'),
-    ('pdb_tenant_refuse_statement'),
     ('pdb_tenant_refuse_tool'),
     ('pdb_top_nodes'),
     ('pdb_topn_nodes'),

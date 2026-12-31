@@ -736,8 +736,8 @@ def test_loader_loads_edges_through_heap_tables_on_a_store_backed_layout():
     for a duplicate id, and once the delta buffer overflows every
     transaction's first probe reads and sorts the whole journal, which at
     a bulk load's size makes every chunk slow.  The loader switches the two edge tables to heap after its TRUNCATE,
-    lets the build read them, and moves them back through the two
-    migrations that moved them the first time."""
+    lets the build read them, and moves them and pdb_nodes back through
+    the three migrations that moved them the first time."""
     text = open(os.path.join(ROOT, "bench", "load_ldbc.sh")).read()
     trunc = text.index("TRUNCATE pdb_edges_topology")
     switch = text.index("ALTER TABLE pdb_edges_topology SET ACCESS METHOD heap")
@@ -1146,14 +1146,31 @@ def test_loader_stops_when_a_copy_failed(tmp_path, stage, parallel):
     call = {"_nodes_stream": """run_stage _nodes_stream "$D/f$n" 0 T '{ print $1 }'""",
             "_edges_stream": """run_stage _edges_stream "$D/f$n" $n 0 0 T '{ print eid "\\t" $1 "\\t" $2 "\\t" t "\\t{}" }' 7"""}[stage]
     script = tmp_path / "run.sh"
-    script.write_text("set -e\nAWK_JESC=\n" + setup + _loader_function(loader, stage)
+    script.write_text("set -e\nAWK_JESC=\nphase_end() { :; }\n" + setup + _loader_function(loader, stage)
                       + f"for n in 1 2 3; do {call}; done\nstage_barrier\necho loaded\n")
     for fail in ("", "1"):
         done = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=dict(
             os.environ, D=str(tmp_path), PSQL=f"bash {psql}", FAIL=fail, LDBC_PARALLEL=parallel,
-            TMPDIR=str(tmp_path), PHASE_LOG=str(tmp_path / "phases")))
+            TMPDIR=str(tmp_path), PHASE_LOG="/dev/null", EDGES_ON_HEAP="1"))
         assert (done.returncode != 0, "loaded" in done.stdout) == (bool(fail), not fail), done.stdout + done.stderr
+        assert ("load into a new database" in done.stderr) == bool(fail), done.stderr
         assert not list(tmp_path.glob("ldbc_payload_*")), "a stage leaves no temporary file"
+        assert not list(tmp_path.glob("tmp.*")), "nor does the loader"
+
+
+def test_loader_commits_no_edges_when_their_properties_cannot_be_written(tmp_path):
+    """The stage writes the properties to a temporary file while it sends the
+    relationships.  When that fails, here because the directory is gone, it
+    sends an error and no COMMIT."""
+    loader = open(os.path.join(ROOT, "bench", "load_ldbc.sh")).read()
+    (tmp_path / "edges").write_text("a|b\n1|2\n")
+    (tmp_path / "psql.sh").write_text("cat\n")
+    call = """_edges_stream "$D/edges" 1 0 0 T '{ print eid "\t" $1 "\t" $2 "\t" t "\t{\\"k\\": 1}" }' 7"""
+    for path, ends in (("gone/pay", "RAISE EXCEPTION"), ("pay", "COMMIT;")):
+        script = f"mktemp() {{ echo {tmp_path}/{path}; }}\n" + _loader_function(loader, "_edges_stream") + call
+        sent = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30,
+                              env=dict(os.environ, D=str(tmp_path), PSQL=f"bash {tmp_path}/psql.sh")).stdout
+        assert (ends in sent, "COMMIT;" in sent) == (True, path == "pay"), sent
 
 
 @pytest.mark.parametrize("on_heap,says,not_says", [
@@ -1204,12 +1221,10 @@ def test_loader_refuses_an_invalid_node_chunk(tmp_path, chunk, accepted):
 
 
 def test_loader_writes_nodes_to_the_node_table():
-    """Nodes that a build takes in from pdb_nodes_staging are in no WAL record,
-    so a standby, or a restore of an older base backup, ends without them.
-    The loader only empties that table."""
+    """The WAL carries what is written to pdb_nodes, so a standby and a restore
+    of an older base backup have the nodes too."""
     loader = open(os.path.join(ROOT, "bench", "load_ldbc.sh")).read()
-    uses = [l for l in loader.splitlines() if "pdb_nodes_staging" in l]
-    assert uses and all(l.startswith("TRUNCATE ") for l in uses), uses
+    assert "COPY pdb_nodes(node_id" in loader and "pdb_nodes_staging" not in loader
 
 
 def _write_ldbc_fixture(root, sf="tiny"):
@@ -1366,7 +1381,8 @@ def test_loaded_graph_carries_every_registration_and_needs_no_rebuild(tmp_path, 
         assert "heap_tids=no" in info, f"the loaded store keeps row locations of tables the load dropped: {info}"
         lost = members_before - set(_dev_psql(db, _EXTENSION_MEMBERS).splitlines())
         assert not lost, f"the load left the extension without: {sorted(lost)}"
-        # the counts the Cypher planner reads are those of the loaded rows
+        # The label counts are those of the loaded rows, and every type's
+        # count is in the table the Cypher planner reads.
         assert _dev_psql(db, "SELECT label || '=' || count FROM pdb_label_counts ORDER BY label").split() == [
             "Comment=2", "Forum=1", "Organisation=2", "Person=4", "Place=2", "Post=2", "Tag=2", "TagClass=2"]
         assert _dev_psql(db, "SELECT count(*) FROM (SELECT edge_type, count(*) FROM pdb_edges GROUP BY 1 "

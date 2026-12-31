@@ -347,7 +347,6 @@ STORE_AUX = {
     "pdb_edges": "the view over the two edge source tables",
     "pdb_edge_scope": "the membership junction, whose policy follows its edge",
     "pdb_edge_type_counts": "the edge type catalog: names and ids",
-    "pdb_nodes_staging": "the bulk loader's staged pdb_nodes rows, which the build moves into pdb_nodes",
     "pdb_store_node_epoch": "the store's own epoch",
     "pdb_store_node_writers": "the store's own epoch: the xids of committed node writers, no graph data",
     "pdb_store_node_stamp": "the store's own epoch: the last build's sequence number and snapshot, no graph data",

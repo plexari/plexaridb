@@ -119,23 +119,7 @@ $primary->wait_for_catchup($standby, 'replay', $lsn);
 my $sb_nodes2 = $standby->safe_psql('postgres', 'SELECT COUNT(*) FROM pdb_nodes');
 is($sb_nodes2, '6', 'standby: subsequent primary write replicates (catchup)');
 
-# 4. A node staged on the primary for its next build (the bulk loaders'
-#    staging) is left alone by the standby's build: a standby cannot empty
-#    the staging, so only the primary's build takes it in.
-$primary->safe_psql('postgres', q{
-    INSERT INTO pdb_nodes_staging (node_id, node_type, node_labels)
-    VALUES (1301, 'person', ARRAY['person']);
-});
-$lsn = $primary->lsn('insert');
-$primary->wait_for_catchup($standby, 'replay', $lsn);
-$standby->safe_psql('postgres', 'SELECT pdb_graph_store_build()');
-is($standby->safe_psql('postgres', 'SELECT count(*) FROM pdb_nodes_staging'), '1',
-   "standby: its build leaves the primary's staged node alone");
-$primary->safe_psql('postgres', 'SELECT pdb_graph_store_build()');
-is($primary->safe_psql('postgres', 'SELECT count(*) FROM pdb_nodes_staging'), '0',
-   'primary: its build takes the staged node in and empties the staging');
-
-# 4b. Reads under row security take the SQL path on a standby.  The store
+# 4. Reads under row security take the SQL path on a standby.  The store
 #     serves them on a primary because every base it builds holds only
 #     changes every open snapshot sees; a standby's base was not built
 #     against the standby's snapshots, so the store's row filter refuses

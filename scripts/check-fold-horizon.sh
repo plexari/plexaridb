@@ -37,13 +37,14 @@
 # 2. gs_build_delta_prefix: its journal read is GS_COLLECT_SETTLED (stops
 #    at a writer in progress) from the base's own position, its buffer
 #    branch stops at a writer in progress (TransactionIdIsInProgress), and
-#    both branches end in gs_fold_trim.
+#    both branches end in gs_fold_trim, and then in gs_fold_trim_late_nodes,
+#    which keeps a relationship behind the cut with a node of its own.
 # 3. graph_store_minor_fold_locked: reads GS_COLLECT_SETTLED, cuts with
 #    gs_fold_trim, records fold_cut as the segment's journal position, and
 #    copies nothing from the shared buffer (slot->entries).
 # 4. graph_store_build_pg: takes the prefix from gs_build_delta_prefix and
-#    reads no buffer entry itself; consumes fold_consume_n; the staging
-#    enters only past gs_fold_admits; a hot edge property the build
+#    reads no buffer entry itself; consumes fold_consume_n; refuses while
+#    a database not yet updated holds nodes in pdb_nodes_staging; a hot edge property the build
 #    captures through SQL is left marked changed when the fold held
 #    changes back.
 # 5. GS_COLLECT_SETTLED is used by those two fold functions only, and
@@ -138,9 +139,9 @@ if b:
                    "(gs_base_journal_pos_ex(..., false)): a build does not read segments")
     if b.count("gs_fold_trim(") < 2:
         bad.append(f"{GS}: both branches of gs_build_delta_prefix must cut with gs_fold_trim")
-    if len(re.findall(r"admitted = gs_fold_trim_waiting\(\w+, gs_fold_trim\(\w+, \w+, others\), waiting_nodes\);", b)) != 2:
-        bad.append(f"{GS}: both branches of gs_build_delta_prefix must cut at a relationship of a "
-                   "waiting node, or the build loses it")
+    if len(re.findall(r"admitted = gs_fold_trim_late_nodes\(\w+, admitted, \w+, &late\);", b)) != 2:
+        bad.append(f"{GS}: both branches of gs_build_delta_prefix must cut before a relationship "
+                   "whose node is behind the cut, or the build loses it")
     if "TransactionIdIsInProgress(" not in b:
         bad.append(f"{GS}: gs_build_delta_prefix's buffer branch must stop at a writer in progress")
     if "gs_journal_collect_committed(" in b:
@@ -174,20 +175,10 @@ if b:
         bad.append(f"{GS}: graph_store_build_pg must take its prefix from gs_build_delta_prefix")
     if "delta_consume_prefix(fold_consume_n" not in b:
         bad.append(f"{GS}: graph_store_build_pg must consume fold_consume_n entries")
-    if b.count("waiting_nodes = gs_staged_node_ids(staging_oid);") != 2 or \
-            b.find("waiting_nodes = gs_staged_node_ids(") > b.find("gs_build_delta_prefix("):
-        bad.append(f"{GS}: a build that leaves the staging must read its node ids before it takes "
-                   "the prefix")
-    st = b.find("pdb_nodes_staging")
-    tr = b.find("TRUNCATE %s")
-    if st < 0 or tr < 0 or "gs_fold_admits(" not in b[st:tr]:
-        bad.append(f"{GS}: the staging must pass gs_fold_admits before the build reads and "
-                   "empties it")
-    if st < 0 or tr < 0 or not re.search(
-            r"if \(hz_rows > 0 && IsInTransactionBlock\(true\)\) ereport\( ?ERROR",
-            re.sub(r"\s+", " ", b[st:tr])):
-        bad.append(f"{GS}: a build in a transaction block must be refused while nodes are staged: "
-                   "a rollback does not take them out of the published base")
+    chk = b.find("graph_store_refuse_waiting_nodes(NULL, true,")
+    if chk < 0 or chk > b.find("pre_build_delta_count = build_slot->count"):
+        bad.append(f"{GS}: a build must refuse nodes left in pdb_nodes_staging before it reads the "
+                   "delta's extent, or it loses their relationships")
     if not re.search(r"if \(fold_held_n > 0\) hot_emeta_loc\[hpf\]\.clean = 0;", b):
         bad.append(f"{GS}: a hot edge property captured through SQL must be left dirty when "
                    "the fold held changes back")
@@ -228,6 +219,13 @@ b, p = need("graph_store_build_pg"), need("gs_build_place_base")
 if b and p and ("gs_build_place_base(" not in b or "unlink(graph_store_floor_path())" not in p):
     bad.append(f"{GS}: a build's publish must remove the floor its base supersedes")
 
+for fn, empties in (("graph_store_truncate_hold_tables", "LockRelationOid("),
+                    ("graph_store_truncate_trigger", "gs_journal_roll(")):
+    b = need(fn)
+    if b and not 0 <= b.find("graph_store_refuse_waiting_nodes(NULL, true,") < b.find(empties):
+        bad.append(f"{GS}: {fn} must refuse nodes left in pdb_nodes_staging before anything is "
+                   "emptied: the build at its end refuses them, with the graph gone")
+
 # 7. a TRUNCATE in the WAL
 b = need("graph_store_truncate_trigger")
 if b and not re.search(r"gs_journal_roll\([^;]*, true\);", b):
@@ -248,6 +246,6 @@ if bad:
     for x in bad:
         print("  " + x)
     sys.exit(1)
-print("check-fold-horizon: OK (the build's prefix, the staging, the minor fold, replay and the "
+print("check-fold-horizon: OK (the build's prefix, the minor fold, replay and the "
       "TRUNCATE floor pass the fold's admission)")
 PY

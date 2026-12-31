@@ -1654,7 +1654,7 @@ VALUES (977359, 977301, 977394, pdb_edge_type_id('V94K'));
 UPDATE pdb_edges_topology SET to_node = to_node WHERE edge_id = 977359;
 COMMIT;
 -- DISABLE TRIGGER ALL turns the check off, as it turns foreign keys off: a
--- bulk loader's edges go in while their nodes wait in the staging table.
+-- relationship then goes in though one of its nodes does not exist.
 ALTER TABLE pdb_edges_topology DISABLE TRIGGER ALL;
 INSERT INTO pdb_edges_topology (edge_id, from_node, to_node, edge_type_id)
 VALUES (977360, 977393, 977301, pdb_edge_type_id('V94K'));
@@ -1695,98 +1695,6 @@ DELETE FROM pdb_nodes WHERE node_type = 'V94Heap';
 DELETE FROM pdb_edges_topology WHERE edge_id BETWEEN 977350 AND 977369;
 DELETE FROM pdb_nodes WHERE node_id BETWEEN 977301 AND 977309;
 DELETE FROM pdb_edge_type_counts WHERE edge_type IN ('V94K', 'V94H');
-
--- ============================================================================
--- The bulk loader's staging path.  A bulk load writes its
--- nodes to pdb_nodes_staging, a heap, and builds: the build takes the staged
--- rows in as a second node source, a staged row replacing the node the store
--- holds for its id, and empties the staging.  Read here through pdb_nodes,
--- the store's one node set.
--- ============================================================================
--- A node the store holds, written through the access method.
-INSERT INTO pdb_nodes (node_id, node_type, properties, node_labels)
-VALUES (977501, 'V95Node', '{"v": "am"}', ARRAY['V95Node']);
--- Two new nodes, and a row for the node the store holds, are staged.
-INSERT INTO pdb_nodes_staging (node_id, node_type, properties, node_labels) VALUES
-  (977502, 'V95Node', '{"v": "staged"}', ARRAY['V95Node']),
-  (977503, 'V95Node', '{"v": "staged"}', ARRAY['V95Node', 'V95Extra']),
-  (977501, 'V95Node', '{"v": "restaged"}', ARRAY['V95Node']);
--- A staged node reaches queries only through the build that takes it in.
-SELECT count(*) AS visible_before_build FROM pdb_nodes WHERE node_id IN (977502, 977503);
--- A relationship loaded with them, past the foreign keys as the loader does.
-SET session_replication_role = replica;
-INSERT INTO pdb_edges_topology (edge_id, from_node, to_node, edge_type_id)
-VALUES (977590, 977502, 977503, pdb_edge_type_id('V95STAGED'));
-RESET session_replication_role;
--- A build in a transaction block is refused while they wait: a rollback
--- could not take them out of the base again.  Nothing changes, and the
--- build below, on its own, takes in the nodes and the relationship.
-BEGIN;
-SELECT public.test_store_build();
-ROLLBACK;
-SELECT node_id, properties ->> 'v' AS v FROM pdb_nodes WHERE node_id BETWEEN 977501 AND 977503 ORDER BY 1;
-SELECT count(*) AS staged_after_refusal FROM pdb_nodes_staging;
-SET client_min_messages = warning;
-DO $$ BEGIN PERFORM public.test_store_build(); END $$;
-SET client_min_messages = notice;
--- The build took in the new nodes with their labels, and the staged row in
--- place of the node the store held; the staging table is empty.
-SELECT node_id, node_type, properties ->> 'v' AS v, node_labels
-FROM pdb_nodes WHERE node_id BETWEEN 977501 AND 977503 ORDER BY 1;
-SELECT count(*) AS still_staged FROM pdb_nodes_staging;
-SELECT id_from, id_to FROM (
-  SELECT r->>'a' AS id_from, r->>'b' AS id_to
-  FROM pdb_cypher('MATCH (a)-[:V95STAGED]->(b) RETURN id(a) AS a, id(b) AS b') r) e;
--- The staged rows passed no trigger of the node table, so the build
--- rebuilt what those triggers keep: a label MATCH finds them, and the label
--- counts hold them.
-SELECT count(*) AS staged_by_label FROM pdb_cypher('MATCH (n:V95Node) RETURN id(n) AS id') r
-WHERE (r->>'id')::bigint BETWEEN 977501 AND 977503;
-SELECT count(*) AS staged_extra_label FROM pdb_cypher('MATCH (n:V95Extra) RETURN id(n) AS id') r;
-SELECT label, count FROM pdb_label_counts WHERE label IN ('V95Node', 'V95Extra') ORDER BY label;
--- An id staged twice makes the build refuse, and the staging table keeps
--- its rows.
-INSERT INTO pdb_nodes_staging (node_id, node_type, node_labels) VALUES
-  (977504, 'V95Node', ARRAY['V95Node']), (977504, 'V95Other', ARRAY['V95Other']);
-DO $$ BEGIN PERFORM public.test_store_build(); END $$;
-SELECT count(*) AS kept_after_refusal FROM pdb_nodes_staging WHERE node_id = 977504;
-DELETE FROM pdb_nodes_staging WHERE node_id = 977504;
-
--- A staged row older than one of the staging's columns: a column added by
--- ALTER TABLE after the row was written is not in the row's tuple, and the
--- column's value for it is the missing value the catalog records.  The build
--- reads such a row's membership as that value, never as the bytes that
--- follow the tuple on its page (which is what an unchecked attribute read
--- returns, and which could put nodes outside the default graph).
-INSERT INTO pdb_nodes_staging (node_id, node_type, node_labels) VALUES
-  (977505, 'V95Node', ARRAY['V95Node']),
-  (977506, 'V95Node', ARRAY['V95Node']);
-ALTER TABLE pdb_nodes_staging DROP COLUMN graph_id, DROP COLUMN in_default;
-ALTER TABLE pdb_nodes_staging
-    ADD COLUMN graph_id INTEGER NOT NULL DEFAULT 3,
-    ADD COLUMN in_default BOOLEAN NOT NULL DEFAULT false;
-ALTER TABLE pdb_nodes_staging
-    ALTER COLUMN graph_id SET DEFAULT 1,
-    ALTER COLUMN in_default SET DEFAULT true;
--- The two rows carry the columns' missing values, the defaults at the ADD.
-SELECT node_id, graph_id, in_default FROM pdb_nodes_staging
-WHERE node_id IN (977505, 977506) ORDER BY 1;
-SET client_min_messages = warning;
-DO $$ BEGIN PERFORM public.test_store_build(); END $$;
-SET client_min_messages = notice;
--- The store holds them with exactly those values.
-SELECT node_id, graph_id, in_default FROM pdb_nodes
-WHERE node_id IN (977505, 977506) ORDER BY 1;
-
--- The V95 objects.  pdb_nodes is on the access method, so the staged nodes the
--- build took in are the store's own, and a later build keeps them: they go by
--- DELETE, as any node does.
-DELETE FROM pdb_edges WHERE edge_id = 977590;
-DELETE FROM pdb_nodes WHERE node_id BETWEEN 977501 AND 977506;
-SET client_min_messages = warning;
-DO $$ BEGIN PERFORM public.test_store_build(); END $$;
-SET client_min_messages = notice;
-SELECT count(*) AS gone_after_rebuild FROM pdb_nodes WHERE node_id BETWEEN 977501 AND 977506;
 
 -- ============================================================================
 -- A table on the access method has a fixed set of columns.
@@ -1945,9 +1853,8 @@ DROP TABLE public.v100_secret;
 
 -- ============================================================================
 -- What the store cannot hold whole is refused, not cut.  The store keeps a
--- node_type of at most 63 bytes and at most 16 labels a node: the access
--- method refuses a longer type at insert, and the build refuses either
--- from the staging table, rather than truncate them.  A node_id that is not
+-- node_type of at most 63 bytes: the access method refuses a longer one at
+-- insert, rather than truncate it.  A node_id that is not
 -- positive is refused (0 is the access method's own "no node").  A key
 -- column renamed since the index was built makes the scan refuse rather
 -- than read the wrong column as the key.
@@ -1956,14 +1863,6 @@ INSERT INTO pdb_nodes (node_id, node_type, node_labels) VALUES (979001, repeat('
 INSERT INTO pdb_nodes (node_id, node_type, node_labels) VALUES (979001, repeat('T', 63), ARRAY['V101']);
 SELECT length(node_type) AS v101_type_len FROM pdb_nodes WHERE node_id = 979001;
 INSERT INTO pdb_nodes (node_id, node_type, node_labels) VALUES (0, 'V101', ARRAY['V101']);
-INSERT INTO pdb_nodes_staging (node_id, node_type, node_labels) VALUES (979002, repeat('S', 64), ARRAY['V101S']);
-SELECT public.test_store_build();
-DELETE FROM pdb_nodes_staging WHERE node_id = 979002;
-INSERT INTO pdb_nodes_staging (node_id, node_type, node_labels)
-VALUES (979003, 'V101S', (SELECT array_agg('L' || g) FROM generate_series(1, 17) g));
-SELECT public.test_store_build();
-DELETE FROM pdb_nodes_staging WHERE node_id = 979003;
-SELECT count(*) AS v101_staging_left FROM pdb_nodes_staging;
 -- The node table's key renamed, in a transaction that rolls back: its
 -- index (pdb_nodes_pkey) refuses the scan.
 BEGIN;

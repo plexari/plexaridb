@@ -334,32 +334,6 @@ SELECT setval('pdb_edge_id_seq',
 -- CREATE TABLE above: a table on the access method takes no ADD COLUMN.
 -- ============================================================================
 
--- ============================================================================
--- pdb_nodes_staging: the bulk loaders' node staging
---
--- A heap with pdb_nodes' nine columns, and no index and no grant; one
--- statement trigger refuses writes under a tenant (below).  A bulk load
--- COPYs its nodes here and then runs a build: the build reads the
--- staging as a second node source, a staged row replacing the node the store
--- holds for its id, and empties it in the transaction that publishes the new
--- base.  Once pdb_nodes is on the graph access method, a COPY into it would
--- stage one delta version per node; here the load is one build's input.
--- Nothing else reads it, so a staged node reaches queries only through the
--- build that takes it in.  Logged, so a crash between a load and its build
--- keeps the load.
--- ============================================================================
-CREATE TABLE IF NOT EXISTS pdb_nodes_staging (
-    node_id BIGINT NOT NULL,
-    node_type TEXT NOT NULL,
-    properties JSONB DEFAULT '{}',
-    vector_embedding REAL[],
-    graph_id INTEGER NOT NULL DEFAULT 1,
-    created_at TIMESTAMP DEFAULT NOW(),
-    updated_at TIMESTAMP DEFAULT NOW(),
-    node_labels TEXT[] NOT NULL DEFAULT '{}'::text[],
-    in_default BOOLEAN NOT NULL DEFAULT true
-);
-
 CREATE TABLE IF NOT EXISTS pdb_node_graphs (
     node_id   BIGINT  NOT NULL,     -- names a node: the reference rule (002)
     graph_id  INTEGER NOT NULL REFERENCES pdb_graphs(graph_id) ON DELETE CASCADE,
@@ -605,24 +579,12 @@ AS 'MODULE_PATHNAME', 'pdb_edge_creator_guard'
 LANGUAGE C;
 
 -- The owner's tools that write graph rows outside those triggers refuse to
--- run under a tenant or a user (plexaridb.current_user_id): SQL tools call
--- pdb_tenant_refuse_tool first, and the staging table refuses a statement
--- (below).
+-- run under a tenant or a user (plexaridb.current_user_id): each calls
+-- pdb_tenant_refuse_tool first.
 CREATE OR REPLACE FUNCTION pdb_tenant_refuse_tool(tool TEXT)
 RETURNS VOID
 AS 'MODULE_PATHNAME', 'pdb_tenant_refuse_tool'
 LANGUAGE C;
-
-CREATE OR REPLACE FUNCTION pdb_tenant_refuse_statement()
-RETURNS TRIGGER
-AS 'MODULE_PATHNAME', 'pdb_tenant_refuse_statement'
-LANGUAGE C;
-
-DROP TRIGGER IF EXISTS pdb_nodes_staging_tenant_refuse ON pdb_nodes_staging;
-CREATE TRIGGER pdb_nodes_staging_tenant_refuse
-    BEFORE INSERT OR UPDATE OR DELETE ON pdb_nodes_staging
-    FOR EACH STATEMENT
-    EXECUTE FUNCTION pdb_tenant_refuse_statement('the bulk loaders'' node staging');
 
 -- ----------------------------------------------------------------------------
 -- Trigger: auto-populate pdb_node_graphs on any INSERT into pdb_nodes.
@@ -33018,13 +32980,12 @@ BEGIN
     -- lose its row.  The lock keeps a
     -- writer out until the mapping is in place and the store refuses it.
     IF v_graph_id = 1 THEN
-        LOCK TABLE pdb_nodes, pdb_nodes_staging IN SHARE ROW EXCLUSIVE MODE;
+        LOCK TABLE pdb_nodes IN SHARE ROW EXCLUSIVE MODE;
         IF EXISTS (SELECT 1 FROM pdb_nodes n
                     WHERE n.graph_id = 1
                       AND NOT EXISTS (SELECT 1 FROM pdb_mapped_node_map m
                                        WHERE m.graph_id = 1 AND m.node_id = n.node_id
-                                         AND m.deleted_at IS NULL))
-           OR EXISTS (SELECT 1 FROM pdb_nodes_staging) THEN
+                                         AND m.deleted_at IS NULL)) THEN
             RAISE EXCEPTION 'the default graph holds nodes of its own, and a topology graph''s rows come from its source tables'
                 USING ERRCODE = 'feature_not_supported',
                       HINT = 'Register a named graph, or use a database with no graph data.';

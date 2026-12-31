@@ -172,64 +172,38 @@ Choose a time before the last transaction that committed ahead of the `TRUNCATE`
 `recovery_target_lsn` from before it, and check that the graph has its nodes. Later writes are
 not in that copy.
 
-### An interrupted build can leave staged nodes in the graph
+### Relationships loaded before their nodes can be lost
 
-This concerns only a bulk load that writes its nodes to `pdb_nodes_staging`, as
-the benchmark loader did in 0.3.2 and earlier when it ran with `LDBC_HEAP_LOAD=0`.
-`pdb_graph_bulk_load` does not use that table.
-`pdb_graph_store_build()` moves the waiting nodes into the graph. If the server stops
-or the build fails after the new store is in place and before the build commits, the
-nodes are in the graph and still wait in the table. The same happens when something
-after the build undoes it: an error later in the same statement, in the function that
-called it, or in the same driver pipeline, or a `ROLLBACK` in the procedure or `DO` block
-that ran it.
+The foreign keys normally refuse a relationship whose nodes are not in the graph. A loader that
+turns them off (`session_replication_role = replica`, or `DISABLE TRIGGER ALL`) has to load the
+nodes first. If a build of the graph store, such as the janitor's, runs when the relationships
+are committed and their nodes are not, the relationships are lost, and building again does not
+bring them back. See [Bringing lost relationships back](#bringing-lost-relationships-back).
 
-A waiting node with the id of an existing one has then already replaced it. Until a
-build finishes, label counts, full-text search and named-graph membership may not
-include the new nodes.
+### Loading through `pdb_nodes_staging` in 0.3.2 and earlier
 
-**Workaround:** run the build again as a statement of its own, before you write to those
-nodes and before you empty the table:
+0.4.0 removes this table, and an update stops while it holds rows:
+[Nodes left in `pdb_nodes_staging`](/operations/updating/#nodes-left-in-pdb_nodes_staging) says
+how to move them. `pdb_graph_bulk_load` never used it; the benchmark loader did when it ran with
+`LDBC_HEAP_LOAD=0`. Where a load went through it:
 
-```sql
-SELECT plexaridb.pdb_graph_store_build();
-SELECT count(*) FROM plexaridb.pdb_nodes_staging;
-```
+- **A streaming standby never got the nodes, and neither does a restore from an older
+  backup.** The write-ahead log carried the rows of the table, but not their move into the
+  primary's store. A standby, or a server recovered from a base backup taken before the
+  primary's build, is without the nodes, and a node the load replaced has its old values there.
+  A build on such a server then loses the relationships of the missing nodes. The update does
+  not change this. **Workaround:** take a new base backup and make the standbys again from it.
+  Do not promote an older standby, and restore from an older backup only to a moment before the
+  load.
+- **An interrupted build could leave a node in the graph and in the table.** Its label count,
+  full-text entry and named-graph membership may then be missing. The page above says what to
+  compare before you move the rows, and how to repair these afterwards.
+- **In 0.3.1 and earlier, a build on a standby, in a read-only session, or beside a transaction
+  older than the load** could lose the relationships of the waiting nodes.
 
-The load is finished when the count is 0. If it is not, another build was running or an
-older transaction holds the nodes back: run both again once that has ended. Emptying the
-table yourself instead leaves the nodes in the graph, and the ones they replaced are lost.
+### Bringing lost relationships back
 
-A build inside a transaction block, or sent in one message with other statements,
-is refused while nodes wait; so is one in a PL/pgSQL block with an `EXCEPTION` clause. The same
-holds when another function runs the build there, such as `pdb_graph_bulk_load`, or the refresh
-of a mapped graph with many changes pending: run it once the nodes are in the graph. In
-0.3.1 and earlier a build there takes in nodes that another transaction committed, and a
-rollback has the effect described above.
-
-### Loading through `pdb_nodes_staging` can lose relationships, and does not reach a standby or an older backup
-
-These concern the same kind of load. `pdb_graph_bulk_load` is not affected.
-
-- **Load the nodes before their relationships.** The foreign keys normally see to that; a
-  loader that turns them off has to. If a build, such as the janitor's, runs when the
-  relationships are committed and their nodes are not yet in `pdb_nodes_staging`, the
-  relationships are lost, and building again does not bring them back.
-- **In 0.3.1 and earlier, do not build on a standby or in a read-only session while nodes
-  wait**, nor while a transaction is open that began before the nodes were loaded. Such a
-  build leaves the nodes waiting and can lose their relationships. Later versions keep them
-  for the build that takes the nodes in.
-- **A streaming standby never gets the nodes, and neither does a restore from an older
-  backup.** The write-ahead log carries the rows of `pdb_nodes_staging`, but not their move
-  into the primary's store. A standby, or a server recovered from a base backup taken before
-  the primary's build, ends without the nodes, and a node the load replaced has its old
-  values there. A build on such a server then loses the relationships of the missing nodes,
-  in every version. **Workaround:** once the primary's build has taken the nodes in and
-  `pdb_nodes_staging` is empty, take a new base backup, and make the standbys again from it.
-  Do not promote an older standby, and restore from an older backup only to a moment before
-  the load.
-
-**To bring lost relationships back**, work on the primary, once the nodes are in the graph.
+This is for the two sections above. Work on the primary, once the nodes are in the graph.
 Stop everything else that writes relationships until you are done. A lost relationship frees
 its id, and one created since can have taken it. So first look up the ids of your load in
 `plexaridb.pdb_edges`, and compare `from_node`, `to_node` and `edge_type` with your data.

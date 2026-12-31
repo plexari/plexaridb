@@ -1002,14 +1002,14 @@ DELETE FROM plexaridb.pdb_nodes WHERE node_type = 'W231N';
 SELECT public.test_store_build() IS NOT NULL AS w231_cleanup_rebuild;
 SET client_min_messages = notice;
 
--- A row in pdb_nodes_staging that replaces a node the old base holds,
--- then a build that carries runs.  The replaced node keeps its old base
+-- A node the old base holds, written again with other values, then a build
+-- that carries runs.  The rewritten node keeps its old base
 -- index, so the build walks its old run and keeps its edges; if it read
 -- the node as gone, its run would be rebuilt from the prefix's edges alone
 -- and come out empty, and every edge of it would vanish from pdb_edges
--- while its neighbors' runs still named it.  The proof: the replaced
+-- while its neighbors' runs still named it.  The proof: the rewritten
 -- nodes' edges in both directions, and a comparison of every run against
--- a rebuild of the same state with run carrying off.  One replacement
+-- a rebuild of the same state with run carrying off.  One rewrite
 -- keeps its type and one changes it (its neighbors' runs are re-sorted on
 -- the type key).  The 9235xxx ids and W235N/W235M/W235K/W235L are this
 -- section's own.
@@ -1026,20 +1026,21 @@ SELECT 9235200 + g, 9235000 + g, 9235000 + ((g + 3) % 8) + 1, 'W235L' FROM gener
 SELECT public.store_own_build() AS w235_base_built;
 SELECT public.store_builds() AS w235_g \gset
 SELECT count(*) AS w235_edges_before FROM plexaridb.pdb_edges WHERE edge_type IN ('W235K', 'W235L');
--- 9235003 is replaced as it was, 9235006 under a new type.
-INSERT INTO plexaridb.pdb_nodes_staging (node_id, node_type, node_labels, properties) VALUES
- (9235003, 'W235N', ARRAY['W235N'], '{"id": 9235003, "staged": true}'),
- (9235006, 'W235M', ARRAY['W235M'], '{"id": 9235006, "staged": true}');
+-- 9235003 keeps its type, 9235006 gets a new one.
+UPDATE plexaridb.pdb_nodes
+   SET node_type = CASE node_id WHEN 9235006 THEN 'W235M' ELSE node_type END,
+       node_labels = CASE node_id WHEN 9235006 THEN ARRAY['W235M'] ELSE node_labels END,
+       properties = jsonb_build_object('id', node_id, 'rewritten', true)
+ WHERE node_id IN (9235003, 9235006);
 SELECT public.store_own_build() AS w235_carried_built;
 SELECT coalesce(public.store_build_figure('build_runs_carried', :w235_g + 1) > 0, true)
        AS w235_runs_carried,
        coalesce(public.store_build_figure('build_entries_unindexed', :w235_g + 1) = 0, true)
        AS w235_unindexed;
-SELECT count(*) AS w235_staging_emptied FROM plexaridb.pdb_nodes_staging;
 SELECT count(*) AS w235_edges_after FROM plexaridb.pdb_edges WHERE edge_type IN ('W235K', 'W235L');
-SELECT node_id, node_type, properties ->> 'staged' AS staged FROM plexaridb.pdb_nodes
+SELECT node_id, node_type, properties ->> 'rewritten' AS rewritten FROM plexaridb.pdb_nodes
 WHERE node_id IN (9235003, 9235006) ORDER BY node_id;
--- Each replaced node's own runs, in both directions.
+-- Each rewritten node's own runs, in both directions.
 SELECT v.d, t.from_node, t.to_node, t.edge_id
 FROM (VALUES (0), (1)) v(d), LATERAL (
   SELECT * FROM plexaridb.pdb_csr_expand(ARRAY[9235003, 9235006]::bigint[], 'W235K', v.d)

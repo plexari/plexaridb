@@ -249,11 +249,6 @@ class = "rebuilt"
 reason = "Uniqueness key hashes: built from the nodes by pdb_graph_constraints_validate()."
 
 [[table]]
-name = "pdb_nodes_staging"
-class = "leave-out"
-reason = "Rows of a bulk load in flight; the store build that follows a load empties it."
-
-[[table]]
 name = "pdb_promoted_properties"
 class = "leave-out"
 reason = "Nothing can write it: pdb_promote_property() always refuses."

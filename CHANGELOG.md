@@ -8,6 +8,27 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 
 ## [Unreleased]
 
+This release removes `pdb_nodes_staging`, a table that a bulk loader could
+write its nodes to.  An update stops, and changes nothing, in a database where
+the table still holds rows.
+[Updating PlexariDB](https://docs.plexari.com/plexaridb/operations/updating/)
+says how to look before you install the new files, and how to move the rows.
+
+### Removed
+
+- **The table `pdb_nodes_staging`.**  A rebuild of the graph store
+  moved its rows into the graph, but a standby never got them, and neither did
+  a restore from an older backup.  Write nodes to `pdb_nodes`, or call
+  `pdb_graph_bulk_load`, which never used the table.  Until
+  `ALTER EXTENSION plexaridb UPDATE` has run in a database that still has rows
+  there, this release refuses to rebuild its graph store, or to dump or
+  `TRUNCATE` its graph, so that no relationship of a waiting node is lost.
+  - **Breaking:** a loader that writes to `pdb_nodes_staging` must write to
+    `pdb_nodes`; rows still in the table must be moved before the update.
+    The trigger function `pdb_tenant_refuse_statement`, which only this table
+    used, goes with it.
+  - **Test:** `test/tap/t/095_update_waiting_nodes.pl`.
+
 ## [0.3.2] - 2026-12-31
 
 This release fixes two ways to lose or misread relationships, and a graph that

@@ -336,11 +336,6 @@ for fn in ("pdb_mapped_graph_sync_nodes", "pdb_mapped_graph_sync_edges"):
                 or re.search(r"RETURN " + fn + r"\(", body)):
             fail.append(f"sql/extension/012_mapped_graph.sql: an overload of {fn} must begin "
                         "with PERFORM pdb_tenant_refuse_tool(...) or delegate to one that does")
-if not re.search(r"CREATE TRIGGER \w+ BEFORE INSERT OR UPDATE OR DELETE ON pdb_nodes_staging "
-                 r"FOR EACH STATEMENT EXECUTE FUNCTION pdb_tenant_refuse_statement\(",
-                 " ".join(schema.split())):
-    fail.append("sql/extension/001_schema.sql: pdb_nodes_staging needs its statement trigger "
-                "refusing under a tenant (pdb_tenant_refuse_statement)")
 
 # 7. the relationship guard: under a tenant no write on either relationship
 # table touches a relationship whose endpoints are not the tenant's

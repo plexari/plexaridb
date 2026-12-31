@@ -44,6 +44,7 @@
 #include "nodes/supportnodes.h"   /* SupportRequestRows — the traversal row estimate */
 #include "nodes/makefuncs.h"      /* makeRangeVar — the typed friends estimate */
 #include "catalog/namespace.h"
+#include "catalog/dependency.h" /* getExtensionOfObject */
 #include "catalog/pg_class.h"
 #include "catalog/pg_statistic.h"
 #include "utils/lsyscache.h"
@@ -2697,9 +2698,8 @@ gs_topology_is_heap(void)
     return gs_topology_heap_state == 1;
 }
 
-/* The node columns a build reads, found by name: pdb_nodes and
- * pdb_nodes_staging, the table the bulk loaders fill beside it, have the
- * same ones, and either may hold dropped columns between them.
+/* The node columns a build reads from pdb_nodes, found by name: the table may
+ * hold dropped columns between them.
  * A column added after a table was loaded is absent from its older tuples,
  * so every read of one goes through heap_getattr, which returns the
  * catalog's missing value for such a tuple; fastgetattr walks past the
@@ -2834,8 +2834,7 @@ static int64 gs_last_entries_unindexed = -1;
  * this file); the rest stay in the delta, behind the cut, the position
  * where the fold stopped.  Kept here: the bound the other backends' xmins
  * set, how many changes the build held back behind the cut (delta and
- * journal entries, and rows of pdb_nodes_staging when those waited), and
- * the first held change's writer.  A transaction open since before that
+ * journal entries), and the first held change's writer.  A transaction open since before that
  * writer committed holds the fold back, as it holds vacuum back.  -1 or 0
  * until a build runs here. */
 static int64 gs_last_fold_held = -1;
@@ -2844,9 +2843,6 @@ static TransactionId gs_last_fold_horizon = InvalidTransactionId;
  * older snapshot rather than for another backend's (gs_own_snapshots_see). */
 static bool gs_fold_held_own = false;
 static TransactionId gs_last_fold_held_xid = InvalidTransactionId;
-/* Whether the fold just judged held changes back for relationships whose
- * nodes wait in pdb_nodes_staging (gs_fold_trim_waiting). */
-static bool gs_fold_held_waiting = false;
 /* The node pass of a build that reads its nodes from the old base rather
  * than from pdb_nodes, split in two.  Nodes the prefix did not change, and
  * whose type has the same columns as in the old base, are CARRIED: their
@@ -24734,8 +24730,7 @@ gs_fold_trim(const DeltaEntry *ents, int64 n, TransactionId *others_out)
     TransactionId others = gs_fold_horizon_others();
     int64   k;
 
-    gs_fold_held_own = false;   /* this build's: the heap pass may add to it */
-    gs_fold_held_waiting = false;
+    gs_fold_held_own = false; /* this build's: the heap pass may add to it */
     *others_out = others;
     for (k = 0; k < n; k++)
         if (TransactionIdIsValid(ents[k].xid) && !gs_fold_admits(ents[k].xid, others))
@@ -24743,54 +24738,188 @@ gs_fold_trim(const DeltaEntry *ents, int64 n, TransactionId *others_out)
     return k;
 }
 
-/* The ids of the rows of pdb_nodes_staging that this backend can see, for a
- * build that leaves them there. */
-static HTAB *
-gs_staged_node_ids(Oid staging_oid)
+/*
+ * Raise an error if pdb_nodes_staging holds a row that the snapshot sees, or,
+ * with no snapshot given, any committed row.
+ *
+ * Releases before 0.4.0 had this table.  A bulk load could write its nodes
+ * there, and the next build moved them into the store.  This library does not
+ * read them, and ALTER EXTENSION plexaridb UPDATE drops the table.  In
+ * between, the server runs this library over a database that still has it.  A
+ * build then would take in a relationship of a waiting node without the node,
+ * and lose it; a dump would leave the waiting nodes out.  A TRUNCATE of the
+ * graph empties the store before it builds the new one, so it has to ask
+ * before that.  A table of that name that is not the extension's does not
+ * count.
+ *
+ * hold keeps writers off the table until the transaction ends, so the answer
+ * stays true.  It also waits for a transaction that is moving the rows: once
+ * they are gone from the table, their nodes are in the journal.  A standby has
+ * no writers, and cannot take that lock.
+ */
+void
+graph_store_refuse_waiting_nodes(Snapshot snapshot, bool hold, const char *refusal)
 {
-    HASHCTL ctl;
-    HTAB *ids;
+    Oid nodes_oid = pdb_relid("pdb_nodes");
+    Oid staging_oid;
     Relation rel;
     TableScanDesc scan;
-    HeapTuple tup;
-    Snapshot snap;
-    AttrNumber attno = get_attnum(staging_oid, "node_id");
+    bool waiting;
 
-    if (attno == InvalidAttrNumber)
-        elog(ERROR, "graph_store_build: pdb_nodes_staging has no node_id column");
-    MemSet(&ctl, 0, sizeof(ctl));
-    ctl.keysize = sizeof(int64);
-    ctl.entrysize = sizeof(int64);
-    ctl.hcxt = TopTransactionContext;
-    ids = hash_create("gs build waiting nodes", 1024, &ctl, HASH_ELEM | HASH_BLOBS | HASH_CONTEXT);
-    snap = RegisterSnapshot(GetLatestSnapshot());
-    rel = table_open(staging_oid, AccessShareLock);
-    scan = table_beginscan(rel, snap, 0, NULL);
-    while ((tup = heap_getnext(scan, ForwardScanDirection)) != NULL)
-    {
-        bool isnull;
-        Datum d = heap_getattr(tup, attno, RelationGetDescr(rel), &isnull);
-        int64 id;
-
-        if (isnull)
-            continue;
-        id = DatumGetInt64(d);
-        (void)hash_search(ids, &id, HASH_ENTER, NULL);
-    }
+    if (!OidIsValid(nodes_oid))
+        return;
+    staging_oid = get_relname_relid("pdb_nodes_staging", get_rel_namespace(nodes_oid));
+    if (!OidIsValid(staging_oid) ||
+        !OidIsValid(getExtensionOfObject(RelationRelationId, staging_oid)))
+        return;
+    rel = try_table_open(staging_oid, hold && !RecoveryInProgress() ? ShareLock : AccessShareLock);
+    if (rel == NULL)
+        return; /* the update dropped it meanwhile */
+    snapshot = RegisterSnapshot(snapshot != NULL ? snapshot : GetLatestSnapshot());
+    scan = table_beginscan(rel, snapshot, 0, NULL);
+    waiting = heap_getnext(scan, ForwardScanDirection) != NULL;
     table_endscan(scan);
-    table_close(rel, AccessShareLock);
-    UnregisterSnapshot(snap);
-    return ids;
+    UnregisterSnapshot(snapshot);
+    table_close(rel, NoLock);
+    if (waiting)
+        ereport(ERROR,
+                (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                 errmsg("%s while nodes wait in pdb_nodes_staging", refusal),
+                 errdetail("This release has no such table and does not read it."),
+                 errhint("Move the nodes into pdb_nodes, then run ALTER EXTENSION plexaridb "
+                         "UPDATE.  \"Updating PlexariDB\" in the documentation has the "
+                         "statements.")));
 }
 
 /* Whether a change names a relationship by its id. */
 #define GS_ENTRY_NAMES_EDGE(e) (!GS_OP_IS_NODE((e)->op) && (e)->edge_id != 0)
 
+/* The nodes that changes behind a fold's cut create, by id. */
+typedef struct GsLateNode
+{
+    int64 node_id;
+    bool in_base;
+    bool present; /* the fold's node set has it, with the cut where it is */
+} GsLateNode;
+
+typedef struct GsLateNodes
+{
+    HTAB *nodes;
+    bool deletes; /* a change before the cut deletes a node */
+} GsLateNodes;
+
 /*
- * Cut a fold's admitted changes, the first n of ents, so that every
- * relationship added to or from a node that waits in pdb_nodes_staging stays
- * behind the cut; returns how many are left before it.  The changes behind it
- * wait, in order, for the build that takes the nodes in.
+ * Prepares late for the candidates before the cut.  Returns false when none of
+ * them adds a relationship: the cut then stays, and nothing has to be read.
+ */
+static bool
+gs_late_nodes_init(GsLateNodes *late, const DeltaEntry *ents, int64 admitted)
+{
+    HASHCTL ctl;
+    bool adds = false;
+    int64 k;
+
+    late->nodes = NULL;
+    late->deletes = false;
+    for (k = 0; k < admitted && !(adds && late->deletes); k++)
+    {
+        adds |= ents[k].op == DELTA_OP_ADD;
+        late->deletes |= ents[k].op == DELTA_OP_NODE_DEL;
+    }
+    if (!adds)
+        return false;
+    MemSet(&ctl, 0, sizeof(ctl));
+    ctl.keysize = sizeof(int64);
+    ctl.entrysize = sizeof(GsLateNode);
+    ctl.hcxt = TopTransactionContext;
+    late->nodes =
+        hash_create("gs build late nodes", 1024, &ctl, HASH_ELEM | HASH_BLOBS | HASH_CONTEXT);
+    return true;
+}
+
+/* Notes the node that a change behind the cut creates.  One that the base has
+ * matters only when a change before the cut can have deleted it. */
+static void
+gs_note_late_node(GsLateNodes *late, uint8 op, int64 node_id)
+{
+    GsLateNode *node;
+    bool in_base;
+    bool found;
+
+    if (op != DELTA_OP_NODE_ADD)
+        return;
+    in_base = gs.loaded && graph_store_node_index(node_id) >= 0;
+    if (in_base && !late->deletes)
+        return;
+    node = (GsLateNode *)hash_search(late->nodes, &node_id, HASH_ENTER, &found);
+    if (!found)
+        node->in_base = node->present = in_base;
+}
+
+static bool
+gs_late_node_cb(const GsJournalEntry *e, const GsJournalPos *at, void *arg)
+{
+    (void)at;
+    gs_note_late_node((GsLateNodes *)arg, e->op, e->edge_id);
+    return true;
+}
+
+/* Whether the fold would lack this node, which a change behind the cut creates. */
+static bool
+gs_node_is_late(const GsLateNodes *late, int64 node_id)
+{
+    const GsLateNode *node =
+        (const GsLateNode *)hash_search(late->nodes, &node_id, HASH_FIND, NULL);
+
+    return node != NULL && !node->present;
+}
+
+/* The first change before the cut that adds a relationship of a late node, or
+ * the cut.  The last change to a node before the cut says whether the fold has
+ * it; without one, the base does. */
+static int64
+gs_first_late_edge(const DeltaEntry *ents, int64 cut, GsLateNodes *late)
+{
+    HASH_SEQ_STATUS seq;
+    GsLateNode *node;
+    int64 k;
+
+    if (hash_get_num_entries(late->nodes) == 0)
+        return cut;
+    hash_seq_init(&seq, late->nodes);
+    while ((node = (GsLateNode *)hash_seq_search(&seq)) != NULL)
+        node->present = node->in_base;
+    for (k = 0; k < cut; k++)
+        if (ents[k].op == DELTA_OP_NODE_ADD || ents[k].op == DELTA_OP_NODE_DEL)
+        {
+            node = (GsLateNode *)hash_search(late->nodes, &ents[k].edge_id, HASH_FIND, NULL);
+            if (node != NULL)
+                node->present = ents[k].op == DELTA_OP_NODE_ADD;
+        }
+    for (k = 0; k < cut; k++)
+    {
+        CHECK_FOR_INTERRUPTS();
+        if (ents[k].op == DELTA_OP_ADD &&
+            (gs_node_is_late(late, ents[k].from_node) || gs_node_is_late(late, ents[k].to_node)))
+            break;
+    }
+    return k;
+}
+
+/*
+ * Moves a fold's cut back, from admitted, so that no relationship is folded
+ * without a node of its own that a change behind the cut creates; returns the
+ * new cut.
+ *
+ * The foreign keys make a relationship follow its nodes, but a bulk load can
+ * turn them off.  Its relationships can then lie before the cut and one of
+ * their nodes behind it, held for a snapshot that does not see the node.  The
+ * build writes a relationship beside its two nodes, so it would drop one whose
+ * node it does not have, and no later build would bring it back.  Held behind
+ * the cut, the relationship waits for the build that takes the node in.
+ *
+ * ents are the candidates, n of them.  late has the nodes that changes after
+ * those create; the ones among the candidates are added here.
  *
  * The first such relationship is not the cut itself.  Its properties can
  * have been written before it, and so can the deletion of the row it
@@ -24798,70 +24927,84 @@ gs_staged_node_ids(Oid staging_oid)
  * build drops those of a relationship it does not have.  So the cut moves
  * back over every earlier change that names a relationship behind it, or
  * was written under a transaction id with a change behind it (a savepoint
- * has an id of its own).
+ * has an id of its own).  A node created or deleted between the new cut and
+ * the old one is then behind the cut as well, so this repeats until the cut
+ * passes no such change.  The sets that the walk needs are built only once
+ * there is a relationship to hold back.
  */
 static int64
-gs_fold_trim_waiting(const DeltaEntry *ents, int64 n, HTAB *waiting_nodes)
+gs_fold_trim_late_nodes(const DeltaEntry *ents, int64 admitted, int64 n, GsLateNodes *late)
 {
     HASHCTL ctl;
-    HTAB *xids;
-    HTAB *edges;
-    int64 cut;
-    int64 noted;
+    HTAB *xids = NULL;
+    HTAB *edges = NULL;
+    int64 cut = admitted;
+    int64 noted = n; /* everything from there on is in the sets */
+    int64 first;
     int64 k;
 
-    if (waiting_nodes == NULL || hash_get_num_entries(waiting_nodes) == 0)
-        return n;
-    for (cut = 0; cut < n; cut++)
-        if (ents[cut].op == DELTA_OP_ADD &&
-            (hash_search(waiting_nodes, &ents[cut].from_node, HASH_FIND, NULL) != NULL ||
-             hash_search(waiting_nodes, &ents[cut].to_node, HASH_FIND, NULL) != NULL))
-            break;
-    if (cut == n)
-        return n;
+    for (k = cut; k < n; k++)
+        gs_note_late_node(late, ents[k].op, ents[k].edge_id);
 
-    MemSet(&ctl, 0, sizeof(ctl));
-    ctl.keysize = sizeof(TransactionId);
-    ctl.entrysize = sizeof(TransactionId);
-    ctl.hcxt = TopTransactionContext;
-    xids = hash_create("gs build waiting xids", 64, &ctl, HASH_ELEM | HASH_BLOBS | HASH_CONTEXT);
-    ctl.keysize = sizeof(int64);
-    ctl.entrysize = sizeof(int64);
-    edges =
-        hash_create("gs build waiting edges", 1024, &ctl, HASH_ELEM | HASH_BLOBS | HASH_CONTEXT);
-
-    /* noted: everything from there on is in the two sets. */
-    noted = n;
-    for (k = cut; k >= 0; k--)
+    while ((first = gs_first_late_edge(ents, cut, late)) < cut)
     {
-        CHECK_FOR_INTERRUPTS();
-        if (k < cut &&
-            !(TransactionIdIsValid(ents[k].xid) &&
-              hash_search(xids, &ents[k].xid, HASH_FIND, NULL) != NULL) &&
-            !(GS_ENTRY_NAMES_EDGE(&ents[k]) &&
-              hash_search(edges, &ents[k].edge_id, HASH_FIND, NULL) != NULL))
-            continue;
-        cut = k;
-        while (noted > cut)
+        bool nodes_moved = false;
+
+        if (xids == NULL)
         {
-            noted--;
-            if (TransactionIdIsValid(ents[noted].xid))
-                (void)hash_search(xids, &ents[noted].xid, HASH_ENTER, NULL);
-            if (GS_ENTRY_NAMES_EDGE(&ents[noted]))
-                (void)hash_search(edges, &ents[noted].edge_id, HASH_ENTER, NULL);
+            MemSet(&ctl, 0, sizeof(ctl));
+            ctl.keysize = sizeof(TransactionId);
+            ctl.entrysize = sizeof(TransactionId);
+            ctl.hcxt = TopTransactionContext;
+            xids =
+                hash_create("gs build held xids", 64, &ctl, HASH_ELEM | HASH_BLOBS | HASH_CONTEXT);
+            ctl.keysize = sizeof(int64);
+            ctl.entrysize = sizeof(int64);
+            edges = hash_create("gs build held edges", 1024, &ctl,
+                                HASH_ELEM | HASH_BLOBS | HASH_CONTEXT);
         }
+        for (k = noted - 1; k >= 0; k--)
+        {
+            CHECK_FOR_INTERRUPTS();
+            if (k < first &&
+                !(TransactionIdIsValid(ents[k].xid) &&
+                  hash_search(xids, &ents[k].xid, HASH_FIND, NULL) != NULL) &&
+                !(GS_ENTRY_NAMES_EDGE(&ents[k]) &&
+                  hash_search(edges, &ents[k].edge_id, HASH_FIND, NULL) != NULL))
+                continue;
+            /* This change is behind the cut, and so is every one after it. */
+            for (; noted > k; noted--)
+            {
+                const DeltaEntry *e = &ents[noted - 1];
+
+                if (TransactionIdIsValid(e->xid))
+                    (void)hash_search(xids, &e->xid, HASH_ENTER, NULL);
+                if (GS_ENTRY_NAMES_EDGE(e))
+                    (void)hash_search(edges, &e->edge_id, HASH_ENTER, NULL);
+                if (noted <= cut)
+                {
+                    gs_note_late_node(late, e->op, e->edge_id);
+                    nodes_moved |= e->op == DELTA_OP_NODE_ADD || e->op == DELTA_OP_NODE_DEL;
+                }
+            }
+        }
+        cut = Min(cut, noted);
+        if (!nodes_moved)
+            break;
     }
-    hash_destroy(xids);
-    hash_destroy(edges);
-    gs_fold_held_waiting = true;
+    if (xids != NULL)
+    {
+        hash_destroy(xids);
+        hash_destroy(edges);
+    }
     return cut;
 }
 
 /*
  * The delta prefix a store-sourced build folds: the leading run of changes
  * every snapshot sees alike ("Fold admission"), with an aborted writer's
- * entries dropped from it.  It ends before the relationships of the nodes in
- * waiting_nodes, which the build leaves in pdb_nodes_staging.
+ * entries dropped from it.  It also ends before a relationship whose node is
+ * behind the cut (gs_fold_trim_late_nodes).
  *
  * The journal decides, whenever there is one: it is the record, and the
  * buffer is only its cache -- one that a minor fold may have moved into a
@@ -24886,11 +25029,11 @@ gs_fold_trim_waiting(const DeltaEntry *ents, int64 n, HTAB *waiting_nodes)
 static bool
 gs_build_delta_prefix(int32 delta_count, int64 sidecar_entries, GsJournalPos *journal_pos,
                       TransactionId *others, int32 *consume_n, int64 *held_n,
-                      TransactionId *held_xid, bool *held_node_ops, HTAB *waiting_nodes,
-                      DeltaEntry **src, int64 *n, bool *file_sourced, bool *legacy_ids,
-                      const char **decline)
+                      TransactionId *held_xid, bool *held_node_ops, DeltaEntry **src, int64 *n,
+                      bool *file_sourced, bool *legacy_ids, const char **decline)
 {
     DeltaSlot *slot = graph_store_get_my_slot();
+    GsLateNodes late;
     int64   k;
 
     *src = NULL;
@@ -24925,7 +25068,24 @@ gs_build_delta_prefix(int32 delta_count, int64 sidecar_entries, GsJournalPos *jo
             *decline = "the journal could not supply the entries after the base";
             return false;
         }
-        admitted = gs_fold_trim_waiting(ents, gs_fold_trim(ents, cnt, others), waiting_nodes);
+        admitted = gs_fold_trim(ents, cnt, others);
+        if ((admitted < cnt || gs_journal_pos_cmp(journal_pos, &tail) < 0) &&
+            gs_late_nodes_init(&late, ents, admitted))
+        {
+            uint32 missing = 0;
+
+            if (gs_journal_pos_cmp(journal_pos, &tail) < 0 &&
+                gs_journal_scan(MyDatabaseId, PDB_STORE_ALL_EDGES_GID, *journal_pos, &tail,
+                                gs_late_node_cb, &late, &missing) != GS_JOURNAL_OK)
+            {
+                hash_destroy(late.nodes);
+                pfree(ents);
+                *decline = "the journal could not supply the entries behind the cut";
+                return false;
+            }
+            admitted = gs_fold_trim_late_nodes(ents, admitted, cnt, &late);
+            hash_destroy(late.nodes);
+        }
         if (admitted < cnt)
         {
             *journal_pos = pos[admitted];
@@ -24980,7 +25140,15 @@ gs_build_delta_prefix(int32 delta_count, int64 sidecar_entries, GsJournalPos *jo
                 ents[m++] = *e;
             }
         }
-        admitted = gs_fold_trim_waiting(ents, gs_fold_trim(ents, m, others), waiting_nodes);
+        admitted = gs_fold_trim(ents, m, others);
+        if ((admitted < m || run < delta_count) && gs_late_nodes_init(&late, ents, admitted))
+        {
+            for (k = run; k < delta_count; k++)
+                gs_note_late_node(&late, GS_SLOT_ENTRIES(slot)[k].op,
+                                  GS_SLOT_ENTRIES(slot)[k].edge_id);
+            admitted = gs_fold_trim_late_nodes(ents, admitted, m, &late);
+            hash_destroy(late.nodes);
+        }
         if (admitted < m)
             run = at[admitted];
         pfree(at);
@@ -25711,16 +25879,13 @@ typedef struct GsCarriedRow
  * The next node of this build's set as a row of pdb_nodes' shape, formed in
  * cxt (reset per call) for the node pass's loop body -- the body a heap row
  * goes through, so a node the prefix wrote whole has its typed columns
- * captured as a base node does.  ids[] is the build's sorted node set; an
- * id in pdb_nodes_staging is passed over, since that table's row is read
- * after.  NULL when done.  The embedding
- * is not the store's and stays NULL, as the access method reads it.  att[]
- * is in gs_build_node_attnos' order.
+ * captured as a base node does.  ids[] is the build's sorted node set.
+ * NULL when done.  The embedding is not the store's and stays NULL, as the access method reads it.
+ * att[] is in gs_build_node_attnos' order.
  */
 static HeapTuple
-gs_build_store_node_tuple(int32 *pos, const int64 *ids, int32 n, TupleDesc td,
-                          const int *att, HTAB *ops, HTAB *staged,
-                          const GsNodeColRef *refs, int nrefs, MemoryContext cxt,
+gs_build_store_node_tuple(int32 *pos, const int64 *ids, int32 n, TupleDesc td, const int *att,
+                          HTAB *ops, const GsNodeColRef *refs, int nrefs, MemoryContext cxt,
                           const uint8 *carry_types, int32 *base_idx_out, bool *carried_out,
                           int32 *old_cursor, GsCarriedRow *cr)
 {
@@ -25745,8 +25910,6 @@ gs_build_store_node_tuple(int32 *pos, const int64 *ids, int32 n, TupleDesc td,
         int     bn = -1;
         HeapTuple tup;
 
-        if (staged != NULL && hash_search(staged, &nid, HASH_FIND, NULL) != NULL)
-            continue;               /* pdb_nodes_staging's row, read after */
         op = (GsBuildNodeOp *) hash_search(ops, &nid, HASH_FIND, NULL);
         MemoryContextReset(cxt);
         old = MemoryContextSwitchTo(cxt);
@@ -26035,15 +26198,7 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
     int32       delta_added_n = 0;
     HTAB       *delta_added_seen = NULL;
     struct { int64 id; char *rec; uint32 len; } *delta_records = NULL;
-    int32       delta_records_n = 0;
-    Oid         staging_oid = InvalidOid;   /* pdb_nodes_staging (bulk loads) */
-    Snapshot    staging_snap = NULL;        /* read under, taken after its lock */
-    HTAB *waiting_nodes = NULL;             /* ids this build leaves in the staging */
-    int64 staging_held_n = 0;
-    TransactionId staging_held_xid = InvalidTransactionId;
-    bool staging_held_own = false;
-    HTAB       *staged_ids = NULL;          /* its ids, each replacing the store's node */
-    int64       staged_n = 0;
+    int32 delta_records_n = 0;
     GsNodeColBuild *node_cols = NULL;   /* typed node columns,
                                          * captured in the node scan below */
     int         node_col_n = 0;
@@ -26145,10 +26300,8 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
     typedef struct { int64 node_id; int32 idx; } IdMapEntry;
 
     /* A build does not run in a session with plexaridb.tenant_id or
-     * plexaridb.current_user_id set: the staged nodes it takes in reached
-     * the store outside the node triggers, and it rebuilds their derived
-     * rows and named-graph memberships for every tenant
-     * (pdb_scope_backfill). */
+     * plexaridb.current_user_id set: it is the owner's tool, and writes the
+     * one store that holds every tenant's rows. */
     pdb_tenant_refuse_owner_tool("pdb_graph_store_build");
     /* The build reads pdb_nodes through the access method, which hides from
      * a role a source policy restricts the nodes that policy hides: such a
@@ -26162,6 +26315,10 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
                            "and publish a store without the rest."),
                  errhint("Build as the source's owner or a role that bypasses row security; "
                          "the janitor does.")));
+
+    /* Before the delta's extent is read below: a node moved out of the table
+     * by then is in it. */
+    graph_store_refuse_waiting_nodes(NULL, true, "the graph store cannot be built");
 
     /* A build allocates fresh dictionary blocks; an index cached for a
      * previous build's block at the same address must not serve them. */
@@ -26356,127 +26513,6 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
         }
 
         /*
-         * The bulk loaders' staging, pdb_nodes_staging beside pdb_nodes.
-         * Its rows are nodes this build takes in, a staged id replacing the
-         * node the store holds for it -- in the table, the delta or the
-         * base.  Read first, so the table's row for a staged id can be
-         * passed over.  The build takes every node (the store is one
-         * all-edges file, as above), so no row of it is filtered.  Its lock
-         * at SHARE holds loaders off until this transaction ends, and its
-         * snapshot is taken after the lock: the rows the build empties at
-         * the end are exactly the rows it read.  Only a build that can empty
-         * the staging takes it in: a standby's build, or one in a read-only
-         * transaction, leaves the staged rows to the primary's, as it leaves
-         * the epoch stamp below, and reads their ids alone.
-         */
-        staging_oid = get_relname_relid("pdb_nodes_staging", get_rel_namespace(nodes_oid));
-        if (OidIsValid(staging_oid) && (RecoveryInProgress() || XactReadOnly))
-        {
-            waiting_nodes = gs_staged_node_ids(staging_oid);
-            staging_oid = InvalidOid;
-        }
-        /*
-         * The staging enters the base whole or not at all: the build empties
-         * it with TRUNCATE.  So it waits while any staged row is a change
-         * some snapshot may not see ("Fold admission") -- its loader still
-         * open (this transaction included), or committed after a snapshot
-         * that will read the new base was taken.  The rows stay staged for
-         * a later build, and count as held back.  The SHARE lock holds
-         * loaders off from here to the transaction's end, so the rows
-         * judged are the rows the build reads.
-         *
-         * A build in a transaction block is refused while any row waits.
-         * The base is published before the transaction commits and no
-         * rollback takes it back.  Changes from the delta were committed
-         * before the build, so they belong in the base either way; the
-         * staged rows become nodes only by this build, and after a rollback
-         * they would be in the graph and in the staging both.
-         *
-         * A relationship of a waiting node waits with it.  The build writes
-         * a relationship into the runs of its two nodes, so one whose node
-         * it does not have would be consumed from the delta and lost.  The
-         * delta's prefix is therefore cut before the first of them
-         * (gs_fold_trim_waiting), which is why the staging is judged before
-         * the prefix is taken.
-         */
-        if (OidIsValid(staging_oid))
-        {
-            Relation hz_rel;
-            TableScanDesc hz_scan;
-            HeapTuple hz_tup;
-            Snapshot hz_snap;
-            int64 hz_rows = 0;
-            int64 hz_k;
-            TransactionId *hz_xmins = NULL;
-            int64 hz_cap = 0;
-            TransactionId hz_held = InvalidTransactionId;
-
-            LockRelationOid(staging_oid, ShareLock);
-            hz_snap = RegisterSnapshot(GetLatestSnapshot());
-            hz_rel = table_open(staging_oid, AccessShareLock);
-            hz_scan = table_beginscan(hz_rel, hz_snap, 0, NULL);
-            while ((hz_tup = heap_getnext(hz_scan, ForwardScanDirection)) != NULL)
-            {
-                TransactionId xmin = HeapTupleHeaderGetXmin(hz_tup->t_data);
-
-                if (hz_rows == hz_cap)
-                {
-                    hz_cap = hz_cap ? hz_cap * 2 : 1024;
-                    hz_xmins = hz_xmins
-                                   ? repalloc_huge(hz_xmins, (size_t)hz_cap * sizeof(TransactionId))
-                                   : palloc_extended((size_t)hz_cap * sizeof(TransactionId),
-                                                     MCXT_ALLOC_HUGE);
-                }
-                hz_xmins[hz_rows++] =
-                    (HeapTupleHeaderXminFrozen(hz_tup->t_data) || !TransactionIdIsNormal(xmin))
-                        ? InvalidTransactionId
-                        : xmin;
-            }
-            table_endscan(hz_scan);
-            table_close(hz_rel, AccessShareLock);
-            UnregisterSnapshot(hz_snap);
-            if (hz_rows > 0 && IsInTransactionBlock(true))
-                ereport(ERROR,
-                        (errcode(ERRCODE_ACTIVE_SQL_TRANSACTION),
-                         errmsg("the graph store cannot be built inside a transaction block while "
-                                "nodes wait in pdb_nodes_staging"),
-                         errdetail("The build would put %lld waiting node(s) in the graph, and a "
-                                   "rollback could not take them out again.",
-                                   (long long)hz_rows),
-                         errhint("Run SELECT pdb_graph_store_build() as a statement of its own.")));
-            /* Every row's loader has ended or is this transaction; the
-             * others' bound is read after that (gs_fold_trim's order). */
-            if (hz_rows > 0)
-            {
-                TransactionId others = gs_fold_horizon_others();
-
-                gs_fold_held_own = false;
-                gs_fold_held_waiting = false;
-                for (hz_k = 0; hz_k < hz_rows; hz_k++)
-                {
-                    TransactionId x = hz_xmins[hz_k];
-
-                    if (!TransactionIdIsValid(x))
-                        continue;
-                    if (TransactionIdIsCurrentTransactionId(x) || !gs_fold_admits(x, others))
-                    {
-                        hz_held = x;
-                        break;
-                    }
-                }
-            }
-            if (hz_xmins)
-                pfree(hz_xmins);
-            if (TransactionIdIsValid(hz_held))
-            {
-                staging_held_n = hz_rows;
-                staging_held_xid = hz_held;
-                staging_held_own = gs_fold_held_own;
-                waiting_nodes = gs_staged_node_ids(staging_oid);
-                staging_oid = InvalidOid;
-            }
-        }
-        /*
          * pdb_nodes on the access method holds the store's own nodes: the
          * old base's, with the committed delta prefix's node ops applied --
          * the prefix the topology's compaction folds, prepared here for
@@ -26508,8 +26544,8 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
             use_csr_source = gs_build_delta_prefix(
                 pre_build_delta_count, pre_build_sidecar_entries, &pre_build_journal_pos,
                 &fold_horizon, &fold_consume_n, &fold_held_n, &fold_held_xid, &fold_held_nodes,
-                waiting_nodes, &compact_delta_src, &compact_delta_n, &compact_file_sourced,
-                &legacy_ids, &csr_decline);
+                &compact_delta_src, &compact_delta_n, &compact_file_sourced, &legacy_ids,
+                &csr_decline);
             prefix_prepared = true;
             if (!use_csr_source)
             {
@@ -26523,17 +26559,6 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
             }
             node_ops = gs_build_node_ops(compact_delta_src, compact_delta_n);
             nstore_refs = gs_nodecol_refs_of_store(store_refs);
-        }
-
-        /* The rows held back in the staging, added to what the prefix held. */
-        if (staging_held_n > 0)
-        {
-            fold_held_n += staging_held_n;
-            fold_held_nodes = true;
-            if (!TransactionIdIsValid(fold_held_xid))
-                fold_held_xid = staging_held_xid;
-            if (staging_held_own)
-                gs_fold_held_own = true;
         }
 
         /* Pre-flight memory budget check.
@@ -26691,90 +26716,11 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
             }
         }
 
-        if (OidIsValid(staging_oid))
-        {
-            Relation      st_rel;
-            TableScanDesc st_scan;
-            TupleDesc     st_td;
-            int           st_nid_attno = 0;
-            HASHCTL       sctl;
-
-            LockRelationOid(staging_oid, ShareLock);
-            staging_snap = RegisterSnapshotOnOwner(GetLatestSnapshot(),
-                                                   TopTransactionResourceOwner);
-            st_rel = table_open(staging_oid, AccessShareLock);
-            st_td = RelationGetDescr(st_rel);
-            for (i = 0; i < st_td->natts; i++)
-                if (strcmp(NameStr(TupleDescAttr(st_td, i)->attname), "node_id") == 0)
-                    st_nid_attno = i + 1;
-            if (st_nid_attno == 0)
-            {
-                table_close(st_rel, AccessShareLock);
-                SPI_finish();
-                elog(ERROR, "graph_store_build: pdb_nodes_staging has no node_id column");
-            }
-            MemSet(&sctl, 0, sizeof(sctl));
-            sctl.keysize = sizeof(int64);
-            sctl.entrysize = sizeof(int64);
-            staged_ids = hash_create("gs build staged nodes", 1024, &sctl,
-                                     HASH_ELEM | HASH_BLOBS);
-            st_scan = table_beginscan(st_rel, staging_snap, 0, NULL);
-            while ((htup = heap_getnext(st_scan, ForwardScanDirection)) != NULL)
-            {
-                Datum   sval = heap_getattr(htup, st_nid_attno, st_td, &isnull);
-
-                /* Staged rows land in the default graph, where a topology
-                 * graph's rows come from its source tables. */
-                if (pdb_external_graph(1))
-                    ereport(ERROR,
-                            (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
-                             errmsg("the default graph reads its rows from its source tables, "
-                                    "and pdb_nodes_staging holds nodes of its own"),
-                             errhint("Empty the staging, or load into a database with no "
-                                     "topology graph in the default graph.")));
-                int64   snid;
-                bool    sfound;
-
-                if (isnull)
-                    continue;
-                snid = DatumGetInt64(sval);
-                (void) hash_search(staged_ids, &snid, HASH_ENTER, &sfound);
-                if (sfound)
-                    ereport(ERROR,
-                            (errcode(ERRCODE_UNIQUE_VIOLATION),
-                             errmsg("pdb_nodes_staging holds node_id %lld more than once",
-                                    (long long) snid),
-                             errhint("Remove the duplicate rows and build again; the "
-                                     "staged rows stay until a build takes them in.")));
-                staged_n++;
-                if (delta_added_seen != NULL)
-                {
-                    void *e = hash_search(delta_added_seen, &snid, HASH_FIND, NULL);
-
-                    if (e != NULL)
-                        *((bool *) ((char *) e + sizeof(int64))) = true;
-                }
-                if (node_count >= alloc_cap)
-                {
-                    if (alloc_cap > INT_MAX / 2)
-                        ereport(ERROR,
-                                (errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
-                                 errmsg("graph node set too large")));
-                    alloc_cap *= 2;
-                    node_ids = repalloc_huge(node_ids, alloc_cap * sizeof(int64));
-                }
-                node_ids[node_count++] = snid;
-            }
-            table_endscan(st_scan);
-            table_close(st_rel, AccessShareLock);
-        }
-
         nodes_scan = NULL;
         if (nodes_on_store)
         {
             /* The store's own nodes: the old base's that the prefix left
-             * standing, then the ones it added.  A staged id replaces the
-             * store's node, so it is passed over.  The passes below read
+             * standing, then the ones it added.  The passes below read
              * each node's row from its record, when the prefix wrote it
              * whole, or from the base. */
             int32   bi;
@@ -26801,9 +26747,6 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
 
                 if (bnid == 0)
                     continue;
-                if (staged_ids != NULL &&
-                    hash_search(staged_ids, &bnid, HASH_FIND, NULL) != NULL)
-                    continue;
                 op = (GsBuildNodeOp *) hash_search(node_ops, &bnid, HASH_FIND, NULL);
                 if (op != NULL && op->state == GS_BNODE_GONE)
                     continue;       /* deleted since the base */
@@ -26813,9 +26756,6 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
             while ((op = hash_seq_search(&os)) != NULL)
             {
                 if (op->state != GS_BNODE_ADDED)
-                    continue;
-                if (staged_ids != NULL &&
-                    hash_search(staged_ids, &op->node_id, HASH_FIND, NULL) != NULL)
                     continue;
                 if (gs.loaded && graph_store_node_index(op->node_id) >= 0)
                     continue;       /* in the base: taken above */
@@ -26832,10 +26772,6 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
             if (isnull) continue;
 
             int64 nid = DatumGetInt64(val);
-
-            if (staged_ids != NULL &&
-                hash_search(staged_ids, &nid, HASH_FIND, NULL) != NULL)
-                continue;       /* the staged row replaces it */
 
             if (delta_added_seen != NULL)
             {
@@ -26969,9 +26905,7 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
              * read. */
             graph_store_invalidate();
             if (store_path_local[0] != '\0')
-                (void) unlink(store_path_local);
-            if (staging_snap != NULL)
-                UnregisterSnapshotFromOwner(staging_snap, TopTransactionResourceOwner);
+                (void)unlink(store_path_local);
             PG_RETURN_BOOL(false);
         }
 
@@ -27038,8 +26972,7 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
         int           ntype_attno = 0;
         int           nlab_attno  = 0;
         int           props_attno = 0;
-        Snapshot      snap        = GetActiveSnapshot();
-        bool          from_staging = false;
+        Snapshot snap = GetActiveSnapshot();
         MemoryContext sb_cxt      = NULL;   /* the store's nodes, one row at a time */
         int32         sb_pos      = 0;
         int           sb_att[8];
@@ -27499,12 +27432,10 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
             IdMapEntry *e;
             bool       found;
 
-            if (nodes_scan == NULL && !from_staging)
-                htup = gs_build_store_node_tuple(&sb_pos, node_ids, node_count, nodes_td,
-                                                 sb_att, node_ops, staged_ids, store_refs,
-                                                 nstore_refs, sb_cxt, carry_types,
-                                                 &sb_base_idx, &sb_carried,
-                                                 &sb_ocur, &sb_row);
+            if (nodes_scan == NULL)
+                htup = gs_build_store_node_tuple(
+                    &sb_pos, node_ids, node_count, nodes_td, sb_att, node_ops, store_refs,
+                    nstore_refs, sb_cxt, carry_types, &sb_base_idx, &sb_carried, &sb_ocur, &sb_row);
             else
                 htup = heap_getnext(nodes_scan, ForwardScanDirection);
             if (htup == NULL && sb_carried)
@@ -27653,61 +27584,22 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
                 continue;
             }
             if (htup == NULL)
-            {
-                if (from_staging || staged_n == 0)
-                    break;
-                if (nodes_scan != NULL)
-                    table_endscan(nodes_scan);
-                table_close(nodes_rel, AccessShareLock);
-                nodes_rel = table_open(staging_oid, AccessShareLock);
-                nodes_td = RelationGetDescr(nodes_rel);
-                gs_build_node_attnos(nodes_td, &nid_attno, &ntype_attno, &nlab_attno,
-                                     &props_attno, &ngid_attno, &nindef_attno,
-                                     &ncreated_attno, &nupdated_attno);
-                if (nid_attno == 0 || ntype_attno == 0 || nlab_attno == 0)
-                {
-                    table_close(nodes_rel, AccessShareLock);
-                    elog(ERROR, "graph_store_build: pdb_nodes_staging missing node_id, node_type, or node_labels column");
-                }
-                nodes_scan = table_beginscan(nodes_rel, staging_snap, 0, NULL);
-                from_staging = true;
-                continue;
-            }
+                break;
 
             nid = DatumGetInt64(heap_getattr(htup, nid_attno, nodes_td, &nid_isnull));
             if (nid_isnull)
                 continue;
-            if (!from_staging && staged_ids != NULL &&
-                hash_search(staged_ids, &nid, HASH_FIND, NULL) != NULL)
-                continue;       /* the staged row replaces it */
 
             e = hash_search(id_to_idx, &nid, HASH_FIND, &found);
             if (!found)
                 continue;   /* not in this graph */
-            if (nodes_scan == NULL && !from_staging && old_of_new != NULL &&
-                sb_base_idx >= 0 && sb_base_idx < gs.header->node_count)
+            if (nodes_scan == NULL && old_of_new != NULL && sb_base_idx >= 0 &&
+                sb_base_idx < gs.header->node_count)
             {
                 old_of_new[e->idx] = sb_base_idx;
                 new_of_old[sb_base_idx] = e->idx;
             }
-            /* A staged row that replaces a node the old base holds keeps
-             * that node's old index, as a node the prefix rewrote does: the
-             * carry remaps the neighbors' entries by it, and carries or
-             * rebuilds the node's own run from it.  Without it the node
-             * would read as gone: its old run would never be walked, and
-             * its run, rebuilt from the prefix's edges alone, would lose
-             * every edge. */
-            else if (from_staging && old_of_new != NULL)
-            {
-                int32 sidx = graph_store_node_index(nid);
-
-                if (sidx >= 0 && sidx < gs.header->node_count)
-                {
-                    old_of_new[e->idx] = sidx;
-                    new_of_old[sidx] = e->idx;
-                }
-            }
-            if (nodes_scan == NULL && !from_staging)
+            if (nodes_scan == NULL)
             {
                 if (sb_carried && node_carried != NULL)
                 {
@@ -27818,8 +27710,7 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
                     /* the typed per-type columns.
                      * Same row, same one pass; the column decides how the
                      * value is held and whether it stays exact. */
-                    if (node_col_n > 0 && props_attno > 0 &&
-                        sb_carried && nodes_scan == NULL && !from_staging)
+                    if (node_col_n > 0 && props_attno > 0 && sb_carried && nodes_scan == NULL)
                     {
                         /* copied from the old base's column by index */
                         int   nc;
@@ -28460,13 +28351,11 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
             use_csr_source = gs_build_delta_prefix(
                 pre_build_delta_count, pre_build_sidecar_entries, &pre_build_journal_pos,
                 &fold_horizon, &fold_consume_n, &fold_held_n, &fold_held_xid, &fold_held_nodes,
-                waiting_nodes, &compact_delta_src, &compact_delta_n, &compact_file_sourced,
-                &legacy_ids, &csr_decline);
+                &compact_delta_src, &compact_delta_n, &compact_file_sourced, &legacy_ids,
+                &csr_decline);
         }
     }
-    (void) compact_file_sourced;
-    if (waiting_nodes != NULL)
-        hash_destroy(waiting_nodes);
+    (void)compact_file_sourced;
 
     if (use_csr_source)
     {
@@ -29769,8 +29658,7 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
             {
                 bool    spi_own = (SPI_connect() == SPI_OK_CONNECT);
                 Portal  hport;
-                int64   seen = 0, cov = 0, kept = 0;
-                bool    from_staging = false;
+                int64 seen = 0, cov = 0, kept = 0;
 
                 if (nodes_on_store)
                 {
@@ -29792,9 +29680,6 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
                         char   *bytes = NULL;
                         uint32  blen = 0;
 
-                        if (staged_ids != NULL &&
-                            hash_search(staged_ids, &nid, HASH_FIND, NULL) != NULL)
-                            continue;       /* the staging's row, below */
                         np = &node_slots[bi];
                         if (node_carried != NULL &&
                             (node_carried[bi >> 3] & (uint8) (1 << (bi & 7))))
@@ -29845,25 +29730,15 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
                         }
                     }
                     /* The keyed constraints' keys, from the same
-                     * containers.  Not while pdb_nodes_staging holds rows:
-                     * those are read below, from that table, and a section
-                     * without them would answer for keys it does not
-                     * hold. */
-                    if (staged_n == 0)
-                        node_keys_blk = gs_build_node_keys(node_count, node_ids, node_ops,
-                                                           store_refs, nstore_refs,
-                                                           ntype_ids_arr, ntype_names_loc,
-                                                           nd_lab_off, nd_lab_blk.data,
-                                                           nd_gid, nd_indef, &node_keys_bytes);
-                    /* The node groups, from the same containers, and under
-                     * the same condition: pdb_nodes_staging's rows are not
-                     * here. */
-                    if (staged_n == 0)
-                        node_groups_blk = gs_build_node_groups(node_count, node_ids, node_ops,
-                                                               store_refs, nstore_refs,
-                                                               ntype_ids_arr, ntype_names_loc,
-                                                               nd_lab_off, nd_lab_blk.data,
-                                                               &node_groups_bytes);
+                     * containers. */
+                    node_keys_blk =
+                        gs_build_node_keys(node_count, node_ids, node_ops, store_refs, nstore_refs,
+                                           ntype_ids_arr, ntype_names_loc, nd_lab_off,
+                                           nd_lab_blk.data, nd_gid, nd_indef, &node_keys_bytes);
+                    /* The node groups, from the same containers. */
+                    node_groups_blk = gs_build_node_groups(
+                        node_count, node_ids, node_ops, store_refs, nstore_refs, ntype_ids_arr,
+                        ntype_names_loc, nd_lab_off, nd_lab_blk.data, &node_groups_bytes);
                     /* The base's node block was read once, record by
                      * record; the write pass reads its survivors again
                      * after the edge staging is freed. */
@@ -29882,22 +29757,7 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
                         SPI_cursor_fetch(hport, true, 100000);
                     if (hport == NULL || SPI_processed == 0)
                     {
-                        /* The table is done; pdb_nodes_staging follows,
-                         * as in the node pass, under its own snapshot. */
-                        if (from_staging || staged_n == 0)
-                            break;
-                        if (hport != NULL)
-                        {
-                            SPI_freetuptable(SPI_tuptable);
-                            SPI_cursor_close(hport);
-                        }
-                        PushActiveSnapshot(staging_snap);
-                        hport = SPI_cursor_open_with_args("gs_node_payload_staged",
-                            "SELECT node_id, properties FROM pdb_nodes_staging",
-                            0, NULL, NULL, NULL, true, 0);
-                        PopActiveSnapshot();
-                        from_staging = true;
-                        continue;
+                        break;
                     }
                     for (hr = 0; hr < SPI_processed; hr++)
                     {
@@ -29912,9 +29772,6 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
 
                         if (n1)
                             continue;
-                        if (!from_staging && staged_ids != NULL &&
-                            hash_search(staged_ids, &nid, HASH_FIND, NULL) != NULL)
-                            continue;   /* the staged row replaces it */
                         seen++;
                         idx = gs_build_node_pos(node_ids, node_count, nid);
                         if (idx < 0)
@@ -29963,10 +29820,6 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
                 uint32  vlen = 0;
                 int64   pos;
 
-                if (staged_ids != NULL &&
-                    (de->op == DELTA_OP_NODE_DEL || de->op == DELTA_OP_NODE_PROPS) &&
-                    hash_search(staged_ids, &de->edge_id, HASH_FIND, NULL) != NULL)
-                    continue;       /* the staged row replaces the node */
                 if (de->op != DELTA_OP_NODE_DEL && de->op != DELTA_OP_NODE_PROPS)
                     continue;
                 pos = gs_build_node_pos(node_ids, node_count, de->edge_id);
@@ -31711,13 +31564,7 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
     gs_last_fold_held_xid = fold_held_xid;
     /* A build that held changes back and so found no node to write would
      * answer false like an empty graph: it says why. */
-    if (fold_held_n > 0 && gs_fold_held_waiting)
-        ereport(NOTICE, (errmsg("graph_store_build: %lld change(s) wait for the nodes in "
-                                "pdb_nodes_staging, which this build could not take in",
-                                (long long)fold_held_n),
-                         errhint("A build on the primary, in a statement of its own and with no "
-                                 "older transaction open, takes them in.")));
-    else if (fold_held_n > 0 && node_count == 0)
+    if (fold_held_n > 0 && node_count == 0)
         ereport(NOTICE,
                 (errmsg("graph_store_build: %lld change(s) held back for a snapshot "
                         "that does not see them; the base holds no node yet",
@@ -31727,13 +31574,7 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
                            "a build in a statement of its own takes them in.")
                  : errhint("A transaction open since before they committed holds them; "
                            "a build after it ends takes them in.")));
-    if (fold_held_n > 0 && gs_fold_held_waiting)
-        ereport(LOG,
-                (errmsg("graph_store_build: %lld change(s) held back with the nodes waiting in "
-                        "pdb_nodes_staging, the first written by transaction %u",
-                        (long long)fold_held_n, fold_held_xid),
-                 errdetail("They stay in the delta until a build takes those nodes in.")));
-    else if (fold_held_n > 0 && gs_fold_held_own)
+    if (fold_held_n > 0 && gs_fold_held_own)
         ereport(LOG,
                 (errmsg("graph_store_build: this session's older snapshot (xmin %u) held back %lld change(s), "
                         "the first written by transaction %u",
@@ -31769,48 +31610,6 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
                                       (int32) (hu_after != 0));
         }
     }
-
-    /* The staged nodes are in the published base: empty the staging in
-     * this transaction, so a build that fails before publishing leaves the
-     * rows staged for the next attempt.  If the transaction fails or the
-     * server stops between the publication above and the commit, the rows
-     * stay staged though the published base holds them; the next build
-     * takes them in once more, replacing whatever was written to those
-     * nodes in between.  The lock the node pass took held loaders off, so nothing
-     * staged since that pass read the staging is lost. */
-    if (staged_n > 0)
-    {
-        StringInfoData tsql;
-
-        initStringInfo(&tsql);
-        appendStringInfo(&tsql, "TRUNCATE %s",
-                         quote_qualified_identifier(get_namespace_name(get_rel_namespace(staging_oid)),
-                                                    "pdb_nodes_staging"));
-        if (SPI_connect() != SPI_OK_CONNECT)
-            elog(ERROR, "graph_store_build: SPI_connect failed");
-        if (SPI_execute(tsql.data, false, 0) != SPI_OK_UTILITY)
-            elog(ERROR, "graph_store_build: emptying pdb_nodes_staging failed");
-        /* The staged rows reached the store without the node table's
-         * triggers, which keep the label junction, the label counts, the
-         * full-text documents and the named-graph membership.  Rebuild
-         * them now, as the count store's bypass asks a loader to. */
-        resetStringInfo(&tsql);
-        appendStringInfo(&tsql, "SELECT %s.pdb_count_store_rebuild()",
-                         quote_identifier(get_namespace_name(get_rel_namespace(staging_oid))));
-        if (SPI_execute(tsql.data, false, 0) != SPI_OK_SELECT)
-            elog(ERROR, "graph_store_build: rebuilding the derived tables after the staged load failed");
-        resetStringInfo(&tsql);
-        appendStringInfo(&tsql, "SELECT %s.pdb_scope_backfill()",
-                         quote_identifier(get_namespace_name(get_rel_namespace(staging_oid))));
-        if (SPI_execute(tsql.data, false, 0) != SPI_OK_SELECT)
-            elog(ERROR, "graph_store_build: backfilling the staged rows' membership failed");
-        SPI_finish();
-        pfree(tsql.data);
-    }
-    if (staging_snap != NULL)
-        UnregisterSnapshotFromOwner(staging_snap, TopTransactionResourceOwner);
-    if (staged_ids != NULL)
-        hash_destroy(staged_ids);
 
     /* Release the build_lock acquired at function entry. Reaching here
      * means graph_store_get_my_slot() returned non-NULL above and the
@@ -32394,7 +32193,8 @@ gs_truncate_refuse_in_transaction(void)
  * those, in CASCADE's order, the named table first (a reader holding the
  * topology that then reads pdb_edge_scope waits rather than deadlocks).
  * The isolation spec store_truncate_readers.spec tests it.  Before any of
- * that, a TRUNCATE that could be rolled back is refused.
+ * that, a TRUNCATE that could be rolled back is refused, and one of a database
+ * that still has nodes in pdb_nodes_staging: the build after it would fail.
  */
 void
 graph_store_truncate_hold_tables(Relation rel)
@@ -32405,6 +32205,7 @@ graph_store_truncate_hold_tables(Relation rel)
     if (relid != pdb_relid("pdb_nodes") && relid != pdb_relid("pdb_edges_topology"))
         return;
     gs_truncate_refuse_in_transaction();
+    graph_store_refuse_waiting_nodes(NULL, true, "the graph cannot be emptied");
     for (ti = 0; ti < (int) lengthof(gs_store_tables); ti++)
     {
         Oid     o = pdb_relid(gs_store_tables[ti]);
@@ -32663,6 +32464,7 @@ graph_store_truncate_trigger(PG_FUNCTION_ARGS)
     /* Asked again here, with the store still whole: the BEFORE trigger that
      * asks first can be disabled apart from this one. */
     gs_truncate_refuse_in_transaction();
+    graph_store_refuse_waiting_nodes(NULL, true, "the graph cannot be emptied");
 
     /* The topology's TRUNCATE with pdb_nodes on the access method goes
      * ahead only when pdb_nodes is truncated in this transaction too: the

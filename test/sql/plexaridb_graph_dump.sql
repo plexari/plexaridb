@@ -847,22 +847,6 @@ SELECT edge_id, graph_id = :ga AS in_ga, in_default FROM pdb_edges
 SELECT g.graph_name FROM pdb_graphs g ORDER BY g.graph_id;
 ROLLBACK;
 
--- A bulk load's nodes waiting in pdb_nodes_staging for a store build are
--- in neither pdb_nodes nor the store: a dump refuses while they wait, and
--- so does a restore into a database holding them.
-BEGIN;
-INSERT INTO pdb_nodes_staging (node_id, node_type, node_labels) VALUES (9677201, 'W677S', ARRAY['W677S']);
-\set VERBOSITY terse
-SAVEPOINT s;
-SELECT count(*) FROM pdb_graph_dump;
-ROLLBACK TO SAVEPOINT s;
-DELETE FROM pdb_edges;
-DELETE FROM pdb_nodes;
-INSERT INTO pdb_graph_dump VALUES ('header', (SELECT h FROM w479_h)), ('end', pg_temp.w479_end('s1', '{}'));
-ROLLBACK TO SAVEPOINT s;
-\set VERBOSITY default
-ROLLBACK;
-
 -- The header's graph id sequence is at least the highest graph id the
 -- database holds, a left-out session graph made with an explicit id
 -- included, so a graph made after the restore never takes a left-out

@@ -34,10 +34,12 @@
 #  2. Some LANGUAGE C declaration in sql/extension/, sql/modules/ or the
 #     enterprise extension's SQL names the symbol (AS 'MODULE_PATHNAME',
 #     'symbol', or a C function of the symbol's own name).  An entry point
-#     nothing declares is code no query can reach.
+#     nothing declares is code no query can reach.  BEFORE_UPDATE names
+#     the exceptions: a function that a released version declares, and that a
+#     database still calls between the installation of the new library and
+#     ALTER EXTENSION plexaridb UPDATE.  An upgrade script has to drop it.
 #
-# There is no baseline: every C entry point is reached through its own
-# declaration.
+# There is no other baseline.
 #
 # Pass a repository root to check another tree.  Exit 0 when clean, 1
 # otherwise.
@@ -183,6 +185,17 @@ for name, sig, site in other:
         continue
     found[sym] = f"{symbols[sym]} exports {sym}; {site} defines the SQL name"
 
+BEFORE_UPDATE = {
+    "pdb_tenant_refuse_statement":
+        "the trigger of pdb_nodes_staging, whose rows are moved before the update drops the table",
+}
+dropped = " ".join(open(f, encoding="utf-8").read()
+                   for f in glob.glob("sql/extension/versions/plexaridb--*--*.sql"))
+for sym in BEFORE_UPDATE:
+    if sym in symbols and sym not in c_declared and \
+            re.search(r"^DROP FUNCTION " + sym + r"\(", dropped, re.M):
+        c_declared.add(sym)
+
 unnamed = sorted(sym for sym in symbols if sym not in c_declared and sym not in found)
 
 bad = ["  " + found[sym] + " (the C function never runs)" for sym in sorted(found)]
@@ -193,5 +206,5 @@ if bad:
     print("Fix: declare the SQL name LANGUAGE C (AS 'MODULE_PATHNAME', 'symbol') in place")
     print("of any other definition, or remove the dead C function.")
     sys.exit(1)
-print(f"check-c-entry-shadowing: OK ({len(symbols)} C entry points, each declared LANGUAGE C)")
+print(f"check-c-entry-shadowing: OK ({len(symbols)} C entry points, each declared LANGUAGE C or listed)")
 PY
