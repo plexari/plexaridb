@@ -51,7 +51,7 @@ curl http://localhost:8080/health
 ```
 
 ```json
-{"status":"ok","uptime_seconds":57905,"version":"0.3.2",
+{"status":"ok","uptime_seconds":57905,"version":"0.4.0",
  "connections":{"bolt":0,"http":1},
  "pool":{"total":2,"idle":2,"max":100,"checkouts":1}}
 ```

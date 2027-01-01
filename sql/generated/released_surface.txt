@@ -1,7 +1,7 @@
 # The surface of the last release: what a user's code or
 # configuration names (tools/public_surface.py).  Written by
 # scripts/release.sh; never edited by hand.
-version 0.3.2
+version 0.4.0
 abi 3
 function apoc__compact_json(j jsonb)
 function apoc__crm_apply_props(p_base jsonb, p_updates jsonb)
@@ -1627,7 +1627,6 @@ function pdb_temporal_degree(num_buckets integer)
 function pdb_temporal_diff(p_ts1 timestamp with time zone, p_ts2 timestamp with time zone)
 function pdb_temporal_diff(p_value1 text, p_value2 text)
 function pdb_temporal_type(p_value text)
-function pdb_tenant_refuse_statement()
 function pdb_tenant_refuse_tool(tool text)
 function pdb_timed_out_queries(p_limit integer)
 function pdb_timezone_offset(p_tz text, p_at timestamp with time zone)
@@ -1801,7 +1800,6 @@ relation pdb_node_fulltext_indexes
 relation pdb_node_graphs
 relation pdb_node_unique_keys
 relation pdb_nodes
-relation pdb_nodes_staging
 relation pdb_ontologies
 relation pdb_operation_progress
 relation pdb_pagerank_state

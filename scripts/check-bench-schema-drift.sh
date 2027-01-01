@@ -26,7 +26,7 @@
 # THE DRIFT HAS FOUR SOURCES, and a check comparing only some of them
 # reports clean while the others are stale:
 #
-#     extension bundle  ->  closed by re-running plexaridb--0.3.2.sql
+#     extension bundle  ->  closed by re-running plexaridb--0.4.0.sql
 #     module SQL        ->  closed by scripts/load_runtime_modules.sh with
 #                           PDB_RELOAD_DEFAULT_MODULES=1
 #     the .so itself    ->  closed ONLY by rebuilding the image
@@ -251,7 +251,7 @@ published as though they came from this commit.
 
 To close the drift, ALL FOUR sources are needed:
     1. docker exec <container> psql -U postgres -d <db> \
-           -f /path/to/sql/extension/versions/plexaridb--0.3.2.sql
+           -f /path/to/sql/extension/versions/plexaridb--0.4.0.sql
     2. PDB_RELOAD_DEFAULT_MODULES=1 scripts/load_runtime_modules.sh <container> <db>
        (add PDB_OPTIONAL_MODULES=<names> for the optional modules it uses)
     3. rebuild the image if the .so is stale -- a C function whose symbol
