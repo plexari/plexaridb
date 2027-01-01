@@ -2882,6 +2882,7 @@ gs_journal_durable_after_recovery(void)
     const char *dirpath = graph_store_dir_public();
     DIR    *dir;
     struct dirent *ent;
+    int k;
 
     dir = AllocateDir(dirpath);
     if (dir == NULL)
@@ -2936,6 +2937,18 @@ gs_journal_durable_after_recovery(void)
         (void)unlink(gs_redo_cover_path((Oid)db, graph_id));
     }
     FreeDir(dir);
+    /* A journal that lost every file has no name above: its point comes back
+     * too, or a TRUNCATE would take it for a store that never had one. */
+    for (k = 0; k < gs_redo_ncovers; k++)
+    {
+        const GsRedoCover *c = &gs_redo_covers[k];
+        char from[MAXPGPATH];
+
+        strlcpy(from, gs_redo_cover_path(c->db, c->graph_id), sizeof(from));
+        if (access(from, F_OK) == 0 && gs_journal_is_broken(c->db, c->graph_id) &&
+            gs_journal_active_seq(c->db, c->graph_id, NULL) == 0)
+            (void)durable_rename(from, gs_journal_durable_path(c->db, c->graph_id), PANIC);
+    }
 }
 
 /*
@@ -4616,6 +4629,11 @@ gs_journal_redo_roll_body(Oid db, int graph_id, uint32 seq, uint64 lsn, bool tru
         graph_store_redo_truncate(db, seq, id);
         /* Redo's record of what it flushed names an entry of a lost file. */
         (void)gs_redo_mark_write(st, false, 0);
+        /* Nor is the point of the lost files waited for any more. */
+        for (i = 0; i < gs_redo_ncovers; i++)
+            if (gs_redo_covers[i].db == db && gs_redo_covers[i].graph_id == graph_id &&
+                gs_redo_covers[i].saved.seq < seq)
+                gs_redo_cover_done(&gs_redo_covers[i], false);
         (void)unlink(gs_redo_cover_path(db, graph_id));
         gs_journal_clear_broken(db, graph_id);
         return;

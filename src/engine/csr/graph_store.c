@@ -15840,6 +15840,16 @@ gs_delta_index_build(void)
             {
                 char    why[256];
 
+                /* A build can have published a newer base and pruned the files
+                 * this mapping needs since `behind` was judged above: a reader
+                 * to retry, and no damage. */
+                pg_read_barrier();
+                if (!behind && gs.loaded && gs.header != NULL &&
+                    gs.loaded_build_time != *((volatile TimestampTz *)&slot->last_build_time))
+                {
+                    behind = true;
+                    stale = false;
+                }
                 if (gs_journal_broken_reason(MyDatabaseId, gs_gid_nospi(), why, sizeof(why)))
                     ereport(ERROR,
                             (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
@@ -32959,8 +32969,9 @@ graph_store_minor_fold_locked(int64 *folded, const char **why)
                                 &ents, &n, NULL, &pos, &fold_cut, NULL))
         {
             if (ents) pfree(ents);
-            *why = gs_collect_damaged ? "the journal is damaged"
-                                      : "the journal history cannot be trusted";
+            *why = gs_collect_damaged || gs_collect_missing
+                       ? "the journal is damaged"
+                       : "the journal history cannot be trusted";
             return GS_FOLD_INELIGIBLE;
         }
         admitted = gs_fold_trim(ents, n, &horizon);

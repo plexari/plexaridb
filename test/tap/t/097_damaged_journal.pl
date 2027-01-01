@@ -658,4 +658,74 @@ is($mixed->safe_psql('postgres', 'SELECT count(*) FROM pdb_nodes'), '9',
 $mixed->stop;
 $node->stop;
 
+# A journal of one file, as every small graph has, and the file gone.
+{
+    my $small = PostgreSQL::Test::Cluster->new('small');
+    $small->init(allows_streaming => 1);
+    $small->append_conf('postgresql.conf', $_) for (
+        "shared_preload_libraries = 'plexaridb'", 'autovacuum = off', 'checkpoint_timeout = 1h',
+        'max_locks_per_transaction = 512', 'plexaridb.csr_janitor_enabled = off');
+    $small->start;
+    $small->safe_psql('postgres', 'CREATE EXTENSION plexaridb');
+    $small->safe_psql('postgres', 'ALTER DATABASE postgres SET search_path = plexaridb, public');
+    my $nodes = sub { return "SELECT count(pdb_create_node(g, 'D', '{}')) "
+          . "FROM generate_series($_[0], $_[1]) g"; };
+    $small->safe_psql('postgres', $nodes->(1, 20));
+    $small->safe_psql('postgres', 'SELECT pdb_graph_store_build()');
+    $small->safe_psql('postgres', $nodes->(21, 90));
+    $small->restart;            # the point names the whole journal
+
+    # A standby that has a point of its own, as one made from an old primary
+    # does, and loses every file before the primary's TRUNCATE reaches it.
+    $small->backup('small');
+    my $behind = PostgreSQL::Test::Cluster->new('behind');
+    $behind->init_from_backup($small, 'small', has_streaming => 1);
+    $behind->start;
+    $small->wait_for_replay_catchup($behind);
+    $behind->stop('fast');
+    my ($old_point) = glob($small->data_dir . '/pdb_csr/*.delta.durable');
+    copy($old_point, $behind->data_dir . '/pdb_csr/') or die $!;
+    unlink(glob($behind->data_dir . '/pdb_csr/*.delta.flushed'));
+    unlink(journals($behind)) or die $!;
+    for (1 .. 2)
+    {
+        $behind->start;
+        ($rc, $out, $err) = $behind->psql('postgres', 'SELECT count(*) FROM pdb_nodes');
+        isnt($rc, 0, 'a standby without its only file, and with a point: a read is refused');
+        $behind->stop('fast');
+    }
+    $behind->start;
+
+    # The primary's own, lost at a crash.
+    $small->safe_psql('postgres', 'CHECKPOINT');
+    my $only = journal($small);
+    $small->stop('immediate');
+    copy($only, $small->basedir . '/only') or die $!;
+    unlink($only) or die $!;
+    start_after_crash($small);
+    for my $sql ('SELECT count(*) FROM pdb_nodes', $nodes->(101, 101), 'TRUNCATE pdb_nodes')
+    {
+        ($rc, $out, $err) = $small->psql('postgres', $sql);
+        isnt($rc, 0, "the only file gone, then a crash: $sql is refused");
+        like($err, qr/is gone|$FLUSHER|\Q$WRITE\E/, 'and says why');
+    }
+    $small->stop('fast');
+    copy($small->basedir . '/only', $only) or die $!;
+    chmod(0600, $only);
+    unlink(glob($small->data_dir . '/pdb_csr/*.broken'));
+    $small->start;
+    is($small->safe_psql('postgres', 'SELECT count(*) FROM pdb_nodes'), '90',
+        'the refused TRUNCATE took nothing: with the file back, so is the graph');
+
+    $small->safe_psql('postgres', 'TRUNCATE pdb_nodes');
+    $small->safe_psql('postgres', $nodes->(201, 209));
+    $small->wait_for_replay_catchup($behind);
+    is($behind->safe_psql('postgres', $ids), $small->safe_psql('postgres', $ids),
+        'the standby without its only file is whole again after the TRUNCATE');
+    $behind->restart;
+    is($behind->safe_psql('postgres', 'SELECT count(*) FROM pdb_nodes'), '9',
+        'and after a restart');
+    $_->stop for ($behind, $small);
+}
+
 done_testing();

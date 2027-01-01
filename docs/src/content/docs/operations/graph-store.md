@@ -142,7 +142,8 @@ Two losses on a standby are not noticed, and it then returns part of the graph w
   change that reaches it from the primary is a rebuild.
 
 The server finds a damaged entry when it reads the place, not before. A lost end or a lost newest
-file is also found by the background flush and by a recovery. `test/tap/t/097_damaged_journal.pl`
+file is also found by the next change or build, by the first background flush after a server start,
+and by a recovery. `test/tap/t/097_damaged_journal.pl`
 changes entries, a header and file lengths and removes files by hand, on a primary, on restored
 backups (file lengths only) and on a standby (no header). It does not test read errors from the
 disk itself, or the janitor's rebuild.
