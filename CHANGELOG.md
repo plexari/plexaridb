@@ -13,11 +13,12 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 - **Damage inside the graph store's journal was read as its end.**  If a disk
   fault changed part of the journal, the graph was read up to that place and
   returned without an error, and the next rebuild, or the recovery after a
-  crash, lost the changes after it for good.  Reads and rebuilds now stop
-  with an error that names the file, also when a file is missing or lost its
-  end.  After a crash, the recovery can repair the damage when the write-ahead
-  log it replays holds every lost change.  A journal that 0.4.0 or earlier went on writing after a half-written
-  entry holds such damage already, and is refused from now on.
+  crash, lost the changes after it for good.  Reads and rebuilds now stop with
+  an error, also when a journal file is missing or lost its end.  After a
+  crash, the recovery can repair the damage when the write-ahead log it replays
+  holds every lost change.  A journal that 0.4.0 or earlier went on writing
+  after a half-written entry holds such damage already, and is refused from now
+  on.
   - **Test:** `test/tap/t/097_damaged_journal.pl`.
 
 ## [0.4.1] - 2027-01-01

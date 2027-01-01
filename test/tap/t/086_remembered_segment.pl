@@ -116,9 +116,12 @@ unlink($segs[-1], $segs[-2]) == 2 or die "unlink: $!";
 $standby->start;
 
 # The session reads the store, and so learns the active segment, while the
-# standby still has only the older ones.
-my $session = $standby->background_psql('postgres');
-$session->query_safe($edges_sql);
+# standby still has only the older ones.  The read is refused, since the
+# standby lacks what the two segments held.
+my $session = $standby->background_psql('postgres', on_error_stop => 0);
+$session->query($edges_sql);
+like($session->{stderr}, qr/journal/, 'a read without the two segments is refused');
+$session->{stderr} = '';
 
 $primary->safe_psql('postgres', 'TRUNCATE pdb_nodes');
 $primary->safe_psql('postgres', q{

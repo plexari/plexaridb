@@ -404,6 +404,8 @@ extern void gs_journal_durable_write(Oid db, int graph_id, const GsJournalPos *p
 /* Returns 1, with the durable point, when a valid record exists; 0 when
  * there is no file; -1 when the file has no valid record. */
 extern int  gs_journal_durable_read(Oid db, int graph_id, GsJournalPos *pos, uint64 *lsn);
+/* The last valid entry's LSN in a journal file, or its header's watermark. */
+extern uint64 gs_journal_last_lsn(Oid db, int graph_id, uint32 seq);
 extern void gs_journal_durable_cut_all(void);       /* the postmaster, every start */
 extern void gs_journal_durable_after_recovery(void);   /* the end of recovery */
 
@@ -451,6 +453,7 @@ extern XLogRecPtr pdb_csr_log_roll(Oid db, int graph_id, uint32 seq, bool trunca
 extern void gs_journal_redo_roll(Oid db, int graph_id, uint32 seq, uint64 lsn, bool truncate);
 /* Redo of a TRUNCATE's roll to segment seq: db's store, whose identity is
  * id, is emptied as the TRUNCATE emptied the primary's (graph_store.c). */
+extern uint32 graph_store_redo_base_seq(Oid db);
 extern void graph_store_redo_truncate(Oid db, uint32 seq, const uint8 *id);
 extern void gs_journal_redo_flush(void);
 extern void gs_journal_redo_counters(uint64 *flushes, uint64 *timer_flushes, uint64 *cuts);

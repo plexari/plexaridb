@@ -123,12 +123,17 @@ the server: a recovery can cut a damaged end off.
 
 After a crash, the recovery writes lost entries again when the write-ahead log it replays holds all
 of them. Otherwise it logs the damage, and the graph is refused. The graph can also be refused when
-the repair itself was interrupted, or when a whole journal file was lost. An unfinished entry at the journal's very end is what a crash leaves of a change that
-was never confirmed. It is dropped, and is no damage.
+the repair itself was interrupted, or when a whole journal file was lost. An unfinished entry at the
+journal's very end is what a crash leaves of a change that was never confirmed. It is dropped, and is
+no damage.
+
+A standby that lost journal files reads the graph again after the primary runs `TRUNCATE` on
+`pdb_nodes`, because nothing it lost is needed any more.
 
 The server finds damage when it reads the place, not before. `test/tap/t/097_damaged_journal.pl`
-changes entries, a header and file lengths and removes files by hand, on a primary, on a restored
-backup (file length only) and on a standby (entries only). It does not test read errors from the disk itself, or the janitor's rebuild.
+changes entries, a header and file lengths and removes files by hand, on a primary, on restored
+backups (file lengths only) and on a standby (entries only). It does not test read errors from the
+disk itself, or the janitor's rebuild.
 
 ## Errors to retry
 

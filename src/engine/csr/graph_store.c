@@ -6296,11 +6296,16 @@ gs_journal_flush_held(DeltaSlot *slot, bool force)
                 int order = gs_journal_pos_cmp(&had, &tail);
 
                 if (order == 0)
-                    lsn = had_lsn;
+                    lsn = had_lsn != 0
+                              ? had_lsn
+                              : gs_journal_last_lsn(db, PDB_STORE_ALL_EDGES_GID, tail.seq);
                 else if (order > 0)
                 {
-                    gs_journal_mark_broken(db, PDB_STORE_ALL_EDGES_GID,
-                                           "its files no longer hold all that had been saved");
+                    char why[MAXPGPATH + 64];
+
+                    snprintf(why, sizeof(why), "\"%s\" no longer holds all that had been saved",
+                             gs_journal_segment_path(db, PDB_STORE_ALL_EDGES_GID, had.seq));
+                    gs_journal_mark_broken(db, PDB_STORE_ALL_EDGES_GID, why);
                     tail.seq = 0;
                 }
             }
@@ -32373,6 +32378,28 @@ gs_truncate_store_files(void)
         }
         close(dfd);
     }
+}
+
+/* The journal file the base of db's store goes on from, 0 when there is no base
+ * that reads.  For redo, which has no slot and no catalogs. */
+uint32
+graph_store_redo_base_seq(Oid db)
+{
+    char base[MAXPGPATH];
+    GraphStoreHeader hdr;
+    uint32 seq = 0;
+    int fd;
+
+    snprintf(base, sizeof(base), GRAPH_STORE_PATH_FMT, graph_store_dir(), db,
+             PDB_STORE_ALL_EDGES_GID);
+    fd = open(base, O_RDONLY | PG_BINARY);
+    if (fd < 0)
+        return 0;
+    if (read(fd, &hdr, sizeof(hdr)) == (ssize_t)sizeof(hdr) && hdr.magic == GRAPH_STORE_MAGIC &&
+        GS_VERSION_MAPPED(hdr.version) && gs_base_identity_ok(&hdr))
+        seq = hdr.journal_seq;
+    close(fd);
+    return seq;
 }
 
 /*

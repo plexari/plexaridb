@@ -114,6 +114,20 @@ is($node->safe_psql('rolled', $count), '0', 'the graph is empty, as the TRUNCATE
 $node->safe_psql('rolled', q{SELECT pdb_create_node(100, 'P', '{}')});
 is($node->safe_psql('rolled', $count), '1', 'and takes a write');
 
+# The same file with a point at its start, as a recovery by a version up to
+# 0.3.1 left it: the older file holds the whole graph.
+my $second = new_db('second');
+$node->safe_psql('second', q{SELECT count(pdb_create_node(i, 'P', '{}')) FROM generate_series(1, 20) i});
+$node->stop;
+put_file("${second}00000002", '');
+put_file("${second}durable", durable_point(2, 0));
+$node->start;
+ok(!-e "${second}00000002", 'an unfinished second file with a point at its start is removed');
+is($node->safe_psql('second', $count), '20', 'and the graph of the first one reads');
+$node->safe_psql('second', q{SELECT pdb_create_node(100, 'P', '{}')});
+$node->restart;
+is($node->safe_psql('second', $count), '21', 'and takes a write, which a restart keeps');
+
 # 3. A durable point past a file's start says that entries were flushed to it:
 #    without its header the file is damaged, and the start does not remove it.
 my $hurt = new_db('damaged');

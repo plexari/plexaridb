@@ -95,6 +95,7 @@ FORMAT_ONLY = {
     "gs_journal_file_unfinished": "asks only whether a file has a header at all; the start may remove a journal's newest file for want of one",
     "gs_journal_read_header": "the checked reader itself",
     "gs_journal_stamp": "redo copies the identity of the file a new one continues",
+    "gs_journal_scan_file": "tells a header that does not read from another store's, which it checks next (gs_journal_header_ours)",
     "gs_journal_file_identity": "the directory check: returns the identity for comparison",
 }
 

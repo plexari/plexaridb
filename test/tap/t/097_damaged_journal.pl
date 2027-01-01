@@ -27,16 +27,20 @@
 #   6. an unconfirmed half entry at the end of the file is still no damage;
 #   7. a file that lost its end, the newest one and an older one, a file whose
 #      header does not read, and a file that is gone;
-#   8. a backup taken of a server whose journal is damaged;
+#   8. a backup taken of a server whose journal is damaged, also when its first
+#      recovery is cut short; a backup whose copy of the journal lacks only what
+#      the WAL holds is whole;
 #   9. a standby: the last entry after a clean stop, entries a crash left
 #      unflushed, and no false report once the store was dropped and made
-#      again.
+#      again, there or in a backup that has the earlier store's durable point.
 
 use strict;
 use warnings;
 use PostgreSQL::Test::Cluster;
 use PostgreSQL::Test::Utils;
 use Test::More;
+use File::Basename qw(basename);
+use File::Copy qw(copy);
 use File::Path qw(rmtree);
 use FindBin;
 use PostgreSQL::Test::RecursiveCopy;
@@ -168,7 +172,7 @@ sub refuses
 
 my $READ = 'the graph cannot be read: its journal is damaged';
 # What the store flusher says, when it looks before the first read does.
-my $FLUSHER = 'its files no longer hold all that had been saved';
+my $FLUSHER = 'no longer holds all that had been saved';
 my $BUILD = 'the graph store cannot be built: its journal is damaged';
 
 # 1. With the server down.
@@ -368,6 +372,48 @@ for my $sql ('SELECT count(*) FROM pdb_nodes', 'SELECT pdb_graph_store_build()')
 }
 $restored->stop;
 
+# A backup begun before 10 of the journal's entries, whose first recovery stops
+# while it waits for the WAL file that holds the last 5 of them.
+my $held = $node->backup_dir . '/held';
+my $archive = $node->basedir . '/held_wal';
+mkdir $archive or die $!;
+my $holder = $node->background_psql('postgres');
+$holder->query_safe("SELECT pg_backup_start('held', true)");
+add(29_101, 5);
+$node->safe_psql('postgres', 'SELECT pg_switch_wal()');
+add(29_111, 5);
+wait_flushed();
+PostgreSQL::Test::RecursiveCopy::copypath($node->data_dir, $held,
+    filterfn => sub { return $_[0] !~ m{^(postmaster\.pid|postmaster\.opts|pg_wal/.+)$}; });
+my $label = $holder->query_safe('SELECT labelfile FROM pg_backup_stop(false)');
+$holder->quit;
+append_to_file("$held/backup_label", "$label\n");
+my ($first_wal) = $label =~ /\(file ([0-9A-F]{24})\)/ or die "no file in: $label";
+my @wal = grep { m{/[0-9A-F]{24}$} } glob($node->data_dir . '/pg_wal/*');
+for my $case ([ 'lacks_wal_only', 10 ], [ 'lacks_more', 20 ])
+{
+    my ($name, $short) = @$case;
+    my $cut = PostgreSQL::Test::Cluster->new($name);
+    $cut->init_from_backup($node, 'held');
+    $cut->append_conf('postgresql.conf', "restore_command = 'cp $archive/%f %p'");
+    $cut->set_standby_mode;
+    shorten(journal($cut), $short);
+    unlink glob("$archive/*");
+    copy($node->data_dir . "/pg_wal/$first_wal", $archive) or die $!;
+    system_or_bail('pg_ctl', '-W', '-D', $cut->data_dir, '-l', $cut->logfile, 'start');
+    my $point = $cut->data_dir . '/pdb_csr/*.durable.redo';
+    for (1 .. 300) { last if glob($point); select(undef, undef, undef, 0.1); }
+    ok(scalar(my @kept = glob($point)), "$name: the recovery keeps the backup's durable point");
+    system_or_bail('pg_ctl', '-m', 'immediate', '-D', $cut->data_dir, 'stop');
+    for my $file (@wal) { copy($file, $archive) or die $!; }
+    start_after_crash($cut);
+    my ($rc, $out, $err) = $cut->psql('postgres', 'SELECT count(*) FROM pdb_nodes');
+    if ($short == 10) { is($out, '25185', "$name: the WAL filled the journal"); }
+    else { isnt($rc, 0, "$name: a read is refused"); }
+    ok(!glob($point), "$name: and the point is settled");
+    $cut->stop;
+}
+
 # 9. A standby, whose redo flushes the journal only at a restartpoint here.
 sub standby
 {
@@ -399,11 +445,11 @@ $bad = entries($standby);
 add(30_101, 25);
 $node->safe_psql('postgres', 'SELECT pdb_graph_store_build()');
 add(30_126, 25);
-is(on_standby($standby), '25230', 'the standby has the whole graph');
+is(on_standby($standby), '25240', 'the standby has the whole graph');
 $standby->stop('immediate');
 flip($bad + $_, $standby) for (0 .. 39);
 start_after_crash($standby);
-is(on_standby($standby), '25230', 'its redo wrote the first unflushed entries again, past a build');
+is(on_standby($standby), '25240', 'its redo wrote the first unflushed entries again, past a build');
 
 $node->safe_psql('postgres', 'CHECKPOINT');
 on_standby($standby);
@@ -422,6 +468,8 @@ isnt($rc, 0, 'and still refused once the primary wrote more');
 $standby->stop('fast');
 
 $standby = standby('standby_again');
+my ($point_file) = glob($node->data_dir . '/pdb_csr/*.delta.durable');
+my $old_point = slurp_file($point_file);
 $node->safe_psql('postgres', 'DROP EXTENSION plexaridb CASCADE');
 $node->safe_psql('postgres', 'CREATE EXTENSION plexaridb');
 add(1, 7);
@@ -432,6 +480,17 @@ $standby->stop('immediate');
 start_after_crash($standby);
 is(on_standby($standby), '7', 'and after a crash');
 $standby->stop;
+
+$node->backup('mixed');
+open($fh, '>:raw', $node->backup_dir . '/mixed/pdb_csr/' . basename($point_file)) or die $!;
+print $fh $old_point;
+close($fh);
+my $mixed = PostgreSQL::Test::Cluster->new('mixed');
+$mixed->init_from_backup($node, 'mixed');
+$mixed->start;
+is($mixed->safe_psql('postgres', 'SELECT count(*) FROM pdb_nodes'), '7',
+    'a backup with the earlier store\'s point has the store made again');
+$mixed->stop;
 $node->stop;
 
 done_testing();

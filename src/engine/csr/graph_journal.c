@@ -72,6 +72,7 @@ static uint32 gs_journal_active_seq(Oid db, int graph_id, int64 *entries_out);
 static int64 gs_journal_truncate_file(const char *path, int64 entry_index, int elevel);
 static bool gs_redo_mark_covers(Oid db, int graph_id, uint64 *lsn);
 static const char *gs_redo_mark_path(Oid db, int graph_id);
+static int gs_journal_durable_read_file(const char *path, GsJournalPos *pos, uint64 *lsn);
 
 /* The active file: the highest seq, or the first file's name when there is
  * none yet. */
@@ -940,6 +941,22 @@ gs_journal_entry_count(int fd)
 
 /* The last valid entry's LSN in an open file, or its header's watermark
  * when it holds none: the watermark the next segment's header carries. */
+static uint64 gs_journal_file_last_lsn(int fd);
+
+uint64
+gs_journal_last_lsn(Oid db, int graph_id, uint32 seq)
+{
+    int fd = open(gs_journal_segment_path(db, graph_id, seq), O_RDONLY);
+    uint64 lsn = 0;
+
+    if (fd >= 0)
+    {
+        lsn = gs_journal_file_last_lsn(fd);
+        close(fd);
+    }
+    return lsn;
+}
+
 static uint64
 gs_journal_file_last_lsn(int fd)
 {
@@ -2408,6 +2425,17 @@ typedef struct GsDurableRec
     uint32  reserved2;
 } GsDurableRec;
 
+/* Where redo keeps a point that the files do not hold yet. */
+static const char *
+gs_redo_cover_path(Oid db, int graph_id)
+{
+    static char buf[MAXPGPATH];
+
+    snprintf(buf, sizeof(buf), "%s/plexaridb_graph_store_%u_%d.delta.durable.redo",
+             graph_store_dir_public(), db, graph_id);
+    return buf;
+}
+
 static const char *
 gs_journal_durable_path(Oid db, int graph_id)
 {
@@ -2536,8 +2564,14 @@ gs_journal_durable_write(Oid db, int graph_id, const GsJournalPos *pos, uint64 l
 int
 gs_journal_durable_read(Oid db, int graph_id, GsJournalPos *pos, uint64 *lsn)
 {
+    return gs_journal_durable_read_file(gs_journal_durable_path(db, graph_id), pos, lsn);
+}
+
+static int
+gs_journal_durable_read_file(const char *path, GsJournalPos *pos, uint64 *lsn)
+{
     GsDurableRec rec[2];
-    int     fd = open(gs_journal_durable_path(db, graph_id), O_RDONLY | PG_BINARY);
+    int     fd = open(path, O_RDONLY | PG_BINARY);
     int     best;
 
     if (fd < 0)
@@ -2651,6 +2685,10 @@ gs_journal_drop_unfinished(void)
                 (at.seq != seq || at.offset != 0))
                 continue;
         }
+        /* The point at the start of the file goes first: one left behind
+         * would say that a file is missing. */
+        if (!tmp && unlink(gs_journal_durable_path((Oid)db, graph_id)) == 0)
+            gs_journal_fsync_dir();
         if (unlink(path) != 0 && errno != ENOENT)
             ereport(FATAL,
                     (errcode_for_file_access(),
@@ -3345,6 +3383,51 @@ gs_redo_may_be_short(uint64 lsn)
     return gs_redo_from_backup && (lsn == 0 || lsn > (uint64)gs_redo_start);
 }
 
+/* Whether a cover speaks of this database's store as it is now.  It does not
+ * when the journal there began after it: a backup can copy the point of a store
+ * and then the files of the one made in its place.  Nor is it needed when the
+ * base holds everything up to a later file. */
+static bool
+gs_redo_cover_outdated(const GsRedoCover *c)
+{
+    int fd = open(gs_journal_segment_path(c->db, c->graph_id, 1), O_RDONLY);
+    GsJournalHeader hdr;
+    GsJournalEntry e;
+    uint64 began = 0;
+
+    if (fd >= 0)
+    {
+        if (gs_journal_read_header(fd, &hdr))
+        {
+            began = hdr.watermark;
+            if (gs_journal_read_entry(fd, gs_journal_hdr_size(&hdr), 0, &e))
+                began = Max(began, e.lsn);
+            /* The point of a journal that holds one entry is that entry's. */
+            if (c->lsn != 0 && began > c->lsn)
+            {
+                close(fd);
+                return true;
+            }
+        }
+        close(fd);
+    }
+    return c->graph_id == PDB_STORE_ALL_EDGES_GID &&
+           graph_store_redo_base_seq(c->db) > c->pos.seq;
+}
+
+/* The cover is settled: nothing of it stays on disk. */
+static void
+gs_redo_cover_done(GsRedoCover *c, bool whole)
+{
+    c->late = false;
+    c->pos.offset = 0;
+    if (whole && c->marked)
+        gs_journal_clear_broken(c->db, c->graph_id);
+    c->marked = false;
+    if (unlink(gs_redo_cover_path(c->db, c->graph_id)) == 0)
+        gs_journal_fsync_dir();
+}
+
 /*
  * Redo has come as far as what had been flushed of a journal whose files did
  * not hold it all when the recovery began: a backup's, or one that lost its
@@ -3363,21 +3446,25 @@ gs_redo_cover_reached(GsRedoCover *c)
 
     if (fd >= 0)
         close(fd);
-    c->late = false;
-    if (whole)
+    if (whole || gs_redo_cover_outdated(c))
     {
-        if (c->marked)
-            gs_journal_clear_broken(c->db, c->graph_id);
+        gs_redo_cover_done(c, true);
         return;
     }
+    path = gs_journal_segment_path(c->db, c->graph_id, c->pos.seq);
     ereport(WARNING, (errcode(ERRCODE_DATA_CORRUPTED),
-                      errmsg("CSR journal file \"%s\" lost saved entries",
-                             gs_journal_segment_path(c->db, c->graph_id, c->pos.seq)),
+                      errmsg("CSR journal file \"%s\" lost saved entries", path),
                       errdetail("It held %lld entries, and the WAL did not bring them all back.  "
                                 "The graph is not read from it.",
                                 (long long)c->pos.offset)));
     if (!gs_journal_is_broken(c->db, c->graph_id))
-        gs_journal_mark_broken(c->db, c->graph_id, "entries saved before this recovery are lost");
+    {
+        char why[MAXPGPATH + 64];
+
+        snprintf(why, sizeof(why), "\"%s\" lost saved entries", path);
+        gs_journal_mark_broken(c->db, c->graph_id, why);
+    }
+    gs_redo_cover_done(c, false);
 }
 
 /* The same for the journal whose entry of this LSN redo has just dealt with. */
@@ -3422,7 +3509,9 @@ gs_redo_gap_open(GsRedoState *st, uint32 seq, int64 at, int64 want, uint64 lo, u
     }
 }
 
-/* The WAL did not bring every lost entry back. */
+/* The WAL did not bring every lost entry back.  Redo goes on appending, so the
+ * files keep the primary's numbers and indexes, and a TRUNCATE's roll finds a
+ * journal it can start afresh. */
 static void
 gs_redo_gap_report(GsRedoState *st)
 {
@@ -3438,8 +3527,6 @@ gs_redo_gap_report(GsRedoState *st)
         pfree(st->gap_entries);
     st->gap_entries = NULL;
     st->gap = false;
-    if (st->gap_marked)
-        st->fd = -2;
 }
 
 /*
@@ -3526,7 +3613,8 @@ gs_journal_seal_tail(const char *path, GsRedoState *st, GsRedoCheck *chk)
     }
     for (i = 0; i < gs_redo_ncovers; i++)
         if (gs_redo_covers[i].db == st->db && gs_redo_covers[i].graph_id == st->graph_id &&
-            gs_redo_covers[i].pos.seq == hdr.seq)
+            gs_redo_covers[i].pos.seq == hdr.seq && gs_redo_covers[i].pos.offset > 0 &&
+            !gs_redo_cover_outdated(&gs_redo_covers[i]))
             cover = &gs_redo_covers[i];
     /* The header's watermark first: a segment cut or rolled to its start
      * holds no entry, and the segment before it holds every record up to
@@ -3694,8 +3782,11 @@ gs_journal_give_points(void)
                    &len) != 3 ||
             len == 0 || ent->d_name[len] != '\0')
             continue;
+        /* Nor one whose point an interrupted recovery still keeps: the files
+         * do not hold what it names. */
         if (gs_journal_durable_read((Oid)db, graph_id, &end, NULL) != 0 ||
-            gs_redo_mark_read((Oid)db, graph_id, &mark) != 0)
+            gs_redo_mark_read((Oid)db, graph_id, &mark) != 0 ||
+            access(gs_redo_cover_path((Oid)db, graph_id), F_OK) == 0)
             continue;
         seqs = gs_journal_retained_seqs((Oid)db, graph_id, &n);
         /* Without the numbers of names of another form, such as a copy made by
@@ -4030,15 +4121,29 @@ gs_redo_read_covers(void)
         unsigned int db;
         int graph_id, len = 0;
         GsRedoCover c;
+        bool kept;
+        struct stat st;
 
         if (sscanf(ent->d_name, "plexaridb_graph_store_%u_%d.delta.durable%n", &db, &graph_id,
                    &len) != 2 ||
-            ent->d_name[len] != '\0' || len == 0)
+            len == 0)
             continue;
+        /* A point that an interrupted recovery had not settled, unless a
+         * recovery that ended since wrote a newer one. */
+        kept = strcmp(ent->d_name + len, ".redo") == 0;
+        if (!kept && ent->d_name[len] != '\0')
+            continue;
+        if (kept && stat(gs_journal_durable_path((Oid)db, graph_id), &st) == 0)
+        {
+            (void)unlink(gs_redo_cover_path((Oid)db, graph_id));
+            continue;
+        }
         memset(&c, 0, sizeof(c));
         c.db = (Oid)db;
         c.graph_id = graph_id;
-        if (gs_journal_durable_read(c.db, c.graph_id, &c.pos, &c.lsn) != 1)
+        if (gs_journal_durable_read_file(kept ? gs_redo_cover_path(c.db, c.graph_id)
+                                              : gs_journal_durable_path(c.db, c.graph_id),
+                                         &c.pos, &c.lsn) != 1)
             continue;
         if (gs_redo_ncovers == gs_redo_covers_cap)
         {
@@ -4061,8 +4166,11 @@ gs_redo_read_covers(void)
         GsJournalEntry e;
         bool readable, whole;
 
-        if (c->pos.offset == 0)
+        if (c->pos.offset == 0 || gs_redo_cover_outdated(c))
+        {
+            gs_redo_cover_done(c, false);
             continue;
+        }
         fd = open(gs_journal_segment_path(c->db, c->graph_id, c->pos.seq), O_RDONLY);
         if (fd < 0 && errno != ENOENT)
             continue; /* reported by the reads that need the file */
@@ -4074,7 +4182,10 @@ gs_redo_read_covers(void)
         if (fd >= 0)
             close(fd);
         if (whole)
+        {
+            (void)unlink(gs_redo_cover_path(c->db, c->graph_id));
             continue;
+        }
         if (gs_redo_may_be_short(c->lsn))
             c->late = c->lsn != 0;
         else if (!readable)
@@ -4093,6 +4204,18 @@ gs_redo_read_covers(void)
                          fd < 0 ? "is gone" : "has a header that does not read");
                 gs_journal_mark_broken(c->db, c->graph_id, why);
             }
+        }
+        /* Kept until it is settled, should this recovery be cut short. */
+        if (c->late)
+        {
+            char from[MAXPGPATH];
+
+            strlcpy(from, gs_journal_durable_path(c->db, c->graph_id), sizeof(from));
+            if (rename(from, gs_redo_cover_path(c->db, c->graph_id)) == 0)
+                gs_journal_fsync_dir();
+            else if (errno != ENOENT)
+                ereport(PANIC, (errcode_for_file_access(),
+                                errmsg("could not rename the CSR durable point \"%s\": %m", from)));
         }
         gs_redo_enter();
         (void)gs_redo_state(c->db, c->graph_id);
@@ -4362,7 +4485,8 @@ gs_journal_redo_roll_body(Oid db, int graph_id, uint32 seq, uint64 lsn, bool tru
     active = gs_journal_active_seq(db, graph_id, NULL);
     if (active == 0)
         return;
-    if (st->gap && (lsn >= st->gap_hi || (seq > active && lsn > st->gap_lo)))
+    if (st->gap && !(truncate && seq > active) &&
+        (lsn >= st->gap_hi || (seq > active && lsn > st->gap_lo)))
         gs_redo_gap_report(st);
     /* What the journal held before a TRUNCATE is not needed any more. */
     for (i = 0; truncate && i < gs_redo_ncovers; i++)
@@ -4371,12 +4495,8 @@ gs_journal_redo_roll_body(Oid db, int graph_id, uint32 seq, uint64 lsn, bool tru
 
         if (!c->late || c->db != db || c->graph_id != graph_id || c->pos.seq >= seq)
             continue;
-        c->late = false;
-        if (c->marked)
-            gs_journal_clear_broken(db, graph_id);
+        gs_redo_cover_done(c, true);
     }
-    if (st->fd == -2)
-        return;
     if (seq <= active)
     {
         if (truncate && gs_journal_redo_roll_owner(db, graph_id, seq, lsn, id) == GS_ROLL_OURS)
@@ -4437,7 +4557,21 @@ gs_journal_redo_roll_body(Oid db, int graph_id, uint32 seq, uint64 lsn, bool tru
     if (seq != active + 1)
         gs_journal_note_gap();
     if (truncate && owner == GS_ROLL_OURS)
+    {
         graph_store_redo_truncate(db, seq, id);
+        /* The store begins again at this file: whatever the ones before it
+         * lost is not needed any more. */
+        if (st->gap_entries != NULL)
+            pfree(st->gap_entries);
+        st->gap_entries = NULL;
+        st->gap = false;
+        /* Redo's record of what it flushed can name an entry of a lost file. */
+        (void)gs_redo_mark_write(st, false, st->last_lsn);
+        if (gs_journal_is_broken(db, graph_id))
+            gs_journal_clear_broken(db, graph_id);
+    }
+    else if (st->gap)
+        gs_redo_gap_report(st);
 }
 
 void
@@ -4526,8 +4660,7 @@ gs_journal_redo_identity(Oid db, const uint8 *id, bool legacy_ok, bool provision
     for (i = 0; removed > 0 && i < gs_redo_ncovers; i++)
         if (gs_redo_covers[i].db == db && gs_redo_covers[i].lsn < (uint64)lsn)
         {
-            if (gs_redo_covers[i].late && gs_redo_covers[i].marked)
-                gs_journal_clear_broken(db, gs_redo_covers[i].graph_id);
+            gs_redo_cover_done(&gs_redo_covers[i], true);
             gs_redo_covers[i] = gs_redo_covers[gs_redo_ncovers - 1];
             gs_redo_ncovers--;
             i--;
