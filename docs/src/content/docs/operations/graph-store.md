@@ -112,7 +112,9 @@ were whole. Every read of the graph that needs the journal stops with `XX001` (d
 "the graph cannot be read: its journal is damaged", and names the file and the entry.
 `pdb_graph_store_build()` and the janitor's rebuild refuse too, because a new base made from the
 rest would lose the later changes for good. A file that is missing or lost its end is reported the
-same way, or as "the CSR journal is marked broken". Copy the files of `pdb_csr` before you restart
+same way. A read, the background flush or a recovery that finds damage can also record it beside the
+journal. Reads after that stop with `55000` (object_not_in_prerequisite_state), "the CSR journal is
+marked broken", and the reason. A monitor should look for both codes. Copy the files of `pdb_csr` before you restart
 the server: a recovery can cut a damaged end off.
 
 - **If the server was not restarted since**, the changes can still be in its memory, and reads

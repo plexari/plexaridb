@@ -32750,9 +32750,9 @@ graph_store_truncate_trigger(PG_FUNCTION_ARGS)
         uint64      ticket = 0;
         bool held = gs_checkpoints_hold();
 
-        /* Under the slot lock, as every journal write is: the roll records
-         * the closing journal file's last LSN as its watermark, which a
-         * committing writer appending meanwhile would leave short. */
+        /* Under the slot lock, as every journal write is: a writer committing
+         * meanwhile would append to the file the roll closes, after the look
+         * at its end below. */
         if (slot != NULL)
         {
             GsJournalPos files, end;

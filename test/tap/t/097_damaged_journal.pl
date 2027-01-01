@@ -418,7 +418,7 @@ $node->stop('immediate');
 keep_files();
 unlink(journal()) or die $!;
 start_after_crash($node);
-all_refused('the newest file gone, then a crash', qr/is gone/);
+all_refused('the newest file gone, then a crash', qr/is gone|$FLUSHER/);
 for my $round ('after the recovery', 'after one more crash', 'after a clean restart')
 {
     for my $sql ($ADD, 'TRUNCATE pdb_nodes')
@@ -726,6 +726,53 @@ $node->stop;
     is($behind->safe_psql('postgres', 'SELECT count(*) FROM pdb_nodes'), '9',
         'and after a restart');
     $_->stop for ($behind, $small);
+}
+
+# A server that stops in the middle of a TRUNCATE of a damaged graph: the
+# recovery finishes it, and the graph is not refused any more.
+{
+    my $cut = PostgreSQL::Test::Cluster->new('cut');
+    $cut->init;
+    $cut->append_conf('postgresql.conf', $_) for (
+        "shared_preload_libraries = 'plexaridb'", 'autovacuum = off', 'checkpoint_timeout = 1h',
+        'max_locks_per_transaction = 512', 'plexaridb.csr_janitor_enabled = off');
+    $cut->start;
+    $cut->safe_psql('postgres', 'CREATE EXTENSION plexaridb');
+    $cut->safe_psql('postgres', 'ALTER DATABASE postgres SET search_path = plexaridb, public');
+    $cut->safe_psql('postgres',
+        "SELECT count(pdb_create_node(g, 'D', '{}')) FROM generate_series(1, 30) g");
+    $cut->restart;
+    $cut->safe_psql('postgres', 'CHECKPOINT');
+    $cut->stop('immediate');
+    shorten(journal($cut), 2);
+    start_after_crash($cut);
+    ($rc, $out, $err) = $cut->psql('postgres', 'SELECT count(*) FROM pdb_nodes');
+    isnt($rc, 0, 'a read of a small graph that lost its end is refused');
+    my ($marker) = glob($cut->data_dir . '/pdb_csr/*.broken');
+    ok(defined $marker, 'and marks the journal broken');
+
+    my $holder = $cut->background_psql('postgres');
+    my $truncate = $cut->background_psql('postgres', on_error_stop => 0);
+    $holder->query_safe("SELECT pg_advisory_lock(x'5044425041555345'::bigint + 4)");
+    my $pid = $truncate->query_safe('SELECT pg_backend_pid()');
+    $truncate->query_safe("SET plexaridb.debug_store_pause = 'truncate'");
+    $truncate->query_until(qr/go/, "\\echo go\nTRUNCATE pdb_nodes;\n");
+    $cut->poll_query_until('postgres',
+        "SELECT wait_event = 'advisory' FROM pg_stat_activity WHERE pid = $pid")
+      or die 'the TRUNCATE never reached its pause';
+    ok(-e $marker, 'the TRUNCATE has not come to the marker');
+    $cut->stop('immediate');
+    eval { $_->quit } for ($truncate, $holder);
+    start_after_crash($cut);
+    is($cut->safe_psql('postgres', 'SELECT count(*) FROM pdb_nodes'), '0',
+        'after the recovery the graph is empty, and read');
+    $cut->safe_psql('postgres',
+        "SELECT count(pdb_create_node(g, 'D', '{}')) FROM generate_series(101, 104) g");
+    $cut->stop('immediate');
+    start_after_crash($cut);
+    is($cut->safe_psql('postgres', 'SELECT count(*) FROM pdb_nodes'), '4',
+        'and takes changes, which a crash keeps');
+    $cut->stop;
 }
 
 done_testing();

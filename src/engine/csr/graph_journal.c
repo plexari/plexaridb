@@ -2433,19 +2433,39 @@ gs_journal_broken_reason(Oid db, int graph_id, char *buf, size_t len)
     return true;
 }
 
+/* The marker is written under another name and renamed, so that a session that
+ * looks meanwhile finds its reason too.  Where that fails, as on a full disk,
+ * the marker alone is made: its existence is the fact, its text a courtesy. */
 void
 gs_journal_mark_broken(Oid db, int graph_id, const char *why)
 {
-    int fd = open(gs_journal_broken_path(db, graph_id), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    const char *path = gs_journal_broken_path(db, graph_id);
+    char tmp[MAXPGPATH];
+    bool placed = false;
+    int fd;
 
+    snprintf(tmp, sizeof(tmp), "%s.tmp.%d", path, MyProcPid);
+    fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | PG_BINARY, 0600);
     if (fd >= 0)
     {
-        if (why && write(fd, why, strlen(why)) < 0)
-            /* the marker's existence is the fact; its text is a courtesy */ ;
-        (void) pg_fsync(fd);
+        size_t len = why != NULL ? strlen(why) : 0;
+        bool written = write(fd, why != NULL ? why : "", len) == (ssize_t)len;
+
+        written = pg_fsync(fd) == 0 && written;
         close(fd);
-        gs_journal_fsync_dir();
+        placed = written && rename(tmp, path) == 0;
+        if (!placed)
+            (void)unlink(tmp);
     }
+    if (!placed)
+    {
+        fd = open(path, O_WRONLY | O_CREAT, 0600);
+        if (fd < 0)
+            return;
+        (void)pg_fsync(fd);
+        close(fd);
+    }
+    gs_journal_fsync_dir();
 }
 
 void
@@ -4656,7 +4676,16 @@ gs_journal_redo_roll_body(Oid db, int graph_id, uint32 seq, uint64 lsn, bool tru
     if (seq <= active)
     {
         if (truncate && gs_journal_redo_roll_owner(db, graph_id, seq, lsn, id) == GS_ROLL_OURS)
+        {
+            int64 entries = 0;
+
             graph_store_redo_truncate(db, seq, id);
+            /* A server that stopped between the roll and the end of the
+             * TRUNCATE kept the marker.  While the roll's file is the newest
+             * and has no entry, the marker speaks of the files before it. */
+            if (!st->gap && gs_journal_active_seq(db, graph_id, &entries) == seq && entries == 0)
+                gs_journal_clear_broken(db, graph_id);
+        }
         return;
     }
     /* A roll follows the last entry of the segment it closes, so a record
