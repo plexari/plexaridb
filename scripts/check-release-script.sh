@@ -105,7 +105,11 @@ PY
         *-*) [ ! -e "test/upgrade/plexaridb--$expect.sql.gz" ] || fail "a pre-release is kept to upgrade from" ;;
         *) gzip -dc "test/upgrade/plexaridb--$expect.sql.gz" | cmp -s - "sql/extension/versions/plexaridb--$expect.sql" \
                || fail "test/upgrade/ does not hold the install script of $expect"
-           [ -e "test/upgrade/plexaridb--$stable.sql.gz" ] || fail "test/upgrade/ no longer holds $stable" ;;
+           [ -e "test/upgrade/plexaridb--$stable.sql.gz" ] || fail "test/upgrade/ no longer holds $stable"
+           # Nor may a script go that a test installs by its version.
+           for from in $(grep -l 'release_script(' test/tap/t/*.pl | xargs sed -n "s/^my [$]from = '\([0-9.]*\)';$/\1/p"); do
+               [ -e "test/upgrade/plexaridb--$from.sql.gz" ] || fail "test/upgrade/ no longer holds $from, which a test installs"
+           done ;;
     esac
     grep -qx "version $expect" sql/generated/released_surface.txt \
         || fail "released_surface.txt does not record $expect"
