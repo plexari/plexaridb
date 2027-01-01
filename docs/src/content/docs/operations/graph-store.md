@@ -130,9 +130,12 @@ no damage.
 A standby that lost journal files reads the graph again after the primary runs `TRUNCATE` on
 `pdb_nodes`, because nothing it lost is needed any more.
 
-One loss on a standby is not noticed: when a standby crashes before it has flushed its last writes
-(`plexaridb.csr_redo_flush_ms`, one second by default), and its journal then loses more than those
-writes.
+Two losses on a standby are not noticed, and it then returns part of the graph without an error:
+
+- The standby crashes before it has flushed its last writes (`plexaridb.csr_redo_flush_ms`, one
+  second by default), and its journal then loses more than those writes.
+- The standby has replayed a `TRUNCATE` and no rebuild since, loses every journal file, and the next
+  change that reaches it from the primary is a rebuild.
 
 The server finds damage when it reads the place, not before. `test/tap/t/097_damaged_journal.pl`
 changes entries, a header and file lengths and removes files by hand, on a primary, on restored
