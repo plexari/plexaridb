@@ -14,7 +14,9 @@
  *
  *   1. Append-only, CRC per entry.  A file is never rewritten in place; a
  *      torn tail (crash mid-write, a backup copied mid-append) is detected by
- *      the CRC and everything before it is good.
+ *      the CRC and everything before it is good.  A bad entry that is not the
+ *      tail is damage (gs_journal_entry_damaged): a scan reports it, and
+ *      nothing cuts the good entries after it away.
  *   2. No truncation on the write path.  Consumption is a position recorded
  *      in the store's base header, not a change to the journal.  The only
  *      cuts are the future-transaction cut after a point-in-time recovery
@@ -1799,15 +1801,82 @@ gs_journal_pos_cmp(const GsJournalPos *a, const GsJournalPos *b)
  * bytes, and a scan of the journal since the base can be millions of them. */
 #define GS_JOURNAL_SCAN_ENTRIES 4096
 
+/* The last damage a scan met (gs_journal_damage). */
+static char gs_damage_text[MAXPGPATH + 128];
+
+const char *
+gs_journal_damage(void)
+{
+    return gs_damage_text;
+}
+
+/* One entry of an open file, read and checked. */
+static bool
+gs_journal_read_entry(int fd, off_t start, int64 k, GsJournalEntry *e)
+{
+    return pread(fd, e, sizeof(*e), start + (off_t)k * (off_t)sizeof(*e)) == (ssize_t)sizeof(*e) &&
+           gs_journal_entry_valid(e);
+}
+
+/* Whether a good entry follows entry k in an open file.  An entry that cannot
+ * be read is passed over: the ones behind it can still be. */
+static bool
+gs_journal_entry_follows(int fd, off_t start, int64 k)
+{
+    struct stat st;
+    GsJournalEntry *buf;
+    int64 n;
+    bool found = false;
+
+    if (fstat(fd, &st) != 0 || st.st_size < start)
+        return false;
+    n = ((int64)st.st_size - (int64)start) / (int64)sizeof(GsJournalEntry);
+    buf = palloc(GS_JOURNAL_SCAN_ENTRIES * sizeof(GsJournalEntry));
+    for (k++; k < n && !found;)
+    {
+        ssize_t got =
+            pread(fd, buf, (size_t)Min(n - k, GS_JOURNAL_SCAN_ENTRIES) * sizeof(GsJournalEntry),
+                  start + (off_t)k * (off_t)sizeof(GsJournalEntry));
+        int64 have = got > 0 ? (int64)got / (int64)sizeof(GsJournalEntry) : 0;
+        int64 i;
+
+        for (i = 0; i < have && !found; i++)
+            found = gs_journal_entry_valid(&buf[i]);
+        k += Max(have, 1);
+    }
+    pfree(buf);
+    return found;
+}
+
+/*
+ * Whether the bad entry k of an open file is damage, and not the end a crash
+ * in the middle of an append leaves.  It is damage when the entry was whole
+ * once: the caller knows that the journal goes on past it (`inside`), a good
+ * entry follows it in the file, or the durable point lies past it.
+ */
+static bool
+gs_journal_entry_damaged(Oid db, int graph_id, uint32 seq, int fd, off_t start, int64 k,
+                         bool inside)
+{
+    GsJournalPos durable;
+
+    if (inside || gs_journal_entry_follows(fd, start, k))
+        return true;
+    return gs_journal_durable_read(db, graph_id, &durable, NULL) == 1 &&
+           (durable.seq > seq || (durable.seq == seq && durable.offset > k));
+}
+
 /*
  * Scan one file from entry index `start`, delivering entries until `stop`
- * (exclusive, or -1 for the end) or the callback declines.  Returns the
- * status; *keep_going is cleared when the callback stopped the scan.
+ * (exclusive, or -1 for the end) or the callback declines.  `inside` says that
+ * the journal goes on in a later file.  Returns the status; *keep_going is
+ * cleared when the callback stopped the scan.
  */
 static GsJournalStatus
-gs_journal_scan_file(const char *path, uint32 seq, int64 start, int64 stop,
+gs_journal_scan_file(Oid db, int graph_id, uint32 seq, int64 start, int64 stop, bool inside,
                      GsJournalEntryCb cb, void *arg, bool *keep_going)
 {
+    const char *path = gs_journal_segment_path(db, graph_id, seq);
     int fd = open(path, O_RDONLY);
     GsJournalHeader hdr;
     GsJournalEntry *buf;
@@ -1842,10 +1911,21 @@ gs_journal_scan_file(const char *path, uint32 seq, int64 start, int64 stop,
         size_t  want = (size_t) Min(n - k, GS_JOURNAL_SCAN_ENTRIES) * sizeof(GsJournalEntry);
         off_t   off = gs_journal_hdr_size(&hdr) + (off_t) k * (off_t) sizeof(GsJournalEntry);
         ssize_t got = pread(fd, buf, want, off);
+        int     read_errno = got < 0 ? errno : 0;
         int64   have = got > 0 ? (int64) got / (int64) sizeof(GsJournalEntry) : 0;
         int64   i;
 
-        if (have == 0)
+        if (got < 0 && read_errno == EINTR)
+            continue;
+        if (got < 0)
+        {
+            /* The disk does not give back bytes the file has. */
+            snprintf(gs_damage_text, sizeof(gs_damage_text),
+                     "entries from %lld on of \"%s\" cannot be read: %s", (long long)k, path,
+                     strerror(read_errno));
+            st = GS_JOURNAL_DAMAGED;
+        }
+        else if (have == 0)
             st = GS_JOURNAL_TORN;       /* short of a whole entry */
         for (i = 0; i < have; i++, k++)
         {
@@ -1853,8 +1933,24 @@ gs_journal_scan_file(const char *path, uint32 seq, int64 start, int64 stop,
 
             if (!gs_journal_entry_valid(&buf[i]))
             {
-                st = GS_JOURNAL_TORN;
-                break;
+                off_t start_off = gs_journal_hdr_size(&hdr);
+                GsJournalEntry again;
+                bool damaged =
+                    gs_journal_entry_damaged(db, graph_id, seq, fd, start_off, k,
+                                             inside || stop >= 0);
+
+                /* On a standby, redo can have been writing this entry, and the
+                 * ones after it since: read once more, now that they are seen. */
+                if (gs_journal_read_entry(fd, start_off, k, &again))
+                    buf[i] = again;
+                else
+                {
+                    st = damaged ? GS_JOURNAL_DAMAGED : GS_JOURNAL_TORN;
+                    if (damaged)
+                        snprintf(gs_damage_text, sizeof(gs_damage_text),
+                                 "entry %lld of \"%s\" fails its checksum", (long long)k, path);
+                    break;
+                }
             }
             if (!gs_journal_entry_declared(&buf[i]))
             {
@@ -1895,9 +1991,8 @@ gs_journal_scan(Oid db, int graph_id, GsJournalPos from, const GsJournalPos *unt
         if (gs_journal_is_broken(db, graph_id))
             st = GS_JOURNAL_MISSING_SEGMENT;
         else
-            st = gs_journal_scan_file(gs_journal_segment_path(db, graph_id, from.seq),
-                                      from.seq, from.offset, until->offset,
-                                      cb, arg, &keep_going);
+            st = gs_journal_scan_file(db, graph_id, from.seq, from.offset, until->offset,
+                                      false, cb, arg, &keep_going);
         if (st == GS_JOURNAL_MISSING_SEGMENT && missing_seq)
             *missing_seq = from.seq;
         return st;
@@ -1937,7 +2032,6 @@ gs_journal_scan(Oid db, int graph_id, GsJournalPos from, const GsJournalPos *unt
     {
         int64 start = (seq == from.seq) ? from.offset : 0;
         int64 stop = (until && until->seq == seq) ? until->offset : -1;
-        const char *path;
         bool present = false;
         int i;
 
@@ -1953,8 +2047,8 @@ gs_journal_scan(Oid db, int graph_id, GsJournalPos from, const GsJournalPos *unt
                 *missing_seq = seq;
             break;
         }
-        path = gs_journal_segment_path(db, graph_id, seq);
-        st = gs_journal_scan_file(path, seq, start, stop, cb, arg, &keep_going);
+        st = gs_journal_scan_file(db, graph_id, seq, start, stop, seq < seqs[n - 1],
+                                  cb, arg, &keep_going);
         if (st != GS_JOURNAL_OK)
         {
             if (st == GS_JOURNAL_MISSING_SEGMENT && missing_seq)
@@ -3081,6 +3175,14 @@ gs_redo_check_close(GsRedoCheck *chk)
  * check, every entry at or past its from_lsn that names blob bytes must
  * hold them, and the file is cut at the first that does not; the file is
  * fsynced before it is closed.
+ *
+ * A bad entry with good ones after it is no torn tail.  Where the WAL this
+ * recovery replays holds everything from it on, the cut heals the file: redo
+ * appends the entries again.  Otherwise the cut would take away entries that
+ * nothing brings back.  In a journal that redo had left flushed, such an
+ * entry is damage, and the file is left whole for the reads to report it.  In
+ * one it had not, a power cut can have left the hole, and the entries after
+ * it are not to be trusted: it is cut, as one whose bytes did not survive.
  */
 static uint64
 gs_journal_seal_tail(const char *path, uint32 expect_seq, GsRedoCheck *chk)
@@ -3089,6 +3191,7 @@ gs_journal_seal_tail(const char *path, uint32 expect_seq, GsRedoCheck *chk)
     GsJournalHeader hdr;
     int64 n, k;
     uint64 last;
+    bool damaged = false;
 
     if (fd < 0)
         return 0;
@@ -3110,6 +3213,25 @@ gs_journal_seal_tail(const char *path, uint32 expect_seq, GsRedoCheck *chk)
         if (pread(fd, &e, sizeof(e), off) != (ssize_t) sizeof(e) ||
             !gs_journal_entry_valid(&e))
         {
+            if (damaged)
+                continue;
+            if (last < (uint64)gs_redo_start &&
+                gs_journal_entry_follows(fd, gs_journal_hdr_size(&hdr), k))
+            {
+                if (chk == NULL)
+                {
+                    damaged = true;
+                    ereport(WARNING,
+                            (errcode(ERRCODE_DATA_CORRUPTED),
+                             errmsg("CSR journal file \"%s\" is damaged at entry %lld", path,
+                                    (long long)k),
+                             errdetail("Entries after it are good, and the WAL no longer "
+                                       "holds this one.  The file is left as it is.")));
+                    continue;
+                }
+                chk->cut = true;
+                chk->cut_lsn = last;
+            }
             if (ftruncate(fd, off) == 0)
                 (void) pg_fsync(fd);
             elog(LOG, "CSR journal \"%s\": cut a torn tail at entry %lld",

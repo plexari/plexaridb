@@ -8,6 +8,15 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Damage inside the graph store's journal was read as its end.**  If a disk
+  fault changed part of the journal, the graph was read up to that place and
+  returned without an error, and the next rebuild, or the recovery after a
+  crash, lost the changes after it for good.  Reads and rebuilds now stop
+  with an error that names the file and the entry, and the file is kept.
+  - **Test:** `test/tap/t/097_damaged_journal.pl`.
+
 ## [0.4.1] - 2027-01-01
 
 This release fixes a loss of confirmed changes in 0.4.0 and earlier, after a

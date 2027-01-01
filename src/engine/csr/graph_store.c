@@ -3799,11 +3799,16 @@ gs_collect_cb(const GsJournalEntry *e, const GsJournalPos *at, void *arg)
  * gs_journal_collect — the entries in [from, until) that mode chooses;
  * gs_journal_collect_committed, below, asks for COMMITTED.  Returns false
  * when the journal cannot be trusted for this range (a pruned journal
- * segment, an unknown format, a transaction the commit log cannot judge);
- * the caller then falls back to the heap while there is one.  A torn tail
- * is not distrust: everything before the tear is delivered, and the tear
- * is the uncommitted end of an append a crash interrupted.
+ * segment, an unknown format, a damaged entry, a transaction the commit log
+ * cannot judge); the caller then falls back to the heap while there is one.
+ * A torn tail is not distrust: everything before the tear is delivered, and
+ * the tear is the uncommitted end of an append a crash interrupted.  Damage
+ * before the tail is (gs_collect_damaged says so): the entries before it
+ * alone would read as the whole history, and a build from them would make
+ * the loss permanent.
  */
+static bool gs_collect_damaged = false;     /* the last collect met damage */
+
 static bool
 gs_journal_collect(GsJournalPos from, const GsJournalPos *until,
                    GsCollectMode mode,
@@ -3820,7 +3825,9 @@ gs_journal_collect(GsJournalPos from, const GsJournalPos *until,
     memset(&c, 0, sizeof(c));
     c.next_xid = ReadNextTransactionId();
     c.mode = mode;
+    gs_collect_damaged = false;
     st = gs_journal_scan(MyDatabaseId, gid, from, until, gs_collect_cb, &c, &missing);
+    gs_collect_damaged = st == GS_JOURNAL_DAMAGED;
     if (pending_out)
         *pending_out = c.pending;
 
@@ -3874,7 +3881,8 @@ gs_journal_collect(GsJournalPos from, const GsJournalPos *until,
         *cut_out = c.cut;
     if (cut_xid_out != NULL)
         *cut_xid_out = c.cut_set ? c.cut_xid : InvalidTransactionId;
-    return !(c.unjudgeable || st == GS_JOURNAL_MISSING_SEGMENT || st == GS_JOURNAL_BAD_FORMAT);
+    return !(c.unjudgeable || st == GS_JOURNAL_MISSING_SEGMENT || st == GS_JOURNAL_DAMAGED ||
+             st == GS_JOURNAL_BAD_FORMAT);
 }
 
 static bool
@@ -15736,6 +15744,18 @@ gs_delta_index_build(void)
                              standby
                              ? errhint("Re-seed the standby from a fresh base backup.")
                              : errhint("Run SELECT pdb_graph_store_build().")));
+                if (gs_collect_damaged)
+                    ereport(ERROR,
+                            (errcode(ERRCODE_DATA_CORRUPTED),
+                             errmsg("the graph cannot be read: its journal is damaged"),
+                             errdetail("In the store's journal, %s.  Changes saved after that "
+                                       "place may be missing, so no partial graph is returned.",
+                                       gs_journal_damage()),
+                             standby
+                             ? errhint("Check the disk, then re-seed the standby from a fresh "
+                                       "base backup.")
+                             : errhint("Keep the files, check the disk, and restore the "
+                                       "database from a backup or switch to a standby.")));
                 if (standby && !stale)
                     ereport(ERROR,
                             (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
@@ -25000,6 +25020,27 @@ gs_fold_trim_late_nodes(const DeltaEntry *ents, int64 admitted, int64 n, GsLateN
     return cut;
 }
 
+/* gs_build_delta_prefix's reason when the journal is damaged. */
+static const char gs_decline_damaged[] = "its journal is damaged";
+
+/* A build that met damage says where, and what can still be saved: the changes
+ * this server read or wrote before the damage may be in shared memory. */
+static void
+gs_build_refuse_damaged(const char *decline)
+{
+    if (decline != gs_decline_damaged)
+        return;
+    ereport(ERROR,
+            (errcode(ERRCODE_DATA_CORRUPTED),
+             errmsg("the graph store cannot be built: its journal is damaged"),
+             errdetail("In the store's journal, %s.  A build from the rest would lose the "
+                       "changes saved after that place for good.",
+                       gs_journal_damage()),
+             errhint("If the graph can still be read, take a dump with pg_dump before the "
+                     "server restarts.  Otherwise keep the files, check the disk, and restore "
+                     "the database from a backup or switch to a standby.")));
+}
+
 /*
  * The delta prefix a store-sourced build folds: the leading run of changes
  * every snapshot sees alike ("Fold admission"), with an aborted writer's
@@ -25065,7 +25106,9 @@ gs_build_delta_prefix(int32 delta_count, int64 sidecar_entries, GsJournalPos *jo
              * guess. */
             if (ents)
                 pfree(ents);
-            *decline = "the journal could not supply the entries after the base";
+            *decline = gs_collect_damaged
+                ? gs_decline_damaged
+                : "the journal could not supply the entries after the base";
             return false;
         }
         admitted = gs_fold_trim(ents, cnt, others);
@@ -25074,14 +25117,21 @@ gs_build_delta_prefix(int32 delta_count, int64 sidecar_entries, GsJournalPos *jo
         {
             uint32 missing = 0;
 
-            if (gs_journal_pos_cmp(journal_pos, &tail) < 0 &&
-                gs_journal_scan(MyDatabaseId, PDB_STORE_ALL_EDGES_GID, *journal_pos, &tail,
-                                gs_late_node_cb, &late, &missing) != GS_JOURNAL_OK)
+            if (gs_journal_pos_cmp(journal_pos, &tail) < 0)
             {
-                hash_destroy(late.nodes);
-                pfree(ents);
-                *decline = "the journal could not supply the entries behind the cut";
-                return false;
+                GsJournalStatus st =
+                    gs_journal_scan(MyDatabaseId, PDB_STORE_ALL_EDGES_GID, *journal_pos, &tail,
+                                    gs_late_node_cb, &late, &missing);
+
+                if (st != GS_JOURNAL_OK)
+                {
+                    hash_destroy(late.nodes);
+                    pfree(ents);
+                    *decline = st == GS_JOURNAL_DAMAGED
+                        ? gs_decline_damaged
+                        : "the journal could not supply the entries behind the cut";
+                    return false;
+                }
             }
             admitted = gs_fold_trim_late_nodes(ents, admitted, cnt, &late);
             hash_destroy(late.nodes);
@@ -26550,6 +26600,7 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
             if (!use_csr_source)
             {
                 SPI_finish();
+                gs_build_refuse_damaged(csr_decline);
                 ereport(ERROR,
                         (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                          errmsg("graph_store_build: the store's nodes cannot be compacted "
@@ -28849,6 +28900,7 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
         if (!gs_topology_is_heap())
         {
             SPI_finish();
+            gs_build_refuse_damaged(csr_decline);
             ereport(ERROR,
                     (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                      errmsg("graph_store_build: the store-backed topology cannot be "
@@ -32740,7 +32792,8 @@ graph_store_minor_fold_locked(int64 *folded, const char **why)
                                 &ents, &n, NULL, &pos, &fold_cut, NULL))
         {
             if (ents) pfree(ents);
-            *why = "the journal history cannot be trusted";
+            *why = gs_collect_damaged ? "the journal is damaged"
+                                      : "the journal history cannot be trusted";
             return GS_FOLD_INELIGIBLE;
         }
         admitted = gs_fold_trim(ents, n, &horizon);

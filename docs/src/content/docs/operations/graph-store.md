@@ -104,6 +104,28 @@ roles with `pg_monitor`). Remove them by hand once you know the database is gone
 A transaction that uses the store holds the identity row's table until it ends, so a
 `DROP EXTENSION` in another session waits for it.
 
+## A damaged journal
+
+The changes since the last base are in the store's journal, and each has a checksum. When a disk
+fault changes or loses part of it, the graph is not read up to that place and returned as if it
+were whole. Every read of the graph that needs the journal stops with `XX001` (data_corrupted),
+"the graph cannot be read: its journal is damaged", and names the file and the entry.
+`pdb_graph_store_build()` and the janitor's rebuild refuse too, because a new base made from the
+rest would lose the later changes for good. Nothing removes or cuts the damaged file.
+
+- **If the server was not restarted since**, the changes can still be in its memory, and reads
+  then still work. Only a build reports the damage. Take a dump with `pg_dump` before you restart.
+- **Otherwise**, keep the files, check the disk, and restore the database from a backup or switch
+  to a standby. A standby has its own copy of the journal. If the damage is on a standby, make the
+  standby again from a new base backup.
+
+After a crash, the recovery writes again what the write-ahead log still holds, a damaged entry
+included. An unfinished entry at the journal's very end is what a crash leaves of a change that
+was never confirmed. It is dropped, and is no damage.
+
+The server finds damage when it reads the place, not before. `test/tap/t/097_damaged_journal.pl`
+checks each of these cases but the disk's own read errors and the standby.
+
 ## Errors to retry
 
 These errors can reach a client, and a retry is the answer to each. Retry on the code, not on the

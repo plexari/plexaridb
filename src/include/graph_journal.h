@@ -208,8 +208,14 @@ typedef enum GsJournalStatus
     GS_JOURNAL_OK = 0,
     GS_JOURNAL_MISSING_SEGMENT,  /* a segment in the chain is gone (pruned or
                                   * not in the backup): the history is broken */
-    GS_JOURNAL_TORN,             /* a file ended in a partial or corrupt entry;
-                                  * everything before it was delivered */
+    GS_JOURNAL_TORN,             /* the journal ended in a partial or corrupt
+                                  * entry, as a crash in the middle of an
+                                  * append leaves it; everything before it was
+                                  * delivered */
+    GS_JOURNAL_DAMAGED,          /* an entry that was whole once cannot be read
+                                  * or fails its checksum: entries follow it, or
+                                  * it was flushed.  The history after it is
+                                  * unknown (gs_journal_damage names it) */
     GS_JOURNAL_BAD_FORMAT        /* unknown magic or version */
 } GsJournalStatus;
 
@@ -344,6 +350,10 @@ extern GsJournalStatus gs_journal_scan(Oid db, int graph_id, GsJournalPos from,
                                        const GsJournalPos *until,
                                        GsJournalEntryCb cb, void *arg,
                                        uint32 *missing_seq);
+
+/* What the last scan that returned GS_JOURNAL_DAMAGED in this process met: the
+ * file, the entry and what is wrong with it, for an error message. */
+extern const char *gs_journal_damage(void);
 
 /* Cut a file at an entry index (everything from it on is dropped). */
 extern void gs_journal_truncate_at(Oid db, int graph_id, uint32 seq, int64 entry_index);
