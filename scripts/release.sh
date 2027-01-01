@@ -18,7 +18,8 @@
 #       version, the version the documentation's examples show, and
 #       sql/generated/released_surface.txt.  The upgrade script that waited
 #       for a version is named for V, and V's install script is kept in
-#       test/upgrade/ for the next one's test.  Then runs check-version.sh
+#       test/upgrade/ for the next one's test, beside those a test names
+#       by version.  Then runs check-version.sh
 #       and check-changelog-breaking.sh.  Needs a clean tree; the result is
 #       left uncommitted for the gate.
 #   scripts/release.sh tag
@@ -278,9 +279,16 @@ def apply():
             with open(os.path.join(root, kept), "wb") as f:
                 f.write(gzip.compress(script, 9, mtime=0))
             git("add", "-f", kept)
+            # Older ones go, but for those a test installs by version.
+            keep = {version, start}
+            for p in glob.glob(os.path.join(root, "test/tap/t/*.pl")):
+                with open(p, encoding="utf-8") as f:
+                    text = f.read()
+                if "release_script(" in text:
+                    keep.update(re.findall(r"'(\d+\.\d+\.\d+)'", text))
             for p in glob.glob(os.path.join(root, "test/upgrade/plexaridb--*.sql.gz")):
                 p = os.path.relpath(p, root)
-                if p not in (kept, f"test/upgrade/plexaridb--{start}.sql.gz"):
+                if p not in {f"test/upgrade/plexaridb--{v}.sql.gz" for v in keep}:
                     git("rm", "-q", "-f", p)
         for tier in ps.tiers(root):
             with open(os.path.join(root, ps.RELEASED[tier]), "w", encoding="utf-8") as f:

@@ -2,7 +2,7 @@
 /**
  * generate-reference.mjs
  *
- * Parses plexaridb--0.4.0.sql and generates Markdown reference pages
+ * Parses plexaridb--0.4.1.sql and generates Markdown reference pages
  * for each function category.
  *
  * Usage:
@@ -19,7 +19,7 @@ const __dirname = dirname(__filename);
 
 // ── Paths ──────────────────────────────────────────────────────────────────
 const ROOT = resolve(__dirname, "../..");
-const SQL_PATH = resolve(ROOT, "sql/extension/versions/plexaridb--0.4.0.sql");
+const SQL_PATH = resolve(ROOT, "sql/extension/versions/plexaridb--0.4.1.sql");
 // The default modules, in the order tools/build_extension_sql.sh appends them
 // to the install script above.  That script already holds their text, so this
 // second read adds nothing: definitions and comments are keyed by signature,
