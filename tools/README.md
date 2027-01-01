@@ -22,7 +22,7 @@ committed bundle matches its source.
 
 | Script | Builds | From |
 |---|---|---|
-| [build_extension_sql.sh](build_extension_sql.sh) | `plexaridb--0.4.0.sql` (Apache community) | `sql/extension/` |
+| [build_extension_sql.sh](build_extension_sql.sh) | `plexaridb--0.4.1.sql` (Apache community) | `sql/extension/` |
 
 ```bash
 ./tools/build_extension_sql.sh           # build

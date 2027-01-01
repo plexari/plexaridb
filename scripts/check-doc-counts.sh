@@ -51,7 +51,7 @@ derived_h=$(git ls-files 'src/*.h' | wc -l | tr -d ' ')
 # distinct pdb_ names the tracked bundle declares (the docs site counts
 # what a default install documents instead: docs/scripts/shipped.mjs)
 derived_funcs=$(grep -oiE 'CREATE[[:space:]]+(OR[[:space:]]+REPLACE[[:space:]]+)?FUNCTION[[:space:]]+([a-z_]+\.)?pdb_[a-z0-9_]+[[:space:]]*\(' \
-                    sql/extension/versions/plexaridb--0.4.0.sql \
+                    sql/extension/versions/plexaridb--0.4.1.sql \
                 | sed -E 's/.*FUNCTION[[:space:]]+([a-zA-Z_]+\.)?//; s/[[:space:]]*\($//' | tr 'A-Z' 'a-z' | sort -u | wc -l | tr -d ' ')
 
 # check_in FILE LABEL DERIVED PATTERN: the first number PATTERN matches in

@@ -8,6 +8,8 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 
 ## [Unreleased]
 
+## [0.4.1] - 2027-01-01
+
 This release fixes a loss of confirmed changes in 0.4.0 and earlier, after a
 power cut or an operating system crash during the first write to a database's
 graph.  Update as soon as you can.

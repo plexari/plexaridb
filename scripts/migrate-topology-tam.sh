@@ -58,7 +58,7 @@ echo "== 3/5 the extension SQL bundle"
 # did not install) must stop the migration BEFORE step 4 declares success --
 # the store is the only copy of the topology from here on.
 bundle_log="$(mktemp)"
-sed 's|MODULE_PATHNAME|$libdir/plexaridb|g' "$ROOT/sql/extension/versions/plexaridb--0.4.0.sql" \
+sed 's|MODULE_PATHNAME|$libdir/plexaridb|g' "$ROOT/sql/extension/versions/plexaridb--0.4.1.sql" \
     | psql_in -v ON_ERROR_STOP=0 -q > "$bundle_log" 2>&1 || true
 # A hand-applied bundle cannot do what CREATE EXTENSION does inside the
 # extension: drop a member function to re-sign it, or validate a SQL body
