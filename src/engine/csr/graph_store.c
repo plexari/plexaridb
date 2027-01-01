@@ -3869,12 +3869,11 @@ gs_journal_collect(GsJournalPos from, const GsJournalPos *until,
         ereport(WARNING,
                 (errmsg("CSR journal for graph %d is marked broken: %s", gid, why)));
     else if (st == GS_JOURNAL_MISSING_SEGMENT)
-        ereport(WARNING,
-                (errmsg("CSR journal segment %u for graph %d is missing", missing, gid),
-                 errdetail("The store's base was built from a journal position that "
-                           "retention has pruned, or the restore lacks the segment."),
-                 errhint("Raise plexaridb.csr_journal_keep_mb or restore from a newer "
-                         "base backup; the store rebuilds from the heap.")));
+        ereport(WARNING, (errmsg("CSR journal segment %u for graph %d is missing", missing, gid),
+                          errdetail("The store's base was built from a journal position that "
+                                    "retention has pruned, or the restore lacks the segment."),
+                          errhint("Raise plexaridb.csr_journal_keep_mb or restore from a newer "
+                                  "base backup.")));
     *out = c.out;
     *n_out = c.n;
     if (pos_out != NULL)
@@ -32733,7 +32732,8 @@ graph_store_truncate_trigger(PG_FUNCTION_ARGS)
             LWLockAcquire(slot->lock, LW_EXCLUSIVE);
             /* With the newest file gone the roll would use its number again,
              * and a standby, which has that file, would pass over the roll.
-             * A file that only lost entries is no matter: they go. */
+             * A file that only lost entries is no matter: they go, and the
+             * new file's watermark keeps redo from bringing them back. */
             gs_journal_tail_pos(MyDatabaseId, PDB_STORE_ALL_EDGES_GID, &files);
             if (gs_journal_end(slot, &end) && files.seq < end.seq)
                 gs_refuse_short_journal(&end);
@@ -32763,7 +32763,7 @@ graph_store_truncate_trigger(PG_FUNCTION_ARGS)
          * -- whichever backend builds next (the build below is skipped
          * while another holds the build lock), and after a restart.  Redo
          * after a crash appends none of them either: the new journal
-         * file's watermark is the last LSN before the roll. */
+         * file's watermark is the roll record's LSN. */
         gs_floor_write(&floor);
     }
     gs_debug_pause_at(GS_DEBUG_PAUSE_TRUNCATE, NULL);

@@ -601,6 +601,23 @@ add(901, 4);
 $node->restart;
 is($node->safe_psql('postgres', 'SELECT count(*) FROM pdb_nodes'), '4', 'until a TRUNCATE');
 
+# A crash right after it, with the lost entries still in the WAL that the
+# recovery replays: none of them comes back.
+for my $case ([ 'its last entries', sub { shorten($_[0], 2) } ],
+    [ 'every entry', sub { truncate($_[0], $HEADER) or die $! } ])
+{
+    my ($lost, $damage) = @$case;
+    $node->safe_psql('postgres', 'CHECKPOINT');
+    add(911, 5);
+    $damage->(journal());
+    $node->safe_psql('postgres', 'TRUNCATE pdb_nodes');
+    add(921, 2);
+    $node->stop('immediate');
+    start_after_crash($node);
+    is($node->safe_psql('postgres', $ids), '921 922',
+        "a file that lost $lost, a TRUNCATE and a crash: only what was added since is there");
+}
+
 open($fh, '>:raw', $node->backup_dir . '/mixed/pdb_csr/' . basename($point_file)) or die $!;
 print $fh $old_point;
 close($fh);

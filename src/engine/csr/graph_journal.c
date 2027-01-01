@@ -1443,7 +1443,10 @@ gs_journal_fsync_dir(void)
  * set when it could not be created or written (nothing is left behind).
  * stamped is the header the caller began: the format's magic and version
  * and the store's identity (gs_journal_stamp); the file's number and
- * watermark are filled in here.
+ * watermark are filled in here.  A TRUNCATE's roll gives a watermark of its
+ * own, its record's LSN: the closing file's last LSN is too low when that
+ * file lost its end, and redo after a crash would append the lost entries,
+ * which the TRUNCATE took away, to the new file.
  */
 static int
 gs_journal_create_segment(Oid db, int graph_id, uint32 closing_seq, uint32 seq,
@@ -1464,7 +1467,7 @@ gs_journal_create_segment(Oid db, int graph_id, uint32 closing_seq, uint32 seq,
         close(fd);
     }
     h.seq = seq;
-    h.watermark = watermark;
+    h.watermark = Max(h.watermark, watermark);
     /* No other process makes the file between the two: the caller is the
      * journal's only writer. */
     if (stat(gs_journal_segment_path(db, graph_id, seq), &st) == 0)
@@ -1508,6 +1511,7 @@ gs_journal_roll(Oid db, int graph_id, const GsJournalPos *base_pos, bool truncat
 {
     uint32 seq = gs_journal_active_seq(db, graph_id, NULL);
     GsJournalHeader h;
+    XLogRecPtr rec;
     bool delayed;
 
     if (seq == 0)
@@ -1526,7 +1530,10 @@ gs_journal_roll(Oid db, int graph_id, const GsJournalPos *base_pos, bool truncat
     delayed = (MyProc->delayChkptFlags & DELAY_CHKPT_START) != 0;
     START_CRIT_SECTION();
     MyProc->delayChkptFlags |= DELAY_CHKPT_START;
-    XLogFlush(pdb_csr_log_roll(db, graph_id, seq + 1, truncate));
+    rec = pdb_csr_log_roll(db, graph_id, seq + 1, truncate);
+    XLogFlush(rec);
+    if (truncate)
+        h.watermark = (uint64)rec;
     if (gs_journal_create_segment(db, graph_id, seq, seq + 1, &h) < 0)
         ereport(PANIC, (errcode_for_file_access(),
                         errmsg("could not roll CSR journal to \"%s\": %m",
@@ -4552,6 +4559,7 @@ gs_journal_redo_roll_body(Oid db, int graph_id, uint32 seq, uint64 lsn, bool tru
             return;
         h.magic = GS_JOURNAL_MAGIC;
         h.version = GS_JOURNAL_VERSION;
+        h.watermark = lsn;
         memcpy(id, h.store_id, GS_STORE_ID_LEN);
         gs_journal_cache_seq = 0;
         if (gs_journal_create_segment(db, graph_id, 0, seq, &h) < 0)
@@ -4615,6 +4623,8 @@ gs_journal_redo_roll_body(Oid db, int graph_id, uint32 seq, uint64 lsn, bool tru
     h.magic = GS_JOURNAL_MAGIC;
     h.version = GS_JOURNAL_VERSION;
     (void)gs_journal_stamp(db, graph_id, active, h.store_id, &h.identity_lsn);
+    if (truncate && owner == GS_ROLL_OURS)
+        h.watermark = lsn;
     /* The newest segment is no longer the one this process last found, and
      * across a gap the next number's absence would not show it. */
     gs_journal_cache_seq = 0;
