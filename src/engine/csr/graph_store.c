@@ -6282,6 +6282,29 @@ gs_journal_flush_held(DeltaSlot *slot, bool force)
                 gs_sync_file(gs_journal_segment_path(db, PDB_STORE_ALL_EDGES_GID, seq));
         if (dir)
             gs_journal_fsync_dir();
+        /* Nothing published since the server started: the tail is what the
+         * files hold, and the point already there says what they should.  It
+         * keeps its LSN, and is never moved back to the end of a file that
+         * was cut short, which would make the loss look like the end. */
+        if (tail.seq != 0 && lsn == 0)
+        {
+            GsJournalPos had;
+            uint64 had_lsn;
+
+            if (gs_journal_durable_read(db, PDB_STORE_ALL_EDGES_GID, &had, &had_lsn) == 1)
+            {
+                int order = gs_journal_pos_cmp(&had, &tail);
+
+                if (order == 0)
+                    lsn = had_lsn;
+                else if (order > 0)
+                {
+                    gs_journal_mark_broken(db, PDB_STORE_ALL_EDGES_GID,
+                                           "its files no longer hold all that had been saved");
+                    tail.seq = 0;
+                }
+            }
+        }
         if (tail.seq != 0)
             gs_journal_durable_write(db, PDB_STORE_ALL_EDGES_GID, &tail, lsn);
         pg_atomic_write_u64(&slot->journal_synced, target);

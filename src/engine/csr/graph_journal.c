@@ -2889,13 +2889,13 @@ typedef struct GsRedoState
     /* Entries the journal had and lost (gs_redo_gap_take), while it is open
      * whether the WAL brings them all back. */
     bool gap;
-    bool gap_marked; /* the files do not show the loss: the journal is
-                             * marked broken until the gap is closed */
-    bool gap_unmarks;       /* this gap made that marker, and may remove it */
-    uint32 gap_seq;         /* the file it is in */
-    int64 gap_at;    /* the first lost entry's index */
-    int64 gap_want;  /* how many were lost; -1 when not known */
-    uint64 gap_lo;   /* they lie between these two LSNs, exclusive */
+    bool gap_marked;  /* the files do not show the loss: the journal is
+                       * marked broken until the gap is closed */
+    bool gap_unmarks; /* this gap made that marker, and may remove it */
+    uint32 gap_seq;   /* the file it is in */
+    int64 gap_at;     /* the first lost entry's index */
+    int64 gap_want;   /* how many were lost; -1 when not known */
+    uint64 gap_lo;    /* they lie between these two LSNs, exclusive */
     uint64 gap_hi;
     uint64 sealed_lsn; /* the last entry redo had flushed when this recovery
                         * began, 0 when not known */
@@ -3547,12 +3547,12 @@ gs_journal_seal_tail(const char *path, GsRedoState *st, GsRedoCheck *chk)
                 good++;
             if (last < (uint64)gs_redo_start && good < n)
                 gs_redo_gap_open(st, hdr.seq, k, good - k, last, e.lsn, false);
-            else if (last < (uint64)gs_redo_start && cover != NULL && !gs_redo_may_be_short(cover->lsn) &&
-                     cover->pos.offset > k)
+            else if (last < (uint64)gs_redo_start && cover != NULL &&
+                     !gs_redo_may_be_short(cover->lsn) && cover->pos.offset > k)
                 gs_redo_gap_open(st, hdr.seq, k, cover->pos.offset - k, last,
                                  cover->lsn > last ? cover->lsn + 1 : PG_UINT64_MAX, true);
-            else if (last < (uint64)gs_redo_start && cover == NULL && !gs_redo_may_be_short(st->sealed_lsn) &&
-                     chk == NULL && st->sealed_lsn > last)
+            else if (last < (uint64)gs_redo_start && cover == NULL &&
+                     !gs_redo_may_be_short(st->sealed_lsn) && chk == NULL && st->sealed_lsn > last)
                 gs_redo_gap_open(st, hdr.seq, k, n - k, last, st->sealed_lsn + 1, true);
             else
             {
@@ -4065,10 +4065,10 @@ gs_redo_read_covers(void)
             continue;
         fd = open(gs_journal_segment_path(c->db, c->graph_id, c->pos.seq), O_RDONLY);
         if (fd < 0 && errno != ENOENT)
-            continue;           /* reported by the reads that need the file */
+            continue; /* reported by the reads that need the file */
         readable = fd >= 0 && gs_journal_read_header(fd, &hdr);
-        whole = readable &&
-                gs_journal_read_entry(fd, gs_journal_hdr_size(&hdr), c->pos.offset - 1, &e);
+        whole =
+            readable && gs_journal_read_entry(fd, gs_journal_hdr_size(&hdr), c->pos.offset - 1, &e);
         if (fd >= 0 && !readable && gs_journal_header_newer(fd))
             whole = true;
         if (fd >= 0)

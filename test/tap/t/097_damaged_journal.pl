@@ -167,6 +167,8 @@ sub refuses
 }
 
 my $READ = 'the graph cannot be read: its journal is damaged';
+# What the store flusher says, when it looks before the first read does.
+my $FLUSHER = 'its files no longer hold all that had been saved';
 my $BUILD = 'the graph store cannot be built: its journal is damaged';
 
 # 1. With the server down.
@@ -302,7 +304,7 @@ $node->stop('fast');
 keep_files();
 shorten(journal(), 5);
 $node->start;
-all_refused('the newest file shortened', qr/short of what had been saved/);
+all_refused('the newest file shortened', qr/short of what had been saved|$FLUSHER/);
 $node->stop('fast');
 put_back();
 $node->start;
@@ -314,24 +316,24 @@ is(scalar(my @two = journals()), 2, 'into a second file');
 keep_files();
 shorten((journals())[0], 100);
 $node->start;
-all_refused('an older file shortened', qr/short of what had been saved/);
+all_refused('an older file shortened', qr/short of what had been saved|$FLUSHER/);
 $node->stop('fast');
 put_back();
 open($fh, '+<:raw', journal()) or die $!;
 syswrite($fh, 'XXXX') == 4 or die $!;
 close($fh);
 $node->start;
-all_refused('a damaged header', qr/the header of .* does not read/);
+all_refused('a damaged header', qr/the header of .* does not read|$FLUSHER/);
 $node->stop('fast');
 put_back();
 unlink(journal()) or die $!;
 $node->start;
-all_refused('the newest file gone', qr/short of what had been saved/);
+all_refused('the newest file gone', qr/short of what had been saved|$FLUSHER/);
 $node->stop('fast');
 put_back();
 unlink(journals()) == 2 or die $!;
 $node->start;
-all_refused('every file gone', qr/every journal file of graph 1 is gone/);
+all_refused('every file gone', qr/every journal file of graph 1 is gone|$FLUSHER/);
 $node->stop('fast');
 put_back();
 $node->start;
