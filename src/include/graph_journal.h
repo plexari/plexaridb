@@ -206,17 +206,17 @@ typedef struct GsJournalPos
 typedef enum GsJournalStatus
 {
     GS_JOURNAL_OK = 0,
-    GS_JOURNAL_MISSING_SEGMENT,  /* a segment in the chain is gone (pruned or
-                                  * not in the backup): the history is broken */
-    GS_JOURNAL_TORN,             /* the journal ended in a partial or corrupt
-                                  * entry, as a crash in the middle of an
-                                  * append leaves it; everything before it was
-                                  * delivered */
-    GS_JOURNAL_DAMAGED,          /* an entry that was whole once cannot be read
-                                  * or fails its checksum: entries follow it, or
-                                  * it was flushed.  The history after it is
-                                  * unknown (gs_journal_damage names it) */
-    GS_JOURNAL_BAD_FORMAT        /* unknown magic or version */
+    GS_JOURNAL_MISSING_SEGMENT, /* a segment in the chain is gone (pruned or
+                                 * not in the backup): the history is broken */
+    GS_JOURNAL_TORN,            /* the journal ended in a partial or corrupt
+                                 * entry, as a crash in the middle of an
+                                 * append leaves it; everything before it was
+                                 * delivered */
+    GS_JOURNAL_DAMAGED,         /* an entry that was whole once cannot be read
+                                 * or fails its checksum: entries follow it, or
+                                 * it was flushed.  The history after it is
+                                 * unknown (gs_journal_damage names it) */
+    GS_JOURNAL_BAD_FORMAT       /* unknown magic or version */
 } GsJournalStatus;
 
 /* Return false to stop the scan early (the scan then reports GS_JOURNAL_OK). */

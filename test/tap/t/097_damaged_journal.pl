@@ -21,13 +21,14 @@
 #   3. after a crash, before the recovery's start: the recovery does not cut
 #      the good entries after it away;
 #   4. after a crash, in what the recovery replays, its first entries
-#      included: redo writes them again;
+#      included, and with a build among them: redo writes them again;
 #   5. the last entry, which nothing follows: the durable point covers it,
 #      after a clean stop and after a crash;
-#   6. an unconfirmed half entry at the end is still no damage;
-#   7. a file that lost its end, the newest one and an older one, and a file
-#      whose header does not read;
-#   8. a standby: the last entry after a clean stop, entries a crash left
+#   6. an unconfirmed half entry at the end of the file is still no damage;
+#   7. a file that lost its end, the newest one and an older one, a file whose
+#      header does not read, and a file that is gone;
+#   8. a backup taken of a server whose journal is damaged;
+#   9. a standby: the last entry after a clean stop, entries a crash left
 #      unflushed, and no false report once the store was dropped and made
 #      again.
 
@@ -240,6 +241,19 @@ is(counted(), '115|115', 'redo wrote the first entries after the checkpoint agai
 like(slurp_file($node->logfile), qr/3 damaged entries from entry $bad on are written again/,
     'and logged it');
 
+# The end of the file lost, all of it after the checkpoint, and a build among
+# the lost entries, whose record redo passes on its way.
+$node->safe_psql('postgres', 'CHECKPOINT');
+add(421, 10);
+$node->safe_psql('postgres', 'SELECT pdb_graph_store_build()');
+add(431, 10);
+wait_flushed();
+$node->stop('immediate');
+shorten(journal(), 20);
+start_after_crash($node);
+is(counted(), '135|135', 'redo wrote the lost end again, past a build');
+ok(!glob($node->data_dir . '/pdb_csr/*.broken'), 'and the journal is whole');
+
 # One more damaged entry than the recovery replays: nothing is cut.
 $node->safe_psql('postgres', 'CHECKPOINT');
 $bad = entries() - 1;
@@ -252,7 +266,7 @@ refuses("SELECT count(*) FROM pdb_nodes", $READ, $bad, 'a read after a loss part
 $node->stop('fast');
 flip($bad + $_) for (0 .. 2);
 $node->start;
-is(counted(), '135|135', 'the recovery left the file whole');
+is(counted(), '155|155', 'the recovery left the file whole');
 
 # 5. The last entry.
 $bad = entries() - 1;
@@ -269,7 +283,7 @@ $node->stop('immediate');
 keep_files();
 flip($bad);
 start_after_crash($node);
-all_refused('the last entry damaged, then a crash', qr/journal/);
+all_refused('the last entry damaged, then a crash', qr/lost saved entries from entry $bad on/);
 $node->stop('fast');
 put_back();
 
@@ -278,9 +292,9 @@ open(my $fh, '>>:raw', journal()) or die $!;
 syswrite($fh, "\x7F" x 20) == 20 or die $!;
 close($fh);
 $node->start;
-is(counted(), '135|135', 'an unfinished end is no damage');
+is(counted(), '155|155', 'an unfinished end is no damage');
 is($node->safe_psql('postgres', 'SELECT pdb_graph_store_build()'), 't', 'and the store builds');
-is(counted(), '135|135', 'with the whole graph');
+is(counted(), '155|155', 'with the whole graph');
 
 # 7. Files that lost their end, or their header.
 add(601, 10);
@@ -293,7 +307,8 @@ $node->stop('fast');
 put_back();
 $node->start;
 add(1000, 25_000);
-is(counted(), '25145|25145', 'the journal rolled');
+add(29_001, 10);                # the second file's: a transaction's entries share one
+is(counted(), '25175|25175', 'the journal rolled');
 $node->stop('fast');
 is(scalar(my @two = journals()), 2, 'into a second file');
 keep_files();
@@ -309,10 +324,49 @@ $node->start;
 all_refused('a damaged header', qr/the header of .* does not read/);
 $node->stop('fast');
 put_back();
+unlink(journal()) or die $!;
 $node->start;
-is(counted(), '25145|25145', 'with the files back, the whole graph is back');
+all_refused('the newest file gone', qr/short of what had been saved/);
+$node->stop('fast');
+put_back();
+unlink(journals()) == 2 or die $!;
+$node->start;
+all_refused('every file gone', qr/every journal file of graph 1 is gone/);
+$node->stop('fast');
+put_back();
+$node->start;
+$node->safe_psql('postgres', 'CHECKPOINT');
+$node->stop('immediate');
+keep_files();
+unlink(journal()) or die $!;
+start_after_crash($node);
+all_refused('the newest file gone, then a crash', qr/is gone/);
+$node->stop('fast');
+put_back();
+$node->start;
+is(counted(), '25175|25175', 'with the files back, the whole graph is back');
 
-# 8. A standby, whose redo flushes the journal only at a restartpoint here.
+# 8. A backup of a server that still has in memory what its journal lost.
+$node->safe_psql('postgres', 'CHECKPOINT');
+wait_flushed();
+my $good = slurp_file(journal());
+shorten(journal(), 5);
+is(counted(), '25175|25175', 'the server reads the graph from memory');
+$node->backup('damaged_backup');
+open($fh, '>:raw', journal()) or die $!;
+print $fh $good;
+close($fh);
+my $restored = PostgreSQL::Test::Cluster->new('restored');
+$restored->init_from_backup($node, 'damaged_backup');
+$restored->start;
+for my $sql ('SELECT count(*) FROM pdb_nodes', 'SELECT pdb_graph_store_build()')
+{
+    my ($rc, $out, $err) = $restored->psql('postgres', $sql);
+    isnt($rc, 0, "the restored backup: $sql is refused");
+}
+$restored->stop;
+
+# 9. A standby, whose redo flushes the journal only at a restartpoint here.
 sub standby
 {
     my ($name) = @_;
@@ -340,12 +394,14 @@ $node->safe_psql('postgres', 'CHECKPOINT');
 on_standby($standby);
 $standby->safe_psql('postgres', 'CHECKPOINT');
 $bad = entries($standby);
-add(30_101, 50);
-is(on_standby($standby), '25200', 'the standby has the whole graph');
+add(30_101, 25);
+$node->safe_psql('postgres', 'SELECT pdb_graph_store_build()');
+add(30_126, 25);
+is(on_standby($standby), '25230', 'the standby has the whole graph');
 $standby->stop('immediate');
-flip($bad, $standby);
+flip($bad + $_, $standby) for (0 .. 39);
 start_after_crash($standby);
-is(on_standby($standby), '25200', 'its redo wrote the first unflushed entry again');
+is(on_standby($standby), '25230', 'its redo wrote the first unflushed entries again, past a build');
 
 $node->safe_psql('postgres', 'CHECKPOINT');
 on_standby($standby);

@@ -3807,7 +3807,7 @@ gs_collect_cb(const GsJournalEntry *e, const GsJournalPos *at, void *arg)
  * alone would read as the whole history, and a build from them would make
  * the loss permanent.
  */
-static bool gs_collect_damaged = false;     /* the last collect met damage */
+static bool gs_collect_damaged = false; /* the last collect met damage */
 
 static bool
 gs_journal_collect(GsJournalPos from, const GsJournalPos *until,
@@ -3855,8 +3855,10 @@ gs_journal_collect(GsJournalPos from, const GsJournalPos *until,
          * alone until its replay is done (graph_store_flusher_lap). */
         if (took)
             LWLockAcquire(slot->lock, LW_EXCLUSIVE);
-        gs_journal_cut_after(MyDatabaseId, gid, &c.future_at);
+        /* The point first: a stop between the two leaves a file longer than
+         * it, which the next start cuts, and not one that lost its end. */
         gs_journal_durable_write(MyDatabaseId, gid, &c.future_at, 0);
+        gs_journal_cut_after(MyDatabaseId, gid, &c.future_at);
         if (slot != NULL)
             gs_slot_set_tail(slot, 0, 0);   /* read from the files at the next flush */
         if (took)
@@ -15739,14 +15741,14 @@ gs_delta_index_build(void)
                     ereport(ERROR,
                             (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                              errmsg("graph adjacency is unavailable: the CSR journal is "
-                                    "marked broken (%s)", why),
+                                    "marked broken (%s)",
+                                    why),
                              errdetail("The journal is this server's only copy of the "
                                        "changes since the store's base, and it cannot be "
                                        "trusted past the point it broke."),
-                             standby
-                             ? errhint("Re-seed the standby from a fresh base backup.")
-                             : errhint("Keep the files, check the disk, and restore the "
-                                       "database from a backup or switch to a standby.")));
+                             standby ? errhint("Re-seed the standby from a fresh base backup.")
+                                     : errhint("Keep the files, check the disk, and restore the "
+                                               "database from a backup or switch to a standby.")));
                 if (gs_collect_damaged)
                     ereport(ERROR,
                             (errcode(ERRCODE_DATA_CORRUPTED),
@@ -15755,10 +15757,10 @@ gs_delta_index_build(void)
                                        "place may be missing, so no partial graph is returned.",
                                        gs_journal_damage()),
                              standby
-                             ? errhint("Check the disk, then re-seed the standby from a fresh "
-                                       "base backup.")
-                             : errhint("Keep the files, check the disk, and restore the "
-                                       "database from a backup or switch to a standby.")));
+                                 ? errhint("Check the disk, then re-seed the standby from a fresh "
+                                           "base backup.")
+                                 : errhint("Keep the files, check the disk, and restore the "
+                                           "database from a backup or switch to a standby.")));
                 if (standby && !stale)
                     ereport(ERROR,
                             (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
@@ -25110,8 +25112,8 @@ gs_build_delta_prefix(int32 delta_count, int64 sidecar_entries, GsJournalPos *jo
             if (ents)
                 pfree(ents);
             *decline = gs_collect_damaged
-                ? gs_decline_damaged
-                : "the journal could not supply the entries after the base";
+                           ? gs_decline_damaged
+                           : "the journal could not supply the entries after the base";
             return false;
         }
         admitted = gs_fold_trim(ents, cnt, others);
@@ -25131,8 +25133,8 @@ gs_build_delta_prefix(int32 delta_count, int64 sidecar_entries, GsJournalPos *jo
                     hash_destroy(late.nodes);
                     pfree(ents);
                     *decline = st == GS_JOURNAL_DAMAGED
-                        ? gs_decline_damaged
-                        : "the journal could not supply the entries behind the cut";
+                                   ? gs_decline_damaged
+                                   : "the journal could not supply the entries behind the cut";
                     return false;
                 }
             }
