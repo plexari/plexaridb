@@ -377,7 +377,9 @@ extern void gs_journal_fsync_dir(void);
 /*
  * The durable point: per store, the journal position up to which the
  * journal, every blob record its entries name, and the WAL up to the last
- * entry's LSN are all on disk.  Every flush of the journal writes it, and
+ * entry's LSN are all on disk.  A journal a commit begins has one, at its
+ * start, before its first entry; one that redo begins gets it at the end of
+ * recovery.  Every flush of the journal moves it, and
  * every start cuts the journal back to it (the postmaster, before any
  * process reads the store), so an entry the kernel wrote back ahead of its
  * WAL -- a transaction that never committed -- never survives a crash, and

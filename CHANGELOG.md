@@ -8,6 +8,17 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 
 ## [Unreleased]
 
+### Fixed
+
+- A power cut, or an operating system crash, during the first write to a new
+  graph could lose changes made and confirmed later.  If only part of that
+  write had reached the disk, the changes after it could be lost at the next
+  restart, without an error.  Changes that other sessions committed while the
+  first write was still being saved could be lost too, if the journal had
+  begun a new file by then.  The update does not save changes that are already
+  behind such a partial write: they are lost at the restart it needs.
+  - **Test:** `test/tap/t/096_new_journal_crash.pl`.
+
 ## [0.4.0] - 2027-01-01
 
 This release removes `pdb_nodes_staging`, a table that a bulk loader could

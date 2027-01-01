@@ -1352,6 +1352,19 @@ gs_journal_open_append(Oid db, int graph_id, uint32 *seq_out, bool *created_out)
         h.watermark = RecoveryInProgress() ? 0 : (uint64) GetXLogInsertRecPtr();
         if (gs_journal_place_file(db, graph_id, seq, &h) != 0)
             return -1;
+        /* Its durable point, at its start, before its first entry.  Without
+         * one a start after a power cut has nothing to cut the journal back
+         * to, and keeps what the disk happened to get of the entries: part of
+         * an entry, which every later one would follow out of place, or a
+         * later segment whose watermark has redo skip what this one lost.
+         * Redo needs none: it writes under its own regime, and the end of
+         * recovery writes the points. */
+        if (!RecoveryInProgress())
+        {
+            GsJournalPos start = {seq, 0};
+
+            gs_journal_durable_write(db, graph_id, &start, 0);
+        }
         fd = open(gs_journal_segment_path(db, graph_id, seq), O_RDWR | O_APPEND);
         if (fd < 0)
             return -1;
@@ -2239,7 +2252,12 @@ gs_durable_read_fd(int fd, GsDurableRec rec[2])
  * the older of the two, so a torn write leaves the other.  Any failure is
  * a PANIC: a point that did not reach the disk while the commit that relied
  * on it goes ahead would cut that commit at the next start.  Callers
- * serialize per store (the slot's sync lock, or the startup process).
+ * serialize per store: a flush holds the slot's sync lock, and the postmaster
+ * and the startup process are alone.  The publish that begins a journal
+ * holds the slot's other lock only; no flush has a position to write then,
+ * since it takes one under that lock and there was no journal.  The replay
+ * that cuts off the entries of another timeline holds that lock only as
+ * well, before this database has published anything to flush.
  */
 void
 gs_journal_durable_write(Oid db, int graph_id, const GsJournalPos *pos, uint64 lsn)
@@ -2441,6 +2459,8 @@ gs_journal_drop_unfinished(void)
         gs_journal_fsync_dir();
 }
 
+static void gs_journal_give_points(void);
+
 /*
  * Every start, in the postmaster before any other process exists (the
  * store's shared-memory hook, outside a child): each journal is cut back to
@@ -2531,6 +2551,7 @@ gs_journal_durable_cut_all(void)
         gs_journal_fsync_dir();
     /* After the cut, which removes every file past a durable point. */
     gs_journal_drop_unfinished();
+    gs_journal_give_points();
     /* The scans above are the postmaster's, and every backend it forks
      * would start with them on its own counter (pdb_journal_dir_scans()). */
     gs_journal_dir_scans = scans;
@@ -3127,6 +3148,126 @@ gs_journal_seal_tail(const char *path, uint32 expect_seq, GsRedoCheck *chk)
         (void) pg_fsync(fd);
     close(fd);
     return last;
+}
+
+/*
+ * Cuts off what a crash can leave at a journal file's end: part of an entry,
+ * and entries that do not check out.  One that does not check out but has a
+ * good one after it stays: cutting there would take the good ones away.
+ * Returns the number of entries left, or -1 when the file could not be read
+ * or cut: nothing is taken away for an entry that could not be read.
+ */
+static int64
+gs_journal_cut_bad_end(int fd, const char *path)
+{
+    GsJournalHeader hdr;
+    GsJournalEntry e;
+    struct stat st;
+    off_t start, len;
+    int64 n;
+
+    if (!gs_journal_read_header(fd, &hdr))
+        return -1; /* reported by the reads that need the file */
+    if (fstat(fd, &st) != 0)
+        goto failed;
+    start = gs_journal_hdr_size(&hdr);
+    n = ((int64)st.st_size - (int64)start) / (int64)sizeof(e);
+    for (; n > 0; n--)
+    {
+        errno = 0;
+        if (pread(fd, &e, sizeof(e), start + (off_t)(n - 1) * (off_t)sizeof(e)) !=
+            (ssize_t)sizeof(e))
+            goto failed;
+        if (gs_journal_entry_valid(&e))
+            break;
+    }
+    len = start + (off_t)n * (off_t)sizeof(e);
+    if (st.st_size > len)
+    {
+        if (ftruncate(fd, len) != 0)
+            goto failed;
+        ereport(LOG, (errmsg("CSR journal \"%s\": cut an unfinished end at entry %lld", path,
+                             (long long)n)));
+    }
+    return n;
+
+failed:
+    ereport(WARNING, (errcode_for_file_access(),
+                      errmsg("could not check the end of the CSR journal file \"%s\": %m", path),
+                      errdetail("An entry left there in part would hide the ones written after "
+                                "it at the next start.")));
+    return -1;
+}
+
+/*
+ * Gives a journal without a durable point one, at its end, after cutting off
+ * an entry a crash left in part: later entries would follow it out of place,
+ * and the start after that would cut them away with it.  Versions up to
+ * 0.4.0 wrote no point before the first flush of a new journal.
+ *
+ * A journal that redo has written to is left to it: redo set the point aside
+ * and has its own record of what it flushed (the .delta.flushed file), and
+ * the end of recovery writes the point.  Of any other, what is there counts
+ * as durable once it is flushed here.  That can include entries of a
+ * transaction whose WAL a crash lost, which nothing in the file tells from
+ * the rest; they are only left out when the store is read before their
+ * transaction id is given out again.  A file whose header does not read is
+ * left without a point, which would say that it is empty.
+ */
+static void
+gs_journal_give_points(void)
+{
+    const char *dirpath = graph_store_dir_public();
+    DIR *dir;
+    struct dirent *ent;
+
+    dir = AllocateDir(dirpath);
+    if (dir == NULL)
+        return;
+    while ((ent = ReadDir(dir, dirpath)) != NULL)
+    {
+        unsigned int db, seq;
+        int graph_id, len = 0, n, i, kept = 0;
+        GsJournalPos end = {0, 0};
+        GsRedoMark mark;
+        uint32 *seqs;
+        uint64 lsn = 0;
+
+        if (sscanf(ent->d_name, "plexaridb_graph_store_%u_%d.delta.%u%n", &db, &graph_id, &seq,
+                   &len) != 3 ||
+            len == 0 || ent->d_name[len] != '\0')
+            continue;
+        if (gs_journal_durable_read((Oid)db, graph_id, &end, NULL) != 0 ||
+            gs_redo_mark_read((Oid)db, graph_id, &mark) != 0)
+            continue;
+        seqs = gs_journal_retained_seqs((Oid)db, graph_id, &n);
+        /* Without the numbers of names of another form, such as a copy made by
+         * hand: the newest file is the newest the journal itself has. */
+        for (i = 0; seqs != NULL && i < n; i++)
+            if (access(gs_journal_segment_path((Oid)db, graph_id, seqs[i]), F_OK) == 0)
+                seqs[kept++] = seqs[i];
+        for (i = 0; i < kept; i++)
+        {
+            const char *path = gs_journal_segment_path((Oid)db, graph_id, seqs[i]);
+            int fd = open(path, O_RDWR);
+
+            if (fd >= 0 && i == kept - 1)
+            {
+                end.offset = gs_journal_cut_bad_end(fd, path);
+                end.seq = end.offset >= 0 ? seqs[i] : 0;
+                lsn = gs_journal_file_last_lsn(fd);
+            }
+            if (fd < 0 || pg_fsync(fd) != 0)
+                ereport(FATAL, (errcode_for_file_access(),
+                                errmsg("could not flush the CSR journal file \"%s\": %m", path)));
+            close(fd);
+        }
+        if (seqs != NULL)
+            pfree(seqs);
+        if (end.seq != 0)
+            gs_journal_durable_write((Oid)db, graph_id, &end, lsn);
+    }
+    FreeDir(dir);
 }
 
 /*
