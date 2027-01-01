@@ -122,6 +122,29 @@ for (['nodes_read', 0, 'emptied the store'],
     $node->safe_psql('postgres', 'TRUNCATE pdb_nodes CASCADE');
 }
 
+# A build that begins while a TRUNCATE is between its floor and the removal of
+# the old base.  It reads from that base across the roll the TRUNCATE made, and
+# the file before the roll is not short of anything.
+{
+    $node->safe_psql('postgres', q{
+        SELECT count(pdb_create_node(i, 'T', '{}')) FROM generate_series(1, 20) i;
+        SELECT pdb_graph_store_build();
+        SELECT count(pdb_create_node(i, 'T', '{}')) FROM generate_series(21, 30) i});
+    my $truncate_held = $hold->('truncate');
+    my ($truncater, $tpid) = $start->('truncate', 'TRUNCATE pdb_nodes CASCADE');
+    $paused->($tpid);
+    my ($builder, $bpid) = $start->('off', 'SELECT pdb_graph_store_build()');
+    $node->poll_query_until('postgres', qq{
+        SELECT state <> 'active' OR wait_event_type = 'Lock'
+        FROM pg_stat_activity WHERE pid = $bpid}) or die 'the build neither ended nor waited';
+    $truncate_held->quit;
+    $_->query_until(qr/ended/, '') for ($truncater, $builder);
+    unlike($truncater->{stderr}, qr/ERROR/, 'a TRUNCATE succeeds beside a build that began in it');
+    unlike($builder->{stderr}, qr/damaged/, 'which takes no whole journal for a damaged one');
+    $_->quit for ($truncater, $builder);
+    is($node->safe_psql('postgres', $graph), '0|0', 'and the graph is empty');
+}
+
 # A standby's own build, beside the replay of the primary's TRUNCATE.  The
 # replay is over when the build goes on.  That replay moves its count
 # before it writes the floor, for a build that ends in between, is

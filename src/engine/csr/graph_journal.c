@@ -1533,7 +1533,10 @@ gs_journal_roll(Oid db, int graph_id, const GsJournalPos *base_pos, bool truncat
     rec = pdb_csr_log_roll(db, graph_id, seq + 1, truncate);
     XLogFlush(rec);
     if (truncate)
+    {
         h.watermark = (uint64)rec;
+        h.flags = GS_JOURNAL_BY_TRUNCATE;
+    }
     if (gs_journal_create_segment(db, graph_id, seq, seq + 1, &h) < 0)
         ereport(PANIC, (errcode_for_file_access(),
                         errmsg("could not roll CSR journal to \"%s\": %m",
@@ -2007,11 +2010,14 @@ gs_journal_scan_file(Oid db, int graph_id, uint32 seq, int64 start, int64 stop, 
         ; /* the scan below names the entry */
     else if (next != 0)
     {
-        /* Filled before the next was made, whose header says up to where. */
+        /* Filled before the next was made, whose header says up to where,
+         * except after a TRUNCATE.  A build that began before one can scan
+         * across its roll. */
         GsJournalHeader after;
         int afd = open(gs_journal_segment_path(db, graph_id, next), O_RDONLY);
 
         if (afd >= 0 && gs_journal_read_header(afd, &after) &&
+            (after.flags & GS_JOURNAL_BY_TRUNCATE) == 0 &&
             after.watermark > gs_journal_lsn_before(fd, &hdr, n))
             st = GS_JOURNAL_DAMAGED;
         if (afd >= 0)
@@ -4560,6 +4566,7 @@ gs_journal_redo_roll_body(Oid db, int graph_id, uint32 seq, uint64 lsn, bool tru
         h.magic = GS_JOURNAL_MAGIC;
         h.version = GS_JOURNAL_VERSION;
         h.watermark = lsn;
+        h.flags = GS_JOURNAL_BY_TRUNCATE;
         memcpy(id, h.store_id, GS_STORE_ID_LEN);
         gs_journal_cache_seq = 0;
         if (gs_journal_create_segment(db, graph_id, 0, seq, &h) < 0)
@@ -4624,7 +4631,10 @@ gs_journal_redo_roll_body(Oid db, int graph_id, uint32 seq, uint64 lsn, bool tru
     h.version = GS_JOURNAL_VERSION;
     (void)gs_journal_stamp(db, graph_id, active, h.store_id, &h.identity_lsn);
     if (truncate && owner == GS_ROLL_OURS)
+    {
         h.watermark = lsn;
+        h.flags = GS_JOURNAL_BY_TRUNCATE;
+    }
     /* The newest segment is no longer the one this process last found, and
      * across a gap the next number's absence would not show it. */
     gs_journal_cache_seq = 0;

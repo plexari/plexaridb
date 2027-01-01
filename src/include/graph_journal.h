@@ -87,12 +87,17 @@
  * that had the same OID. */
 #define GS_STORE_ID_LEN     16
 
+/* The file was begun by a TRUNCATE: its watermark is the LSN of the roll's
+ * record, above whatever the file before it holds, and so says nothing about
+ * how far that one was filled. */
+#define GS_JOURNAL_BY_TRUNCATE 1u
+
 typedef struct GsJournalHeader
 {
     uint32  magic;
     uint32  version;
     uint32  seq;            /* this file's sequence number, 1-based */
-    uint32  reserved;       /* always 0 */
+    uint32 flags;           /* GS_JOURNAL_BY_TRUNCATE, or 0 */
     uint64  watermark;      /* every WAL record at or below this LSN is
                              * journaled in an earlier segment, or belongs to
                              * no journal this file continues (a new journal
