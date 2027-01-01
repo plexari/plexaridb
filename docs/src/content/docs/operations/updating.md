@@ -17,7 +17,10 @@ For a new major version of PostgreSQL itself, see
 1. **Take a backup you have restored before.** See
    [Backups, PITR & replication](/operations/backups/). When you update from 0.3.2 or earlier,
    also check in each database that
-   [no nodes are left in `pdb_nodes_staging`](#nodes-left-in-pdb_nodes_staging).
+   [no nodes are left in `pdb_nodes_staging`](#nodes-left-in-pdb_nodes_staging). When you update
+   from 0.4.0 or earlier, and the server has not been restarted since it came back from a power cut
+   or an operating system crash, [make a dump first](/reference/known-issues/#in-040-and-earlier-a-power-cut-during-a-graphs-first-write-can-lose-later-changes):
+   the restart can lose changes that are readable now.
 2. **Install the new files.**
 
    ```bash
@@ -49,7 +52,10 @@ version. Run step 4 straight after the restart.
 
 The image holds the new files, so steps 2 and 3 are a new container on the same data volume.
 An image keeps to one major version of PostgreSQL. When you update from 0.3.2 or earlier, first
-check for [nodes left in `pdb_nodes_staging`](#nodes-left-in-pdb_nodes_staging).
+check for [nodes left in `pdb_nodes_staging`](#nodes-left-in-pdb_nodes_staging). When you update
+from 0.4.0 or earlier, and the server has not been restarted since it came back from a power cut or
+an operating system crash, [make a dump first](/reference/known-issues/#in-040-and-earlier-a-power-cut-during-a-graphs-first-write-can-lose-later-changes),
+and write it to the host: a file left inside the container is deleted with it in step 2.
 
 1. Find the volume. A container started without `-v`, as in
    [Installation](/getting-started/installation/), keeps its data in a volume that Docker named,

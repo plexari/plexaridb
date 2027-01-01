@@ -228,6 +228,60 @@ from it. With
 `LDBC_HEAP_LOAD=0`, for small datasets, the loader of versions after 0.3.2 writes the graph's
 tables directly, and both get the graph.
 
+### In 0.4.0 and earlier, a power cut during a graph's first write can lose later changes
+
+This is fixed in 0.4.1 (`test/tap/t/096_new_journal_crash.pl`). Each database keeps one journal of
+its graph's changes, which the first write to the graph begins. If the power fails, or the
+operating system crashes, during that first write, confirmed changes can be lost in two ways, with
+no error:
+
+- **Later.** Only part of that first write reached the disk. After the server comes back, new
+  changes are saved and can be read, and then disappear at the next restart or the next rebuild of
+  the graph store.
+- **At once.** Other sessions committed changes while the first write was still being saved, and the
+  journal had begun a new file by then. A file holds 64 MB, unless
+  `plexaridb.csr_journal_segment_mb` says otherwise.
+
+**Workaround:** [update PlexariDB](/operations/updating/). If the server came back from such a stop
+and has not been restarted since, save what can still be read first. Do not restart PostgreSQL, do
+not run `pdb_graph_store_build()` or `pdb_graph_store_rebuild()`, and do not switch to a standby
+until you have the dump.
+
+1. As a superuser, switch off the rebuilds that start by themselves. This needs no restart. It does
+   not stop a rebuild that is already running. If you have set either setting with `ALTER SYSTEM`
+   before, note its value first.
+
+   ```sql
+   ALTER SYSTEM SET plexaridb.csr_janitor_enabled = off;
+   ALTER SYSTEM SET plexaridb.wal_apply_auto_rebuild_csr = off;
+   SELECT pg_reload_conf();
+   ```
+
+2. Stop everything that writes to the server, and keep it stopped until the last step.
+3. As a superuser, dump each database that has a graph with `pg_dump`. If it stops and names a table
+   it cannot dump, save that table's rows with `COPY ... TO` and dump with the option the error
+   gives. For node embeddings name the columns, since vector search adds one that the new database
+   lacks: `COPY plexaridb.pdb_node_embeddings (nid, embedding) TO ...`. In a container, write
+   these files to the host: what is left inside is deleted with the container.
+   [Logical backups](/operations/backups/#logical-backups-pg_dump) says what a dump carries and what
+   to do after a restore.
+4. Update as usual.
+5. Restore each dump into a new database, load what you saved with `COPY`, and use the new database.
+   If you use vector search, run `pdb_vector_setup` there and create the vector indexes again.
+   Do all this even if the old database looks right: a lost change to a property, or a lost delete,
+   does not show in the number of nodes.
+6. Put the settings back, and make the standbys again from this server.
+
+   ```sql
+   ALTER SYSTEM RESET plexaridb.csr_janitor_enabled;
+   ALTER SYSTEM RESET plexaridb.wal_apply_auto_rebuild_csr;
+   SELECT pg_reload_conf();
+   ```
+
+   If you noted a value in step 1, set it again instead.
+
+What was already gone is not in such a dump. Take it from an earlier backup, or load it again.
+
 ### In 0.3.0 and earlier, a rebuild can bring back a truncated graph
 
 This is fixed in 0.3.1 (`test/tap/t/092_truncate_beside_build.pl`). If `TRUNCATE

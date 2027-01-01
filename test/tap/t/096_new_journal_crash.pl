@@ -113,7 +113,7 @@ sub wait_for
     my $node = new_graph('firstfile');
     my $gate = $node->background_psql('postgres');
     my $one = $node->background_psql('postgres');
-    is(file($node, 'durable'), undef, 'a new graph has no journal');
+    is(file($node, '00000001'), undef, 'a new graph has no journal');
     # The store flusher has taken the store over within one of its rounds.
     usleep(1_000_000);
 

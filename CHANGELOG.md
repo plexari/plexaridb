@@ -8,15 +8,34 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 
 ## [Unreleased]
 
+This release fixes a loss of confirmed changes in 0.4.0 and earlier, after a
+power cut or an operating system crash during the first write to a database's
+graph.  Update as soon as you can.
+
+If the server came back from such a stop and has not been restarted since,
+some changes may be readable now and be lost at the next restart, which the
+update needs, or at the next rebuild of the graph store.  Before you restart,
+follow the steps in
+[Known Issues](https://docs.plexari.com/plexaridb/reference/known-issues/):
+switch off the rebuilds that start by themselves, make a dump with `pg_dump`,
+and restore it into a new database after the update.
+
+The steps to update are to install the new files, restart PostgreSQL and run
+`ALTER EXTENSION plexaridb UPDATE` in each database.  A standby needs the new
+files and a restart too, and takes the `ALTER EXTENSION` from its primary.
+The step from 0.4.0 needs no rebuild of the graph store.  From an older
+version, first read the entries of the releases in between, with their
+**Breaking** lines.
+
 ### Fixed
 
-- A power cut, or an operating system crash, during the first write to a new
-  graph could lose changes made and confirmed later.  If only part of that
-  write had reached the disk, the changes after it could be lost at the next
-  restart, without an error.  Changes that other sessions committed while the
-  first write was still being saved could be lost too, if the journal had
-  begun a new file by then.  The update does not save changes that are already
-  behind such a partial write: they are lost at the restart it needs.
+- **A power cut during the first write to a database's graph could lose later
+  changes.**  If a power cut, or an operating system crash, left only part of
+  that write on the disk, changes confirmed after the server came back could
+  be lost at the next restart or rebuild of the graph store, without an
+  error.  Changes that other sessions committed while the first write was
+  still being saved could be lost at the power cut itself, if the journal had
+  begun a new file by then.
   - **Test:** `test/tap/t/096_new_journal_crash.pl`.
 
 ## [0.4.0] - 2027-01-01
