@@ -2571,7 +2571,7 @@ static int
 gs_journal_durable_read_file(const char *path, GsJournalPos *pos, uint64 *lsn)
 {
     GsDurableRec rec[2];
-    int     fd = open(path, O_RDONLY | PG_BINARY);
+    int fd = open(path, O_RDONLY | PG_BINARY);
     int     best;
 
     if (fd < 0)
@@ -3411,8 +3411,7 @@ gs_redo_cover_outdated(const GsRedoCover *c)
         }
         close(fd);
     }
-    return c->graph_id == PDB_STORE_ALL_EDGES_GID &&
-           graph_store_redo_base_seq(c->db) > c->pos.seq;
+    return c->graph_id == PDB_STORE_ALL_EDGES_GID && graph_store_redo_base_seq(c->db) > c->pos.seq;
 }
 
 /* The cover is settled: nothing of it stays on disk. */

@@ -6296,9 +6296,8 @@ gs_journal_flush_held(DeltaSlot *slot, bool force)
                 int order = gs_journal_pos_cmp(&had, &tail);
 
                 if (order == 0)
-                    lsn = had_lsn != 0
-                              ? had_lsn
-                              : gs_journal_last_lsn(db, PDB_STORE_ALL_EDGES_GID, tail.seq);
+                    lsn = had_lsn != 0 ? had_lsn
+                                       : gs_journal_last_lsn(db, PDB_STORE_ALL_EDGES_GID, tail.seq);
                 else if (order > 0)
                 {
                     char why[MAXPGPATH + 64];
