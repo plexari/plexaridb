@@ -116,8 +116,8 @@ same way, or as "the CSR journal is marked broken". Copy the files of `pdb_csr` 
 the server: a recovery can cut a damaged end off.
 
 - **If the server was not restarted since**, the changes can still be in its memory, and reads
-  then still work. A build reports the damage. When the journal lost its end or its newest file, a
-  change to the graph is refused too ("the graph cannot be changed: its journal is damaged"),
+  then still work. A build reports the damage. When the journal lost its end or its newest file, or
+  is marked broken, a change to the graph is refused too ("the graph cannot be changed: its journal is damaged"),
   because anything added after the loss would hide it. Take a dump with `pg_dump` before you restart.
 - **Otherwise**, keep the files, check the disk, and restore the database from a backup or switch
   to a standby. A standby has its own copy of the journal. If the damage is on a standby, make the
@@ -130,7 +130,8 @@ journal's very end is what a crash leaves of a change that was never confirmed. 
 no damage.
 
 A `TRUNCATE` of `pdb_nodes` empties the graph, and the damage ends with it, except when the newest
-journal file is gone: then it is refused. A standby that lost journal files reads the graph again after the primary runs `TRUNCATE` on
+journal file is gone: then it is refused, because a standby that has the file would pass over it.
+`DROP EXTENSION` removes the graph and its files in every case. A standby that lost journal files reads the graph again after the primary runs `TRUNCATE` on
 `pdb_nodes`, because nothing it lost is needed any more.
 
 Two losses on a standby are not noticed, and it then returns part of the graph without an error:
@@ -140,7 +141,8 @@ Two losses on a standby are not noticed, and it then returns part of the graph w
 - The standby has replayed a `TRUNCATE` and no rebuild since, loses every journal file, and the next
   change that reaches it from the primary is a rebuild.
 
-The server finds damage when it reads the place, not before. `test/tap/t/097_damaged_journal.pl`
+The server finds a damaged entry when it reads the place, not before. A lost end or a lost newest
+file is also found by the background flush and by a recovery. `test/tap/t/097_damaged_journal.pl`
 changes entries, a header and file lengths and removes files by hand, on a primary, on restored
 backups (file lengths only) and on a standby (no header). It does not test read errors from the
 disk itself, or the janitor's rebuild.

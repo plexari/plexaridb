@@ -63,6 +63,7 @@ PUBLISHERS = {
     (CSR + "graph_store.c", "gs_floor_write_at"): "one small record, copied in one read",
     (CSR + "graph_journal.c", "gs_journal_place_file"): "a header alone; every entry after it has its own CRC",
     (CSR + "graph_journal.c", "gs_journal_durable_write"): "two small records, copied in one read",
+    (CSR + "graph_journal.c", "gs_journal_durable_after_recovery"): "the durable point put back under its name; each of its records has its own checksum",
     (CSR + "graph_journal.c", "gs_redo_read_covers"): "the durable point set aside under another name; each of its records has its own checksum",
 }
 # published by a link, not a rename: the empty first base

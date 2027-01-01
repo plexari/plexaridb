@@ -419,6 +419,30 @@ keep_files();
 unlink(journal()) or die $!;
 start_after_crash($node);
 all_refused('the newest file gone, then a crash', qr/is gone/);
+for my $round ('after the recovery', 'after one more crash', 'after a clean restart')
+{
+    for my $sql ($ADD, 'TRUNCATE pdb_nodes')
+    {
+        ($rc, $out, $err) = $node->psql('postgres', $sql);
+        isnt($rc, 0, "$round: $sql is refused");
+        like($err, $sql =~ /TRUNCATE/ ? qr/\Q$WRITE\E/ : qr/is gone|$FLUSHER/, 'and says why');
+    }
+    last if $round =~ /clean/;
+    if ($round =~ /recovery/)
+    {
+        $node->stop('immediate');
+        start_after_crash($node);
+    }
+    else
+    {
+        $node->restart;
+    }
+}
+$node->stop('fast');
+put_back();
+unlink((journals())[0]) or die $!;
+$node->start;
+all_refused('an older file gone', qr/its journal is damaged.*is gone|$FLUSHER/s);
 $node->stop('fast');
 put_back();
 $node->start;
@@ -475,14 +499,17 @@ for my $case ([ 'lacks_wal_only', 10 ], [ 'lacks_more', 20 ])
     system_or_bail('pg_ctl', '-W', '-D', $cut->data_dir, '-l', $cut->logfile, 'start');
     my $point = $cut->data_dir . '/pdb_csr/*.durable.redo';
     for (1 .. 300) { last if glob($point); select(undef, undef, undef, 0.1); }
-    ok(scalar(my @kept = glob($point)), "$name: the recovery keeps the backup's durable point");
+    my @kept = glob($point);
+    ok(scalar(@kept), "$name: the recovery keeps the backup's durable point");
     system_or_bail('pg_ctl', '-m', 'immediate', '-D', $cut->data_dir, 'stop');
     for my $file (@wal) { copy($file, $archive) or die $!; }
     start_after_crash($cut);
     my ($rc, $out, $err) = $cut->psql('postgres', 'SELECT count(*) FROM pdb_nodes');
     if ($short == 10) { is($out, '25185', "$name: the WAL filled the journal"); }
     else { isnt($rc, 0, "$name: a read is refused"); }
-    ok(!glob($point), "$name: and the point is settled");
+    # Lost for good, the point says so until a TRUNCATE or a promotion.
+    @kept = glob($point);
+    is(scalar(@kept), $short == 10 ? 0 : 1, "$name: and the point is settled, or kept");
     $cut->stop;
 }
 
@@ -577,6 +604,8 @@ add(801, 9);
 $node->wait_for_replay_catchup($standby);
 is($standby->safe_psql('postgres', $ids), $node->safe_psql('postgres', $ids),
     'after a TRUNCATE it has the nodes the primary has');
+my @left = glob($standby->data_dir . '/pdb_csr/*.{broken,redo}');
+is(scalar(@left), 0, 'and nothing left that speaks of the loss');
 $standby->restart;
 is($standby->safe_psql('postgres', $ids), $node->safe_psql('postgres', $ids),
     'and after a restart');

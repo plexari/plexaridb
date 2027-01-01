@@ -3808,6 +3808,7 @@ gs_collect_cb(const GsJournalEntry *e, const GsJournalPos *at, void *arg)
  * the loss permanent.
  */
 static bool gs_collect_damaged = false; /* the last collect met damage */
+static bool gs_collect_missing = false; /* or a file gone, and no marker says why */
 
 static bool
 gs_journal_collect(GsJournalPos from, const GsJournalPos *until,
@@ -3828,6 +3829,8 @@ gs_journal_collect(GsJournalPos from, const GsJournalPos *until,
     gs_collect_damaged = false;
     st = gs_journal_scan(MyDatabaseId, gid, from, until, gs_collect_cb, &c, &missing);
     gs_collect_damaged = st == GS_JOURNAL_DAMAGED;
+    gs_collect_missing =
+        st == GS_JOURNAL_MISSING_SEGMENT && !gs_journal_is_broken(MyDatabaseId, gid);
     if (pending_out)
         *pending_out = c.pending;
 
@@ -6645,6 +6648,7 @@ gs_pub_journal(DeltaSlot *slot, uint32 *jseq, bool *created, off_t *size,
 {
     struct stat st;
     GsJournalPos end;
+    char why[256];
     int     fd;
 
     *created = false;
@@ -6664,6 +6668,15 @@ gs_pub_journal(DeltaSlot *slot, uint32 *jseq, bool *created, off_t *size,
     gs_pub_close();
     if (gs_journal_end(slot, &end))
         gs_refuse_short_journal(&end);
+    /* Nor is anything added to a journal nothing is read from.  With heap
+     * tables a build ends that, and the writes go on until it has. */
+    if (gs_topology_heap_state == 0 &&
+        gs_journal_broken_reason(MyDatabaseId, PDB_STORE_ALL_EDGES_GID, why, sizeof(why)))
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("the graph cannot be changed: its journal is damaged"),
+                        errdetail("The store's journal is marked broken: %s.", why),
+                        errhint("Keep the files, check the disk, and restore the database from a "
+                                "backup or switch to a standby.")));
     fd = gs_journal_open_append(MyDatabaseId, PDB_STORE_ALL_EDGES_GID, jseq, created);
     if (fd < 0)
         return -1;
@@ -8448,6 +8461,9 @@ gs_publish_staged(void)
         if (plexaridb_csr_wal_enabled && gs_key_claim.set)
             gs_key_claim_check(slot);
 
+        /* Looked up now: gs_pub_journal asks under the slot's lock, where a
+         * catalog lookup has no place. */
+        (void)gs_topology_is_heap();
         if (!gs_group_publish(slot, &ticket, &flush_here))
             gs_publish_solo(slot, &ticket, &flush_here);
 
@@ -15836,7 +15852,9 @@ gs_delta_index_build(void)
                              standby ? errhint("Re-seed the standby from a fresh base backup.")
                                      : errhint("Keep the files, check the disk, and restore the "
                                                "database from a backup or switch to a standby.")));
-                if (gs_collect_damaged)
+                /* A file gone under a mapping behind the newest base was
+                 * pruned, and the error below says so. */
+                if (gs_collect_damaged || (gs_collect_missing && !behind))
                     ereport(ERROR,
                             (errcode(ERRCODE_DATA_CORRUPTED),
                              errmsg("the graph cannot be read: its journal is damaged"),
@@ -25198,7 +25216,7 @@ gs_build_delta_prefix(int32 delta_count, int64 sidecar_entries, GsJournalPos *jo
              * guess. */
             if (ents)
                 pfree(ents);
-            *decline = gs_collect_damaged
+            *decline = gs_collect_damaged || gs_collect_missing
                            ? gs_decline_damaged
                            : "the journal could not supply the entries after the base";
             return false;
