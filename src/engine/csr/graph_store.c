@@ -6297,7 +6297,7 @@ gs_journal_flush_held(DeltaSlot *slot, bool force)
 
                 if (order == 0)
                     lsn = had_lsn != 0 ? had_lsn
-                                       : gs_journal_last_lsn(db, PDB_STORE_ALL_EDGES_GID, tail.seq);
+                                       : gs_journal_lsn_at(db, PDB_STORE_ALL_EDGES_GID, &tail);
                 else if (order > 0)
                 {
                     char why[MAXPGPATH + 64];
@@ -32379,26 +32379,46 @@ gs_truncate_store_files(void)
     }
 }
 
-/* The journal file the base of db's store goes on from, 0 when there is no base
- * that reads.  For redo, which has no slot and no catalogs. */
-uint32
-graph_store_redo_base_seq(Oid db)
+/* The header of the base of db's store, for redo, which has no slot and no
+ * catalogs.  False when there is no base that reads. */
+static bool
+gs_redo_base_header(Oid db, GraphStoreHeader *hdr)
 {
     char base[MAXPGPATH];
-    GraphStoreHeader hdr;
-    uint32 seq = 0;
+    bool ok;
     int fd;
 
     snprintf(base, sizeof(base), GRAPH_STORE_PATH_FMT, graph_store_dir(), db,
              PDB_STORE_ALL_EDGES_GID);
     fd = open(base, O_RDONLY | PG_BINARY);
     if (fd < 0)
-        return 0;
-    if (read(fd, &hdr, sizeof(hdr)) == (ssize_t)sizeof(hdr) && hdr.magic == GRAPH_STORE_MAGIC &&
-        GS_VERSION_MAPPED(hdr.version) && gs_base_identity_ok(&hdr))
-        seq = hdr.journal_seq;
+        return false;
+    ok = read(fd, hdr, sizeof(*hdr)) == (ssize_t)sizeof(*hdr) && hdr->magic == GRAPH_STORE_MAGIC &&
+         GS_VERSION_MAPPED(hdr->version) && gs_base_identity_ok(hdr);
     close(fd);
-    return seq;
+    return ok;
+}
+
+/* The journal file the base goes on from, 0 when there is no base. */
+uint32
+graph_store_redo_base_seq(Oid db)
+{
+    GraphStoreHeader hdr;
+
+    return gs_redo_base_header(db, &hdr) ? hdr.journal_seq : 0;
+}
+
+/* The store's identity as its base names it, and the LSN it was made under. */
+bool
+graph_store_redo_base_identity(Oid db, uint8 *id, uint64 *lsn)
+{
+    GraphStoreHeader hdr;
+
+    if (!gs_redo_base_header(db, &hdr) || hdr.version < GS_VERSION_STORE_ID)
+        return false;
+    memcpy(id, hdr.store_id, GS_STORE_ID_LEN);
+    *lsn = hdr.identity_lsn;
+    return true;
 }
 
 /*

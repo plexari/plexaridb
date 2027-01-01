@@ -481,6 +481,35 @@ start_after_crash($standby);
 is(on_standby($standby), '7', 'and after a crash');
 $standby->stop;
 
+# A standby that has replayed no write since it was made.
+$standby = standby('standby_quiet');
+$standby->stop('fast');
+shorten(journal($standby), 3);
+$standby->start;
+($rc, $out, $err) = $standby->psql('postgres', 'SELECT count(*) FROM pdb_nodes');
+isnt($rc, 0, 'a quiet standby that lost the end of its journal: a read is refused');
+$standby->stop('fast');
+
+# One that lost its only file, and the TRUNCATE after which it needs it no more.
+unlink(journals($standby)) == 1 or die 'the standby has more than one journal file';
+$standby->start;
+($rc, $out, $err) = $standby->psql('postgres', 'SELECT count(*) FROM pdb_nodes');
+isnt($rc, 0, 'a standby that lost its only journal file: a read is refused');
+my $ids = "SELECT string_agg(node_id::text, ' ' ORDER BY node_id) FROM pdb_nodes";
+add(8, 2);
+$node->wait_for_replay_catchup($standby);
+($rc, $out, $err) = $standby->psql('postgres', $ids);
+isnt($rc, 0, 'and still refused once the primary wrote more');
+$node->safe_psql('postgres', 'TRUNCATE pdb_nodes');
+add(801, 9);
+$node->wait_for_replay_catchup($standby);
+is($standby->safe_psql('postgres', $ids), $node->safe_psql('postgres', $ids),
+    'after a TRUNCATE it has the nodes the primary has');
+$standby->restart;
+is($standby->safe_psql('postgres', $ids), $node->safe_psql('postgres', $ids),
+    'and after a restart');
+$standby->stop;
+
 $node->backup('mixed');
 open($fh, '>:raw', $node->backup_dir . '/mixed/pdb_csr/' . basename($point_file)) or die $!;
 print $fh $old_point;
@@ -488,7 +517,7 @@ close($fh);
 my $mixed = PostgreSQL::Test::Cluster->new('mixed');
 $mixed->init_from_backup($node, 'mixed');
 $mixed->start;
-is($mixed->safe_psql('postgres', 'SELECT count(*) FROM pdb_nodes'), '7',
+is($mixed->safe_psql('postgres', 'SELECT count(*) FROM pdb_nodes'), '9',
     'a backup with the earlier store\'s point has the store made again');
 $mixed->stop;
 $node->stop;

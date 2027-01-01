@@ -941,17 +941,19 @@ gs_journal_entry_count(int fd)
 
 /* The last valid entry's LSN in an open file, or its header's watermark
  * when it holds none: the watermark the next segment's header carries. */
-static uint64 gs_journal_file_last_lsn(int fd);
+static uint64 gs_journal_lsn_before(int fd, const GsJournalHeader *hdr, int64 k);
 
 uint64
-gs_journal_last_lsn(Oid db, int graph_id, uint32 seq)
+gs_journal_lsn_at(Oid db, int graph_id, const GsJournalPos *pos)
 {
-    int fd = open(gs_journal_segment_path(db, graph_id, seq), O_RDONLY);
+    int fd = open(gs_journal_segment_path(db, graph_id, pos->seq), O_RDONLY);
+    GsJournalHeader hdr;
     uint64 lsn = 0;
 
     if (fd >= 0)
     {
-        lsn = gs_journal_file_last_lsn(fd);
+        if (gs_journal_read_header(fd, &hdr))
+            lsn = gs_journal_lsn_before(fd, &hdr, pos->offset);
         close(fd);
     }
     return lsn;
@@ -1281,6 +1283,12 @@ gs_journal_stamp(Oid db, int graph_id, uint32 near_seq, uint8 *out, uint64 *lsn)
                 return true;
             }
         }
+        /* Every file was lost: the base still names the store.  Only while the
+         * journal is marked broken, which keeps the new file from passing for
+         * the whole journal, and lets a TRUNCATE's roll see whose it is. */
+        if (graph_id == PDB_STORE_ALL_EDGES_GID && gs_journal_is_broken(db, graph_id) &&
+            graph_store_redo_base_identity(db, out, lsn))
+            return true;
         ereport(WARNING,
                 (errmsg("redo creates a journal file of database %u with no known store identity",
                         db),
@@ -3593,9 +3601,10 @@ gs_redo_gap_take(GsRedoState *st, const GsJournalEntry *e)
  * (gs_redo_gap_take).
  */
 static uint64
-gs_journal_seal_tail(const char *path, GsRedoState *st, GsRedoCheck *chk)
+gs_journal_seal_tail(const char *journal_path, GsRedoState *st, GsRedoCheck *chk)
 {
-    int fd = open(path, O_RDWR);
+    char path[MAXPGPATH];
+    int fd;
     GsJournalHeader hdr;
     GsJournalEntry e;
     int64 n, k;
@@ -3603,6 +3612,9 @@ gs_journal_seal_tail(const char *path, GsRedoState *st, GsRedoCheck *chk)
     const GsRedoCover *cover = NULL;
     int i;
 
+    /* The caller's path is in a buffer that naming another file writes over. */
+    strlcpy(path, journal_path, sizeof(path));
+    fd = open(path, O_RDWR);
     if (fd < 0)
         return 0;
     if (!gs_journal_read_header(fd, &hdr))
@@ -3831,6 +3843,18 @@ gs_redo_seal(GsRedoState *st)
     int         r = gs_redo_mark_read(st->db, st->graph_id, &m);
     bool        same_boot, lost, flushed;
 
+    /* No file, though redo had flushed entries to one: what redo makes from
+     * here on would pass for the whole journal. */
+    if (r > 0 && m.lsn != 0 && gs_journal_active_seq(st->db, st->graph_id, NULL) == 0 &&
+        (m.dirty ? m.lsn <= (uint64)gs_redo_start : !gs_redo_may_be_short(m.lsn)) &&
+        !gs_journal_is_broken(st->db, st->graph_id))
+    {
+        ereport(WARNING, (errcode(ERRCODE_DATA_CORRUPTED),
+                          errmsg("every CSR journal file of database %u graph %d is gone", st->db,
+                                 st->graph_id)));
+        gs_journal_mark_broken(st->db, st->graph_id,
+                               "every journal file is gone, after changes had been saved");
+    }
     if (r == 0 || (r > 0 && !m.dirty))
     {
         st->sealed_lsn = r > 0 ? m.lsn : 0;
@@ -4182,7 +4206,25 @@ gs_redo_read_covers(void)
             close(fd);
         if (whole)
         {
+            GsRedoState st;
+            GsRedoMark m;
+            int r = gs_redo_mark_read(c->db, c->graph_id, &m);
+
             (void)unlink(gs_redo_cover_path(c->db, c->graph_id));
+            /* The point is about to go, and redo writes its own record of what
+             * is on disk only once it writes to this journal, which for a quiet
+             * database can be never.  The point's LSN takes its place. */
+            memset(&st, 0, sizeof(st));
+            st.db = c->db;
+            st.graph_id = c->graph_id;
+            st.mark_fd = -1;
+            if (readable && (r == 0 || (r > 0 && !m.dirty && m.lsn < e.lsn)) &&
+                !gs_redo_mark_write(&st, false, e.lsn))
+                ereport(WARNING,
+                        (errcode_for_file_access(), errmsg("could not write \"%s\": %m",
+                                                           gs_redo_mark_path(c->db, c->graph_id))));
+            if (st.mark_fd >= 0)
+                close(st.mark_fd);
             continue;
         }
         if (gs_redo_may_be_short(c->lsn))
@@ -4480,7 +4522,28 @@ gs_journal_redo_roll_body(Oid db, int graph_id, uint32 seq, uint64 lsn, bool tru
         return; /* marked broken earlier in this recovery */
     active = gs_journal_active_seq(db, graph_id, NULL);
     if (active == 0)
+    {
+        /* None to continue.  But where the files were lost, a TRUNCATE ends the
+         * need for them: the store begins again at this segment, under the
+         * identity its base names. */
+        memset(&h, 0, sizeof(h));
+        if (!truncate || !gs_journal_is_broken(db, graph_id) ||
+            !graph_store_redo_base_identity(db, h.store_id, &h.identity_lsn) ||
+            h.identity_lsn >= lsn)
+            return;
+        h.magic = GS_JOURNAL_MAGIC;
+        h.version = GS_JOURNAL_VERSION;
+        memcpy(id, h.store_id, GS_STORE_ID_LEN);
+        gs_journal_cache_seq = 0;
+        if (gs_journal_create_segment(db, graph_id, 0, seq, &h) < 0)
+            return; /* still marked broken */
+        gs_journal_note_gap();
+        graph_store_redo_truncate(db, seq, id);
+        /* Redo's record of what it flushed names an entry of a lost file. */
+        (void)gs_redo_mark_write(st, false, 0);
+        gs_journal_clear_broken(db, graph_id);
         return;
+    }
     if (st->gap && !(truncate && seq > active) &&
         (lsn >= st->gap_hi || (seq > active && lsn > st->gap_lo)))
         gs_redo_gap_report(st);
