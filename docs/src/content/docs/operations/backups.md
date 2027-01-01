@@ -283,6 +283,13 @@ such a view.
   into a database whose change-log triggers are enabled logs each
   restored source row again; the refresh reads them by key, so the extra
   entries change nothing.  Session graphs are never carried.
+- **Settings and privileges of the database itself do not travel** when you
+  restore into a database you created: what was set with `ALTER DATABASE ... SET`
+  or `ALTER ROLE ... IN DATABASE ... SET`, and `GRANT` and `REVOKE ... ON
+  DATABASE`.  Give them to the new database before anyone connects to it: a
+  role that only such a setting confines, `plexaridb.allowed_labels` for
+  example, is not confined in the new database until you set it there.  In
+  `psql`, `\drds` lists the settings and `\l` the privileges.
 - **The extension's other tables** each have a decision, recorded in
   `sql/dump_manifest.toml`, and `test/tap/t/075_dump_manifest_roundtrip.pl`
   restores every carried table in each dump format and compares it with

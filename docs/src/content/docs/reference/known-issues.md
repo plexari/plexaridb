@@ -258,19 +258,32 @@ until you have the dump.
    ```
 
 2. Stop everything that writes to the server, and keep it stopped until the last step.
-3. As a superuser, dump each database that has a graph with `pg_dump`. If it stops and names a table
-   it cannot dump, save that table's rows with `COPY ... TO` and dump with the option the error
-   gives. For node embeddings name the columns, since vector search adds one that the new database
+3. In each database that has a graph, look for the table `plexaridb.pdb_nodes_staging`, which 0.3.2
+   and earlier have. If it holds rows, `pg_dump` stops, and its hint says to run
+   `pdb_graph_store_build()`. Do not follow that hint, and do not move the nodes into the graph:
+   either can lose the changes that you are saving.
+   [Save the waiting nodes to files](/operations/updating/#waiting-nodes-on-a-server-you-are-saving-after-a-power-cut)
+   instead.
+4. As a superuser, dump each database that has a graph with `pg_dump`. If it stops and names a table
+   it cannot dump, save that table's rows with `COPY ... TO`, in a directory that only PostgreSQL's
+   user can enter, and dump with the option the error gives. For node embeddings name the columns, since vector search adds one that the new database
    lacks: `COPY plexaridb.pdb_node_embeddings (nid, embedding) TO ...`. In a container, write
    these files to the host: what is left inside is deleted with the container.
    [Logical backups](/operations/backups/#logical-backups-pg_dump) says what a dump carries and what
    to do after a restore.
-4. Update as usual.
-5. Restore each dump into a new database, load what you saved with `COPY`, and use the new database.
-   If you use vector search, run `pdb_vector_setup` there and create the vector indexes again.
+5. Update as usual.
+6. Create a new database for each dump, and at once run `REVOKE CONNECT ON DATABASE <name> FROM
+   PUBLIC`, so that nobody uses it yet. Restore the dump into it, and load what you saved with
+   `COPY`. If you use vector search, run `pdb_vector_setup` there and create the vector indexes again.
    Do all this even if the old database looks right: a lost change to a property, or a lost delete,
    does not show in the number of nodes.
-6. Put the settings back, and make the standbys again from this server.
+7. Give the new database the old one's settings and privileges. A restore into a database that you
+   created does not bring what was set with `ALTER DATABASE ... SET`,
+   `ALTER ROLE ... IN DATABASE ... SET`, or `GRANT` and `REVOKE ... ON DATABASE`. A role that only
+   such a setting confines, `plexaridb.allowed_labels` for example, is not confined in the new
+   database until you set it there. In `psql`, `\drds` lists the settings and `\l` the privileges.
+   Allow connections last, and then use the new database.
+8. Put the settings of step 1 back, and make the standbys again from this server.
 
    ```sql
    ALTER SYSTEM RESET plexaridb.csr_janitor_enabled;

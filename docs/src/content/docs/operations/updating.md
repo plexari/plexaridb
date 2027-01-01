@@ -118,7 +118,10 @@ says what to do about them; the update does not change it.
 If the count is not 0, stop the load. Install the new files and restart (steps 2 and 3), on the
 primary and on every standby, then move the nodes into the graph with the statements below, and only then update the extension. Do not
 move them with the old files: a build beside an older transaction could then lose the nodes'
-relationships.
+relationships. This does not apply to a server whose changes you are
+[saving after a power cut](/reference/known-issues/#in-040-and-earlier-a-power-cut-during-a-graphs-first-write-can-lose-later-changes):
+there, do not move them at all, and
+[save them to files](#waiting-nodes-on-a-server-you-are-saving-after-a-power-cut).
 
 First look for ids that wait more than once, and delete the rows you do not want. The next
 statements would fail on such an id, or keep one of its rows without saying which:
@@ -211,6 +214,73 @@ SELECT * FROM plexaridb.pdb_count_store_rebuild();
 ```
 
 Then update the extension. `test/tap/t/095_update_waiting_nodes.pl` runs the statements above.
+
+### Waiting nodes on a server you are saving after a power cut
+
+This is for the
+[power cut problem of 0.4.0 and earlier](/reference/known-issues/#in-040-and-earlier-a-power-cut-during-a-graphs-first-write-can-lose-later-changes)
+only. On such a server, a build or a large move into the graph can lose the changes you are saving.
+So save the waiting nodes to files, and put them into the new database.
+
+As a superuser, with everything that writes stopped, save the nodes and all relationships. A dump
+leaves out, with no error, the relationships of nodes that are not in the graph. `COPY` writes on
+the server, as the user PostgreSQL runs as, and every user of the machine can read the files. So
+choose a directory that only PostgreSQL's user can enter (`chmod 700`), and that is still there
+after the update. If the database sets `plexaridb.tenant_id`, run
+`SET plexaridb.tenant_id = ''` in your session first: the table refuses changes under a tenant.
+
+<!-- example: error "plexaridb.pdb_nodes_staging" does not exist -->
+```sql
+COPY plexaridb.pdb_nodes_staging
+  (node_id, node_type, node_labels, properties, graph_id, created_at, updated_at, in_default)
+  TO '/path/waiting_nodes';
+COPY (SELECT edge_id, from_node, to_node, edge_type, properties, weight, graph_id
+        FROM plexaridb.pdb_edges) TO '/path/relationships';
+```
+
+Check that both files are there, and that the first `COPY` reported as many rows as the table
+holds. Then empty the table, so that `pg_dump` runs, and go on with the dump:
+
+<!-- example: error "plexaridb.pdb_nodes_staging" does not exist -->
+```sql
+DELETE FROM plexaridb.pdb_nodes_staging;
+```
+
+After the restore, in the new database, load the nodes into a table of the same name:
+
+<!-- example: not-runnable it reads the files saved above -->
+```sql
+CREATE TABLE plexaridb.pdb_nodes_staging (
+    node_id bigint, node_type text, node_labels text[], properties jsonb, graph_id integer,
+    created_at timestamp, updated_at timestamp, in_default boolean);
+COPY plexaridb.pdb_nodes_staging FROM '/path/waiting_nodes';
+```
+
+Move them into the graph there with the statements of the section above, from the look for ids
+that wait more than once to the statement you repeat until it reports `INSERT 0 0`. Then load the
+relationships that the dump left out:
+
+<!-- example: not-runnable it reads the files saved above -->
+```sql
+DROP TABLE plexaridb.pdb_nodes_staging;
+SELECT plexaridb.pdb_graph_store_build();
+CREATE TABLE plexaridb.saved_relationships (
+    edge_id bigint, from_node bigint, to_node bigint, edge_type text, properties jsonb,
+    weight real, graph_id integer);
+COPY plexaridb.saved_relationships FROM '/path/relationships';
+INSERT INTO plexaridb.pdb_edges (edge_id, from_node, to_node, edge_type, properties, weight,
+                                 graph_id)
+SELECT edge_id, from_node, to_node, edge_type, properties, weight, graph_id
+  FROM plexaridb.saved_relationships s
+ WHERE NOT EXISTS (SELECT 1 FROM plexaridb.pdb_edges e WHERE e.edge_id = s.edge_id)
+   AND EXISTS (SELECT 1 FROM plexaridb.pdb_nodes n WHERE n.node_id = s.from_node)
+   AND EXISTS (SELECT 1 FROM plexaridb.pdb_nodes n WHERE n.node_id = s.to_node);
+DROP TABLE plexaridb.saved_relationships;
+SELECT plexaridb.pdb_graph_store_build();
+SELECT * FROM plexaridb.pdb_count_store_rebuild();
+```
+
+`pdb_graph_store_build()` is safe in the new database. Delete both files once you have checked it.
 
 ## What the installer checks
 
