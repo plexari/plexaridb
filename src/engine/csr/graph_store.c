@@ -8000,8 +8000,8 @@ gs_publish_solo(DeltaSlot *slot, uint64 *ticket_out, bool *flush_out)
         }
         if (created)
         {
-            /* A journal begun here has no durable point yet: this
-             * commit flushes, and writes it. */
+            /* The durable point of a journal begun here is at its start:
+             * this commit flushes, and moves it. */
             slot->sync_dir = true;
             flush_here = true;
         }
