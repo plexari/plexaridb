@@ -17,7 +17,10 @@
 #      refuses, and the files stay as they are.  With the entry's bytes back,
 #      the whole graph is back;
 #   2. while the server runs: what shared memory holds is still read, a build
-#      refuses, and a dump taken then holds the whole graph;
+#      refuses, and a dump taken then holds the whole graph.  When the journal
+#      lost its end, its newest file or every file, a write is refused too,
+#      since it would hide the loss, and a TRUNCATE is refused only when the
+#      newest file is gone;
 #   3. after a crash, before the recovery's start: the recovery does not cut
 #      the good entries after it away;
 #   4. after a crash, in what the recovery replays, its first entries
@@ -211,6 +214,65 @@ is($node->safe_psql('restored', 'SELECT count(*) FROM plexaridb.pdb_nodes'), '70
 $node->safe_psql('postgres', 'DROP DATABASE restored');
 flip($bad);
 
+# The journal's end lost while the server runs, for a session that wrote
+# before and has the file open, and for a new one.
+my $WRITE = 'the graph cannot be changed: its journal is damaged';
+my $ADD = "SELECT pdb_create_node(999, 'D', '{\"k\": 999}')";
+my $writer = $node->background_psql('postgres', on_error_stop => 0);
+$writer->query_safe("SELECT pdb_create_node(151, 'D', '{\"k\": 151}')");
+my $file = journal();
+my $whole = slurp_file($file);
+my ($rc, $out, $err);
+
+sub loss_is_kept
+{
+    my ($name, $build_says, $nodes) = @_;
+    my ($rc, $out, $err) = $node->psql('postgres', $ADD);
+    isnt($rc, 0, "$name: a write is refused");
+    like($err, qr/\Q$WRITE\E/, "$name: and says why");
+    $writer->query($ADD);
+    like($writer->{stderr}, qr/\Q$WRITE\E/, "$name: also in a session that wrote before");
+    $writer->{stderr} = '';
+    ($rc, $out, $err) = $node->psql('postgres', 'SELECT pdb_graph_store_build()');
+    isnt($rc, 0, "$name: a build is refused");
+    like($err, $build_says, "$name: and says why");
+    unlike($err, qr/\Q${\$node->data_dir}\E/, "$name: without the data directory's path");
+    is(counted(), "$nodes|$nodes", "$name: what shared memory holds is still read");
+}
+
+sub put_file_back
+{
+    open(my $out, '>:raw', $file) or die "$file: $!";
+    print $out $whole;
+    close($out) or die $!;
+}
+
+shorten($file, 5);
+loss_is_kept('the end lost at run time', qr/\Q$BUILD\E.*short of what had been saved/s, 71);
+$node->restart;
+all_refused('and after a restart', qr/short of what had been saved|$FLUSHER/);
+($rc, $out, $err) = $node->psql('postgres', $ADD);
+isnt($rc, 0, 'and a write');
+$node->stop('fast');
+put_file_back();
+unlink(glob($node->data_dir . '/pdb_csr/*.broken'));
+$node->start;
+is(counted(), '71|71', 'with the end back, the whole graph is back');
+
+$writer = $node->background_psql('postgres', on_error_stop => 0);
+$writer->query_safe("SELECT pdb_create_node(152, 'D', '{\"k\": 152}')");
+$whole = slurp_file($file);
+unlink($file) or die $!;
+loss_is_kept('every file lost at run time', qr/segment 1 .* is missing.*ERROR/s, 72);
+ok(!-e $file, 'and no new file took its place');
+($rc, $out, $err) = $node->psql('postgres', 'TRUNCATE pdb_nodes');
+isnt($rc, 0, 'a TRUNCATE is refused, which a standby would pass over');
+put_file_back();
+$node->safe_psql('postgres', 'DELETE FROM pdb_nodes WHERE node_id IN (151, 152)');
+is(counted(), '70|70', 'with the file back, the store takes writes');
+$writer->quit;
+$bad = entries() - 10;
+
 # 3. After a crash, in what a checkpoint has passed.
 $node->safe_psql('postgres', 'CHECKPOINT');
 add(201, 5);
@@ -315,6 +377,16 @@ $node->start;
 add(1000, 25_000);
 add(29_001, 10);                # the second file's: a transaction's entries share one
 is(counted(), '25175|25175', 'the journal rolled');
+$file = journal();
+$whole = slurp_file($file);
+unlink($file) or die $!;
+for my $sql ($ADD, 'SELECT pdb_graph_store_build()', 'TRUNCATE pdb_nodes')
+{
+    ($rc, $out, $err) = $node->psql('postgres', $sql);
+    isnt($rc, 0, "the newest file lost at run time: $sql is refused");
+    like($err, qr/its journal is damaged/, 'and says why');
+}
+put_file_back();
 $node->stop('fast');
 is(scalar(my @two = journals()), 2, 'into a second file');
 keep_files();
@@ -458,7 +530,7 @@ $standby->stop('fast');
 $bad = entries($standby) - 1;
 flip($bad, $standby);
 $standby->start;
-my ($rc, $out, $err) = $standby->psql('postgres', 'SELECT count(*) FROM pdb_nodes');
+($rc, $out, $err) = $standby->psql('postgres', 'SELECT count(*) FROM pdb_nodes');
 isnt($rc, 0, 'its last entry damaged: a read is refused');
 like($err, qr/entry $bad of .*fails its checksum.*fresh base backup/s, 'and says what to do');
 add(30_201, 5);
@@ -511,6 +583,24 @@ is($standby->safe_psql('postgres', $ids), $node->safe_psql('postgres', $ids),
 $standby->stop;
 
 $node->backup('mixed');
+
+# What a TRUNCATE takes away can have been damaged: at run time, and where the
+# journal is marked broken.
+shorten(journal(), 2);
+$node->safe_psql('postgres', 'TRUNCATE pdb_nodes');
+add(901, 3);
+is($node->safe_psql('postgres', 'SELECT count(*) FROM pdb_nodes'), '3',
+    'a TRUNCATE ends a loss at the end of the newest file');
+$node->stop('fast');
+shorten(journal(), 2);
+$node->start;
+($rc, $out, $err) = $node->psql('postgres', 'SELECT count(*) FROM pdb_nodes');
+isnt($rc, 0, 'a read after the same loss with the server down is refused');
+$node->safe_psql('postgres', 'TRUNCATE pdb_nodes');
+add(901, 4);
+$node->restart;
+is($node->safe_psql('postgres', 'SELECT count(*) FROM pdb_nodes'), '4', 'until a TRUNCATE');
+
 open($fh, '>:raw', $node->backup_dir . '/mixed/pdb_csr/' . basename($point_file)) or die $!;
 print $fh $old_point;
 close($fh);

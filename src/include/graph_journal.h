@@ -376,12 +376,17 @@ extern int gs_journal_pos_cmp(const GsJournalPos *a, const GsJournalPos *b);
 /* Whether the journal still holds every entry after a position. */
 extern bool gs_journal_holds_from(Oid db, int graph_id, const GsJournalPos *from);
 
-/* A journal that redo could not complete is marked broken, and scans refuse
- * it until the next successful build clears the marker. */
+/* A journal that lost saved entries, or that redo could not complete, is
+ * marked broken, and scans refuse it.  Redo clears the marker when it repairs
+ * the loss it made it for, and when it replays a TRUNCATE; so does a TRUNCATE
+ * itself.  A build clears it too, but only one from heap tables gets that far:
+ * one from the store reads the journal, and refuses. */
 extern bool gs_journal_is_broken(Oid db, int graph_id);
 extern void gs_journal_mark_broken(Oid db, int graph_id, const char *why);
 extern bool gs_journal_broken_reason(Oid db, int graph_id, char *buf, size_t len);
 extern void gs_journal_clear_broken(Oid db, int graph_id);
+/* A store file's path from the data directory on, for a message a client sees. */
+extern const char *gs_journal_shown_path(const char *path);
 
 /* Flush the directory the journals live in, after a file is created or
  * unlinked. */
@@ -451,10 +456,12 @@ extern void gs_journal_redo_append(Oid db, int graph_id, const GsJournalEntry *e
  * primary and on everything that replays its WAL. */
 extern XLogRecPtr pdb_csr_log_roll(Oid db, int graph_id, uint32 seq, bool truncate);
 extern void gs_journal_redo_roll(Oid db, int graph_id, uint32 seq, uint64 lsn, bool truncate);
-/* Redo of a TRUNCATE's roll to segment seq: db's store, whose identity is
- * id, is emptied as the TRUNCATE emptied the primary's (graph_store.c). */
+/* What the base of db's store names: the journal file it goes on from (0: no
+ * base), and the store's identity (graph_store.c). */
 extern uint32 graph_store_redo_base_seq(Oid db);
 extern bool graph_store_redo_base_identity(Oid db, uint8 *id, uint64 *lsn);
+/* Redo of a TRUNCATE's roll to segment seq: db's store, whose identity is
+ * id, is emptied as the TRUNCATE emptied the primary's (graph_store.c). */
 extern void graph_store_redo_truncate(Oid db, uint32 seq, const uint8 *id);
 extern void gs_journal_redo_flush(void);
 extern void gs_journal_redo_counters(uint64 *flushes, uint64 *timer_flushes, uint64 *cuts);

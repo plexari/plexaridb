@@ -116,7 +116,9 @@ same way, or as "the CSR journal is marked broken". Copy the files of `pdb_csr` 
 the server: a recovery can cut a damaged end off.
 
 - **If the server was not restarted since**, the changes can still be in its memory, and reads
-  then still work. Only a build reports the damage. Take a dump with `pg_dump` before you restart.
+  then still work. A build reports the damage. When the journal lost its end or its newest file, a
+  change to the graph is refused too ("the graph cannot be changed: its journal is damaged"),
+  because anything added after the loss would hide it. Take a dump with `pg_dump` before you restart.
 - **Otherwise**, keep the files, check the disk, and restore the database from a backup or switch
   to a standby. A standby has its own copy of the journal. If the damage is on a standby, make the
   standby again from a new base backup.
@@ -127,7 +129,8 @@ the repair itself was interrupted, or when a whole journal file was lost. An unf
 journal's very end is what a crash leaves of a change that was never confirmed. It is dropped, and is
 no damage.
 
-A standby that lost journal files reads the graph again after the primary runs `TRUNCATE` on
+A `TRUNCATE` of `pdb_nodes` empties the graph, and the damage ends with it, except when the newest
+journal file is gone: then it is refused. A standby that lost journal files reads the graph again after the primary runs `TRUNCATE` on
 `pdb_nodes`, because nothing it lost is needed any more.
 
 Two losses on a standby are not noticed, and it then returns part of the graph without an error:

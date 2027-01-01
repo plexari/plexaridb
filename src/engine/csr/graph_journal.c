@@ -15,8 +15,9 @@
  *   1. Append-only, CRC per entry.  A file is never rewritten in place; a
  *      torn tail (crash mid-write, a backup copied mid-append) is detected by
  *      the CRC and everything before it is good.  A bad entry that is not the
- *      tail is damage (gs_journal_entry_damaged): a scan reports it, and
- *      nothing cuts the good entries after it away.
+ *      tail is damage (gs_journal_entry_damaged): a scan reports it, and the
+ *      good entries after it are cut away only by a recovery whose WAL holds
+ *      them all and appends them again.
  *   2. No truncation on the write path.  Consumption is a position recorded
  *      in the store's base header, not a change to the journal.  The only
  *      cuts are the future-transaction cut after a point-in-time recovery
@@ -939,8 +940,6 @@ gs_journal_entry_count(int fd)
     return ((int64) st.st_size - (int64) hsize) / (int64) sizeof(GsJournalEntry);
 }
 
-/* The last valid entry's LSN in an open file, or its header's watermark
- * when it holds none: the watermark the next segment's header carries. */
 static uint64 gs_journal_lsn_before(int fd, const GsJournalHeader *hdr, int64 k);
 
 uint64
@@ -959,6 +958,8 @@ gs_journal_lsn_at(Oid db, int graph_id, const GsJournalPos *pos)
     return lsn;
 }
 
+/* The last valid entry's LSN in an open file, or its header's watermark
+ * when it holds none: the watermark the next segment's header carries. */
 static uint64
 gs_journal_file_last_lsn(int fd)
 {
@@ -1975,7 +1976,7 @@ gs_journal_scan_file(Oid db, int graph_id, uint32 seq, int64 start, int64 stop, 
         if (newer)
             return GS_JOURNAL_BAD_FORMAT;
         snprintf(gs_damage_text, sizeof(gs_damage_text), "the header of \"%s\" does not read",
-                 path);
+                 gs_journal_shown_path(path));
         return GS_JOURNAL_DAMAGED;
     }
     if (!gs_journal_header_ours(&hdr))
@@ -2020,8 +2021,8 @@ gs_journal_scan_file(Oid db, int graph_id, uint32 seq, int64 start, int64 stop, 
     if (st == GS_JOURNAL_DAMAGED)
     {
         snprintf(gs_damage_text, sizeof(gs_damage_text),
-                 "\"%s\" ends after entry %lld, short of what had been saved in it", path,
-                 (long long)n);
+                 "\"%s\" ends after entry %lld, short of what had been saved in it",
+                 gs_journal_shown_path(path), (long long)n);
         gs_damage_fades = stop < 0 && next == 0;
         close(fd);
         return st;
@@ -2046,8 +2047,8 @@ gs_journal_scan_file(Oid db, int graph_id, uint32 seq, int64 start, int64 stop, 
         {
             /* The disk does not give back bytes the file has. */
             snprintf(gs_damage_text, sizeof(gs_damage_text),
-                     "entries from %lld on of \"%s\" cannot be read: %s", (long long)k, path,
-                     strerror(read_errno));
+                     "entries from %lld on of \"%s\" cannot be read: %s", (long long)k,
+                     gs_journal_shown_path(path), strerror(read_errno));
             st = GS_JOURNAL_DAMAGED;
         }
         else if (have == 0)
@@ -2070,7 +2071,8 @@ gs_journal_scan_file(Oid db, int graph_id, uint32 seq, int64 start, int64 stop, 
                     st = damaged ? GS_JOURNAL_DAMAGED : GS_JOURNAL_TORN;
                     if (damaged)
                         snprintf(gs_damage_text, sizeof(gs_damage_text),
-                                 "entry %lld of \"%s\" fails its checksum", (long long)k, path);
+                                 "entry %lld of \"%s\" fails its checksum", (long long)k,
+                                 gs_journal_shown_path(path));
                     break;
                 }
             }
@@ -2134,7 +2136,8 @@ gs_journal_scan(Oid db, int graph_id, GsJournalPos from, const GsJournalPos *unt
         if (seqs) pfree(seqs);
         if (gs_journal_is_broken(db, graph_id))
             return GS_JOURNAL_MISSING_SEGMENT;
-        if (cover.pos.offset == 0 && cover.pos.seq <= 1 && cover.lsn == 0)
+        if (cover.pos.offset == 0 && cover.pos.seq <= 1 && cover.lsn == 0 &&
+            (until == NULL || until->seq == 0))
             return GS_JOURNAL_OK; /* no journal at all */
         snprintf(gs_damage_text, sizeof(gs_damage_text),
                  "every journal file of graph %d is gone, after changes had been saved", graph_id);
@@ -2190,6 +2193,13 @@ gs_journal_scan(Oid db, int graph_id, GsJournalPos from, const GsJournalPos *unt
                 *missing_seq = seq;
             break;
         }
+    }
+    /* The end asked for is in a file that was there when it was taken. */
+    if (st == GS_JOURNAL_OK && keep_going && until != NULL && until->seq > last_seq)
+    {
+        snprintf(gs_damage_text, sizeof(gs_damage_text), "\"%s\" is gone",
+                 gs_journal_shown_path(gs_journal_segment_path(db, graph_id, last_seq + 1)));
+        st = GS_JOURNAL_DAMAGED;
     }
     if (seqs) pfree(seqs);
     return st;
@@ -2362,6 +2372,16 @@ gs_journal_broken_path(Oid db, int graph_id)
     snprintf(buf, sizeof(buf), "%s/plexaridb_graph_store_%u_%d.delta.broken",
              graph_store_dir_public(), db, graph_id);
     return buf;
+}
+
+/* A store file's path as a client is shown it: from the data directory on, as
+ * PostgreSQL names its own files.  Where that is, is not every role's to know. */
+const char *
+gs_journal_shown_path(const char *path)
+{
+    size_t n = DataDir != NULL ? strlen(DataDir) : 0;
+
+    return n > 0 && strncmp(path, DataDir, n) == 0 && path[n] == '/' ? path + n + 1 : path;
 }
 
 bool
@@ -3468,7 +3488,7 @@ gs_redo_cover_reached(GsRedoCover *c)
     {
         char why[MAXPGPATH + 64];
 
-        snprintf(why, sizeof(why), "\"%s\" lost saved entries", path);
+        snprintf(why, sizeof(why), "\"%s\" lost saved entries", gs_journal_shown_path(path));
         gs_journal_mark_broken(c->db, c->graph_id, why);
     }
     gs_redo_cover_done(c, false);
@@ -3511,7 +3531,8 @@ gs_redo_gap_open(GsRedoState *st, uint32 seq, int64 at, int64 want, uint64 lo, u
         char why[MAXPGPATH + 128];
 
         snprintf(why, sizeof(why), "\"%s\" lost saved entries from entry %lld on",
-                 gs_journal_active_path(st->db, st->graph_id), (long long)at);
+                 gs_journal_shown_path(gs_journal_active_path(st->db, st->graph_id)),
+                 (long long)at);
         gs_journal_mark_broken(st->db, st->graph_id, why);
     }
 }
@@ -3969,12 +3990,11 @@ gs_redo_flush_state(GsRedoState *st)
         ok = false;
     if (!ok)
     {
-        ereport(WARNING,
-                (errcode_for_file_access(),
-                 errmsg("CSR journal redo flush failed: %m"),
-                 errdetail("The store's journal for database %u graph %d is "
-                           "incomplete from here; it is marked broken and the "
-                           "store is rebuilt.", st->db, st->graph_id)));
+        ereport(WARNING, (errcode_for_file_access(), errmsg("CSR journal redo flush failed: %m"),
+                          errdetail("The store's journal for database %u graph %d is "
+                                    "incomplete from here; it is marked broken and the "
+                                    "graph is not read from it.",
+                                    st->db, st->graph_id)));
         if (st->fd >= 0)
             close(st->fd);
         gs_journal_mark_broken(st->db, st->graph_id, "redo could not flush");
@@ -4240,9 +4260,10 @@ gs_redo_read_covers(void)
             {
                 char why[MAXPGPATH + 64];
 
-                snprintf(why, sizeof(why), "\"%s\" %s",
-                         gs_journal_segment_path(c->db, c->graph_id, c->pos.seq),
-                         fd < 0 ? "is gone" : "has a header that does not read");
+                snprintf(
+                    why, sizeof(why), "\"%s\" %s",
+                    gs_journal_shown_path(gs_journal_segment_path(c->db, c->graph_id, c->pos.seq)),
+                    fd < 0 ? "is gone" : "has a header that does not read");
                 gs_journal_mark_broken(c->db, c->graph_id, why);
             }
         }
@@ -4394,13 +4415,12 @@ gs_journal_redo_append_body(Oid db, int graph_id, const GsJournalEntry *e)
             st->created = true;
         if (st->fd < 0)
         {
-            ereport(WARNING,
-                    (errcode_for_file_access(),
-                     errmsg("could not open CSR journal \"%s\" for redo: %m",
-                            gs_journal_active_path(db, graph_id)),
-                     errdetail("The store's journal for this database and graph "
-                               "is incomplete from here; it is marked broken and "
-                               "the store rebuilds from the heap.")));
+            ereport(WARNING, (errcode_for_file_access(),
+                              errmsg("could not open CSR journal \"%s\" for redo: %m",
+                                     gs_journal_active_path(db, graph_id)),
+                              errdetail("The store's journal for this database and graph "
+                                        "is incomplete from here; it is marked broken and "
+                                        "the graph is not read from it.")));
             gs_journal_mark_broken(db, graph_id, "redo could not open the journal");
             st->fd = -2;
             return;
@@ -4409,12 +4429,11 @@ gs_journal_redo_append_body(Oid db, int graph_id, const GsJournalEntry *e)
     w.crc = gs_journal_entry_crc(&w);
     if (write(st->fd, &w, sizeof(w)) != (ssize_t) sizeof(w))
     {
-        ereport(WARNING,
-                (errcode_for_file_access(),
-                 errmsg("CSR journal redo append failed: %m"),
-                 errdetail("The store's journal for database %u graph %d is "
-                           "incomplete from here; it is marked broken and the "
-                           "store rebuilds from the heap.", db, graph_id)));
+        ereport(WARNING, (errcode_for_file_access(), errmsg("CSR journal redo append failed: %m"),
+                          errdetail("The store's journal for database %u graph %d is "
+                                    "incomplete from here; it is marked broken and the "
+                                    "graph is not read from it.",
+                                    db, graph_id)));
         close(st->fd);
         gs_journal_mark_broken(db, graph_id, "redo could not append");
         st->fd = -2;
@@ -4606,7 +4625,7 @@ gs_journal_redo_roll_body(Oid db, int graph_id, uint32 seq, uint64 lsn, bool tru
                                  gs_journal_segment_path(db, graph_id, seq)),
                           errdetail("The store's journal for this database and graph "
                                     "is incomplete from here; it is marked broken and "
-                                    "the store rebuilds from the heap.")));
+                                    "the graph is not read from it.")));
         gs_journal_mark_broken(db, graph_id, "redo could not roll the journal");
         st->fd = -2;
         return;
