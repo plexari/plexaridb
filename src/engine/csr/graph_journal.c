@@ -4210,11 +4210,8 @@ gs_redo_read_covers(void)
             char from[MAXPGPATH];
 
             strlcpy(from, gs_journal_durable_path(c->db, c->graph_id), sizeof(from));
-            if (rename(from, gs_redo_cover_path(c->db, c->graph_id)) == 0)
-                gs_journal_fsync_dir();
-            else if (errno != ENOENT)
-                ereport(PANIC, (errcode_for_file_access(),
-                                errmsg("could not rename the CSR durable point \"%s\": %m", from)));
+            if (access(from, F_OK) == 0)
+                (void)durable_rename(from, gs_redo_cover_path(c->db, c->graph_id), PANIC);
         }
         gs_redo_enter();
         (void)gs_redo_state(c->db, c->graph_id);
