@@ -111,7 +111,8 @@ fault changes or loses part of it, the graph is not read up to that place and re
 were whole. Every read of the graph that needs the journal stops with `XX001` (data_corrupted),
 "the graph cannot be read: its journal is damaged", and names the file and the entry.
 `pdb_graph_store_build()` and the janitor's rebuild refuse too, because a new base made from the
-rest would lose the later changes for good. Nothing removes or cuts the damaged file.
+rest would lose the later changes for good. Nothing removes or cuts the damaged file. A file that
+lost its end is reported the same way, or as "the CSR journal is marked broken".
 
 - **If the server was not restarted since**, the changes can still be in its memory, and reads
   then still work. Only a build reports the damage. Take a dump with `pg_dump` before you restart.
@@ -119,12 +120,13 @@ rest would lose the later changes for good. Nothing removes or cuts the damaged 
   to a standby. A standby has its own copy of the journal. If the damage is on a standby, make the
   standby again from a new base backup.
 
-After a crash, the recovery writes again what the write-ahead log still holds, a damaged entry
-included. An unfinished entry at the journal's very end is what a crash leaves of a change that
+After a crash, the recovery writes damaged entries again when the write-ahead log it replays holds
+all of them. Otherwise it leaves the file as it is and logs the damage. An unfinished entry at the journal's very end is what a crash leaves of a change that
 was never confirmed. It is dropped, and is no damage.
 
 The server finds damage when it reads the place, not before. `test/tap/t/097_damaged_journal.pl`
-checks each of these cases but the disk's own read errors and the standby.
+changes entries, a header and file lengths by hand, on a primary and, for entries, on a standby. It
+does not test read errors from the disk itself, or the janitor's rebuild.
 
 ## Errors to retry
 

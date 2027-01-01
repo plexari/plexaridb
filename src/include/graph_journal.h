@@ -354,6 +354,9 @@ extern GsJournalStatus gs_journal_scan(Oid db, int graph_id, GsJournalPos from,
 /* What the last scan that returned GS_JOURNAL_DAMAGED in this process met: the
  * file, the entry and what is wrong with it, for an error message. */
 extern const char *gs_journal_damage(void);
+/* Whether that damage would no longer show once something is appended: a caller
+ * that holds writers off marks the journal broken before it lets them go. */
+extern bool gs_journal_damage_fades(void);
 
 /* Cut a file at an entry index (everything from it on is dropped). */
 extern void gs_journal_truncate_at(Oid db, int graph_id, uint32 seq, int64 entry_index);

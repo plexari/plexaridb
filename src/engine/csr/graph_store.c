@@ -3944,6 +3944,8 @@ gs_sidecar_replay_locked(DeltaSlot *slot)
     PG_END_TRY();
     if (!read)
     {
+        if (gs_collect_damaged && gs_journal_damage_fades() && !RecoveryInProgress())
+            gs_journal_mark_broken(MyDatabaseId, gs_gid_nospi(), gs_journal_damage());
         slot->stale = true;
         if (ents) pfree(ents);
         return false;
@@ -15743,7 +15745,8 @@ gs_delta_index_build(void)
                                        "trusted past the point it broke."),
                              standby
                              ? errhint("Re-seed the standby from a fresh base backup.")
-                             : errhint("Run SELECT pdb_graph_store_build().")));
+                             : errhint("Keep the files, check the disk, and restore the "
+                                       "database from a backup or switch to a standby.")));
                 if (gs_collect_damaged)
                     ereport(ERROR,
                             (errcode(ERRCODE_DATA_CORRUPTED),

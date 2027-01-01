@@ -20,26 +20,39 @@
 #      refuses, and a dump taken then holds the whole graph;
 #   3. after a crash, before the recovery's start: the recovery does not cut
 #      the good entries after it away;
-#   4. after a crash, in what the recovery replays: redo writes it again;
-#   5. the last entry, which nothing follows: the durable point covers it;
-#   6. an unconfirmed half entry at the end is still no damage.
+#   4. after a crash, in what the recovery replays, its first entries
+#      included: redo writes them again;
+#   5. the last entry, which nothing follows: the durable point covers it,
+#      after a clean stop and after a crash;
+#   6. an unconfirmed half entry at the end is still no damage;
+#   7. a file that lost its end, the newest one and an older one, and a file
+#      whose header does not read;
+#   8. a standby: the last entry after a clean stop, entries a crash left
+#      unflushed, and no false report once the store was dropped and made
+#      again.
 
 use strict;
 use warnings;
 use PostgreSQL::Test::Cluster;
 use PostgreSQL::Test::Utils;
 use Test::More;
+use File::Path qw(rmtree);
 use FindBin;
+use PostgreSQL::Test::RecursiveCopy;
 use lib "$FindBin::RealBin/../perl";
 use StartAfterCrash;
 
 my ($HEADER, $ENTRY) = (48, 48);
 my $node = PostgreSQL::Test::Cluster->new('damaged');
-$node->init;
+$node->init(allows_streaming => 1);
 $node->append_conf('postgresql.conf', q{
 shared_preload_libraries = 'plexaridb'
 autovacuum = off
 checkpoint_timeout = 1h
+wal_level = replica
+max_wal_senders = 4
+max_locks_per_transaction = 512
+plexaridb.csr_journal_segment_mb = 1
 plexaridb.csr_wal_enabled = on
 plexaridb.csr_janitor_enabled = off
 });
@@ -63,19 +76,80 @@ sub counted
       . "(SELECT count(*) FROM pdb_cypher('MATCH (n:D) WHERE n.k > 0 RETURN n.k'))");
 }
 
-sub journal
+sub journals
 {
-    my @files = sort glob($node->data_dir . '/pdb_csr/*.delta.[0-9]*');
-    return $files[-1];
+    my ($server) = @_;
+    my @files = sort glob(($server // $node)->data_dir . '/pdb_csr/*.delta.[0-9]*');
+    return @files;
 }
 
-sub entries { return (-s journal()) / $ENTRY - $HEADER / $ENTRY; }
+sub journal { return (journals(@_))[-1]; }
+
+sub entries { return ((-s journal(@_)) - $HEADER) / $ENTRY; }
+
+# Waits until the background flush has covered every entry: the newest of the
+# durable point's two records names the entry count.
+sub wait_flushed
+{
+    my ($want) = (entries());
+    my ($file) = glob($node->data_dir . '/pdb_csr/*.delta.durable');
+    for (1 .. 300)
+    {
+        my $newest = [ 0, 0 ];
+        open(my $fh, '<:raw', $file) or die "$file: $!";
+        for my $at (0, 512)
+        {
+            sysseek($fh, $at, 0);
+            next unless (sysread($fh, my $rec, 48) // 0) == 48;
+            my @f = unpack('VVQVVqQ', $rec);
+            $newest = [ $f[2], $f[5] ] if $f[2] > $newest->[0];
+        }
+        close($fh);
+        return 1 if $newest->[1] == $want;
+        select(undef, undef, undef, 0.1);
+    }
+    die "the journal's $want entries were not flushed";
+}
+
+# The store's files of a stopped server, kept and put back.
+sub keep_files
+{
+    my $kept = $node->basedir . '/kept';
+    rmtree($kept);
+    PostgreSQL::Test::RecursiveCopy::copypath($node->data_dir . '/pdb_csr', $kept);
+}
+
+sub put_back
+{
+    rmtree($node->data_dir . '/pdb_csr');
+    PostgreSQL::Test::RecursiveCopy::copypath($node->basedir . '/kept',
+        $node->data_dir . '/pdb_csr');
+}
+
+sub shorten
+{
+    my ($file, $count) = @_;
+    truncate($file, (-s $file) - $count * $ENTRY) or die "$file: $!";
+}
+
+# No read and no build: no part of the graph is taken for the whole.
+sub all_refused
+{
+    my ($name, $why) = @_;
+    for my $sql ('SELECT count(*) FROM pdb_nodes', 'SELECT pdb_graph_store_build()',
+        'SELECT count(*) FROM pdb_nodes')
+    {
+        my ($rc, $out, $err) = $node->psql('postgres', $sql);
+        isnt($rc, 0, "$name: $sql is refused");
+        like($err, $why, "$name: and says why");
+    }
+}
 
 # Changes one byte of an entry; done twice, the entry is as it was.
 sub flip
 {
-    my ($entry) = @_;
-    open(my $fh, '+<:raw', journal()) or die "journal: $!";
+    my ($entry, $server) = @_;
+    open(my $fh, '+<:raw', journal($server)) or die "journal: $!";
     sysseek($fh, $HEADER + $entry * $ENTRY + 8, 0) or die $!;
     sysread($fh, my $byte, 1) == 1 or die 'no such entry';
     sysseek($fh, $HEADER + $entry * $ENTRY + 8, 0) or die $!;
@@ -144,14 +218,41 @@ flip($bad);
 $node->start;
 is(counted(), '75|75', 'the recovery kept the entries after it, and wrote the newest');
 
-# 4. After a crash, in what the recovery replays.
+# 4. After a crash, in what the recovery replays.  Flushed first: the start
+# cuts entries that were not, before the recovery looks.
 $node->safe_psql('postgres', 'CHECKPOINT');
 add(301, 20);
 $bad = entries() - 8;
+wait_flushed();
 $node->stop('immediate');
 flip($bad);
 start_after_crash($node);
 is(counted(), '95|95', 'redo wrote the damaged entry and the ones after it again');
+
+$node->safe_psql('postgres', 'CHECKPOINT');
+$bad = entries();
+add(401, 20);
+wait_flushed();
+$node->stop('immediate');
+flip($bad + $_) for (0 .. 2);
+start_after_crash($node);
+is(counted(), '115|115', 'redo wrote the first entries after the checkpoint again');
+like(slurp_file($node->logfile), qr/3 damaged entries from entry $bad on are written again/,
+    'and logged it');
+
+# One more damaged entry than the recovery replays: nothing is cut.
+$node->safe_psql('postgres', 'CHECKPOINT');
+$bad = entries() - 1;
+add(501, 20);
+wait_flushed();
+$node->stop('immediate');
+flip($bad + $_) for (0 .. 2);
+start_after_crash($node);
+refuses("SELECT count(*) FROM pdb_nodes", $READ, $bad, 'a read after a loss partly in the WAL');
+$node->stop('fast');
+flip($bad + $_) for (0 .. 2);
+$node->start;
+is(counted(), '135|135', 'the recovery left the file whole');
 
 # 5. The last entry.
 $bad = entries() - 1;
@@ -161,15 +262,118 @@ $node->start;
 refuses("SELECT count(*) FROM pdb_nodes", $READ, $bad, 'a read with the last entry damaged');
 $node->stop('fast');
 flip($bad);
+$node->start;
+$node->safe_psql('postgres', 'CHECKPOINT');
+wait_flushed();
+$node->stop('immediate');
+keep_files();
+flip($bad);
+start_after_crash($node);
+all_refused('the last entry damaged, then a crash', qr/journal/);
+$node->stop('fast');
+put_back();
 
 # 6. Half an entry at the end, as a crash leaves it.
 open(my $fh, '>>:raw', journal()) or die $!;
 syswrite($fh, "\x7F" x 20) == 20 or die $!;
 close($fh);
 $node->start;
-is(counted(), '95|95', 'an unfinished end is no damage');
+is(counted(), '135|135', 'an unfinished end is no damage');
 is($node->safe_psql('postgres', 'SELECT pdb_graph_store_build()'), 't', 'and the store builds');
-is(counted(), '95|95', 'with the whole graph');
+is(counted(), '135|135', 'with the whole graph');
+
+# 7. Files that lost their end, or their header.
+add(601, 10);
+$node->stop('fast');
+keep_files();
+shorten(journal(), 5);
+$node->start;
+all_refused('the newest file shortened', qr/short of what had been saved/);
+$node->stop('fast');
+put_back();
+$node->start;
+add(1000, 25_000);
+is(counted(), '25145|25145', 'the journal rolled');
+$node->stop('fast');
+is(scalar(my @two = journals()), 2, 'into a second file');
+keep_files();
+shorten((journals())[0], 100);
+$node->start;
+all_refused('an older file shortened', qr/short of what had been saved/);
+$node->stop('fast');
+put_back();
+open($fh, '+<:raw', journal()) or die $!;
+syswrite($fh, 'XXXX') == 4 or die $!;
+close($fh);
+$node->start;
+all_refused('a damaged header', qr/the header of .* does not read/);
+$node->stop('fast');
+put_back();
+$node->start;
+is(counted(), '25145|25145', 'with the files back, the whole graph is back');
+
+# 8. A standby, whose redo flushes the journal only at a restartpoint here.
+sub standby
+{
+    my ($name) = @_;
+    $node->backup($name);
+    my $standby = PostgreSQL::Test::Cluster->new($name);
+    $standby->init_from_backup($node, $name, has_streaming => 1);
+    $standby->append_conf('postgresql.conf', q{
+plexaridb.csr_redo_flush_ms = 600000
+plexaridb.csr_redo_flush_records = 1000000
+});
+    $standby->start;
+    return $standby;
+}
+
+sub on_standby
+{
+    my ($standby) = @_;
+    $node->wait_for_replay_catchup($standby);
+    return $standby->safe_psql('postgres', 'SELECT count(*) FROM pdb_nodes');
+}
+
+my $standby = standby('standby_crash');
+add(30_001, 5);
+$node->safe_psql('postgres', 'CHECKPOINT');
+on_standby($standby);
+$standby->safe_psql('postgres', 'CHECKPOINT');
+$bad = entries($standby);
+add(30_101, 50);
+is(on_standby($standby), '25200', 'the standby has the whole graph');
+$standby->stop('immediate');
+flip($bad, $standby);
+start_after_crash($standby);
+is(on_standby($standby), '25200', 'its redo wrote the first unflushed entry again');
+
+$node->safe_psql('postgres', 'CHECKPOINT');
+on_standby($standby);
+$standby->safe_psql('postgres', 'CHECKPOINT');
+$standby->stop('fast');
+$bad = entries($standby) - 1;
+flip($bad, $standby);
+$standby->start;
+my ($rc, $out, $err) = $standby->psql('postgres', 'SELECT count(*) FROM pdb_nodes');
+isnt($rc, 0, 'its last entry damaged: a read is refused');
+like($err, qr/entry $bad of .*fails its checksum.*fresh base backup/s, 'and says what to do');
+add(30_201, 5);
+$node->wait_for_replay_catchup($standby);
+($rc, $out, $err) = $standby->psql('postgres', 'SELECT count(*) FROM pdb_nodes');
+isnt($rc, 0, 'and still refused once the primary wrote more');
+$standby->stop('fast');
+
+$standby = standby('standby_again');
+$node->safe_psql('postgres', 'DROP EXTENSION plexaridb CASCADE');
+$node->safe_psql('postgres', 'CREATE EXTENSION plexaridb');
+add(1, 7);
+is(on_standby($standby), '7', 'the standby has the store made again');
+$standby->restart;
+is(on_standby($standby), '7', 'and after a clean restart');
+$standby->stop('immediate');
+start_after_crash($standby);
+is(on_standby($standby), '7', 'and after a crash');
+$standby->stop;
 $node->stop;
 
 done_testing();
