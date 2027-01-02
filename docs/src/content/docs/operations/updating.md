@@ -20,7 +20,10 @@ For a new major version of PostgreSQL itself, see
    [no nodes are left in `pdb_nodes_staging`](#nodes-left-in-pdb_nodes_staging). When you update
    from 0.4.0 or earlier, and the server has not been restarted since it came back from a power cut
    or an operating system crash, [make a dump first](/reference/known-issues/#in-040-and-earlier-a-power-cut-during-a-graphs-first-write-can-lose-later-changes):
-   the restart can lose changes that are readable now.
+   the restart can lose changes that are readable now. In
+   every other update from 0.4.1 or earlier, follow steps 1 to 4 of
+   [this section](#before-an-update-from-041-or-earlier) before the restart, and its other steps with
+   the update.
 2. **Install the new files.**
 
    ```bash
@@ -42,11 +45,71 @@ For a new major version of PostgreSQL itself, see
    any database was not updated. A database without the extension is left alone. It installs
    no files and restarts nothing.
 
-**With standbys,** do steps 2 and 3 on each standby as well. Run step 4 on the primary only, once
-the standbys have restarted: a standby is read-only, and takes the update from the primary.
+**With standbys,** do steps 2 and 3 on each standby first, and then on the primary. Run step 4 on
+the primary only, once the standbys have restarted: a standby is read-only, and takes the update from the primary.
+
+**From 0.4.1 or earlier,** some queries over relationships can be slower after the update until
+`plexaridb.pdb_graph_store_build()` has run once in the database. Their answers are right before that
+too. Run it at a quiet time, and on each standby as well: a standby keeps its own copy of the store.
 
 Between steps 3 and 4 the server runs the new library over a catalog that still records the old
 version. Run step 4 straight after the restart.
+
+## Before an update from 0.4.1 or earlier
+
+These versions [do not report damage in the graph store's journal](/reference/known-issues/#in-041-and-earlier-damage-in-the-journal-is-not-reported).
+The running server can still hold all of a damaged graph in memory. A rebuild or a restart loses what
+comes after the damage, and a dump made later lacks it without an error. After the update, such a
+graph is refused. So save it first.
+
+If you update from 0.4.0 or earlier, and the server has not been restarted since it came back from a
+power cut or an operating system crash, do not use these steps. Follow
+[the ones for that case](/reference/known-issues/#in-040-and-earlier-a-power-cut-during-a-graphs-first-write-can-lose-later-changes) instead.
+
+1. On the primary, as a superuser, switch off the rebuilds that start by themselves. This needs no
+   restart. It does not stop a rebuild that is already running: wait until that has ended. If you
+   have set either setting with `ALTER SYSTEM` before, note its value first.
+
+   ```sql
+   ALTER SYSTEM SET plexaridb.csr_janitor_enabled = off;
+   ALTER SYSTEM SET plexaridb.wal_apply_auto_rebuild_csr = off;
+   SELECT pg_reload_conf();
+   ```
+
+   From here to the update, do not run `pdb_graph_store_build()` or `pdb_graph_store_rebuild()`,
+   even if a hint says so.
+2. Stop everything that writes to the server, until the update is done.
+3. Wait until the standbys have caught up. In each database that has a graph, note the figures, on
+   the primary and on each standby. They should be alike, and what you expect. They do not show a lost
+   change to a property.
+
+   ```sql
+   SELECT (SELECT count(*) FROM plexaridb.pdb_nodes) AS nodes,
+          (SELECT count(*) FROM plexaridb.pdb_edges) AS relationships;
+   ```
+
+   If a figure is too low, changes may be lost already, and a dump of that server lacks them. Keep
+   every older backup, and any standby that still has the right figures.
+4. As a superuser, dump each of these databases with `pg_dump`.
+   [Logical backups](/operations/backups/#logical-backups-pg_dump) says what a dump carries.
+   In 0.3.2 and earlier, `pg_dump` stops if nodes wait in `pdb_nodes_staging`, and its hint asks for
+   the build that you must not run.
+   [Put those nodes aside](#waiting-nodes-and-the-dump-before-the-update) for the dump.
+5. Update, the standbys first. After each restart, ask for the figures again.
+6. If a graph is refused on the primary, with "its journal is damaged" or "the CSR journal is marked
+   broken", do not make the standbys again from it. Either stop it, keep it stopped and keep its
+   files, promote a standby that answers with the right figures, and run step 4 of the update there.
+   Or restore the dump into a new database, as steps 6 and 7 of
+   [this entry](/reference/known-issues/#in-040-and-earlier-a-power-cut-during-a-graphs-first-write-can-lose-later-changes)
+   say. If a graph is refused only on a standby, make that standby again from the primary.
+7. On the server that is now the primary, put the settings of step 1 back. If you noted a value, set
+   it again instead.
+
+   ```sql
+   ALTER SYSTEM RESET plexaridb.csr_janitor_enabled;
+   ALTER SYSTEM RESET plexaridb.wal_apply_auto_rebuild_csr;
+   SELECT pg_reload_conf();
+   ```
 
 ## With the container image
 
@@ -55,7 +118,10 @@ An image keeps to one major version of PostgreSQL. When you update from 0.3.2 or
 check for [nodes left in `pdb_nodes_staging`](#nodes-left-in-pdb_nodes_staging). When you update
 from 0.4.0 or earlier, and the server has not been restarted since it came back from a power cut or
 an operating system crash, [make a dump first](/reference/known-issues/#in-040-and-earlier-a-power-cut-during-a-graphs-first-write-can-lose-later-changes),
-and write it to the host: a file left inside the container is deleted with it in step 2.
+and write it to the host: a file left inside the container is deleted with it in step 2. In
+every other update from 0.4.1 or earlier, follow steps 1 to 4 of
+[this section](#before-an-update-from-041-or-earlier) before you stop the old container, and its
+other steps with the update. Write those dumps to the host too.
 
 1. Find the volume. A container started without `-v`, as in
    [Installation](/getting-started/installation/), keeps its data in a volume that Docker named,
@@ -281,6 +347,39 @@ SELECT * FROM plexaridb.pdb_count_store_rebuild();
 ```
 
 `pdb_graph_store_build()` is safe in the new database. Delete both files once you have checked it.
+
+### Waiting nodes and the dump before the update
+
+With everything that writes stopped, and as a superuser, save the waiting nodes and all
+relationships to files and empty the table. `COPY` writes on the server, as the user PostgreSQL runs
+as, so choose a directory that
+only that user can enter. If the database sets `plexaridb.tenant_id`, run
+`SET plexaridb.tenant_id = ''` in your session first.
+
+<!-- example: error "plexaridb.pdb_nodes_staging" does not exist -->
+```sql
+COPY plexaridb.pdb_nodes_staging
+  (node_id, node_type, node_labels, properties, graph_id, created_at, updated_at, in_default)
+  TO '/path/waiting_nodes';
+COPY (SELECT edge_id, from_node, to_node, edge_type, properties, weight, graph_id
+        FROM plexaridb.pdb_edges) TO '/path/relationships';
+```
+
+If both files are there, and the first `COPY` reported as many rows as the table holds, run
+`DELETE FROM plexaridb.pdb_nodes_staging;` and make the dump. Keep both files with the dump, outside
+a container: the dump lacks these nodes and their relationships. If the graph is refused after the
+update and you restore the dump, load both files into the new database as
+[the section before this one](#waiting-nodes-on-a-server-you-are-saving-after-a-power-cut) says, from "After the
+restore" on.
+
+Then load the nodes back, and go on with [the update](#nodes-left-in-pdb_nodes_staging):
+
+<!-- example: error "plexaridb.pdb_nodes_staging" does not exist -->
+```sql
+COPY plexaridb.pdb_nodes_staging
+  (node_id, node_type, node_labels, properties, graph_id, created_at, updated_at, in_default)
+  FROM '/path/waiting_nodes';
+```
 
 ## What the installer checks
 

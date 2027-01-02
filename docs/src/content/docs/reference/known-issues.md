@@ -228,9 +228,26 @@ from it. With
 `LDBC_HEAP_LOAD=0`, for small datasets, the loader of versions after 0.3.2 writes the graph's
 tables directly, and both get the graph.
 
+### A lost base file hides part of the graph
+
+The graph store's base is the file in `pdb_csr` whose name ends in `.bin`. If that file is deleted or
+lost while the server runs, new sessions can see only the changes since the last rebuild, without an
+error, and a dump lacks the rest. After a restart the graph can be whole again, but if it was emptied
+with `TRUNCATE` and the store rebuilt before, old nodes can come back and newer ones can be missing.
+**Workaround:** never delete a file in `pdb_csr`. If one was lost, do not trust a dump made since.
+Keep the files that are left, and restore the database from a backup or switch to a standby.
+
+### A sorted query can stop with an error after nodes get another type
+
+After nodes got another `node_type`, by an SQL `UPDATE` or by Cypher such as
+`SET n:New REMOVE n:Old`, and the store was rebuilt, a query over one relationship that has a `LIMIT`
+and is sorted by a property registered with `pdb_store_register_hot_property()` can stop with
+`pdb_csr_topk: "..." is not a registered clean column for node type "..."`. **Workaround:** run
+`SELECT pdb_count_store_rebuild();` after such a change, on the primary.
+
 ### In 0.4.1 and earlier, a standby can answer from old totals
 
-This is fixed in the release after 0.4.1 (`test/tap/t/091_standby_reads_changes.pl`). After a
+This is fixed in 0.4.2 (`test/tap/t/091_standby_reads_changes.pl`). After a
 rebuild of the graph store on the primary, by `pdb_graph_store_build()` or the background janitor, a
 standby can take the totals and labels in its own, older copy of the store for current ones. A count
 of a label, such as `MATCH (n:Person) RETURN count(n)`, then returns an old number. Counts and
@@ -245,11 +262,13 @@ happen on a server restored from a base backup to a point after a rebuild.
 included. After you promote a standby or restore a server, run `pdb_graph_store_build()` once in
 each database that has a graph. In these versions, a rebuild can itself cause the wrong answers that
 the next entry describes, so first set `plexaridb.csr_build_carry_runs` to `off` on that server, as
-shown there.
+shown there. A rebuild can also
+[lose changes when the journal is damaged](#in-041-and-earlier-damage-in-the-journal-is-not-reported), so make a dump
+before it, or on a standby, look whether it has as many nodes and relationships as the primary.
 
 ### In 0.4.1 and earlier, a rebuild can make queries over relationships wrong
 
-This is fixed in the release after 0.4.1 (`test/tap/t/098_endpoint_types_rebuilt.pl`). The graph
+This is fixed in 0.4.2 (`test/tap/t/098_endpoint_types_rebuilt.pl`). The graph
 store records which node types each relationship type connects, and some queries use that record to
 skip work. A rebuild, by `pdb_graph_store_build()` or the background janitor, could copy the record
 from before, although it was no longer right. Then, usually without an error:
@@ -273,7 +292,9 @@ The rebuild itself changes no nodes or relationships. But a statement that delet
 by such a result, such as `MATCH (a:Person)-[:KNOWS]->(b) WITH a, count(b) AS c WHERE c > 8 DETACH
 DELETE a`, can reach the wrong nodes or miss some. Neither the workaround nor an update undoes that.
 
-**Workaround:** turn off the copying, for the whole server, and rebuild the store once in each
+**Workaround:** make a dump first, because in these versions a rebuild can also
+[lose changes when the journal is damaged](#in-041-and-earlier-damage-in-the-journal-is-not-reported).
+Then turn off the copying, for the whole server, and rebuild the store once in each
 database that has a graph. This corrects the record, and later rebuilds keep it right while the
 setting is off. They take longer on a large graph.
 
@@ -288,8 +309,24 @@ Then, in a new session in each database:
 SELECT pdb_graph_store_build();
 ```
 
+If it says that another build is in progress and this one was skipped, run it again when that build
+has ended.
+
 `ALTER SYSTEM` does not reach a standby: put the setting in the standby's own configuration, reload
 it, and run the rebuild there too.
+
+### In 0.4.1 and earlier, damage in the journal is not reported
+
+This is fixed in 0.4.2 (`test/tap/t/097_damaged_journal.pl`). If a disk fault changes or loses part
+of the graph store's journal, these versions take the damaged place for the journal's end. After a
+restart, the graph is read up to that place, without an error, and the next rebuild loses the later
+changes for good.
+
+**Workaround:** none in these versions. A server that was neither restarted nor rebuilt its store
+since the damage can still hold all of the graph in memory. Before you update, save it as
+[the update guide](/operations/updating/#before-an-update-from-041-or-earlier) says. Later versions
+refuse to read a graph whose journal is damaged, and
+[A damaged journal](/operations/graph-store/#a-damaged-journal) says what to do then.
 
 ### In 0.4.0 and earlier, a power cut during a graph's first write can lose later changes
 
