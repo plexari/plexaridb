@@ -23,6 +23,15 @@ Each entry under Added, Changed and Fixed names the test that proves it.
   on, unless the store was rebuilt since: that rebuild lost the changes after
   the entry, and nothing shows it.
   - **Test:** `test/tap/t/097_damaged_journal.pl`.
+- **A standby could answer from old totals and labels after the primary rebuilt
+  its graph store.**  A count of a label, such as
+  `MATCH (n:Person) RETURN count(n)`, returned the number from when the
+  standby's copy of the store was made, without an error.  Some counts and
+  rankings over relationships used nodes' old labels.  It lasted until a node
+  was added, deleted or relabelled.  A standby promoted in that state, and a
+  server restored from a base backup to a point after the rebuild, went on
+  doing so, also after a restart.
+  - **Test:** `test/tap/t/091_standby_reads_changes.pl`.
 
 ## [0.4.1] - 2027-01-01
 
