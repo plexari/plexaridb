@@ -243,7 +243,53 @@ happen on a server restored from a base backup to a point after a rebuild.
 **Workaround:** no setting avoids it in every query. Run such queries on the primary, or run
 `pdb_graph_store_build()` on the standby after each rebuild on the primary, those of the janitor
 included. After you promote a standby or restore a server, run `pdb_graph_store_build()` once in
-each database that has a graph.
+each database that has a graph. In these versions, a rebuild can itself cause the wrong answers that
+the next entry describes, so first set `plexaridb.csr_build_carry_runs` to `off` on that server, as
+shown there.
+
+### In 0.4.1 and earlier, a rebuild can make queries over relationships wrong
+
+This is fixed in the release after 0.4.1 (`test/tap/t/098_endpoint_types_rebuilt.pl`). The graph
+store records which node types each relationship type connects, and some queries use that record to
+skip work. A rebuild, by `pdb_graph_store_build()` or the background janitor, could copy the record
+from before, although it was no longer right. Then, usually without an error:
+
+- a count or a ranking over relationships, such as
+  `MATCH (a:Person)-[:KNOWS]->(b) RETURN count(*)`, can include relationships whose nodes do not
+  have the label;
+- a query over two or more relationships that filters on a property registered with
+  `pdb_store_register_hot_property()` can miss rows.
+
+A restart does not help. It can happen at a rebuild after
+
+- nodes were deleted, also nodes that have nothing to do with the relationships. The store numbers
+  the labels in the order in which it meets them, by node id, and a deleted node can change that
+  order;
+- an SQL statement added a node with a lower id than others, which can change the order too; or
+- nodes that have relationships got another `node_type`, by an SQL `UPDATE`, or by Cypher that adds
+  a label and then removes the first one (`SET n:New REMOVE n:Old`).
+
+The rebuild itself changes no nodes or relationships. But a statement that deletes or changes nodes
+by such a result, such as `MATCH (a:Person)-[:KNOWS]->(b) WITH a, count(b) AS c WHERE c > 8 DETACH
+DELETE a`, can reach the wrong nodes or miss some. Neither the workaround nor an update undoes that.
+
+**Workaround:** turn off the copying, for the whole server, and rebuild the store once in each
+database that has a graph. This corrects the record, and later rebuilds keep it right while the
+setting is off. They take longer on a large graph.
+
+```sql
+ALTER SYSTEM SET plexaridb.csr_build_carry_runs = off;
+SELECT pg_reload_conf();
+```
+
+Then, in a new session in each database:
+
+```sql
+SELECT pdb_graph_store_build();
+```
+
+`ALTER SYSTEM` does not reach a standby: put the setting in the standby's own configuration, reload
+it, and run the rebuild there too.
 
 ### In 0.4.0 and earlier, a power cut during a graph's first write can lose later changes
 
