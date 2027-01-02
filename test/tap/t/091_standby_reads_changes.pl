@@ -94,5 +94,61 @@ $standby->safe_psql('postgres', 'SELECT pdb_graph_store_build()');
 is($answers->($on->($standby)), $written, 'and a build there keeps every one');
 $kept->quit;
 $standby->stop;
+
+# A build on the primary replicates the note that its base holds every node
+# change, and not the base.  The standby's own base is older, so the totals and
+# labels in it must not be read as current.  Only nodes change here: a pending
+# relationship closes some of the paths that read them.
+$primary->safe_psql('postgres', q{
+    SELECT count(pdb_create_node(i, 'Q', jsonb_build_object('u', i))) FROM generate_series(101, 110) i});
+$primary->safe_psql('postgres', q{
+    SELECT count(pdb_create_edge(i, i + 100, 'M', '{}')) FROM generate_series(1, 10) i});
+$primary->safe_psql('postgres', 'SELECT pdb_graph_store_build()');
+$primary->backup('built');
+my $older = PostgreSQL::Test::Cluster->new('older');
+$older->init_from_backup($primary, 'built', has_streaming => 1);
+$older->start;
+@queries = (
+    (map { ["a count of $_", $cypher->("MATCH (n:$_) RETURN count(n) AS x")] } qw(P Q R)),
+    ['the nodes of a label', $cypher->('MATCH (n:P) RETURN n.u AS u ORDER BY u')],
+    ['a typed count', $cypher->('MATCH (a:P)-[:M]->(b:Q) RETURN count(*) AS x')],
+    ['a count per node', $cypher->('MATCH (a:P) WHERE a.u < 5 RETURN a.u AS u, COUNT { (a)-->(:Q) } AS x ORDER BY u')],
+    ['a count by a variable length',
+     $cypher->('MATCH (a:P {u: 5})-[*1..3]->(b:Q) RETURN count(DISTINCT b) AS x')],
+    ['a ranking', $cypher->('MATCH (a:P)-[:M]->(b:Q) RETURN a.u AS u, count(b) AS x ORDER BY x DESC, u LIMIT 3')],
+);
+my $compare = sub {
+    my ($what) = @_;
+    $primary->wait_for_replay_catchup($older);
+    my $want = $answers->($on->($primary));
+    is($answers->($on->($older)), $want, $what);
+    return $want;
+};
+my $first = $compare->('a standby with the base of the newest build');
+$primary->safe_psql('postgres', q{UPDATE pdb_nodes SET properties = '{"u": 20}' WHERE node_id = 20});
+$compare->('a property changed');
+# The base is still the newest, so its totals are read: a property is no reason
+# to count the nodes one by one.
+my $from_totals = sub { return (split /\n/, $_[0]->safe_psql('postgres',
+    $cypher->('MATCH (n:P) RETURN count(n) AS x') . '; SELECT pdb_count_store_hits()'))[-1]; };
+is($from_totals->($older), $from_totals->($primary), 'and the standby counts from the totals too');
+isnt($from_totals->($older), '0', 'which the counter shows');
+$primary->safe_psql('postgres', 'SELECT pdb_graph_store_build()');
+$compare->('a build after a property changed');
+$primary->safe_psql('postgres', $_) for (
+    q{UPDATE pdb_nodes SET node_type = 'Q', node_labels = ARRAY['Q'] WHERE node_id IN (1, 2)},
+    q{UPDATE pdb_nodes SET node_type = 'P', node_labels = ARRAY['P'] WHERE node_id IN (103, 105)},
+    q{SELECT pdb_create_node(200, 'R', '{"u": 200}'), pdb_create_node(201, 'P', '{"u": 201}')},
+    'DELETE FROM pdb_nodes WHERE node_id = 40');
+$primary->safe_psql('postgres', 'SELECT pdb_graph_store_build()');
+$last = $compare->('a build after nodes were relabelled, created and deleted');
+isnt($last, $first, 'which changed the answers');
+$older->promote;
+is($answers->($on->($older)), $last, 'the same once it is promoted');
+$older->restart;
+is($answers->($on->($older)), $last, 'and after a restart');
+$older->safe_psql('postgres', 'SELECT pdb_graph_store_build()');
+is($answers->($on->($older)), $last, 'and after a build of its own');
+$older->stop;
 $primary->stop;
 done_testing();

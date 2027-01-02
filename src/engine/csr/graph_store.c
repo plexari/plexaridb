@@ -58,6 +58,7 @@
 #include "utils/jsonb.h"     /* hot-property capture */
 #include "utils/numeric.h"   /* numeric_normalize */
 #include "utils/builtins.h"
+#include "utils/xid8.h"
 #include "utils/timestamp.h"
 #include "utils/rel.h"
 #include "utils/snapmgr.h"
@@ -40505,13 +40506,82 @@ pdb_store_max_edge_id(PG_FUNCTION_ARGS)
  * reader's snapshot (live = built).  The primary's fast paths read the
  * slot's copy of the counters in shared memory (the mirror) instead; a
  * standby, a slot's first load and a base read from a heap evaluate the
- * view, once per statement.
+ * view, once per statement, and check that their base is not an older one.
  * ---------------------------------------------------------------------- */
+/* Whether a node entry may have changed the node set: an insert, a removal, or
+ * a new type, labels or membership.  An entry a standby replayed does not say
+ * that only properties changed, and counts. */
+static inline bool
+gs_node_entry_moves_set(int8 op, int16 edge_type)
+{
+    return op == DELTA_OP_NODE_DEL || (op == DELTA_OP_NODE_ADD && edge_type == GS_NODE_CHANGED_ANY);
+}
+
+/* Whether the base this backend reads is older than the build whose stamp
+ * holds the snapshot: a change the snapshot sees is in that build's base, so
+ * one still pending here says this is not it.  The caller may hold a pointer
+ * into the mapping, so the mapping is held in place while the view opens. */
+static bool
+gs_base_older_than_stamp(Datum stamp)
+{
+    int was = gs_pin_depth;
+    GsDeltaView *volatile v = NULL;
+    const GsDeltaIndex *ix;
+    FullTransactionId next;
+    TransactionId judged = InvalidTransactionId;
+    bool older = false;
+    int32 i;
+
+    gs_pin_depth = 1;
+    PG_TRY();
+    {
+        v = graph_store_delta_view_open(ActiveSnapshotSet() ? GetActiveSnapshot() : NULL);
+    }
+    PG_FINALLY();
+    {
+        gs_pin_depth = was;
+    }
+    PG_END_TRY();
+    ix = v->ix;
+    next = ReadNextFullTransactionId(); /* after the view: past every writer in it */
+    for (i = 0; i < ix->nodes_count && !older; i++)
+    {
+        TransactionId xid = ix->nodes[i].xid;
+        uint32 epoch = EpochFromFullTransactionId(next);
+
+        if ((i & 0xFFFF) == 0)
+            CHECK_FOR_INTERRUPTS();
+        if (!gs_node_entry_moves_set(ix->nodes[i].op, ix->nodes[i].edge_type) ||
+            (TransactionIdIsValid(xid) && xid == judged))
+            continue;
+        judged = xid;
+        if (xid > XidFromFullTransactionId(next) && epoch > 0)
+            epoch--;
+        older =
+            !TransactionIdIsNormal(xid) ||
+            DatumGetBool(DirectFunctionCall2(
+                pg_visible_in_snapshot,
+                FullTransactionIdGetDatum(FullTransactionIdFromEpochAndXid(epoch, xid)), stamp));
+    }
+    /* A fold segment keeps no writer.  It is taken into the next base whole. */
+    for (i = 0; i < ix->seg_node_count && !older; i++)
+    {
+        int64 ref = ix->seg_node_ref[i];
+        const GsSegEntry *e = &gs.segs[ref >> 40].entries[ref & ((INT64CONST(1) << 40) - 1)];
+
+        older = gs_node_entry_moves_set(e->op, e->edge_type);
+    }
+    graph_store_delta_view_close(v);
+    return older;
+}
+
 static bool
 gs_epoch_exact_query(bool *fresh)
 {
     bool    ok = false;
     bool    spi_owner;
+    Datum stamp = (Datum)0;
+    MemoryContext caller = CurrentMemoryContext;
     char   *sql;
     Oid     nsp = pdb_extension_namespace();
     char   *nspname = OidIsValid(nsp) ? get_namespace_name(nsp) : NULL;
@@ -40527,7 +40597,8 @@ gs_epoch_exact_query(bool *fresh)
                    "  SELECT 1 FROM %s.pdb_store_node_writers w"
                    "   WHERE w.writer OPERATOR(pg_catalog.>=) "
                    "pg_catalog.pg_snapshot_xmin(s.built_snapshot)"
-                   "     AND NOT pg_catalog.pg_visible_in_snapshot(w.writer, s.built_snapshot))"
+                   "     AND NOT pg_catalog.pg_visible_in_snapshot(w.writer, s.built_snapshot)),"
+                   " s.built_snapshot"
                    " FROM %s.pdb_store_node_stamp s LIMIT 1",
                    quote_identifier(nspname), quote_identifier(nspname));
     /* As the tables' owner: they are the store's own, granted to no role,
@@ -40543,11 +40614,29 @@ gs_epoch_exact_query(bool *fresh)
         {
             *fresh = DatumGetBool(d);
             ok = true;
+            d = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 2, &isnull);
+            if (*fresh && !isnull)
+            {
+                MemoryContext old = MemoryContextSwitchTo(caller);
+
+                stamp = PointerGetDatum(PG_DETOAST_DATUM_COPY(d));
+                MemoryContextSwitchTo(old);
+            }
         }
     }
     pfree(sql);
     if (spi_owner)
         SPI_finish();
+    /* The stamp is the newest build's, and the base here can be an older
+     * one: a build replicates its stamp and not its base, so a standby, a
+     * promoted one and a server restored to a later point read the base they
+     * were given and the newer build's stamp. */
+    if (DatumGetPointer(stamp) != NULL)
+    {
+        if (gs_base_older_than_stamp(stamp))
+            *fresh = false;
+        pfree(DatumGetPointer(stamp));
+    }
     return ok;
 }
 
@@ -40867,7 +40956,8 @@ gs_node_epoch_fresh(void)
     if (RecoveryInProgress())
     {
         /* A standby's mirror never sees the primary's writers: the
-         * replicated rows are the truth there. */
+         * replicated rows are read there, and checked against the
+         * standby's own base. */
         return gs_epoch_exact_fresh();
     }
     s = gs_epoch_slot();
