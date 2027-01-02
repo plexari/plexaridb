@@ -104,6 +104,53 @@ roles with `pg_monitor`). Remove them by hand once you know the database is gone
 A transaction that uses the store holds the identity row's table until it ends, so a
 `DROP EXTENSION` in another session waits for it.
 
+## A damaged journal
+
+The changes since the last base are in the store's journal, and each has a checksum. When a disk
+fault changes or loses part of it, the graph is not read up to that place and returned as if it
+were whole. Every read of the graph that needs the journal stops with `XX001` (data_corrupted),
+"the graph cannot be read: its journal is damaged", and names the file and the entry.
+`pdb_graph_store_build()` and the janitor's rebuild refuse too, because a new base made from the
+rest would lose the later changes for good. A file that is missing or lost its end is reported the
+same way. A read, the background flush or a recovery that finds damage can also record it beside the
+journal. From then on a read that needs the journal stops with `55000`
+(object_not_in_prerequisite_state), "the CSR journal is marked broken", and the reason, and a build
+stops with `55000` too. A monitor should look for both codes. Copy the files of `pdb_csr` before you restart
+the server: a recovery can cut a damaged end off.
+
+- **If the server was not restarted since**, the changes can still be in its memory, and reads
+  then still work. A build reports the damage. When the journal lost its end or its newest file, or
+  is marked broken, a change to the graph is refused too ("the graph cannot be changed: its journal is damaged"),
+  because anything added after the loss would hide it. Take a dump with `pg_dump` before you restart.
+- **Otherwise**, keep the files, check the disk, and restore the database from a backup or switch
+  to a standby. A standby has its own copy of the journal. If the damage is on a standby, make the
+  standby again from a new base backup.
+
+After a crash, the recovery writes lost entries again when the write-ahead log it replays holds all
+of them. Otherwise it logs the damage, and the graph is refused. The graph can also be refused when
+the repair itself was interrupted, or when a whole journal file was lost. An unfinished entry at the
+journal's very end is what a crash leaves of a change that was never confirmed. It is dropped, and is
+no damage.
+
+A `TRUNCATE` of `pdb_nodes` empties the graph, and the damage ends with it, except when the newest
+journal file is gone: then it is refused, because a standby that has the file would pass over it.
+`DROP EXTENSION` removes the graph and its files in every case. A standby that lost journal files reads the graph again after the primary runs `TRUNCATE` on
+`pdb_nodes`, because nothing it lost is needed any more.
+
+Two losses on a standby are not noticed, and it then returns part of the graph without an error:
+
+- The standby crashes before it has flushed its last writes (`plexaridb.csr_redo_flush_ms`, one
+  second by default), and its journal then loses more than those writes.
+- The standby has replayed a `TRUNCATE` and no rebuild since, loses every journal file, and the next
+  change that reaches it from the primary is a rebuild.
+
+The server finds a damaged entry when it reads the place, not before. A lost end or a lost newest
+file is also found by the next change or build, by the first background flush after a server start,
+and by a recovery. `test/tap/t/097_damaged_journal.pl`
+changes entries, a header and file lengths and removes files by hand, on a primary, on restored
+backups (file lengths only) and on a standby (no header). It does not test read errors from the
+disk itself, or the janitor's rebuild.
+
 ## Errors to retry
 
 These errors can reach a client, and a retry is the answer to each. Retry on the code, not on the

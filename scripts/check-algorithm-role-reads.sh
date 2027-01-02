@@ -144,6 +144,7 @@ HOLDERS = {
     "src/engine/csr/graph_journal.c:gs_blob_cache": STORE,
     "src/engine/csr/graph_journal.c:gs_blob_cache_cxt": STORE,
     "src/engine/csr/graph_journal.c:gs_redo": "store: the startup process's redo state",
+    "src/engine/csr/graph_journal.c:gs_redo_covers": "store: the startup process's copy of each journal's durable point",
     "src/engine/csr/graph_journal.c:gs_redo_ids": "store: the startup process's store identity per database, from the identity records it replayed",
     "src/engine/csr/graph_store.c:gs_identity": "config: this database's store identity, a random value naming the store's files; no graph data, and it only narrows which files are read",
     "src/engine/csr/graph_store.c:gs": STORE,

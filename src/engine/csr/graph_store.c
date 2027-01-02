@@ -3799,11 +3799,17 @@ gs_collect_cb(const GsJournalEntry *e, const GsJournalPos *at, void *arg)
  * gs_journal_collect — the entries in [from, until) that mode chooses;
  * gs_journal_collect_committed, below, asks for COMMITTED.  Returns false
  * when the journal cannot be trusted for this range (a pruned journal
- * segment, an unknown format, a transaction the commit log cannot judge);
- * the caller then falls back to the heap while there is one.  A torn tail
- * is not distrust: everything before the tear is delivered, and the tear
- * is the uncommitted end of an append a crash interrupted.
+ * segment, an unknown format, a damaged entry, a transaction the commit log
+ * cannot judge); the caller then falls back to the heap while there is one.
+ * A torn tail is not distrust: everything before the tear is delivered, and
+ * the tear is the uncommitted end of an append a crash interrupted.  Damage
+ * before the tail is (gs_collect_damaged says so): the entries before it
+ * alone would read as the whole history, and a build from them would make
+ * the loss permanent.
  */
+static bool gs_collect_damaged = false; /* the last collect met damage */
+static bool gs_collect_missing = false; /* or a file gone, and no marker says why */
+
 static bool
 gs_journal_collect(GsJournalPos from, const GsJournalPos *until,
                    GsCollectMode mode,
@@ -3820,7 +3826,11 @@ gs_journal_collect(GsJournalPos from, const GsJournalPos *until,
     memset(&c, 0, sizeof(c));
     c.next_xid = ReadNextTransactionId();
     c.mode = mode;
+    gs_collect_damaged = false;
     st = gs_journal_scan(MyDatabaseId, gid, from, until, gs_collect_cb, &c, &missing);
+    gs_collect_damaged = st == GS_JOURNAL_DAMAGED;
+    gs_collect_missing =
+        st == GS_JOURNAL_MISSING_SEGMENT && !gs_journal_is_broken(MyDatabaseId, gid);
     if (pending_out)
         *pending_out = c.pending;
 
@@ -3848,8 +3858,10 @@ gs_journal_collect(GsJournalPos from, const GsJournalPos *until,
          * alone until its replay is done (graph_store_flusher_lap). */
         if (took)
             LWLockAcquire(slot->lock, LW_EXCLUSIVE);
-        gs_journal_cut_after(MyDatabaseId, gid, &c.future_at);
+        /* The point first: a stop between the two leaves a file longer than
+         * it, which the next start cuts, and not one that lost its end. */
         gs_journal_durable_write(MyDatabaseId, gid, &c.future_at, 0);
+        gs_journal_cut_after(MyDatabaseId, gid, &c.future_at);
         if (slot != NULL)
             gs_slot_set_tail(slot, 0, 0);   /* read from the files at the next flush */
         if (took)
@@ -3860,12 +3872,11 @@ gs_journal_collect(GsJournalPos from, const GsJournalPos *until,
         ereport(WARNING,
                 (errmsg("CSR journal for graph %d is marked broken: %s", gid, why)));
     else if (st == GS_JOURNAL_MISSING_SEGMENT)
-        ereport(WARNING,
-                (errmsg("CSR journal segment %u for graph %d is missing", missing, gid),
-                 errdetail("The store's base was built from a journal position that "
-                           "retention has pruned, or the restore lacks the segment."),
-                 errhint("Raise plexaridb.csr_journal_keep_mb or restore from a newer "
-                         "base backup; the store rebuilds from the heap.")));
+        ereport(WARNING, (errmsg("CSR journal segment %u for graph %d is missing", missing, gid),
+                          errdetail("The store's base was built from a journal position that "
+                                    "retention has pruned, or the restore lacks the segment."),
+                          errhint("Raise plexaridb.csr_journal_keep_mb or restore from a newer "
+                                  "base backup.")));
     *out = c.out;
     *n_out = c.n;
     if (pos_out != NULL)
@@ -3874,7 +3885,8 @@ gs_journal_collect(GsJournalPos from, const GsJournalPos *until,
         *cut_out = c.cut;
     if (cut_xid_out != NULL)
         *cut_xid_out = c.cut_set ? c.cut_xid : InvalidTransactionId;
-    return !(c.unjudgeable || st == GS_JOURNAL_MISSING_SEGMENT || st == GS_JOURNAL_BAD_FORMAT);
+    return !(c.unjudgeable || st == GS_JOURNAL_MISSING_SEGMENT || st == GS_JOURNAL_DAMAGED ||
+             st == GS_JOURNAL_BAD_FORMAT);
 }
 
 static bool
@@ -3936,6 +3948,8 @@ gs_sidecar_replay_locked(DeltaSlot *slot)
     PG_END_TRY();
     if (!read)
     {
+        if (gs_collect_damaged && gs_journal_damage_fades() && !RecoveryInProgress())
+            gs_journal_mark_broken(MyDatabaseId, gs_gid_nospi(), gs_journal_damage());
         slot->stale = true;
         if (ents) pfree(ents);
         return false;
@@ -6249,11 +6263,20 @@ gs_journal_flush_held(DeltaSlot *slot, bool force)
         lsn = slot->last_lsn;
         if (slot->tail_seq == 0)
         {
+            GsJournalPos had;
+
             gs_journal_tail_pos(db, PDB_STORE_ALL_EDGES_GID, &tail);
-            gs_slot_set_tail(slot, tail.seq, tail.offset);
+            /* Files short of the point are not the end to remember: the next
+             * publish would follow the loss (gs_journal_end). */
+            if (gs_journal_durable_read(db, PDB_STORE_ALL_EDGES_GID, &had, NULL) != 1 ||
+                gs_journal_pos_cmp(&had, &tail) <= 0)
+                gs_slot_set_tail(slot, tail.seq, tail.offset);
         }
-        tail.seq = slot->tail_seq;
-        tail.offset = slot->tail_offset;
+        else
+        {
+            tail.seq = slot->tail_seq;
+            tail.offset = slot->tail_offset;
+        }
         slot->sync_journal_lo = slot->sync_journal_hi = 0;
         slot->sync_blob_lo = slot->sync_blob_hi = 0;
         slot->sync_dir = false;
@@ -6270,6 +6293,34 @@ gs_journal_flush_held(DeltaSlot *slot, bool force)
                 gs_sync_file(gs_journal_segment_path(db, PDB_STORE_ALL_EDGES_GID, seq));
         if (dir)
             gs_journal_fsync_dir();
+        /* Nothing published since the server started: the tail is what the
+         * files hold, and the point already there says what they should.  It
+         * keeps its LSN, and is never moved back to the end of a file that
+         * was cut short, which would make the loss look like the end. */
+        if (tail.seq != 0 && lsn == 0)
+        {
+            GsJournalPos had;
+            uint64 had_lsn;
+
+            if (gs_journal_durable_read(db, PDB_STORE_ALL_EDGES_GID, &had, &had_lsn) == 1)
+            {
+                int order = gs_journal_pos_cmp(&had, &tail);
+
+                if (order == 0)
+                    lsn = had_lsn != 0 ? had_lsn
+                                       : gs_journal_lsn_at(db, PDB_STORE_ALL_EDGES_GID, &tail);
+                else if (order > 0)
+                {
+                    char why[MAXPGPATH + 64];
+
+                    snprintf(why, sizeof(why), "\"%s\" no longer holds all that had been saved",
+                             gs_journal_shown_path(
+                                 gs_journal_segment_path(db, PDB_STORE_ALL_EDGES_GID, had.seq)));
+                    gs_journal_mark_broken(db, PDB_STORE_ALL_EDGES_GID, why);
+                    tail.seq = 0;
+                }
+            }
+        }
         if (tail.seq != 0)
             gs_journal_durable_write(db, PDB_STORE_ALL_EDGES_GID, &tail, lsn);
         pg_atomic_write_u64(&slot->journal_synced, target);
@@ -6467,6 +6518,50 @@ gs_journal_sync_written(DeltaSlot *slot)
     gs_journal_make_durable(slot, ticket);
 }
 
+/*
+ * The journal's end: where the files end, or, when that is short of what was
+ * saved, the saved end (and true).  Files only ever grow under the slot's
+ * lock, so a shorter one lost entries.  The slot remembers the end of what was
+ * published; before the first publish since a start the durable point names
+ * what had been flushed.  A writer that went by the files alone would append
+ * after the loss and move both past it, and a build would take the files' end
+ * for the whole history.  The caller holds the slot's lock, either way.
+ */
+static bool
+gs_journal_end(DeltaSlot *slot, GsJournalPos *end)
+{
+    GsJournalPos saved;
+
+    gs_journal_tail_pos(MyDatabaseId, PDB_STORE_ALL_EDGES_GID, end);
+    if (slot->tail_seq != 0)
+    {
+        saved.seq = slot->tail_seq;
+        saved.offset = slot->tail_offset;
+    }
+    else if (gs_journal_durable_read(MyDatabaseId, PDB_STORE_ALL_EDGES_GID, &saved, NULL) != 1)
+        return false;
+    if (gs_journal_pos_cmp(end, &saved) >= 0)
+        return false;
+    *end = saved;
+    return true;
+}
+
+/* A write to a journal whose files end short of `saved` is refused: it would
+ * hide the loss, which is still seen as long as nothing follows it. */
+static void
+gs_refuse_short_journal(const GsJournalPos *saved)
+{
+    ereport(ERROR,
+            (errcode(ERRCODE_DATA_CORRUPTED),
+             errmsg("the graph cannot be changed: its journal is damaged"),
+             errdetail("The store's journal no longer holds all that had been saved: it should "
+                       "reach entry %lld of file %u.  A change saved now would hide the loss.",
+                       (long long)saved->offset, saved->seq),
+             errhint("If the graph can still be read, take a dump with pg_dump before the "
+                     "server restarts.  Otherwise keep the files, check the disk, and restore "
+                     "the database from a backup or switch to a standby.")));
+}
+
 /* Entries a publish writes at a time: a transaction's entries in a few
  * writes rather than one each, in a buffer of fixed size however large the
  * transaction. */
@@ -6552,6 +6647,8 @@ gs_pub_journal(DeltaSlot *slot, uint32 *jseq, bool *created, off_t *size,
                off_t *hdr, bool *kept)
 {
     struct stat st;
+    GsJournalPos end;
+    char why[256];
     int     fd;
 
     *created = false;
@@ -6559,12 +6656,27 @@ gs_pub_journal(DeltaSlot *slot, uint32 *jseq, bool *created, off_t *size,
     if (gs_pub_jfd >= 0 && slot->tail_seq != 0 && slot->tail_seq == gs_pub_jseq &&
         fstat(gs_pub_jfd, &st) == 0 && st.st_nlink > 0)
     {
+        end.seq = slot->tail_seq;
+        end.offset = slot->tail_offset;
+        if (st.st_size < gs_pub_jhdr + (off_t)end.offset * (off_t)sizeof(GsJournalEntry))
+            gs_refuse_short_journal(&end);
         *jseq = gs_pub_jseq;
         *size = st.st_size;
         *hdr = gs_pub_jhdr;
         return gs_pub_jfd;
     }
     gs_pub_close();
+    if (gs_journal_end(slot, &end))
+        gs_refuse_short_journal(&end);
+    /* Nor is anything added to a journal nothing is read from.  With heap
+     * tables a build ends that, and the writes go on until it has. */
+    if (gs_topology_heap_state == 0 &&
+        gs_journal_broken_reason(MyDatabaseId, PDB_STORE_ALL_EDGES_GID, why, sizeof(why)))
+        ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+                        errmsg("the graph cannot be changed: its journal is damaged"),
+                        errdetail("The store's journal is marked broken: %s.", why),
+                        errhint("Keep the files, check the disk, and restore the database from a "
+                                "backup or switch to a standby.")));
     fd = gs_journal_open_append(MyDatabaseId, PDB_STORE_ALL_EDGES_GID, jseq, created);
     if (fd < 0)
         return -1;
@@ -8349,6 +8461,9 @@ gs_publish_staged(void)
         if (plexaridb_csr_wal_enabled && gs_key_claim.set)
             gs_key_claim_check(slot);
 
+        /* Looked up now: gs_pub_journal asks under the slot's lock, where a
+         * catalog lookup has no place. */
+        (void)gs_topology_is_heap();
         if (!gs_group_publish(slot, &ticket, &flush_here))
             gs_publish_solo(slot, &ticket, &flush_here);
 
@@ -15725,17 +15840,42 @@ gs_delta_index_build(void)
             {
                 char    why[256];
 
+                /* A build can have published a newer base and pruned the files
+                 * this mapping needs since `behind` was judged above: a reader
+                 * to retry, and no damage. */
+                pg_read_barrier();
+                if (!behind && gs.loaded && gs.header != NULL &&
+                    gs.loaded_build_time != *((volatile TimestampTz *)&slot->last_build_time))
+                {
+                    behind = true;
+                    stale = false;
+                }
                 if (gs_journal_broken_reason(MyDatabaseId, gs_gid_nospi(), why, sizeof(why)))
                     ereport(ERROR,
                             (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                              errmsg("graph adjacency is unavailable: the CSR journal is "
-                                    "marked broken (%s)", why),
+                                    "marked broken (%s)",
+                                    why),
                              errdetail("The journal is this server's only copy of the "
                                        "changes since the store's base, and it cannot be "
                                        "trusted past the point it broke."),
+                             standby ? errhint("Re-seed the standby from a fresh base backup.")
+                                     : errhint("Keep the files, check the disk, and restore the "
+                                               "database from a backup or switch to a standby.")));
+                /* A file gone under a mapping behind the newest base was
+                 * pruned, and the error below says so. */
+                if (gs_collect_damaged || (gs_collect_missing && !behind))
+                    ereport(ERROR,
+                            (errcode(ERRCODE_DATA_CORRUPTED),
+                             errmsg("the graph cannot be read: its journal is damaged"),
+                             errdetail("In the store's journal, %s.  Changes saved after that "
+                                       "place may be missing, so no partial graph is returned.",
+                                       gs_journal_damage()),
                              standby
-                             ? errhint("Re-seed the standby from a fresh base backup.")
-                             : errhint("Run SELECT pdb_graph_store_build().")));
+                                 ? errhint("Check the disk, then re-seed the standby from a fresh "
+                                           "base backup.")
+                                 : errhint("Keep the files, check the disk, and restore the "
+                                           "database from a backup or switch to a standby.")));
                 if (standby && !stale)
                     ereport(ERROR,
                             (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
@@ -25000,6 +25140,27 @@ gs_fold_trim_late_nodes(const DeltaEntry *ents, int64 admitted, int64 n, GsLateN
     return cut;
 }
 
+/* gs_build_delta_prefix's reason when the journal is damaged. */
+static const char gs_decline_damaged[] = "its journal is damaged";
+
+/* A build that met damage says where, and what can still be saved: the changes
+ * this server read or wrote before the damage may be in shared memory. */
+static void
+gs_build_refuse_damaged(const char *decline)
+{
+    if (decline != gs_decline_damaged)
+        return;
+    ereport(ERROR,
+            (errcode(ERRCODE_DATA_CORRUPTED),
+             errmsg("the graph store cannot be built: its journal is damaged"),
+             errdetail("In the store's journal, %s.  A build from the rest would lose the "
+                       "changes saved after that place for good.",
+                       gs_journal_damage()),
+             errhint("If the graph can still be read, take a dump with pg_dump before the "
+                     "server restarts.  Otherwise keep the files, check the disk, and restore "
+                     "the database from a backup or switch to a standby.")));
+}
+
 /*
  * The delta prefix a store-sourced build folds: the leading run of changes
  * every snapshot sees alike ("Fold admission"), with an aborted writer's
@@ -25065,7 +25226,9 @@ gs_build_delta_prefix(int32 delta_count, int64 sidecar_entries, GsJournalPos *jo
              * guess. */
             if (ents)
                 pfree(ents);
-            *decline = "the journal could not supply the entries after the base";
+            *decline = gs_collect_damaged || gs_collect_missing
+                           ? gs_decline_damaged
+                           : "the journal could not supply the entries after the base";
             return false;
         }
         admitted = gs_fold_trim(ents, cnt, others);
@@ -25074,14 +25237,21 @@ gs_build_delta_prefix(int32 delta_count, int64 sidecar_entries, GsJournalPos *jo
         {
             uint32 missing = 0;
 
-            if (gs_journal_pos_cmp(journal_pos, &tail) < 0 &&
-                gs_journal_scan(MyDatabaseId, PDB_STORE_ALL_EDGES_GID, *journal_pos, &tail,
-                                gs_late_node_cb, &late, &missing) != GS_JOURNAL_OK)
+            if (gs_journal_pos_cmp(journal_pos, &tail) < 0)
             {
-                hash_destroy(late.nodes);
-                pfree(ents);
-                *decline = "the journal could not supply the entries behind the cut";
-                return false;
+                GsJournalStatus st =
+                    gs_journal_scan(MyDatabaseId, PDB_STORE_ALL_EDGES_GID, *journal_pos, &tail,
+                                    gs_late_node_cb, &late, &missing);
+
+                if (st != GS_JOURNAL_OK)
+                {
+                    hash_destroy(late.nodes);
+                    pfree(ents);
+                    *decline = st == GS_JOURNAL_DAMAGED
+                                   ? gs_decline_damaged
+                                   : "the journal could not supply the entries behind the cut";
+                    return false;
+                }
             }
             admitted = gs_fold_trim_late_nodes(ents, admitted, cnt, &late);
             hash_destroy(late.nodes);
@@ -26415,8 +26585,9 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
              * same pre-snapshot prefix rule, applied to the journal file.
              */
             pre_build_sidecar_entries = -1;
-            gs_journal_tail_pos(MyDatabaseId, PDB_STORE_ALL_EDGES_GID,
-                                &pre_build_journal_pos);
+            /* The saved end, where the files end short of it: the scan up to
+             * it then reports the loss. */
+            (void)gs_journal_end(build_slot, &pre_build_journal_pos);
             if (plexaridb_csr_wal_enabled)
             {
                 GsJournalPos bp;
@@ -26550,6 +26721,7 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
             if (!use_csr_source)
             {
                 SPI_finish();
+                gs_build_refuse_damaged(csr_decline);
                 ereport(ERROR,
                         (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                          errmsg("graph_store_build: the store's nodes cannot be compacted "
@@ -28849,6 +29021,7 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
         if (!gs_topology_is_heap())
         {
             SPI_finish();
+            gs_build_refuse_damaged(csr_decline);
             ereport(ERROR,
                     (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
                      errmsg("graph_store_build: the store-backed topology cannot be "
@@ -32295,6 +32468,48 @@ gs_truncate_store_files(void)
     }
 }
 
+/* The header of the base of db's store, for redo, which has no slot and no
+ * catalogs.  False when there is no base that reads. */
+static bool
+gs_redo_base_header(Oid db, GraphStoreHeader *hdr)
+{
+    char base[MAXPGPATH];
+    bool ok;
+    int fd;
+
+    snprintf(base, sizeof(base), GRAPH_STORE_PATH_FMT, graph_store_dir(), db,
+             PDB_STORE_ALL_EDGES_GID);
+    fd = open(base, O_RDONLY | PG_BINARY);
+    if (fd < 0)
+        return false;
+    ok = read(fd, hdr, sizeof(*hdr)) == (ssize_t)sizeof(*hdr) && hdr->magic == GRAPH_STORE_MAGIC &&
+         GS_VERSION_MAPPED(hdr->version) && gs_base_identity_ok(hdr);
+    close(fd);
+    return ok;
+}
+
+/* The journal file the base goes on from, 0 when there is no base. */
+uint32
+graph_store_redo_base_seq(Oid db)
+{
+    GraphStoreHeader hdr;
+
+    return gs_redo_base_header(db, &hdr) ? hdr.journal_seq : 0;
+}
+
+/* The store's identity as its base names it, and the LSN it was made under. */
+bool
+graph_store_redo_base_identity(Oid db, uint8 *id, uint64 *lsn)
+{
+    GraphStoreHeader hdr;
+
+    if (!gs_redo_base_header(db, &hdr) || hdr.version < GS_VERSION_STORE_ID)
+        return false;
+    memcpy(id, hdr.store_id, GS_STORE_ID_LEN);
+    *lsn = hdr.identity_lsn;
+    return true;
+}
+
 /*
  * graph_store_redo_truncate -- see graph_journal.h.  Redo of a TRUNCATE's
  * journal roll to segment seq: what the TRUNCATE did to the primary's
@@ -32535,11 +32750,22 @@ graph_store_truncate_trigger(PG_FUNCTION_ARGS)
         uint64      ticket = 0;
         bool held = gs_checkpoints_hold();
 
-        /* Under the slot lock, as every journal write is: the roll records
-         * the closing journal file's last LSN as its watermark, which a
-         * committing writer appending meanwhile would leave short. */
+        /* Under the slot lock, as every journal write is: a writer committing
+         * meanwhile would append to the file the roll closes, after the look
+         * at its end below. */
         if (slot != NULL)
+        {
+            GsJournalPos files, end;
+
             LWLockAcquire(slot->lock, LW_EXCLUSIVE);
+            /* With the newest file gone the roll would use its number again,
+             * and a standby, which has that file, would pass over the roll.
+             * A file that only lost entries is no matter: they go, and the
+             * new file's watermark keeps redo from bringing them back. */
+            gs_journal_tail_pos(MyDatabaseId, PDB_STORE_ALL_EDGES_GID, &files);
+            if (gs_journal_end(slot, &end) && files.seq < end.seq)
+                gs_refuse_short_journal(&end);
+        }
         gs_retention_journal_pos(&bp);
         gs_journal_roll(MyDatabaseId, PDB_STORE_ALL_EDGES_GID, &bp, true);
         gs_journal_tail_pos(MyDatabaseId, PDB_STORE_ALL_EDGES_GID, &floor);
@@ -32565,12 +32791,15 @@ graph_store_truncate_trigger(PG_FUNCTION_ARGS)
          * -- whichever backend builds next (the build below is skipped
          * while another holds the build lock), and after a restart.  Redo
          * after a crash appends none of them either: the new journal
-         * file's watermark is the last LSN before the roll. */
+         * file's watermark is the roll record's LSN. */
         gs_floor_write(&floor);
     }
     gs_debug_pause_at(GS_DEBUG_PAUSE_TRUNCATE, NULL);
     gs_truncate_store_files();
     graph_store_close();
+    /* The store begins again at the floor: what a broken journal lost is not
+     * needed any more, and the build below would refuse over the marker. */
+    gs_journal_clear_broken(MyDatabaseId, PDB_STORE_ALL_EDGES_GID);
 
     /* Write the empty base at the journal's new position (the floor). */
     if (SPI_connect() == SPI_OK_CONNECT)
@@ -32719,7 +32948,7 @@ graph_store_minor_fold_locked(int64 *folded, const char **why)
     }
     LWLockAcquire(slot->lock, LW_SHARED);
     n_prefix = slot->count;
-    gs_journal_tail_pos(MyDatabaseId, PDB_STORE_ALL_EDGES_GID, &fold_tail);
+    (void)gs_journal_end(slot, &fold_tail); /* as the build's */
     LWLockRelease(slot->lock);
     gs_journal_sync_written(slot);  /* the durable segment names a journal
                                      * position, so the journal must be
@@ -32740,7 +32969,9 @@ graph_store_minor_fold_locked(int64 *folded, const char **why)
                                 &ents, &n, NULL, &pos, &fold_cut, NULL))
         {
             if (ents) pfree(ents);
-            *why = "the journal history cannot be trusted";
+            *why = gs_collect_damaged || gs_collect_missing
+                       ? "the journal is damaged"
+                       : "the journal history cannot be trusted";
             return GS_FOLD_INELIGIBLE;
         }
         admitted = gs_fold_trim(ents, n, &horizon);

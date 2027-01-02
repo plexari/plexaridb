@@ -205,7 +205,7 @@ if redo is None or not re.search(r"truncate_steps\s*\+\+.*?gs_floor_write_at\s*\
     bad.append(f"{GS}: graph_store_redo_truncate does not move truncate_steps before it writes the "
                "floor and again when it removes the base")
 if not re.search(r"pre_build_truncate_steps\s*=\s*build_slot->truncate_steps\s*;"
-                 r"(?:(?!LWLockRelease).)*?gs_journal_tail_pos\s*\([^;]*&pre_build_journal_pos", gs, re.S):
+                 r"(?:(?!LWLockRelease).)*?gs_journal_end\s*\([^;]*&pre_build_journal_pos", gs, re.S):
     bad.append(f"{GS}: the build does not record truncate_steps with its journal position")
 if helper is not None and not re.search(r"s->truncate_steps\s*\+\+", helper):
     bad.append(f"{GS}: gs_truncate_store_files does not move truncate_steps")

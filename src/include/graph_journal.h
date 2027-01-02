@@ -87,12 +87,17 @@
  * that had the same OID. */
 #define GS_STORE_ID_LEN     16
 
+/* The file was begun by a TRUNCATE: its watermark is the LSN of the roll's
+ * record, above whatever the file before it holds, and so says nothing about
+ * how far that one was filled. */
+#define GS_JOURNAL_BY_TRUNCATE 1u
+
 typedef struct GsJournalHeader
 {
     uint32  magic;
     uint32  version;
     uint32  seq;            /* this file's sequence number, 1-based */
-    uint32  reserved;       /* always 0 */
+    uint32 flags;           /* GS_JOURNAL_BY_TRUNCATE, or 0 */
     uint64  watermark;      /* every WAL record at or below this LSN is
                              * journaled in an earlier segment, or belongs to
                              * no journal this file continues (a new journal
@@ -206,11 +211,17 @@ typedef struct GsJournalPos
 typedef enum GsJournalStatus
 {
     GS_JOURNAL_OK = 0,
-    GS_JOURNAL_MISSING_SEGMENT,  /* a segment in the chain is gone (pruned or
-                                  * not in the backup): the history is broken */
-    GS_JOURNAL_TORN,             /* a file ended in a partial or corrupt entry;
-                                  * everything before it was delivered */
-    GS_JOURNAL_BAD_FORMAT        /* unknown magic or version */
+    GS_JOURNAL_MISSING_SEGMENT, /* a segment in the chain is gone (pruned or
+                                 * not in the backup): the history is broken */
+    GS_JOURNAL_TORN,            /* the journal ended in a partial or corrupt
+                                 * entry, as a crash in the middle of an
+                                 * append leaves it; everything before it was
+                                 * delivered */
+    GS_JOURNAL_DAMAGED,         /* an entry that was whole once cannot be read
+                                 * or fails its checksum: entries follow it, or
+                                 * it was flushed.  The history after it is
+                                 * unknown (gs_journal_damage names it) */
+    GS_JOURNAL_BAD_FORMAT       /* unknown magic or version */
 } GsJournalStatus;
 
 /* Return false to stop the scan early (the scan then reports GS_JOURNAL_OK). */
@@ -345,6 +356,13 @@ extern GsJournalStatus gs_journal_scan(Oid db, int graph_id, GsJournalPos from,
                                        GsJournalEntryCb cb, void *arg,
                                        uint32 *missing_seq);
 
+/* What the last scan that returned GS_JOURNAL_DAMAGED in this process met: the
+ * file, the entry and what is wrong with it, for an error message. */
+extern const char *gs_journal_damage(void);
+/* Whether that damage would no longer show once something is appended: a caller
+ * that holds writers off marks the journal broken before it lets them go. */
+extern bool gs_journal_damage_fades(void);
+
 /* Cut a file at an entry index (everything from it on is dropped). */
 extern void gs_journal_truncate_at(Oid db, int graph_id, uint32 seq, int64 entry_index);
 /* Cut the journal at a position: the entry there and everything after it in
@@ -363,12 +381,17 @@ extern int gs_journal_pos_cmp(const GsJournalPos *a, const GsJournalPos *b);
 /* Whether the journal still holds every entry after a position. */
 extern bool gs_journal_holds_from(Oid db, int graph_id, const GsJournalPos *from);
 
-/* A journal that redo could not complete is marked broken, and scans refuse
- * it until the next successful build clears the marker. */
+/* A journal that lost saved entries, or that redo could not complete, is
+ * marked broken, and scans refuse it.  Redo clears the marker when it repairs
+ * the loss it made it for, and when it replays a TRUNCATE; so does a TRUNCATE
+ * itself.  A build clears it too, but only one from heap tables gets that far:
+ * one from the store reads the journal, and refuses. */
 extern bool gs_journal_is_broken(Oid db, int graph_id);
 extern void gs_journal_mark_broken(Oid db, int graph_id, const char *why);
 extern bool gs_journal_broken_reason(Oid db, int graph_id, char *buf, size_t len);
 extern void gs_journal_clear_broken(Oid db, int graph_id);
+/* A store file's path from the data directory on, for a message a client sees. */
+extern const char *gs_journal_shown_path(const char *path);
 
 /* Flush the directory the journals live in, after a file is created or
  * unlinked. */
@@ -391,6 +414,8 @@ extern void gs_journal_durable_write(Oid db, int graph_id, const GsJournalPos *p
 /* Returns 1, with the durable point, when a valid record exists; 0 when
  * there is no file; -1 when the file has no valid record. */
 extern int  gs_journal_durable_read(Oid db, int graph_id, GsJournalPos *pos, uint64 *lsn);
+/* The LSN of the last entry before a position, or its file's watermark. */
+extern uint64 gs_journal_lsn_at(Oid db, int graph_id, const GsJournalPos *pos);
 extern void gs_journal_durable_cut_all(void);       /* the postmaster, every start */
 extern void gs_journal_durable_after_recovery(void);   /* the end of recovery */
 
@@ -436,6 +461,10 @@ extern void gs_journal_redo_append(Oid db, int graph_id, const GsJournalEntry *e
  * primary and on everything that replays its WAL. */
 extern XLogRecPtr pdb_csr_log_roll(Oid db, int graph_id, uint32 seq, bool truncate);
 extern void gs_journal_redo_roll(Oid db, int graph_id, uint32 seq, uint64 lsn, bool truncate);
+/* What the base of db's store names: the journal file it goes on from (0: no
+ * base), and the store's identity (graph_store.c). */
+extern uint32 graph_store_redo_base_seq(Oid db);
+extern bool graph_store_redo_base_identity(Oid db, uint8 *id, uint64 *lsn);
 /* Redo of a TRUNCATE's roll to segment seq: db's store, whose identity is
  * id, is emptied as the TRUNCATE emptied the primary's (graph_store.c). */
 extern void graph_store_redo_truncate(Oid db, uint32 seq, const uint8 *id);
