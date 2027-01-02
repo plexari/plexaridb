@@ -3859,8 +3859,11 @@ gs_journal_collect(GsJournalPos from, const GsJournalPos *until,
         if (took)
             LWLockAcquire(slot->lock, LW_EXCLUSIVE);
         /* The point first: a stop between the two leaves a file longer than
-         * it, which the next start cuts, and not one that lost its end. */
-        gs_journal_durable_write(MyDatabaseId, gid, &c.future_at, 0);
+         * it, which the next start cuts, and not one that lost its end.  It
+         * names the last entry kept: a recovery that finds the file shorter
+         * tells by that LSN which entries of the WAL are the lost ones. */
+        gs_journal_durable_write(MyDatabaseId, gid, &c.future_at,
+                                 gs_journal_lsn_at(MyDatabaseId, gid, &c.future_at));
         gs_journal_cut_after(MyDatabaseId, gid, &c.future_at);
         if (slot != NULL)
             gs_slot_set_tail(slot, 0, 0);   /* read from the files at the next flush */
@@ -3873,10 +3876,11 @@ gs_journal_collect(GsJournalPos from, const GsJournalPos *until,
                 (errmsg("CSR journal for graph %d is marked broken: %s", gid, why)));
     else if (st == GS_JOURNAL_MISSING_SEGMENT)
         ereport(WARNING, (errmsg("CSR journal segment %u for graph %d is missing", missing, gid),
-                          errdetail("The store's base was built from a journal position that "
-                                    "retention has pruned, or the restore lacks the segment."),
-                          errhint("Raise plexaridb.csr_journal_keep_mb or restore from a newer "
-                                  "base backup.")));
+                          errdetail("Journal retention has pruned it since the store's base was "
+                                    "built, a restored backup lacks it, or the disk lost it."),
+                          errhint("If a rebuild ran meanwhile, retry, or raise "
+                                  "plexaridb.csr_journal_keep_mb.  Otherwise keep the files, check "
+                                  "the disk, and restore the database from a newer backup.")));
     *out = c.out;
     *n_out = c.n;
     if (pos_out != NULL)
@@ -7255,7 +7259,8 @@ gs_slot_lock_publish(DeltaSlot *slot)
  * record for XactLastRecEnd, so its commit record is flushed.
  *
  * No member is left waiting: the leader's section runs under PG_TRY and
- * answers every member GS_GROUP_FAILED on an error, and interrupts are
+ * answers every member GS_GROUP_FAILED on an error (GS_GROUP_DAMAGED when
+ * the error is a damaged journal: a retry cannot help), and interrupts are
  * held while the lock is.  A publish that does not fit an area, a claim
  * the slot's recent inserts no longer reach and a heap-backed topology
  * (its relcache invalidation is the committing backend's own) take the
@@ -7271,6 +7276,7 @@ gs_slot_lock_publish(DeltaSlot *slot)
 #define GS_GROUP_REFUSED    3   /* the identity check found `held` taken */
 #define GS_GROUP_SOLO       4   /* publish for yourself */
 #define GS_GROUP_FAILED     5   /* the leader's publish raised an error */
+#define GS_GROUP_DAMAGED 6      /* the same, over a damaged journal */
 
 typedef struct GsGroupEntry
 {
@@ -7835,11 +7841,13 @@ gs_group_lead(DeltaSlot *slot, uint32 me)
     }
     PG_CATCH();
     {
+        int8 failed = geterrcode() == ERRCODE_DATA_CORRUPTED ? GS_GROUP_DAMAGED : GS_GROUP_FAILED;
+
         /* What was logged or written is whole entries of transactions
          * that now abort.  The lock goes with this one's. */
         for (i = 0; i < n; i++)
             gs_group_answer(members[i], me,
-                            dec[i] == GS_GROUP_DONE ? GS_GROUP_FAILED : dec[i]);
+                            dec[i] == GS_GROUP_DONE || dec[i] == GS_GROUP_FAILED ? failed : dec[i]);
         PG_RE_THROW();
     }
     PG_END_TRY();
@@ -7945,6 +7953,16 @@ gs_group_publish(DeltaSlot *slot, uint64 *ticket, bool *flush_here)
             break;
         case GS_GROUP_SOLO:
             return false;
+        case GS_GROUP_DAMAGED:
+            ereport(ERROR,
+                    (errcode(ERRCODE_DATA_CORRUPTED),
+                     errmsg("the graph cannot be changed: its journal is damaged"),
+                     errdetail("The commit that was writing these changes with its own found the "
+                               "damage; its error in the server log says what it is."),
+                     errhint("If the graph can still be read, take a dump with pg_dump before the "
+                             "server restarts.  Otherwise keep the files, check the disk, and "
+                             "restore the database from a backup or switch to a standby.")));
+            break;
         default:
             ereport(ERROR,
                     (errcode(ERRCODE_IO_ERROR),

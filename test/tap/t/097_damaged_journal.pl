@@ -240,6 +240,36 @@ sub loss_is_kept
     is(counted(), "$nodes|$nodes", "$name: what shared memory holds is still read");
 }
 
+# Two commits that publish together, each told of the damage: the one that
+# writes for both, and the one that only joined it.
+sub group_is_told
+{
+    my $key = "x'504442434C41494D'::bigint";
+    my $holder = $node->background_psql('postgres');
+    $holder->query_safe("SELECT pg_advisory_lock($key)");
+    my @pair;
+    for my $n (1, 2)
+    {
+        my $s = $node->background_psql('postgres', on_error_stop => 0);
+        my $pid = $s->query_safe('SELECT pg_backend_pid()');
+        $s->query_safe("SET plexaridb.debug_claim_path = 'group_hold'");
+        $s->query_until(qr/go/, "\\echo go\nSELECT pdb_create_node(99$n, 'D', '{}');\n\\echo ended\n");
+        $node->poll_query_until('postgres',
+            "SELECT wait_event = 'advisory' FROM pg_stat_activity WHERE pid = $pid")
+          or die 'a commit never reached its hold';
+        push @pair, $s;
+    }
+    $holder->query_safe("SELECT pg_advisory_unlock($key)");
+    for my $s (@pair)
+    {
+        $s->query('SELECT 1');
+        like($s->{stderr}, qr/\Q$WRITE\E/, 'commits that publish together: each is told');
+        $s->{stderr} = '';
+        $s->quit;
+    }
+    $holder->quit;
+}
+
 sub put_file_back
 {
     open(my $out, '>:raw', $file) or die "$file: $!";
@@ -249,6 +279,7 @@ sub put_file_back
 
 shorten($file, 5);
 loss_is_kept('the end lost at run time', qr/\Q$BUILD\E.*short of what had been saved/s, 71);
+group_is_told();
 $node->restart;
 all_refused('and after a restart', qr/short of what had been saved|$FLUSHER/);
 ($rc, $out, $err) = $node->psql('postgres', $ADD);
@@ -322,7 +353,8 @@ start_after_crash($node);
 is(counted(), '135|135', 'redo wrote the lost end again, past a build');
 ok(!glob($node->data_dir . '/pdb_csr/*.broken'), 'and the journal is whole');
 
-# One more damaged entry than the recovery replays: nothing is cut.
+# A damaged run that starts one entry before what the recovery replays: nothing
+# is cut.
 $node->safe_psql('postgres', 'CHECKPOINT');
 $bad = entries() - 1;
 add(501, 20);
@@ -773,6 +805,61 @@ $node->stop;
     is($cut->safe_psql('postgres', 'SELECT count(*) FROM pdb_nodes'), '4',
         'and takes changes, which a crash keeps');
     $cut->stop;
+}
+
+# A journal file with changes of transactions the server does not know, as one
+# copied from a later moment than the rest: they are cut off.  A crash right
+# after that, with the disk losing the end of what was kept: the changes made
+# since must not be taken for the lost ones.
+{
+    my $settings = join("\n", "shared_preload_libraries = 'plexaridb'", 'autovacuum = off',
+        'checkpoint_timeout = 1h', 'max_locks_per_transaction = 512',
+        'plexaridb.csr_janitor_enabled = off', '');
+    my $nodes = sub { return "SELECT count(pdb_create_node(g, 'D', '{}')) "
+          . "FROM generate_series($_[0], $_[1]) g"; };
+    my $later = PostgreSQL::Test::Cluster->new('later');
+    $later->init(allows_streaming => 1);
+    $later->append_conf('postgresql.conf', $settings);
+    $later->start;
+    $later->safe_psql('postgres', 'CREATE EXTENSION plexaridb');
+    $later->safe_psql('postgres', 'ALTER DATABASE postgres SET search_path = plexaridb, public');
+    $later->safe_psql('postgres', $nodes->(1, 20));
+    $later->backup('earlier');
+    $later->safe_psql('postgres', $nodes->(20 + $_, 20 + $_)) for (1 .. 9);
+    $later->stop('fast');
+
+    my $earlier = PostgreSQL::Test::Cluster->new('earlier');
+    $earlier->init_from_backup($later, 'earlier');
+    $earlier->start;
+    is($earlier->safe_psql('postgres', 'SELECT count(*) FROM pdb_nodes'), '20',
+        'the restored server has the nodes of its backup');
+    $earlier->stop('fast');
+    copy($_, $earlier->data_dir . '/pdb_csr/') or die $!
+      for (journal($later), glob($later->data_dir . '/pdb_csr/*.{durable,blob.*}'));
+    is(entries($earlier), 29, 'and is given a journal of a later moment');
+    $earlier->start;
+    # Held, as a slow disk holds it, so that the point stays as the cut wrote it.
+    my $flusher = $earlier->safe_psql('postgres',
+        "SELECT pid FROM pg_stat_activity WHERE backend_type LIKE '%flusher%'");
+    like($flusher, qr/^\d+$/, 'the background flush is found');
+    kill('STOP', $flusher) == 1 or die $!;
+    is($earlier->safe_psql('postgres', 'SELECT count(*) FROM pdb_nodes'), '20',
+        'of which the later changes are cut off');
+    is(entries($earlier), 20, 'in the file too');
+
+    # Changes whose WAL is on disk, and the crash before the journal's own
+    # flush had moved the point: it is put back as the cut wrote it.
+    my ($point) = glob($earlier->data_dir . '/pdb_csr/*.delta.durable');
+    copy($point, $earlier->basedir . '/point') or die $!;
+    $earlier->safe_psql('postgres', $nodes->(101, 105));
+    $earlier->stop('immediate');
+    copy($earlier->basedir . '/point', $point) or die $!;
+    shorten(journal($earlier), entries($earlier) - 17);
+    start_after_crash($earlier);
+    ($rc, $out, $err) = $earlier->psql('postgres', 'SELECT count(*) FROM pdb_nodes');
+    isnt($rc, 0, 'with three of the kept changes lost, a read is refused');
+    unlike($out, qr/\d/, 'and nothing is shown');
+    $earlier->stop;
 }
 
 done_testing();
