@@ -7958,7 +7958,7 @@ gs_group_publish(DeltaSlot *slot, uint64 *ticket, bool *flush_here)
                     (errcode(ERRCODE_DATA_CORRUPTED),
                      errmsg("the graph cannot be changed: its journal is damaged"),
                      errdetail("The commit that was writing these changes with its own found the "
-                               "damage; its error in the server log names the place."),
+                               "damage; its error in the server log says what it is."),
                      errhint("If the graph can still be read, take a dump with pg_dump before the "
                              "server restarts.  Otherwise keep the files, check the disk, and "
                              "restore the database from a backup or switch to a standby.")));
