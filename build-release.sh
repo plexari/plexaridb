@@ -109,7 +109,7 @@ for PG_VER in $PG_VERSIONS; do
     # pkglibdir (that one may be a stale earlier install).
     cp plexaridb.so      "$STAGING/"
     cp plexaridb.control "$STAGING/"
-    cp plexaridb--0.4.1.sql "$STAGING/"
+    cp plexaridb--0.4.2.sql "$STAGING/"
     # The upgrade scripts from earlier releases, once there are any; not
     # the one that waits for its release's version.
     for f in sql/extension/versions/plexaridb--*--*.sql; do

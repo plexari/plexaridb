@@ -18,14 +18,14 @@ RESET client_min_messages;
 SELECT extname, extversion FROM pg_extension WHERE extname = 'plexaridb';
   extname  | extversion 
 -----------+------------
- plexaridb | 0.4.1
+ plexaridb | 0.4.2
 (1 row)
 
 -- Check version function
 SELECT pdb_version();
  pdb_version 
 -------------
- 0.4.1
+ 0.4.2
 (1 row)
 
 -- ==============================================================================

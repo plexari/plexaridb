@@ -106,6 +106,9 @@ A transaction that uses the store holds the identity row's table until it ends, 
 
 ## A damaged journal
 
+This is how 0.4.2 and later behave. Before you update from an earlier version, read
+[the update guide](/operations/updating/#before-an-update-from-041-or-earlier).
+
 The changes since the last base are in the store's journal, and each has a checksum. When a disk
 fault changes or loses part of it, the graph is not read up to that place and returned as if it
 were whole. Every read of the graph that needs the journal stops with `XX001` (data_corrupted),

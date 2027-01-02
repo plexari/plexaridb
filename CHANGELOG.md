@@ -8,6 +8,41 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 
 ## [Unreleased]
 
+## [0.4.2] - 2027-01-02
+
+This release fixes three faults that could make PlexariDB return wrong or
+incomplete answers, usually without an error: queries over relationships after
+a rebuild of the graph store, a standby after a rebuild on its primary, and
+damage in the store's journal that was read as the journal's end.  Update soon,
+standbys too.
+
+Before you restart PostgreSQL for the update, follow
+[Before an update from 0.4.1 or earlier](https://docs.plexari.com/plexaridb/operations/updating/#before-an-update-from-041-or-earlier):
+switch off the rebuilds that start by themselves, stop the writes, and make a
+dump.  If the journal of a graph is damaged, earlier versions do not say so.
+The running server can still hold all of the graph, but a rebuild or a restart
+loses what comes after the damage, and after the restart this release refuses to
+read the graph.  A journal that 0.4.0 or earlier went on writing after a
+half-written entry counts as damaged too.
+
+From 0.4.0 or earlier, if the server came back from a power cut or an operating
+system crash and has not been restarted since, follow the steps in Known Issues
+for that instead.
+
+The steps to update are to install the new files, restart PostgreSQL and run
+`ALTER EXTENSION plexaridb UPDATE` in each database.  A standby needs the new
+files and a restart too, before its primary, and takes the `ALTER EXTENSION`
+from it.  If the primary's graph is refused, a standby can still hold all of it:
+do not make the standbys again from such a primary.
+The step from 0.4.1 needs no rebuild of the graph store for right answers.  Some
+queries can be slower until `pdb_graph_store_build()` has run once in the
+database, on a standby too, so run it at a quiet time.  From an older version,
+first read the entries of the releases in between, with their **Breaking** lines.
+
+The update does not undo what a statement changed or deleted because of a wrong
+answer.  [Known Issues](https://docs.plexari.com/plexaridb/reference/known-issues/)
+says which queries were affected, and what to do on earlier versions.
+
 ### Fixed
 
 - **Damage inside the graph store's journal was read as its end.**  If a disk
