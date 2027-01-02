@@ -724,7 +724,9 @@ typedef struct {
                                * multiple after the int64 above.  Always 0. */
     int32   node_type_count;  /* interned node types (0 when flag 0x100
                                * unset; slot 0 is reserved "unknown", dirty). */
-    uint32  ntype_reserved;   /* 8-byte alignment keeper.  Always 0. */
+    uint32 endpoints_exact;   /* 1: the endpoint bitmaps name every type at
+                               * the ends of this file's edges.  0: they can
+                               * miss one, and are ignored. */
     int32   hot_prop_count;   /* registered hot properties captured
                                * (0 when flag 0x400 unset). */
     uint32  hot_reserved;     /* 8-byte alignment keeper.  Always 0. */
@@ -11003,7 +11005,9 @@ graph_store_load(void)
     if ((flags & GRAPH_STORE_FLAG_ENDPOINT_TYPES) &&
         (flags & GRAPH_STORE_FLAG_NODE_TYPES))
     {
-        gs.endpoint_types = (uint8 *)((char *)base + offset);
+        /* Without the mark they can miss a type, and nothing may be proved
+         * from them; the next build writes them anew. */
+        gs.endpoint_types = hdr->endpoints_exact == 1 ? (uint8 *)((char *)base + offset) : NULL;
         offset += (size_t) hdr->edge_type_count * 2 * ENDPOINT_TYPE_BM_BYTES;
     }
     else
@@ -26236,6 +26240,23 @@ gs_build_store_node_tuple(int32 *pos, const int64 *ids, int32 n, TupleDesc td, c
     return NULL;
 }
 
+/* Set a node type's bit on one side of an edge type in the endpoint bitmaps.
+ * Threads share the bytes, and a bit once set stays, so it is read first. */
+static inline void
+gs_endpoint_note(uint8 *maps, int16 edge_type, bool dst_side, int16 node_type)
+{
+    uint8 *b;
+    uint8 bit;
+
+    if (node_type < 0 || node_type >= MAX_NODE_TYPES)
+        node_type = 0; /* the unprovable bit */
+    b = maps + ((size_t)edge_type * 2 + (dst_side ? 1 : 0)) * ENDPOINT_TYPE_BM_BYTES +
+        (node_type >> 3);
+    bit = (uint8)(1u << (node_type & 7));
+    if (!(__atomic_load_n(b, __ATOMIC_RELAXED) & bit))
+        (void)__sync_fetch_and_or(b, bit);
+}
+
 /* The build's label proof needs the labels nodes carry beside their own
  * type.  A type is label-clean when the nodes carrying its name as a label
  * are exactly its nodes, and then graph_store_node_label_elidable lets a
@@ -26409,6 +26430,7 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
     ItemPointerData *file_nbr_tids = NULL;
     int64 *file_type_counts = NULL;
     uint8 *file_func_flags = NULL;
+    uint8 *file_endpoints = NULL;
     int32      *file_nbr_indices;
     size_t      offset;
     bool        isnull;
@@ -30399,7 +30421,7 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
                 hdr->flags     |= GRAPH_STORE_FLAG_TIDS_FULL_TABLE;
         }
         hdr->node_type_count = 0;
-        hdr->ntype_reserved  = 0;
+        hdr->endpoints_exact = 0;
         if (node_types_captured)
         {
             hdr->flags          |= GRAPH_STORE_FLAG_NODE_TYPES;
@@ -30537,53 +30559,15 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
             memcpy((char *)base + offset, ntype_clean_loc, MAX_NODE_TYPES);
             offset += MAX_NODE_TYPES;
 
-            /* endpoint node-type bitmaps -- one sequential pass over
-             * the cached edges, resolving each endpoint's node type through
-             * its CSR index.  An endpoint outside the store (idx < 0) or of
-             * unknown type sets bit 0, which a reader proving what node
-             * types an edge type connects takes as "unprovable" for that
-             * side.  Written in place; byte maps need
-             * no alignment. */
+            /* The endpoint node-type bitmaps, set by the pass over the
+             * sorted runs below.  Byte maps need no alignment. */
             if (next_type_id > 0)
             {
-                uint8 *epmaps = (uint8 *)base + offset;
-                size_t ep_bytes =
-                    (size_t) next_type_id * 2 * ENDPOINT_TYPE_BM_BYTES;
-                int64  e;
+                size_t ep_bytes = (size_t)next_type_id * 2 * ENDPOINT_TYPE_BM_BYTES;
 
-                memset(epmaps, 0, ep_bytes);
-                for (e = 0; e < raw_edge_count; e++)
-                {
-                    int16  t = edge_type_ids[e];
-                    int32  fi = edge_from_idx[e];
-                    int32  ti = edge_to_idx[e];
-                    uint8 *sm, *dm;
-                    int16  st, dt;
-
-                    if (t < 0 || t >= next_type_id)
-                        continue;
-                    sm = epmaps + ((size_t) t * 2) * ENDPOINT_TYPE_BM_BYTES;
-                    dm = sm + ENDPOINT_TYPE_BM_BYTES;
-                    st = (fi >= 0) ? ntype_ids_arr[fi] : 0;
-                    dt = (ti >= 0) ? ntype_ids_arr[ti] : 0;
-                    if (st < 0 || st >= MAX_NODE_TYPES) st = 0;
-                    if (dt < 0 || dt >= MAX_NODE_TYPES) dt = 0;
-                    sm[st >> 3] |= (uint8) (1u << (st & 7));
-                    dm[dt >> 3] |= (uint8) (1u << (dt & 7));
-                }
-                /* The carried entries' endpoint types are the
-                 * old base's maps -- a superset of what its edges prove
-                 * (a bit is never cleared), merged in as they are.  Type
-                 * ids are the registry's on both sides. */
-                if (carry_runs && gs.endpoint_types != NULL)
-                {
-                    int   tmax = Min((int) gs.header->edge_type_count, next_type_id);
-                    size_t nb = (size_t) tmax * 2 * ENDPOINT_TYPE_BM_BYTES;
-                    size_t b;
-
-                    for (b = 0; b < nb; b++)
-                        epmaps[b] |= gs.endpoint_types[b];
-                }
+                file_endpoints = (uint8 *)base + offset;
+                memset(file_endpoints, 0, ep_bytes);
+                hdr->endpoints_exact = 1;
                 offset += ep_bytes;
             }
         }
@@ -31545,7 +31529,15 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
         /* the functional tally -- one pass over the now-sorted
          * runs; a (type, dir) sub-run of length >= 2 at any node
          * clears that (type, side)'s bit.  Concurrent byte-clears of
-         * DIFFERENT bits must both land, hence atomic AND. */
+         * DIFFERENT bits must both land, hence atomic AND.
+         *
+         * The endpoint bitmaps come from the same pass, over the carried runs
+         * too: a node can change its type, and the build can number the types
+         * differently, without any of its edges changing, so the old base's
+         * bitmaps do not describe the edges carried from it.  An edge is in
+         * the run of each end, so a run's owner gives its own side.  The
+         * other side is unprovable (bit 0) when that end is not in the store,
+         * and such an entry sorts first in its sub-run. */
         if (file_func_flags != NULL)
         {
             int64 r2;
@@ -31571,6 +31563,12 @@ graph_store_build_pg(PG_FUNCTION_ARGS)
                     if (j2 - k2 >= 2 && t2 >= 0 && t2 < next_type_id)
                         __sync_fetch_and_and(&file_func_flags[t2],
                                              (uint8) ~(d2 == 0 ? 0x1 : 0x2));
+                    if (file_endpoints != NULL && t2 >= 0 && t2 < next_type_id)
+                    {
+                        gs_endpoint_note(file_endpoints, t2, d2 != 0, ntype_ids_arr[r2]);
+                        if (file_nbr_indices[s2 + k2] < 0)
+                            gs_endpoint_note(file_endpoints, t2, d2 == 0, 0);
+                    }
                     k2 = j2;
                 }
             }
