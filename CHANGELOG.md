@@ -32,6 +32,18 @@ Each entry under Added, Changed and Fixed names the test that proves it.
   server restored from a base backup to a point after the rebuild, went on
   doing so, also after a restart.
   - **Test:** `test/tap/t/091_standby_reads_changes.pl`.
+- **Queries over relationships could answer wrongly after a rebuild of the
+  graph store.**  A count by label, such as
+  `MATCH (a:Person)-[:KNOWS]->(b) RETURN count(*)`, could include relationships
+  whose nodes do not have the label, and a query over two or more relationships
+  that filters on a registered property could miss rows, without an error.  A
+  statement that deletes or changes nodes by such a result could reach the
+  wrong ones.  It could come from a rebuild after nodes were deleted, after a
+  node's `node_type` changed, or after SQL added a node with a lower id, and it
+  stayed after a restart.  An updated server answers correctly from its first
+  start.  Some of these queries can be slower until its graph store is rebuilt;
+  a standby needs a rebuild of its own, or a new base backup, for that.
+  - **Test:** `test/tap/t/098_endpoint_types_rebuilt.pl`.
 
 ## [0.4.1] - 2027-01-01
 
