@@ -228,6 +228,23 @@ from it. With
 `LDBC_HEAP_LOAD=0`, for small datasets, the loader of versions after 0.3.2 writes the graph's
 tables directly, and both get the graph.
 
+### In 0.4.1 and earlier, a standby can answer from old totals
+
+This is fixed in the release after 0.4.1 (`test/tap/t/091_standby_reads_changes.pl`). After a
+rebuild of the graph store on the primary, by `pdb_graph_store_build()` or the background janitor, a
+standby can take the totals and labels in its own, older copy of the store for current ones. A count
+of a label, such as `MATCH (n:Person) RETURN count(n)`, then returns an old number. Counts and
+rankings over relationships that name a label, such as `COUNT { (a)-->(:Person) }` or
+`MATCH (a:Person)-[:KNOWS*1..3]->(b:Person) RETURN count(DISTINCT b)`, can use nodes' old labels.
+There is no error. It lasts until a node is added, deleted or relabelled, and can begin again with
+the next rebuild. A standby promoted in that state keeps it, also after a restart. The same can
+happen on a server restored from a base backup to a point after a rebuild.
+
+**Workaround:** no setting avoids it in every query. Run such queries on the primary, or run
+`pdb_graph_store_build()` on the standby after each rebuild on the primary, those of the janitor
+included. After you promote a standby or restore a server, run `pdb_graph_store_build()` once in
+each database that has a graph.
+
 ### In 0.4.0 and earlier, a power cut during a graph's first write can lose later changes
 
 This is fixed in 0.4.1 (`test/tap/t/096_new_journal_crash.pl`). Each database keeps one journal of
