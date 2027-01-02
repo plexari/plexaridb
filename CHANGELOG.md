@@ -8,6 +8,8 @@ Each entry under Added, Changed and Fixed names the test that proves it.
 
 ## [Unreleased]
 
+## [0.4.2] - 2027-01-02
+
 This release fixes three faults that could make PlexariDB return wrong or
 incomplete answers, usually without an error: queries over relationships after
 a rebuild of the graph store, a standby after a rebuild on its primary, and

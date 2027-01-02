@@ -12,7 +12,7 @@
 # WHY THIS EXISTS
 #
 # tools/build_extension_sql.sh builds
-# sql/extension/versions/plexaridb--0.4.1.sql by concatenating
+# sql/extension/versions/plexaridb--0.4.2.sql by concatenating
 # sql/extension/*.sql in the lexical order of their names (the Makefile
 # rule runs it).  Two consequences:
 #
@@ -142,7 +142,7 @@ head -40 "$DIFF"
 echo ""
 if [ "$LOST" -gt 0 ]; then
     echo "A LOST function is the dangerous direction: the install order in"
-    echo "sql/extension/versions/plexaridb--0.4.1.sql is a lexical sort over the"
+    echo "sql/extension/versions/plexaridb--0.4.2.sql is a lexical sort over the"
     echo "numbered files, so a rename or split that changes a number can drop a"
     echo "definition without any test failing."
 fi

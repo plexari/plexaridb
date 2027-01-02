@@ -55,7 +55,7 @@ COPY . .
 
 # The install script at the repo root, where the Makefile's DATA names it.
 RUN bash tools/build_extension_sql.sh && \
-    cp sql/extension/versions/plexaridb--0.4.1.sql plexaridb--0.4.1.sql
+    cp sql/extension/versions/plexaridb--0.4.2.sql plexaridb--0.4.2.sql
 
 # Build with sanitizers.
 # ASan: detects memory errors (buffer overflow, use-after-free, double-free)

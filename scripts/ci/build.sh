@@ -9,7 +9,7 @@
 # Build check - COLD build from a clean tree.
 #
 # This is the leg that catches build breaks which only surface from
-# scratch: generated SQL (plexaridb--0.4.1.sql) not wired into `all`, the
+# scratch: generated SQL (plexaridb--0.4.2.sql) not wired into `all`, the
 # enterprise extension failing to link, the Bolt server failing to build,
 # etc.
 #
@@ -35,7 +35,7 @@ echo "PASS: core extension built cold"
 
 echo "--- make install (core) ---"
 if ! run_in_pg "make install 2>&1 | tail -3"; then
-    echo "FAIL: 'make install' failed (often a missing generated DATA file, e.g. plexaridb--0.4.1.sql)"
+    echo "FAIL: 'make install' failed (often a missing generated DATA file, e.g. plexaridb--0.4.2.sql)"
     exit 1
 fi
 echo "PASS: core extension installed"
